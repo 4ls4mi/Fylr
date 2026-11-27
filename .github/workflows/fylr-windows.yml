@@ -1,0 +1,125 @@
+name: Build Fylr for Windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish this version to GitHub Releases and the Fylr update feed
+        type: boolean
+        default: false
+      notes:
+        description: Release notes (optional)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fylr-windows-release
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    name: Build installer on your PC
+    # Only run code from the owner-controlled default branch on the personal PC.
+    if: github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch'
+    runs-on: [self-hosted, Windows, X64, fylr]
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Prepare Rust and check the Windows toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+          if (!(dotnet --list-sdks | Where-Object { $_ -match '^10\.' })) {
+            throw 'Install the x64 .NET 10 SDK for the Windows runner.'
+          }
+          $rustup = Get-Command rustup -CommandType Application -ErrorAction SilentlyContinue
+          if (!$rustup) {
+            $toolsPath = Join-Path $env:RUNNER_TEMP 'fylr-rust'
+            $env:CARGO_HOME = Join-Path $toolsPath 'cargo'
+            $env:RUSTUP_HOME = Join-Path $toolsPath 'toolchains'
+            New-Item -ItemType Directory -Force -Path $toolsPath | Out-Null
+            $bootstrap = Join-Path $toolsPath 'rustup-init.exe'
+            Invoke-WebRequest 'https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-pc-windows-msvc/rustup-init.exe' -OutFile $bootstrap
+            $expected = '38027d51d69a5d05493627a0634dbea52d6cd793c8f072d2373d3f4163eec7db'
+            if ((Get-FileHash -LiteralPath $bootstrap -Algorithm SHA256).Hash -ine $expected) {
+              throw 'Rust bootstrap checksum mismatch.'
+            }
+            & $bootstrap -y --profile minimal --default-toolchain none --no-modify-path
+            if ($LASTEXITCODE) { throw 'The Rust bootstrap failed.' }
+            $bin = Join-Path $env:CARGO_HOME 'bin'
+            $rustup = Join-Path $bin 'rustup.exe'
+            $bin >> $env:GITHUB_PATH
+            "CARGO_HOME=$env:CARGO_HOME" >> $env:GITHUB_ENV
+            "RUSTUP_HOME=$env:RUSTUP_HOME" >> $env:GITHUB_ENV
+          }
+          $toolchain = '1.100.0-x86_64-pc-windows-msvc'
+          & $rustup toolchain install $toolchain --profile minimal --no-self-update
+          if ($LASTEXITCODE) { throw 'The pinned Rust toolchain could not be installed.' }
+          "RUSTUP_TOOLCHAIN=$toolchain" >> $env:GITHUB_ENV
+
+      - name: Build and stage the installer
+        id: package
+        shell: pwsh
+        env:
+          FYLR_UPDATE_BASE_URL: ${{ vars.FYLR_UPDATE_BASE_URL }}
+          FYLR_UPDATE_PUBLIC_KEY_PEM: ${{ vars.FYLR_UPDATE_PUBLIC_KEY_PEM }}
+          FYLR_PUBLISH_REQUESTED: ${{ inputs.publish }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:FYLR_PUBLISH_REQUESTED -eq 'true' -and
+              (!$env:FYLR_UPDATE_BASE_URL -or !$env:FYLR_UPDATE_PUBLIC_KEY_PEM)) {
+            throw 'Configure the Fylr update URL and public key in GitHub Actions variables before publishing.'
+          }
+          $versionLine = Select-String -LiteralPath Cargo.toml -Pattern '^version = "((?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8}))"$' | Select-Object -First 1
+          if (!$versionLine) { throw 'Set Cargo.toml to a stable X.Y.Z release version.' }
+          $version = $versionLine.Matches[0].Groups[1].Value
+          ./installer/build.ps1
+          $setup = Get-Item -LiteralPath 'target/installer/Fylr Setup.exe'
+          if (!$setup.Length) { throw 'The installer is empty.' }
+          $artifactPath = Join-Path $env:RUNNER_TEMP 'fylr-artifact'
+          New-Item -ItemType Directory -Force -Path $artifactPath | Out-Null
+          Copy-Item -LiteralPath $setup.FullName -Destination (Join-Path $artifactPath "Fylr-$version-x64-setup.exe")
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fylr-windows-x64
+          path: ${{ runner.temp }}/fylr-artifact/Fylr-${{ steps.package.outputs.version }}-x64-setup.exe
+          if-no-files-found: error
+
+  publish:
+    name: Publish the signed update
+    if: inputs.publish
+    needs: windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: fylr-windows-x64
+          path: release-artifact
+      - name: Publish GitHub release and notify the update feed
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FYLR_RELEASE_VERSION: ${{ needs.windows.outputs.version }}
+          FYLR_RELEASE_NOTES: ${{ inputs.notes }}
+          FYLR_UPDATE_BASE_URL: ${{ vars.FYLR_UPDATE_BASE_URL }}
+          FYLR_UPDATE_PUBLIC_KEY_PEM: ${{ vars.FYLR_UPDATE_PUBLIC_KEY_PEM }}
+          FYLR_UPDATE_SIGNING_KEY_PEM: ${{ secrets.FYLR_UPDATE_SIGNING_KEY_PEM }}
+          FYLR_UPDATE_PUBLISH_TOKEN: ${{ secrets.FYLR_UPDATE_PUBLISH_TOKEN }}
+        run: ./release-push/publish.ps1
