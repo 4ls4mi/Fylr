@@ -50,10 +50,10 @@ sealed partial class FylrWindow
         (!entry.Folder && HasExtension(entry.Path, ".ico") ? Bitmap(entry.Path, width) : null);
 
     FrameworkElement FileGraphic(FileEntry entry, string glyph, double size, Brush accent, double previewWidth, double previewHeight,
-        bool isDrive, bool insetFolderPreview = false)
+        bool isDrive)
     {
-        if (entry.Folder && !isDrive && insetFolderPreview)
-            return CompactFolderBackdrop(entry, glyph, size, accent, insetPreview: true);
+        if (entry.Folder && !isDrive)
+            return CompactFolderBackdrop(entry, glyph, size, accent);
 
         var art = new Grid { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
         if (!isDrive && !HasExtension(entry.Path, ".ico"))
@@ -63,12 +63,6 @@ sealed partial class FylrWindow
             peek.HorizontalAlignment = HorizontalAlignment.Left;
             peek.Margin = new Thickness(size - overlap, 0, 0, 0);
             art.Children.Add(peek);
-        }
-
-        if (entry.Folder && !isDrive)
-        {
-            art.Children.Add(CompactFolderBackdrop(entry, glyph, size, accent));
-            return art;
         }
 
         var custom = FileArtwork(entry);
@@ -119,14 +113,13 @@ sealed partial class FylrWindow
         return artwork;
     }
 
-    Border CompactFolderBackdrop(FileEntry entry, string glyph, double size, Brush accent, bool insetPreview = false)
+    Border CompactFolderBackdrop(FileEntry entry, string glyph, double size, Brush accent)
     {
         var mask = BackdropMask(size);
         var layers = new Grid();
         layers.Children.Add(BackdropArtwork(entry, glyph, size, accent, 160));
-        if (insetPreview)
-            layers.Children.Add(BackdropPreview(entry, size * .60, size * .48,
-                new Thickness(0, 0, size * .08, size * .08), VerticalAlignment.Bottom));
+        layers.Children.Add(BackdropPreview(entry, size * .60, size * .48,
+            new Thickness(0, 0, size * .08, size * .08), VerticalAlignment.Bottom));
         layers.Children.Add(new ShapePath { Data = mask, Stroke = BackdropRim, StrokeThickness = 1, IsHitTestVisible = false });
         return new Border
         {
@@ -151,7 +144,7 @@ sealed partial class FylrWindow
             IsHitTestVisible = false
         });
 
-        if (!HasExtension(entry.Path, ".ico"))
+        if (entry.Folder || !HasExtension(entry.Path, ".ico"))
         {
             var previewHeight = size * .245;
             layers.Children.Add(BackdropPreview(entry, size * .30, previewHeight,

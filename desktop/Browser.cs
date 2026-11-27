@@ -643,8 +643,7 @@ sealed partial class FylrWindow
             "Extra large icons" => (136d, 86d), "Large icons" => (105d, 65d), "Medium icons" => (76d, 46d),
             "Content" => (97d, 49d), "Tiles" => (67d, 47d), "Details" => (43d, 23d), "List" => (42d, 23d), _ => (29d, 20d)
         };
-        var graphic = FileGraphic(entry, glyph, iconSize, accent, previewSize.Item1, previewSize.Item2, isDrive,
-            insetFolderPreview: layout == "Small icons");
+        var graphic = FileGraphic(entry, glyph, iconSize, accent, previewSize.Item1, previewSize.Item2, isDrive);
         var name = Text(entry.Name, layout is "Small icons" or "List" ? 11.5 : 12.5, Ink, FontWeights.SemiBold);
         name.Margin = Box(8, 0);
         FrameworkElement content;
@@ -906,10 +905,14 @@ sealed partial class FylrWindow
             {
                 var compact = width < 25;
                 var lines = new StackPanel { Margin = compact ? new Thickness(1, 0, 1, 0) : new Thickness(5, 3, 4, 3) };
-                foreach (var part in text.Split('\n', 4).Take(compact ? 1 : 3))
+                var font = new FontFamily("Cascadia Mono");
+                var fontSize = compact ? 5 : width < 64 ? 9 : 10;
+                var availableHeight = height - lines.Margin.Top - lines.Margin.Bottom - host.BorderThickness.Top - host.BorderThickness.Bottom;
+                var lineCount = compact ? 1 : Math.Clamp((int)(availableHeight / Math.Ceiling(font.LineSpacing * fontSize)), 1, 3);
+                foreach (var part in text.Split('\n', 4).Take(lineCount))
                 {
-                    var caption = Text(part.TrimEnd('\r'), compact ? 5 : width < 64 ? 9 : 10, ThemeBrush("#F2E9FF"));
-                    caption.FontFamily = new FontFamily("Cascadia Mono");
+                    var caption = Text(part.TrimEnd('\r'), fontSize, ThemeBrush("#F2E9FF"));
+                    caption.FontFamily = font;
                     lines.Children.Add(caption);
                 }
                 host.Child = lines;
