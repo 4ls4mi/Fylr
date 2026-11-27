@@ -7,8 +7,11 @@ foreach ($name in 'GH_TOKEN', 'GITHUB_REPOSITORY', 'GITHUB_SHA',
     if (![Environment]::GetEnvironmentVariable($name)) { throw "Missing $name." }
 }
 
-$releaseCommit = if ($env:FYLR_RELEASE_COMMIT) { $env:FYLR_RELEASE_COMMIT } else { $env:GITHUB_SHA }
-if ($releaseCommit -notmatch '^[a-f0-9]{40}$') { throw 'A full release commit SHA is required.' }
+$releaseCommit = $env:GITHUB_SHA
+$buildCommit = if ($env:FYLR_RELEASE_COMMIT) { $env:FYLR_RELEASE_COMMIT } else { $releaseCommit }
+if ($releaseCommit -notmatch '^[a-f0-9]{40}$' -or $buildCommit -notmatch '^[a-f0-9]{40}$') {
+    throw 'Full build and release commit SHAs are required.'
+}
 $items = @(Get-ChildItem -LiteralPath 'release-artifact' -Force)
 if ($items.Count -ne 1 -or $items[0] -isnot [IO.FileInfo] -or
     $items[0].Name -cnotmatch '^Fylr-((?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8}))-x64-setup\.exe$') {
@@ -29,6 +32,16 @@ $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $installer.FullName).Hash.T
 if ($installer.Length -lt 1 -or $installer.Length -gt 16MB) { throw 'The installer must fit within 16 MiB.' }
 
 $repoApi = "repos/$env:GITHUB_REPOSITORY"
+if ($buildCommit -cne $releaseCommit) {
+    # The workflow token can tag the publishing commit. Confirm that it contains the exact same application sources.
+    $buildTree = gh api "$repoApi/git/trees/$buildCommit" | ConvertFrom-Json
+    $releaseTree = gh api "$repoApi/git/trees/$releaseCommit" | ConvertFrom-Json
+    $buildFiles = @($buildTree.tree | Where-Object { $_.path -cnotin '.github', 'release-push' })
+    $releaseFiles = @($releaseTree.tree | Where-Object { $_.path -cnotin '.github', 'release-push' })
+    if (Compare-Object $buildFiles $releaseFiles -Property path, mode, sha -CaseSensitive) {
+        throw 'Application files have changed since this artifact was built.'
+    }
+}
 $releases = gh api --paginate --slurp "$repoApi/releases?per_page=100" | ConvertFrom-Json -Depth 50
 $existing = $releases | ForEach-Object { $_ } | Where-Object tag_name -ceq $tag | Select-Object -First 1
 if ($existing) {
@@ -42,6 +55,9 @@ if ($existing) {
 $notes = if ($existing) { [string]$existing.body } elseif ($env:FYLR_RELEASE_NOTES) {
     $env:FYLR_RELEASE_NOTES
 } else { "Fylr $version for Windows x64." }
+if (!$existing -and $buildCommit -cne $releaseCommit) {
+    $notes = $notes + [Environment]::NewLine + [Environment]::NewLine + "Installer built from commit $buildCommit."
+}
 
 $downloadUrl = "$origin/downloads/Fylr-$version-$hash-x64-setup.exe"
 $manifest = [ordered]@{ version = $version; url = $downloadUrl; sha256 = $hash; size = $installer.Length; notes = $notes }

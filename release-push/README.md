@@ -15,7 +15,7 @@ Enable the account's Workers subdomain and set these GitHub Actions values befor
 
 Use `Build Fylr for Windows` with **Publish this version** enabled to publish the installer. Use a new stable `X.Y.Z` version in `Cargo.toml` for each release. If GitHub or Cloudflare fails during publication, rerun the failed job so it reuses the original installer artifact. Preserve the release signing key for clients which already trust its public key.
 
-To publish an installer from an earlier successful build on `main`, enter its Actions run ID in `source_run` when dispatching the publishing workflow. GitHub verifies the existing artifact and tags the commit that built it.
+To publish an installer from an earlier successful build on `main`, enter its Actions run ID in `source_run` when dispatching the publishing workflow. The workflow verifies that the application source matches the build, tags the publishing commit, and records the original build commit in the release notes.
 
 The service uses the following routes. The release job authorizes uploads and publication with its bearer token. Each installer is capped at 16 MiB and streamed into 512 KiB chunks. The Worker verifies the signed manifest and matches the stored installer's size and SHA-256 before publication.
 
