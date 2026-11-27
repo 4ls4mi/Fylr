@@ -305,14 +305,14 @@ sealed partial class FylrWindow
         catch (JsonException) { Notify("Fylr could not open that workspace."); }
     }
 
-    Window Dialog(string title, FrameworkElement content, double width, double height, ScrollViewer? scroller = null, bool standalone = false)
+    Window Dialog(string title, FrameworkElement content, double width, double height, ScrollViewer? scroller = null)
     {
         var dialog = new Window
         {
-            Owner = standalone ? null : this, Title = title, Width = width, Height = height,
+            Owner = this, Title = title, Width = width, Height = height,
             Background = SurfaceBrush("#1F1B32", "#78201A33"), Foreground = Ink, FontFamily = FontFamily,
-            WindowStartupLocation = standalone ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner,
-            ShowInTaskbar = standalone, Icon = Icon, ResizeMode = ResizeMode.CanResize
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ShowInTaskbar = false, Icon = Icon, ResizeMode = ResizeMode.CanResize
         };
         if (CanBlend && backgroundMedia == null)
         {

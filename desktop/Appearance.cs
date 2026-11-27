@@ -258,24 +258,25 @@ sealed partial class FylrWindow
         RefreshMaterialSurfaces();
     }
 
-    void ApplyBackgroundSurface()
+    void ApplyBackgroundSurface() => background.Background = AppearanceBackgroundFill(CanBlend);
+
+    Brush AppearanceBackgroundFill(bool blend, bool media = false)
     {
         if (RGBFill() is Color fill)
         {
-            fill.A = CanBlend ? (byte)150 : (byte)255;
-            background.Background = new SolidColorBrush(fill);
-            return;
+            fill.A = blend && !media ? (byte)150 : (byte)255;
+            return new SolidColorBrush(fill);
         }
-        if (!CanBlend)
+        if (media) return ThemeBrush("#161428");
+        if (!blend)
         {
             var gradient = new LinearGradientBrush { StartPoint = new Point(.12, 0), EndPoint = new Point(1, .94) };
             gradient.GradientStops.Add(new GradientStop(ThemeColors.Tint(Color.FromRgb(31, 27, 48)), 0));
             gradient.GradientStops.Add(new GradientStop(ThemeColors.Tint(Color.FromRgb(24, 22, 41)), .6));
             gradient.GradientStops.Add(new GradientStop(ThemeColors.Tint(Color.FromRgb(24, 28, 48)), 1));
-            background.Background = gradient;
-            return;
+            return gradient;
         }
-        background.Background = ThemeBrush(Native.UsesLightBackdrop(prefs.Material) ? "#7753496C" :
+        return ThemeBrush(Native.UsesLightBackdrop(prefs.Material) ? "#7753496C" :
             prefs.Material == "Glass" ? "#59191530" : IsAcrylic ? "#6517132D" : "#701B172D");
     }
 

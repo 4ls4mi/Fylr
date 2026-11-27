@@ -209,7 +209,7 @@ sealed partial class FylrWindow : Window
         if (pickerOnly)
         {
             ApplyFont();
-            ApplySurfaceTheme();
+            RefreshDrives();
             return;
         }
         WindowChrome.SetWindowChrome(this, new WindowChrome

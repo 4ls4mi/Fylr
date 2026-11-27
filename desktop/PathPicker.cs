@@ -1,11 +1,11 @@
 using System;
+using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
 using System.Text;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Data;
 using System.Windows.Input;
 using System.Threading.Tasks;
 
@@ -13,11 +13,6 @@ namespace Fylr;
 
 sealed partial class FylrWindow
 {
-    sealed record PickerEntry(string Name, string Path, bool IsFolder)
-    {
-        public string Glyph => IsFolder ? "\uE8B7" : "\uE7C3";
-    }
-
     string? filePickerDirectory;
 
     string? ChoosePath(string title, string? initialDirectory, params (string Label, string[] Extensions)[] filters) =>
@@ -61,13 +56,17 @@ sealed partial class FylrWindow
         var loading = false;
         string? folder = null;
         string? result = null;
+        var selectedView = prefs.Layouts.TryGetValue("folders", out var savedView) && Views.Contains(savedView) ? savedView : "Details";
+        FileEntry[] entries = [];
+        ObservableCollection<FileEntry> displayed = [];
         var content = new DockPanel { Margin = new Thickness(18) };
         var navigation = Horizontal();
         navigation.Margin = new Thickness(0, 0, 0, 10);
         Put(content, navigation, Dock.Top);
 
-        var path = new TextBox { Height = 34, MinWidth = 90, Margin = new Thickness(5, 0, 5, 0) };
-        AutomationProperties.SetName(path, chooseFolder || saving ? "Folder path" : "File or folder path");
+        var path = PickerField(chooseFolder || saving ? "Folder path" : "File or folder path");
+        path.MinWidth = 90;
+        path.Margin = new Thickness(5, 0, 5, 0);
         var up = IconButton("\uE74A", "Up one folder", () => { });
         Button? newFolder = null;
 
@@ -86,30 +85,35 @@ sealed partial class FylrWindow
         {
             var nameRow = Horizontal();
             nameRow.Margin = new Thickness(0, 8, 0, 0);
-            filename = new TextBox { Text = saveName!, Height = 34 };
-            AutomationProperties.SetName(filename, "File name");
+            filename = PickerField("File name", saveName!);
             Put(nameRow, new Label { Content = "_File name", Target = filename, Foreground = Muted, VerticalAlignment = VerticalAlignment.Center });
             Put(nameRow, filename);
             Put(content, nameRow, Dock.Bottom);
         }
 
-        var items = new ListBox
+        var items = new PickerListBox(FileTileVisual)
         {
-            Background = CardSurface, Foreground = Ink, BorderBrush = Edge, BorderThickness = new Thickness(1),
-            Padding = new Thickness(4), ItemTemplate = PickerItemTemplate()
+            Foreground = Ink, BorderBrush = Edge, BorderThickness = new Thickness(1),
+            HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(4)
         };
-        var row = new Style(typeof(ListBoxItem));
-        row.Setters.Add(new Setter(MinHeightProperty, 31d));
-        row.Setters.Add(new Setter(PaddingProperty, new Thickness(8, 3, 8, 3)));
-        row.Setters.Add(new Setter(AutomationProperties.NameProperty, new Binding(nameof(PickerEntry.Name))));
-        items.ItemContainerStyle = row;
-        items.Resources[SystemColors.HighlightBrushKey] = ThemeBrush("#493467");
-        items.Resources[SystemColors.InactiveSelectionHighlightBrushKey] = ThemeBrush("#37294F");
-        ScrollViewer.SetHorizontalScrollBarVisibility(items, ScrollBarVisibility.Disabled);
+        items.SetResourceReference(BackgroundProperty, "FylrPickerCardFill");
         AutomationProperties.SetName(items, chooseFolder ? "Folders" : "Files and folders");
-        Put(content, items);
+        var list = new DockPanel();
+        var headings = FileDetailsHeading(sortable: false);
+        Put(list, headings, Dock.Top);
+        var more = ButtonFor("Show more items", () => { });
+        more.Click += (_, _) =>
+        {
+            foreach (var entry in entries.Skip(displayed.Count).Take(PageSize)) displayed.Add(entry);
+            UpdateMoreItemsVisibility();
+        };
+        more.HorizontalAlignment = HorizontalAlignment.Center;
+        more.Visibility = Visibility.Collapsed;
+        Put(list, more, Dock.Bottom);
+        Put(list, items);
+        Put(content, list);
 
-        var dialog = Dialog(title, content, 730, 525, standalone: saving);
+        var dialog = PickerWindow(title, content, 780, 550, saving ? null : this);
         dialog.MinWidth = 430;
         dialog.MinHeight = 330;
         var confirm = ButtonFor(saving ? "Save" : chooseFolder ? "Choose folder" : "Open", () => { });
@@ -129,6 +133,11 @@ sealed partial class FylrWindow
         Put(navigation, up);
         Put(navigation, IconButton("\uE80F", "Home folder", () => _ = Browse(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile))));
         Put(navigation, IconButton("\uEDA2", "Drives", () => _ = Browse(null)));
+        var viewButton = Capsule("\uE80A", "View", () => { });
+        viewButton.Margin = new Thickness(0);
+        SetDropdown(viewButton, []);
+        UpdateViewMenu();
+        Put(navigation, viewButton, Dock.Right);
         Put(navigation, ButtonFor("Go", () => OpenPath(navigateOnly: true)), Dock.Right);
         Put(navigation, path);
         confirm.Click += (_, _) => OpenPath(navigateOnly: false);
@@ -179,14 +188,14 @@ sealed partial class FylrWindow
         };
         items.PreviewKeyDown += (_, args) =>
         {
-            if (args.Key != Key.Enter || items.SelectedItem is not PickerEntry entry) return;
+            if (args.Key != Key.Enter || items.SelectedItem is not FileEntry entry) return;
             args.Handled = true;
             Activate(entry);
         };
         items.MouseDoubleClick += (_, args) =>
         {
-            if (args.OriginalSource is DependencyObject view &&
-                ItemsControl.ContainerFromElement(items, view) is ListBoxItem { DataContext: PickerEntry entry })
+            if (args.OriginalSource is DependencyObject view && ItemsControl.ContainerFromElement(items, view) is ListBoxItem row &&
+                items.ItemContainerGenerator.ItemFromContainer(row) is FileEntry entry)
                 Activate(entry);
         };
         dialog.Closed += (_, _) => request++;
@@ -216,13 +225,14 @@ sealed partial class FylrWindow
             message.Text = "Loading…";
             try
             {
-                var entries = await Task.Run(() => PickerEntries(destination, chooseFolder, extensions, prefs.Hidden));
+                var nextEntries = await Task.Run(() => PickerEntries(destination, chooseFolder, extensions, prefs.Hidden, prefs.Sort));
                 if (generation != request) return;
                 folder = destination;
                 path.Text = folder ?? "";
                 up.IsEnabled = folder != null;
                 if (newFolder != null) newFolder.IsEnabled = folder != null;
-                items.ItemsSource = entries;
+                entries = nextEntries;
+                ShowEntries();
                 message.Text = entries.Length == 0 ? chooseFolder ? "No subfolders" : "No matching files or folders" : "";
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
@@ -238,6 +248,41 @@ sealed partial class FylrWindow
                 }
             }
         }
+
+        void UpdateViewMenu()
+        {
+            var menu = viewButton.ContextMenu!;
+            menu.Items.Clear();
+            foreach (var candidate in Views)
+            {
+                menu.Items.Add(CheckedMenu(candidate, selectedView == candidate, () =>
+                {
+                    var selected = items.SelectedItem as FileEntry;
+                    selectedView = candidate;
+                    UpdateViewMenu();
+                    ShowEntries(selected);
+                }));
+            }
+        }
+
+        void ShowEntries(FileEntry? selected = null)
+        {
+            items.ItemsSource = null;
+            headings.Visibility = selectedView == "Details" ? Visibility.Visible : Visibility.Collapsed;
+            items.SetView(selectedView, folder == null, prefs.WiderItems);
+            var count = selectedView is "Details" or "Content" ? entries.Length :
+                Math.Max(PageSize, selected == null ? 0 : Array.IndexOf(entries, selected) + 1);
+            displayed = new ObservableCollection<FileEntry>(entries.Take(count));
+            items.ItemsSource = displayed;
+            if (selected != null)
+            {
+                items.SelectedItem = selected;
+                items.ScrollIntoView(selected);
+            }
+            UpdateMoreItemsVisibility();
+        }
+
+        void UpdateMoreItemsVisibility() => more.Visibility = displayed.Count < entries.Length ? Visibility.Visible : Visibility.Collapsed;
 
         void OpenPath(bool navigateOnly)
         {
@@ -271,7 +316,7 @@ sealed partial class FylrWindow
                 SaveInFolder(folder);
                 return;
             }
-            if (items.SelectedItem is PickerEntry entry)
+            if (items.SelectedItem is FileEntry entry)
             {
                 if (chooseFolder && Directory.Exists(entry.Path)) Accept(entry.Path);
                 else Activate(entry);
@@ -280,10 +325,10 @@ sealed partial class FylrWindow
             else message.Text = chooseFolder ? "Choose a folder." : "Select a file to open.";
         }
 
-        void Activate(PickerEntry entry)
+        void Activate(FileEntry entry)
         {
             if (loading) return;
-            if (entry.IsFolder) _ = Browse(entry.Path);
+            if (entry.Folder) _ = Browse(entry.Path);
             else if (filename != null)
             {
                 filename.Text = entry.Name;
@@ -337,53 +382,34 @@ sealed partial class FylrWindow
     static bool PickerMatches(string path, string[] extensions) =>
         extensions.Length == 0 || extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
 
-    static PickerEntry[] PickerEntries(string? folder, bool chooseFolder, string[] extensions, bool showHidden)
+    FileEntry[] PickerEntries(string? folder, bool chooseFolder, string[] extensions, bool showHidden, string sort)
     {
         if (folder == null)
-            return DriveInfo.GetDrives().Select(drive => new PickerEntry(drive.Name, drive.Name, true)).ToArray();
+            return DriveInfo.GetDrives().Select(drive => ReadItem(drive.Name) ??
+                new FileEntry(drive.Name, LabelFor(drive.Name), true, 0, DateTime.MinValue, "Drive")).ToArray();
         var options = new EnumerationOptions
         {
             IgnoreInaccessible = false,
             AttributesToSkip = showHidden ? 0 : FileAttributes.Hidden | FileAttributes.System
         };
-        return new DirectoryInfo(folder).EnumerateFileSystemInfos("*", options)
+        var entries = new DirectoryInfo(folder).EnumerateFileSystemInfos("*", options)
             .Where(entry => entry is DirectoryInfo || (!chooseFolder && PickerMatches(entry.FullName, extensions)))
-            .Select(entry => new PickerEntry(entry.Name, entry.FullName, entry is DirectoryInfo))
-            .OrderBy(entry => !entry.IsFolder)
-            .ThenBy(entry => entry.Name, StringComparer.CurrentCultureIgnoreCase)
-            .ToArray();
-    }
-
-    static DataTemplate PickerItemTemplate()
-    {
-        var panel = new FrameworkElementFactory(typeof(StackPanel));
-        panel.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
-        var icon = new FrameworkElementFactory(typeof(TextBlock));
-        icon.SetBinding(TextBlock.TextProperty, new Binding(nameof(PickerEntry.Glyph)));
-        icon.SetValue(TextBlock.FontFamilyProperty, IconFont);
-        icon.SetValue(TextBlock.ForegroundProperty, Violet);
-        icon.SetValue(MarginProperty, new Thickness(0, 0, 9, 0));
-        panel.AppendChild(icon);
-        var text = new FrameworkElementFactory(typeof(TextBlock));
-        text.SetBinding(TextBlock.TextProperty, new Binding(nameof(PickerEntry.Name)));
-        panel.AppendChild(text);
-        return new DataTemplate(typeof(PickerEntry)) { VisualTree = panel };
+            .Select(entry => ReadItem(entry.FullName)).OfType<FileEntry>();
+        return SortEntries(entries, sort).ToArray();
     }
 
     void CreatePickerFolder(Window owner, string? parent, Action<string> created)
     {
         if (parent == null) return;
         var content = new StackPanel { Margin = new Thickness(16) };
-        var name = new TextBox { Height = 34 };
-        AutomationProperties.SetName(name, "New folder name");
+        var name = PickerField("New folder name");
         content.Children.Add(name);
         var message = Text("", 12, Muted);
         message.TextWrapping = TextWrapping.Wrap;
         content.Children.Add(message);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0) };
         content.Children.Add(buttons);
-        var dialog = Dialog("New folder", content, 400, 182);
-        dialog.Owner = owner;
+        var dialog = PickerWindow("New folder", content, 400, 192, owner, resizable: false);
         var cancel = ButtonFor("Cancel", () => dialog.DialogResult = false);
         cancel.IsCancel = true;
         buttons.Children.Add(cancel);

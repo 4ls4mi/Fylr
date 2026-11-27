@@ -142,14 +142,7 @@ sealed partial class FylrWindow
                     _ => null
                 };
                 visible = paths == null ? ReadFolder(Location) : paths.Select(ReadItem).OfType<FileEntry>().ToList();
-                visible = prefs.Sort switch
-                {
-                    "Modified" => visible.OrderByDescending(e => e.Modified).ToList(),
-                    "Size" => visible.OrderByDescending(e => e.Bytes).ToList(),
-                    "Type" => visible.OrderBy(e => e.Kind).ThenBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase).ToList(),
-                    _ when Location is Recent or Search => visible,
-                    _ => visible.OrderByDescending(e => e.Folder).ThenBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase).ToList()
-                };
+                visible = SortEntries(visible, prefs.Sort, Location is Recent or Search).ToList();
                 if (Location == Search && indexing)
                 {
                     var note = Text($"Indexing drives · {IndexedCount:N0} paths ready", 12, Violet);
@@ -507,9 +500,7 @@ sealed partial class FylrWindow
             var stack = new StackPanel();
             if (layout == "Details")
             {
-                var headings = ItemColumns("Name", "Date modified", "Type", "Size", true);
-                headings.Margin = new Thickness(12, 0, 12, 3);
-                stack.Children.Add(Pill(headings, Surface, 7, Box(4, 7), Edge));
+                stack.Children.Add(FileDetailsHeading());
             }
             foreach (var entry in entries) stack.Children.Add(FileTile(entry, layout, driveCards));
             return stack;
@@ -530,7 +521,23 @@ sealed partial class FylrWindow
         return grid;
     }
 
-    Grid ItemColumns(object name, string date, string kind, string size, bool headings = false)
+    static IEnumerable<FileEntry> SortEntries(IEnumerable<FileEntry> entries, string sort, bool preserveOrder = false) => sort switch
+    {
+        "Modified" => entries.OrderByDescending(entry => entry.Modified),
+        "Size" => entries.OrderByDescending(entry => entry.Bytes),
+        "Type" => entries.OrderBy(entry => entry.Kind).ThenBy(entry => entry.Name, StringComparer.CurrentCultureIgnoreCase),
+        _ when preserveOrder => entries,
+        _ => entries.OrderByDescending(entry => entry.Folder).ThenBy(entry => entry.Name, StringComparer.CurrentCultureIgnoreCase)
+    };
+
+    Border FileDetailsHeading(bool sortable = true)
+    {
+        var headings = ItemColumns("Name", "Date modified", "Type", "Size", true, sortable);
+        headings.Margin = new Thickness(12, 0, 12, 3);
+        return Pill(headings, Surface, 7, Box(4, 7), Edge);
+    }
+
+    Grid ItemColumns(object name, string date, string kind, string size, bool headings = false, bool sortable = true)
     {
         var row = new Grid();
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star), MinWidth = 120 });
@@ -540,10 +547,11 @@ sealed partial class FylrWindow
         var color = headings ? Violet : Muted;
         if (headings)
         {
-            At(row, SortHeading((string)name, "Name"), 0, 0);
-            At(row, SortHeading(date, "Modified"), 0, 1);
-            At(row, SortHeading(kind, "Type"), 0, 2);
-            At(row, SortHeading(size, "Size"), 0, 3);
+            FrameworkElement Heading(string label, string sort) => sortable ? SortHeading(label, sort) : Text(label, 11.5, color, FontWeights.SemiBold);
+            At(row, Heading((string)name, "Name"), 0, 0);
+            At(row, Heading(date, "Modified"), 0, 1);
+            At(row, Heading(kind, "Type"), 0, 2);
+            At(row, Heading(size, "Size"), 0, 3);
         }
         else
         {
@@ -570,19 +578,24 @@ sealed partial class FylrWindow
         return button;
     }
 
-    Border FileTile(FileEntry entry, string layout, bool isDrive)
+    static (double width, double height, double iconSize) FileTileDimensions(string layout, bool folder) => layout switch
+    {
+        "Extra large icons" => (236d, 172d, 95d), "Large icons" => (186d, 141d, 73d),
+        "Medium icons" => (141d, 114d, 52d), "Small icons" => (170d, 49d, 25d),
+        "List" => (259d, 48d, 27d), "Tiles" => (272d, 96d, 56d),
+        "Content" => (double.NaN, 83d, 57d), _ => (double.NaN, folder ? 54d : 39d, 26d)
+    };
+
+    static bool UsesArtworkTiles(string layout, bool isDrive) =>
+        !isDrive && layout is ("Extra large icons" or "Large icons" or "Medium icons");
+
+    Border FileTileVisual(FileEntry entry, string layout, bool isDrive)
     {
         var accent = isDrive ? DriveAccent(Math.Max(0, drives.FindIndex(d => d.Name == entry.Path))) :
             entry.Folder ? ThemeBrush("#D3A3FF") : entry.Kind == "ZIP file" ? BrushOf("#F4B877") : ThemeBrush("#A6B9FF");
-        var (width, height, iconSize) = layout switch
-        {
-            "Extra large icons" => (236d, 172d, 95d), "Large icons" => (186d, 141d, 73d),
-            "Medium icons" => (141d, 114d, 52d), "Small icons" => (170d, 49d, 25d),
-            "List" => (259d, 48d, 27d), "Tiles" => (272d, 96d, 56d),
-            "Content" => (double.NaN, 83d, 57d), _ => (double.NaN, entry.Folder ? 54d : 39d, 26d)
-        };
+        var (width, height, iconSize) = FileTileDimensions(layout, entry.Folder);
         var glyph = isDrive ? "\uEDA2" : entry.Folder ? "\uE8B7" : entry.Kind == "ZIP file" ? "\uF012" : "\uE7C3";
-        var useBackdrop = !isDrive && layout is ("Extra large icons" or "Large icons" or "Medium icons");
+        var useBackdrop = UsesArtworkTiles(layout, isDrive);
         var panel = useBackdrop ? FileBackdrop(entry, glyph, width, accent) :
             Pill(FileTileContent(entry, layout, isDrive, glyph, iconSize, accent), Clear, layout == "Details" ? 6 : 9,
                 Box(layout == "Details" ? 10 : 7, 3), Clear);
@@ -590,6 +603,12 @@ sealed partial class FylrWindow
         panel.Height = useBackdrop ? width : height;
         var spacing = prefs.WiderItems ? 7 : 3;
         panel.Margin = new Thickness(0, spacing, double.IsNaN(width) ? 0 : spacing + 4, spacing);
+        return panel;
+    }
+
+    Border FileTile(FileEntry entry, string layout, bool isDrive)
+    {
+        var panel = FileTileVisual(entry, layout, isDrive);
         panel.Cursor = Cursors.Hand;
         panel.Focusable = true;
         panel.ToolTip = entry.Path;
@@ -624,7 +643,8 @@ sealed partial class FylrWindow
             "Extra large icons" => (136d, 86d), "Large icons" => (105d, 65d), "Medium icons" => (76d, 46d),
             "Content" => (97d, 49d), "Tiles" => (67d, 47d), "Details" => (43d, 23d), "List" => (42d, 23d), _ => (29d, 20d)
         };
-        var graphic = FileGraphic(entry, glyph, iconSize, accent, previewSize.Item1, previewSize.Item2, isDrive);
+        var graphic = FileGraphic(entry, glyph, iconSize, accent, previewSize.Item1, previewSize.Item2, isDrive,
+            insetFolderPreview: layout == "Small icons");
         var name = Text(entry.Name, layout is "Small icons" or "List" ? 11.5 : 12.5, Ink, FontWeights.SemiBold);
         name.Margin = Box(8, 0);
         FrameworkElement content;
@@ -673,9 +693,10 @@ sealed partial class FylrWindow
         return content;
     }
 
-    void PaintSelection(Border panel, string path, bool hovered)
+    void PaintSelection(Border panel, string path, bool hovered) => PaintSelectionState(panel, selection.Contains(path), hovered);
+
+    static void PaintSelectionState(Border panel, bool selected, bool hovered)
     {
-        var selected = selection.Contains(path);
         panel.Background = selected ? ThemeBrush("#694F376F") : hovered ? ThemeBrush("#373E2E5C") : Clear;
         panel.BorderBrush = selected ? ThemeBrush("#A9C6AAFF") : hovered ? ThemeBrush("#698E6BBF") : Clear;
     }
@@ -861,11 +882,12 @@ sealed partial class FylrWindow
 
     FrameworkElement MiniPreview(FileEntry entry, double width, double height, double overlap, bool overlay = false)
     {
+        var radius = Math.Min(5, height / 4);
         var host = new Border
         {
-            Width = width, Height = height, CornerRadius = new CornerRadius(5), VerticalAlignment = VerticalAlignment.Center,
+            Width = width, Height = height, CornerRadius = new CornerRadius(radius), VerticalAlignment = VerticalAlignment.Center,
             Visibility = Visibility.Collapsed, BorderBrush = ThemeBrush("#5AAE9FCB"), BorderThickness = new Thickness(1),
-            Clip = new RectangleGeometry(new Rect(0, 0, width, height), 5, 5)
+            Clip = new RectangleGeometry(new Rect(0, 0, width, height), radius, radius)
         };
         host.Loaded += async (_, _) =>
         {
@@ -882,10 +904,11 @@ sealed partial class FylrWindow
             host.Background = ThemeBrush(overlay ? "#F0282033" : "#AB302444");
             if (overlay)
             {
-                var lines = new StackPanel { Margin = new Thickness(5, 3, 4, 3) };
-                foreach (var part in text.Split('\n', 4).Take(3))
+                var compact = width < 25;
+                var lines = new StackPanel { Margin = compact ? new Thickness(1, 0, 1, 0) : new Thickness(5, 3, 4, 3) };
+                foreach (var part in text.Split('\n', 4).Take(compact ? 1 : 3))
                 {
-                    var caption = Text(part.TrimEnd('\r'), width < 64 ? 9 : 10, ThemeBrush("#F2E9FF"));
+                    var caption = Text(part.TrimEnd('\r'), compact ? 5 : width < 64 ? 9 : 10, ThemeBrush("#F2E9FF"));
                     caption.FontFamily = new FontFamily("Cascadia Mono");
                     lines.Children.Add(caption);
                 }

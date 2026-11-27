@@ -179,7 +179,7 @@ sealed partial class FylrWindow
     void ApplyBackgroundOptions()
     {
         if (backgroundMedia == null || backgroundShade == null) return;
-        background.Background = RGBFill() is Color fill ? new SolidColorBrush(fill) : ThemeBrush("#161428");
+        background.Background = AppearanceBackgroundFill(blend: false, media: true);
         var fit = ParseMediaFit(prefs.BackgroundFit);
         if (backgroundMedia is Image image)
         {
@@ -191,11 +191,16 @@ sealed partial class FylrWindow
             image.Stretch = fit;
         }
         if (backgroundMedia is MediaElement movie) movie.Stretch = fit;
-        backgroundMedia.Opacity = Math.Clamp(prefs.BackgroundOpacity, 0, 100) / 100d;
-        backgroundMedia.Effect = prefs.BackgroundBlur > 0 && !SystemParameters.HighContrast
+        ApplyAppearanceEffects(backgroundMedia, backgroundShade);
+    }
+
+    void ApplyAppearanceEffects(FrameworkElement media, Border shade)
+    {
+        media.Opacity = Math.Clamp(prefs.BackgroundOpacity, 0, 100) / 100d;
+        media.Effect = prefs.BackgroundBlur > 0 && !SystemParameters.HighContrast
             ? new BlurEffect { Radius = Math.Clamp(prefs.BackgroundBlur, 0, 32) }
             : null;
-        backgroundShade.Opacity = Math.Clamp(prefs.BackgroundDim, 0, 80) / 100d;
+        shade.Opacity = Math.Clamp(prefs.BackgroundDim, 0, 80) / 100d;
     }
 
     static Stretch ParseMediaFit(string fit) => fit switch
@@ -206,7 +211,8 @@ sealed partial class FylrWindow
         _ => Stretch.UniformToFill
     };
 
-    FrameworkElement? BuildAppearanceMedia(string path, string role, Stretch fit = Stretch.UniformToFill)
+    FrameworkElement? BuildAppearanceMedia(string path, string role, Stretch fit = Stretch.UniformToFill,
+        Action<MediaElement>? refreshPlayback = null)
     {
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
         if (!IsVideo(path))
@@ -219,9 +225,14 @@ sealed partial class FylrWindow
             Source = new Uri(path), Stretch = fit, IsMuted = true, IsHitTestVisible = false,
             LoadedBehavior = MediaState.Manual, UnloadedBehavior = MediaState.Close
         };
-        media.Loaded += (_, _) => RefreshAppearancePlayback();
-        media.MediaEnded += (_, _) => { media.Position = TimeSpan.Zero; RefreshAppearancePlayback(); };
-        media.MediaFailed += (_, _) => Notify($"Windows could not play the {role} video.");
+        void Refresh()
+        {
+            if (refreshPlayback == null) RefreshAppearancePlayback();
+            else refreshPlayback(media);
+        }
+        media.Loaded += (_, _) => Refresh();
+        media.MediaEnded += (_, _) => { media.Position = TimeSpan.Zero; Refresh(); };
+        if (refreshPlayback == null) media.MediaFailed += (_, _) => Notify($"Windows could not play the {role} video.");
         return media;
     }
 

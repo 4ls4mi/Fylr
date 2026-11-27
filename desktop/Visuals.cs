@@ -72,10 +72,15 @@ sealed partial class FylrWindow
     void ApplySurfaceTheme()
     {
         foreach (var (panel, solid, tint) in frameSurfaces) panel.Background = SurfaceBrush(solid, tint);
+        ApplyFieldTheme(Application.Current.Resources, CanBlend);
+    }
+
+    static void ApplyFieldTheme(ResourceDictionary resources, bool blend)
+    {
         // WPF can freeze resource dictionary brushes, so keep the shared visual brushes outside the dictionary.
-        Application.Current.Resources["FylrFieldFill"] = SurfaceBrush("#211E35", "#3F242039").Clone();
-        Application.Current.Resources["FylrFieldEdge"] = SurfaceBrush("#3A344E", "#629186A9").Clone();
-        Application.Current.Resources["FylrScrollTrack"] = SurfaceBrush("#1426203A", "#161F1731").Clone();
+        resources["FylrFieldFill"] = ThemeBrush(blend ? "#3F242039" : "#211E35").Clone();
+        resources["FylrFieldEdge"] = ThemeBrush(blend ? "#629186A9" : "#3A344E").Clone();
+        resources["FylrScrollTrack"] = ThemeBrush(blend ? "#161F1731" : "#1426203A").Clone();
     }
 
     ContextMenu AcrylicMenu()
