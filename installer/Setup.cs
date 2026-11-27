@@ -348,6 +348,11 @@ internal static class Setup
         TryDelete(stagingUninstaller);
         TryDelete(backup);
         TryDelete(backupUninstaller);
+        // A restricted shell registration can be retried from Fylr Settings.
+        try { Fylr.FolderAssociation.Upgrade(Launcher); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        catch (System.Security.SecurityException) { }
     }
 
     static void TryDelete(string path)

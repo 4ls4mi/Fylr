@@ -11,15 +11,18 @@ namespace Fylr
     internal static class FolderAssociation
     {
         const string Classes = @"Software\Classes";
+        const string Clsid = "CLSID";
+        const string ThisPc = Clsid + @"\{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
+        const string DirectoryClass = "Directory", DriveClass = "Drive";
         const string Verb = "Fylr.OpenFolder";
         const string Owner = "FylrLauncher";
         const string Previous = "FylrPreviousDefault";
         const string Created = "FylrCreatedKeys";
-        const int CreatedClass = 1, CreatedShell = 2;
+        const int CreatedClass = 1, CreatedShell = 2, CreatedClsid = 4;
         const int ShellAssociationsChanged = 0x08000000;
         const uint ShellItemIdList = 0;
         const RegistryValueOptions RawValue = RegistryValueOptions.DoNotExpandEnvironmentNames;
-        static readonly string[] Associations = { "Directory", "Drive" };
+        static readonly string[] Associations = { DirectoryClass, DriveClass, ThisPc };
         static readonly object MissingDefault = new object();
 
         internal static bool IsEnabled(string launcher)
@@ -31,20 +34,51 @@ namespace Fylr
         internal static bool IsEnabled(RegistryKey classes, string launcher)
         {
             foreach (var association in Associations)
-            {
-                using (var shell = classes.OpenSubKey(association + @"\shell"))
-                {
-                    if (shell == null || !IsDefault(shell)) return false;
-                    using (var verb = shell.OpenSubKey(Verb))
-                    using (var command = shell.OpenSubKey(Verb + @"\command"))
-                        if (verb == null || !Owns(verb, launcher) || command == null ||
-                            !Matches(command, "", Command(launcher))) return false;
-                }
-            }
+                if (!IsEnabled(classes, association, launcher)) return false;
             return true;
         }
 
+        static bool IsEnabled(RegistryKey classes, string association, string launcher)
+        {
+            using (var shell = classes.OpenSubKey(association + @"\shell"))
+            {
+                if (shell == null || !IsDefault(shell)) return false;
+                using (var verb = shell.OpenSubKey(Verb))
+                using (var command = shell.OpenSubKey(Verb + @"\command"))
+                    return verb != null && Owns(verb, launcher) && command != null &&
+                        Matches(command, "", Command(association, launcher));
+            }
+        }
+
         internal static void SetEnabled(string launcher, bool enabled)
+        {
+            MutateClasses(enabled, classes => HasManagedVerb(classes, launcher),
+                classes => SetEnabled(classes, launcher, enabled));
+        }
+
+        internal static void Upgrade(string launcher)
+        {
+            MutateClasses(false, classes => CanUpgrade(classes, launcher), classes => Upgrade(classes, launcher));
+        }
+
+        internal static void Upgrade(RegistryKey classes, string launcher)
+        {
+            if (CanUpgrade(classes, launcher)) Register(classes, ThisPc, launcher);
+        }
+
+        static bool CanUpgrade(RegistryKey classes, string launcher)
+        {
+            if (!IsEnabled(classes, DirectoryClass, launcher) || !IsEnabled(classes, DriveClass, launcher)) return false;
+            using (var shell = classes.OpenSubKey(ThisPc + @"\shell"))
+            {
+                if (shell == null) return true;
+                if (Array.IndexOf(shell.GetValueNames(), "") >= 0) return false;
+                using (var verb = shell.OpenSubKey(Verb))
+                    return verb == null || CanManage(verb, ThisPc, launcher);
+            }
+        }
+
+        static void MutateClasses(bool create, Func<RegistryKey, bool> canChange, Action<RegistryKey> change)
         {
             using (var gate = new Mutex(false, @"Local\FylrFolderAssociation"))
             {
@@ -54,15 +88,15 @@ namespace Fylr
                 if (!entered) throw new IOException("Another Fylr window is changing this setting.");
                 try
                 {
-                    if (!enabled)
+                    if (!create)
                     {
                         using (var existing = Registry.CurrentUser.OpenSubKey(Classes))
-                            if (existing == null || !HasManagedVerb(existing, launcher)) return;
+                            if (existing == null || !canChange(existing)) return;
                     }
-                    using (var classes = enabled ? Registry.CurrentUser.CreateSubKey(Classes) : Registry.CurrentUser.OpenSubKey(Classes, true))
+                    using (var classes = create ? Registry.CurrentUser.CreateSubKey(Classes) : Registry.CurrentUser.OpenSubKey(Classes, true))
                     {
                         if (classes == null) return;
-                        try { SetEnabled(classes, launcher, enabled); }
+                        try { change(classes); }
                         finally { SHChangeNotify(ShellAssociationsChanged, ShellItemIdList, IntPtr.Zero, IntPtr.Zero); }
                     }
                 }
@@ -75,7 +109,7 @@ namespace Fylr
             foreach (var association in Associations)
             {
                 using (var verb = classes.OpenSubKey(association + @"\shell\" + Verb))
-                    if (verb != null && CanManage(verb, launcher)) return true;
+                    if (verb != null && CanManage(verb, association, launcher)) return true;
             }
             return false;
         }
@@ -108,7 +142,13 @@ namespace Fylr
             var backup = MissingDefault;
             var backupKind = RegistryValueKind.Unknown;
             var shellPath = association + @"\shell";
+            var launchCommand = Command(association, launcher);
 
+            if (association == ThisPc)
+            {
+                using (var clsidRoot = classes.OpenSubKey(Clsid))
+                    if (clsidRoot == null) created |= CreatedClsid;
+            }
             using (var associationKey = classes.OpenSubKey(association))
             using (var shell = classes.OpenSubKey(shellPath))
             {
@@ -120,12 +160,12 @@ namespace Fylr
                     {
                         if (verb != null)
                         {
-                            if (!CanManage(verb, launcher))
+                            if (!CanManage(verb, association, launcher))
                                 throw new IOException("Fylr’s shell command is already in use.");
                             if (IsDefault(shell))
                             {
                                 using (var command = verb.OpenSubKey("command"))
-                                    if (command != null && Matches(command, "", Command(launcher))) return false;
+                                    if (command != null && Matches(command, "", launchCommand)) return false;
                                 repair = true;
                             }
                             created = verb.GetValue(Created) as int? ?? created;
@@ -144,7 +184,7 @@ namespace Fylr
             if (repair)
             {
                 using (var command = classes.CreateSubKey(shellPath + @"\" + Verb + @"\command"))
-                    command.SetValue("", Command(launcher), RegistryValueKind.String);
+                    command.SetValue("", launchCommand, RegistryValueKind.String);
                 return false;
             }
 
@@ -160,7 +200,7 @@ namespace Fylr
                     verb.SetValue("MUIVerb", "Open in Fylr", RegistryValueKind.String);
                     verb.SetValue("Icon", "\"" + launcher + "\",0", RegistryValueKind.String);
                     using (var command = verb.CreateSubKey("command"))
-                        command.SetValue("", Command(launcher), RegistryValueKind.String);
+                        command.SetValue("", launchCommand, RegistryValueKind.String);
                     shell.SetValue("", Verb, RegistryValueKind.String);
                 }
             }
@@ -181,7 +221,7 @@ namespace Fylr
                 if (shell == null) return;
                 using (var verb = shell.OpenSubKey(Verb))
                 {
-                    if (verb == null || !CanManage(verb, launcher)) return;
+                    if (verb == null || !CanManage(verb, association, launcher)) return;
                     created = verb.GetValue(Created) as int? ?? 0;
                     if (IsDefault(shell))
                     {
@@ -199,6 +239,7 @@ namespace Fylr
         {
             if ((created & CreatedShell) != 0) DeleteEmptyKey(classes, association + @"\shell");
             if ((created & CreatedClass) != 0) DeleteEmptyKey(classes, association);
+            if (association == ThisPc && (created & CreatedClsid) != 0) DeleteEmptyKey(classes, Clsid);
         }
 
         static void DeleteEmptyKey(RegistryKey classes, string path)
@@ -208,13 +249,13 @@ namespace Fylr
             classes.DeleteSubKey(path, false);
         }
 
-        static bool CanManage(RegistryKey verb, string launcher)
+        static bool CanManage(RegistryKey verb, string association, string launcher)
         {
             if (!Owns(verb, launcher)) return false;
             using (var command = verb.OpenSubKey("command"))
             {
                 var value = command == null ? null : command.GetValue("", null, RawValue);
-                return value == null || string.Equals(value as string, Command(launcher), StringComparison.OrdinalIgnoreCase);
+                return value == null || string.Equals(value as string, Command(association, launcher), StringComparison.OrdinalIgnoreCase);
             }
         }
 
@@ -233,9 +274,10 @@ namespace Fylr
             return string.Equals(key.GetValue(name, null, RawValue) as string, expected, StringComparison.OrdinalIgnoreCase);
         }
 
-        // The dot keeps a drive root's trailing backslash from escaping the closing argument quote.
-        static string Command(string launcher)
+        static string Command(string association, string launcher)
         {
+            if (association == ThisPc) return "\"" + launcher + "\" --show --this-pc";
+            // The dot keeps a drive root's trailing backslash from escaping the closing argument quote.
             return "\"" + launcher + "\" --show \"%1\\.\"";
         }
 

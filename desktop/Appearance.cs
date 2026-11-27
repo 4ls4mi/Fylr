@@ -23,7 +23,7 @@ sealed partial class FylrWindow
         var folderLauncher = Path.Combine(InstallBin, "Fylr.exe");
         var folderDefault = new CheckBox
         {
-            Content = "Open folders and drives in Fylr by default",
+            Content = "Open folders, drives, and This PC in Fylr by default",
             IsEnabled = InstalledForUpdates && !visualTest,
             Padding = new Thickness(5, 0, 0, 0)
         };
@@ -33,13 +33,13 @@ sealed partial class FylrWindow
             if (!folderDefault.IsEnabled) return;
             try { FolderAssociation.SetEnabled(folderLauncher, folderDefault.IsChecked == true); }
             catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException)
-            { Notify("Windows could not change the default folder opener. " + error.Message); }
+            { Notify("Windows could not change the default file manager. " + error.Message); }
             folderDefault.IsChecked = ReadsFylrFolderDefault(folderLauncher);
         };
         page.Children.Add(SettingCard("Default file manager",
             folderDefault.IsEnabled
-                ? "For your Windows account, Fylr opens folders and drives launched with the default action. Win+E still opens File Explorer."
-                : "Install Fylr to use it as your default folder opener.", folderDefault));
+                ? "Applies when you use the default Open action in Windows, including the This PC desktop icon."
+                : "Install Fylr to use it as your default file manager.", folderDefault));
 
         var switches = new StackPanel();
         switches.Children.Add(Toggle("Group files by type", prefs.Group, value => prefs.Group = value));

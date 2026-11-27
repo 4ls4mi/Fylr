@@ -161,7 +161,8 @@ sealed partial class FylrWindow : Window
         var requestedLocation = output == null ? args.FirstOrDefault(arg => arg is not ("--show" or "--tray")) : args.Skip(screenshot + 2).FirstOrDefault();
         if (requestedLocation != null)
         {
-            if (Directory.Exists(requestedLocation)) window.Navigate(Path.GetFullPath(requestedLocation));
+            if (requestedLocation == "--this-pc") window.OpenThisPc();
+            else if (Directory.Exists(requestedLocation)) window.Navigate(Path.GetFullPath(requestedLocation));
             else if (output != null && requestedLocation == "@settings") window.Navigate(Settings);
         }
         application.MainWindow = window;
@@ -697,6 +698,14 @@ sealed partial class FylrWindow : Window
     {
         tabs.Add(new BrowserTab(destination));
         SwitchTab(tabs.Count - 1);
+    }
+
+    void OpenThisPc()
+    {
+        if (Location == Home) return;
+        var homeTab = tabs.FindIndex(tab => tab.Location == Home);
+        if (homeTab < 0) NewTab(Home);
+        else SwitchTab(homeTab);
     }
 
     void SwitchTab(int index)
