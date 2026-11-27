@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "values": [
+    {"name":"quick view opens a separate window","group":"preview","value":true,"source":"function 0x1400910c0"},
+    {"name":"separate image thumbnail cache","group":"preview","value":true,"source":"function 0x1403db260"},
+    {"name":"Mica, tabbed, blur and acrylic backdrop choices","group":"appearance","value":true,"source":"function 0x14029ceb0"},
+    {"name":"indexed paths for global search","group":"search","value":true,"source":"command reference in function 0x140a11b10"},
+    {"name":"search debounce","group":"search","value":140,"unit":"ms","estimated":true},
+    {"name":"automatic index refresh interval","group":"search","value":60,"unit":"min","source":"embedded workspace asset entry 0x1420669d0 fallback"},
+    {"name":"search exact match default","group":"search","value":false,"source":"embedded workspace asset entry 0x1420669d0 fallback"},
+    {"name":"search typo tolerance default","group":"search","value":true,"source":"embedded workspace asset entry 0x1420669d0 fallback"},
+    {"name":"enumerate Windows context actions","group":"shell","value":true,"source":"command reference in function 0x1400914e0"},
+    {"name":"invoke Windows context action","group":"shell","value":true,"source":"command reference in function 0x140086390"},
+    {"name":"persistent workspaces","group":"navigation","value":true,"source":"user-data mapping reference in function 0x14060c630"},
+    {"name":"last tab behavior choices","group":"navigation","value":3,"source":"embedded last-tab settings asset entry 0x1420667f0"},
+    {"name":"Windows file views","group":"layout","value":8,"source":"user request for all Windows Explorer views"},
+    {"name":"user directories start collapsed","group":"home","value":true,"source":"user request"},
+    {"name":"drive meter ratio","group":"storage","value":"(total bytes - available bytes) / total bytes","source":"Fylr design for requested drive meter"},
+    {"name":"folder meter ratio","group":"storage","value":"recursive file bytes / drive total bytes","source":"Fylr design for requested folder meter"},
+    {"name":"LAN link lifetime","group":"sharing","value":15,"unit":"min","source":"Fylr design"}
+  ]
+}

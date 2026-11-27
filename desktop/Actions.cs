@@ -1,0 +1,840 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+
+namespace Fylr;
+
+sealed partial class FylrWindow
+{
+    static MenuItem MenuAction(string text, Action click, string? key = null, string? glyph = null)
+    {
+        var item = new MenuItem { Header = text, InputGestureText = key ?? "" };
+        if (glyph != null) item.Icon = Glyph(glyph, 14, Violet);
+        item.Click += (_, _) => click();
+        return item;
+    }
+
+    ContextMenu ItemMenu(string path)
+    {
+        var menu = new ContextMenu { MinWidth = 280, MaxHeight = 660, FontFamily = FontFamily };
+        ShellMenu? shellMenu = null;
+        menu.Closed += (_, _) =>
+        {
+            var closed = shellMenu;
+            shellMenu = null;
+            if (closed != null) Dispatcher.BeginInvoke(closed.Dispose, System.Windows.Threading.DispatcherPriority.ContextIdle);
+        };
+        menu.Opened += (_, _) =>
+        {
+            menu.Items.Clear();
+            var paths = selection.Contains(path) ? selection.ToArray() : [path];
+            var rootDrive = Path.GetPathRoot(path)?.Equals(path, StringComparison.OrdinalIgnoreCase) == true;
+            menu.Items.Add(MenuAction("Open", () => OpenPath(path), "Enter", "\uE8E5"));
+            if (Directory.Exists(path)) menu.Items.Add(MenuAction("Open in new tab", () => NewTab(path), null, "\uE8F6"));
+            if (!visualTest)
+            {
+                shellMenu = ShellMenu.Open(new WindowInteropHelper(this).Handle, path);
+                if (shellMenu?.Actions.Count > 0)
+                {
+                    foreach (var command in shellMenu.Actions.Where(command => !DuplicatesFylrAction(command.Label)))
+                        menu.Items.Add(ShellAction(shellMenu, command, path));
+                }
+                else AddShellVerbs(menu, path);
+            }
+            menu.Items.Add(new Separator());
+            if (!rootDrive)
+            {
+                var actions = new UniformActionRow();
+                actions.Add(ActionButton("\uE8AC", "Rename", "#C6A5FF", () => Rename(path), menu));
+                actions.Add(ActionButton("\uE8C8", "Copy", "#9BBCFF", () => Stage(paths, false), menu));
+                actions.Add(ActionButton("\uE7C0", "Move", "#84DCCE", () => Stage(paths, true), menu));
+                actions.Add(ActionButton("\uE71B", "Create link", "#FFD089", () => CreateLink(path), menu));
+                menu.Items.Add(actions);
+                menu.Items.Add(DestructiveAction("Move to Trash", "\uE74D", "#FFBC89", () => Remove(paths, true)));
+                menu.Items.Add(DestructiveAction("Delete permanently", "\uEA39", "#FFA8BE", () => Remove(paths, false)));
+                menu.Items.Add(new Separator());
+            }
+            menu.Items.Add(MenuAction("Change icon…", () => ChangeIcon(path), null, "\uE790"));
+            if (File.Exists(path) && Path.HasExtension(path))
+                menu.Items.Add(MenuAction("Change icon for this file type…", () => ChangeIcon(path, true)));
+            if (prefs.Icons.ContainsKey(path))
+                menu.Items.Add(MenuAction("Reset icon", () => { prefs.Icons.Remove(path); Save(); RenderAll(); }));
+            var typeIcon = "ext:" + Path.GetExtension(path).ToLowerInvariant();
+            if (File.Exists(path) && prefs.Icons.ContainsKey(typeIcon))
+                menu.Items.Add(MenuAction("Reset file type icon", () => { prefs.Icons.Remove(typeIcon); Save(); RenderAll(); }));
+            var more = new MenuItem { Header = "More options", Icon = Glyph("\uE712", 15, Violet) };
+            var extract = MenuAction("Extract…", () => Extract(path), null, "\uE8B5");
+            extract.IsEnabled = IsZip(path) || IsTar(path);
+            more.Items.Add(extract);
+            more.Items.Add(MenuAction("Quick view", () => QuickView(path), "Space", "\uE8A7"));
+            var print = MenuAction("Print…", () => Print(path), null, "\uE749");
+            print.IsEnabled = File.Exists(path);
+            more.Items.Add(print);
+            more.Items.Add(MenuAction("Share over LAN…", () => Share(path), null, "\uE72D"));
+            var pinned = prefs.Favorites.Contains(path, StringComparer.OrdinalIgnoreCase);
+            more.Items.Add(MenuAction(pinned ? "Remove from favourites" : "Add to favourites", () => ToggleFavorite(path), null, "\uE734"));
+            more.Items.Add(MenuAction("Tags…", () => EditTag(path), null, "\uE8EC"));
+            more.Items.Add(new Separator());
+            if (!rootDrive) more.Items.Add(MenuAction("Create ZIP archive…", () => Compress(path), null, "\uE7B8"));
+            more.Items.Add(MenuAction("Copy path", () => CopyText(path), null, "\uE8C8"));
+            more.Items.Add(MenuAction("Open Windows Properties", () => ShellExecute(path, "properties"), null, "\uE946"));
+            if (Directory.Exists(path)) more.Items.Add(MenuAction("Open in Terminal", () => OpenTerminal(path), null, "\uE756"));
+            menu.Items.Add(more);
+        };
+        return menu;
+    }
+
+    MenuItem ShellAction(ShellMenu shellMenu, ShellMenu.Action action, string path)
+    {
+        if (action.Children.Count == 0)
+            return MenuAction(action.Label, () => { if (!shellMenu.Invoke(action.Command, path)) Notify("Windows could not run that action."); });
+        var parent = new MenuItem { Header = action.Label };
+        foreach (var child in action.Children) parent.Items.Add(ShellAction(shellMenu, child, path));
+        return parent;
+    }
+
+    static bool DuplicatesFylrAction(string label) => label.ToLowerInvariant() is "open" or "rename" or "copy" or "cut" or "delete" or "create shortcut" or "print" or "properties";
+
+    sealed class UniformActionRow : System.Windows.Controls.Primitives.UniformGrid
+    {
+        public UniformActionRow() { Rows = 1; Margin = new Thickness(3, 4, 3, 5); }
+        public void Add(UIElement child) => Children.Add(child);
+    }
+
+    Button ActionButton(string glyph, string label, string color, Action click, ContextMenu menu)
+    {
+        var accent = BrushOf(color);
+        var items = new StackPanel { Margin = new Thickness(0, 2, 0, 0), HorizontalAlignment = HorizontalAlignment.Center };
+        items.Children.Add(Glyph(glyph, 22, accent));
+        var title = Text(label, 10, accent, FontWeights.SemiBold);
+        title.Margin = new Thickness(0, 4, 0, 0);
+        title.HorizontalAlignment = HorizontalAlignment.Center;
+        items.Children.Add(title);
+        var button = ButtonFor(items, () => { menu.IsOpen = false; click(); }, label);
+        button.Background = ColoredWash(accent, 39);
+        button.BorderBrush = ColoredWash(accent, 90);
+        button.Padding = Box(6, 6);
+        button.Margin = new Thickness(2, 0, 2, 0);
+        return button;
+    }
+
+    MenuItem DestructiveAction(string label, string glyph, string color, Action click)
+    {
+        var item = MenuAction(label, click, label.StartsWith("Delete", StringComparison.Ordinal) ? "Shift+Del" : "Del");
+        item.Foreground = BrushOf(color);
+        item.Icon = Glyph(glyph, 16, item.Foreground);
+        return item;
+    }
+
+    static void AddShellVerbs(ContextMenu menu, string path)
+    {
+        object? shell = null, folder = null, entry = null, verbs = null;
+        var nativeItems = new List<(string name, int index)>();
+        try
+        {
+            shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!);
+            var parent = Directory.GetParent(path);
+            if (parent != null)
+            {
+                folder = ((dynamic)shell!).NameSpace(parent.FullName);
+                if (folder != null) entry = ((dynamic)folder).ParseName(Path.GetFileName(path));
+            }
+            else
+            {
+                folder = ((dynamic)shell!).NameSpace(path);
+                if (folder != null) entry = ((dynamic)folder).Self;
+            }
+            if (entry == null) return;
+            verbs = ((dynamic)entry).Verbs();
+            int count = ((dynamic)verbs).Count;
+            for (var index = 0; index < count; index++)
+            {
+                object verb = ((dynamic)verbs).Item(index);
+                try
+                {
+                    string name = ((dynamic)verb).Name;
+                    name = name.Replace("&", "").Trim();
+                    if (name.Length == 0 || DuplicatesFylrAction(name)) continue;
+                    nativeItems.Add((name, index));
+                }
+                finally { Release(verb); }
+            }
+        }
+        catch (Exception ex) when (ex is COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException or ArgumentException) { }
+        finally { Release(verbs); Release(entry); Release(folder); Release(shell); }
+        foreach (var item in nativeItems.DistinctBy(x => x.name))
+            menu.Items.Add(MenuAction(item.name, () => InvokeShellVerb(path, item.index)));
+    }
+
+    static void InvokeShellVerb(string path, int index)
+    {
+        object? shell = null, folder = null, entry = null, verbs = null, verb = null;
+        try
+        {
+            shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!);
+            var parent = Directory.GetParent(path);
+            folder = ((dynamic)shell!).NameSpace(parent?.FullName ?? path);
+            entry = parent == null ? ((dynamic)folder!).Self : ((dynamic)folder!).ParseName(Path.GetFileName(path));
+            verbs = ((dynamic)entry!).Verbs();
+            verb = ((dynamic)verbs).Item(index);
+            ((dynamic)verb).DoIt();
+        }
+        catch (Exception ex) when (ex is COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException or ArgumentException)
+        {
+            MessageBox.Show("Windows could not run this action for the selected item.", "Fylr", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        finally { Release(verb); Release(verbs); Release(entry); Release(folder); Release(shell); }
+    }
+
+    static void Release(object? value) { if (value != null && Marshal.IsComObject(value)) Marshal.ReleaseComObject(value); }
+
+    void OpenPath(string path)
+    {
+        if (Directory.Exists(path)) { TrackRecent(path); Navigate(path); }
+        else if (File.Exists(path))
+        {
+            if (ShellExecute(path)) TrackRecent(path);
+        }
+        else Notify("This item is no longer available.");
+    }
+
+    bool ShellExecute(string path, string? verb = null)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true, Verb = verb ?? "" });
+            return true;
+        }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            Notify(error.Message);
+            return false;
+        }
+    }
+
+    void TrackRecent(string path)
+    {
+        prefs.Recent.RemoveAll(x => x.Equals(path, StringComparison.OrdinalIgnoreCase));
+        prefs.Recent.Insert(0, path);
+        if (prefs.Recent.Count > 40) prefs.Recent.RemoveRange(40, prefs.Recent.Count - 40);
+        Save();
+        if (Location is Home or Recent) RenderContent();
+    }
+
+    void ToggleFavorite(string path)
+    {
+        var removed = prefs.Favorites.RemoveAll(x => x.Equals(path, StringComparison.OrdinalIgnoreCase));
+        if (removed == 0) prefs.Favorites.Add(path);
+        Save();
+        RenderContent();
+        Notify(removed == 0 ? "Added to favourites." : "Removed from favourites.");
+    }
+
+    void EditTag(string path)
+    {
+        var value = Prompt("Tags", "Tag for " + LabelFor(path), prefs.Tags.GetValueOrDefault(path, ""));
+        if (value == null) return;
+        if (value.Trim().Length == 0) prefs.Tags.Remove(path);
+        else prefs.Tags[path] = value.Trim();
+        Save();
+        if (Location == Tags) RenderContent();
+        Notify("Tags updated.");
+    }
+
+    void SaveWorkspace()
+    {
+        var name = Prompt("Save workspace", "Choose a name for this set of tabs.", "");
+        if (string.IsNullOrWhiteSpace(name)) return;
+        prefs.Workspaces[name.Trim()] = JsonSerializer.Serialize(tabs.Select(t => t.Location == Search ? Home : t.Location));
+        Save();
+        RenderSidebar();
+    }
+
+    void OpenWorkspace(string name)
+    {
+        if (!prefs.Workspaces.TryGetValue(name, out var saved)) return;
+        try
+        {
+            var paths = JsonSerializer.Deserialize<string[]>(saved) ?? [];
+            tabs.Clear();
+            tabs.AddRange(paths.Where(p => !string.IsNullOrEmpty(p) && (p.StartsWith('@') || Directory.Exists(p))).Select(p => new BrowserTab(p)));
+            if (tabs.Count == 0) tabs.Add(new BrowserTab(Home));
+            SwitchTab(0);
+        }
+        catch (JsonException) { Notify("Fylr could not open that workspace."); }
+    }
+
+    Window Dialog(string title, FrameworkElement content, double width, double height, ScrollViewer? scroller = null)
+    {
+        var dialog = new Window
+        {
+            Owner = this, Title = title, Width = width, Height = height, Background = BrushOf("#1F1B32"),
+            Foreground = Ink, FontFamily = FontFamily, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ShowInTaskbar = false, Icon = Icon, ResizeMode = ResizeMode.CanResize
+        };
+        if (scroller != null) { scroller.Content = content; dialog.Content = scroller; }
+        else dialog.Content = content;
+        return dialog;
+    }
+
+    string? Prompt(string title, string message, string initial, string confirm = "Save")
+    {
+        var content = new DockPanel { Margin = new Thickness(19) };
+        var question = Text(message, 14);
+        question.TextWrapping = TextWrapping.Wrap;
+        question.Margin = new Thickness(0, 0, 0, 12);
+        Put(content, question, Dock.Top);
+        var box = new TextBox { Text = initial, Height = 34, VerticalAlignment = VerticalAlignment.Top };
+        var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var dialog = Dialog(title, content, 484, 190);
+        var cancel = ButtonFor("Cancel", () => dialog.DialogResult = false);
+        cancel.IsCancel = true;
+        footer.Children.Add(cancel);
+        var save = ButtonFor(confirm, () => dialog.DialogResult = true);
+        save.IsDefault = true;
+        save.Background = BrushOf("#493467");
+        save.Margin = new Thickness(7, 0, 0, 0);
+        footer.Children.Add(save);
+        Put(content, footer, Dock.Bottom);
+        Put(content, box);
+        dialog.Loaded += (_, _) => { box.Focus(); box.SelectAll(); };
+        return dialog.ShowDialog() == true ? box.Text : null;
+    }
+
+    void Rename(string path)
+    {
+        var name = Prompt("Rename", "Enter a new name.", Path.GetFileName(path), "Rename");
+        if (string.IsNullOrWhiteSpace(name)) return;
+        if (!ValidName(name)) { Notify("Enter a valid file or folder name."); return; }
+        var parent = Path.GetDirectoryName(path);
+        if (parent == null) return;
+        var target = Path.Combine(parent, name);
+        RunFileAction("Name changed.", () =>
+        {
+            if (Directory.Exists(path)) Directory.Move(path, target);
+            else File.Move(path, target);
+            Dispatcher.Invoke(() => Remap(path, target));
+        });
+    }
+
+    static bool ValidName(string value) => value.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 && value != "." && value != ".." && value == value.TrimEnd('.', ' ');
+
+    void Remap(string from, string to)
+    {
+        string MovedPath(string value) => value.Equals(from, StringComparison.OrdinalIgnoreCase) ? to :
+            value.StartsWith(from + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ? to + value[from.Length..] : value;
+        for (var i = 0; i < prefs.Recent.Count; i++) prefs.Recent[i] = MovedPath(prefs.Recent[i]);
+        for (var i = 0; i < prefs.Favorites.Count; i++) prefs.Favorites[i] = MovedPath(prefs.Favorites[i]);
+        foreach (var map in new[] { prefs.Icons, prefs.Tags })
+        {
+            foreach (var (key, value) in map.ToArray())
+            {
+                var moved = MovedPath(key);
+                if (string.Equals(moved, key, StringComparison.Ordinal)) continue;
+                map.Remove(key);
+                map[moved] = value;
+            }
+        }
+        Save();
+    }
+
+    void Stage(string[] items, bool moving)
+    {
+        if (items.Length == 0) return;
+        clipboard = items;
+        cut = moving;
+        try
+        {
+            var data = new DataObject();
+            var list = new System.Collections.Specialized.StringCollection();
+            list.AddRange(items);
+            data.SetFileDropList(list);
+            data.SetData("Preferred DropEffect", new MemoryStream(BitConverter.GetBytes(moving ? 2 : 1)));
+            Clipboard.SetDataObject(data, true);
+        }
+        catch (ExternalException) { }
+        RenderContent(true);
+        Notify($"{items.Length} item(s) ready to {(moving ? "move" : "copy")}. Open a folder and choose Paste.");
+    }
+
+    void BeginDrag(Border origin, string path, MouseEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed) { dragItem = null; return; }
+        if (dragItem != path) return;
+        var point = e.GetPosition(this);
+        if (Math.Abs(point.X - dragStart.X) < SystemParameters.MinimumHorizontalDragDistance &&
+            Math.Abs(point.Y - dragStart.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+        dragItem = null;
+        var paths = selection.Contains(path) ? selection.ToArray() : [path];
+        paths = paths.Where(item => !string.Equals(item, Path.GetPathRoot(item), StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (paths.Length > 0) DragDrop.DoDragDrop(origin, new DataObject(DataFormats.FileDrop, paths), DragDropEffects.Copy);
+    }
+
+    void ConfigureDrop(UIElement target, Func<string?> getFolder)
+    {
+        target.AllowDrop = true;
+        target.DragOver += (_, args) =>
+        {
+            if (getFolder() != null && args.Data.GetDataPresent(DataFormats.FileDrop))
+            {
+                args.Effects = args.AllowedEffects.HasFlag(DragDropEffects.Copy) ? DragDropEffects.Copy : DragDropEffects.None;
+                args.Handled = true;
+            }
+        };
+        target.Drop += (_, args) =>
+        {
+            if (getFolder() is not { } folder || args.Data.GetData(DataFormats.FileDrop) is not string[] paths || paths.Length == 0) return;
+            args.Handled = true;
+            Transfer(paths, folder, false);
+        };
+    }
+
+    void Paste(string target)
+    {
+        if (!Directory.Exists(target)) { Notify("Open a destination folder first."); return; }
+        var sources = clipboard;
+        var move = cut;
+        try
+        {
+            if (Clipboard.ContainsFileDropList())
+            {
+                var system = Clipboard.GetFileDropList().Cast<string>().ToArray();
+                if (!system.SequenceEqual(sources, StringComparer.OrdinalIgnoreCase))
+                {
+                    sources = system;
+                    var data = Clipboard.GetData("Preferred DropEffect");
+                    var effect = data switch { MemoryStream stream => stream.ToArray(), byte[] bytes => bytes, _ => [] };
+                    move = effect.Length >= 4 && (BitConverter.ToInt32(effect) & 2) != 0;
+                }
+            }
+        }
+        catch (ExternalException) { }
+        if (sources.Length == 0) { Notify("There are no files on the clipboard."); return; }
+        Transfer(sources, target, move, clearClipboard: move);
+    }
+
+    void Transfer(string[] sources, string destination, bool move, bool clearClipboard = false)
+    {
+        RunFileAction(move ? "Move complete." : "Copy complete.", () =>
+        {
+            foreach (var raw in sources)
+            {
+                var source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(raw));
+                var name = Path.GetFileName(source);
+                if (name.Length == 0) throw new IOException("A drive cannot be copied as a folder.");
+                var target = UniqueTarget(destination, name, Directory.Exists(source));
+                if (source.Equals(target, StringComparison.OrdinalIgnoreCase) ||
+                    target.StartsWith(source + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Choose a destination outside the source folder.");
+                if (new DirectoryInfo(destination).ResolveLinkTarget(true) is { } resolved &&
+                    (resolved.FullName.Equals(source, StringComparison.OrdinalIgnoreCase) ||
+                     resolved.FullName.StartsWith(source + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
+                    throw new IOException("Choose a destination outside the source folder.");
+                if (move)
+                {
+                    if (Path.GetPathRoot(source)?.Equals(Path.GetPathRoot(target), StringComparison.OrdinalIgnoreCase) == true)
+                    {
+                        if (Directory.Exists(source)) Directory.Move(source, target);
+                        else File.Move(source, target);
+                    }
+                    else
+                    {
+                        CopyThenCommit(source, target);
+                        DeleteItem(source);
+                    }
+                    Dispatcher.Invoke(() => Remap(source, target));
+                }
+                else CopyThenCommit(source, target);
+            }
+            if (clearClipboard) Dispatcher.Invoke(() =>
+            {
+                if (clipboard.SequenceEqual(sources, StringComparer.OrdinalIgnoreCase)) { clipboard = []; cut = false; }
+                try
+                {
+                    if (Clipboard.ContainsFileDropList() && Clipboard.GetFileDropList().Cast<string>().SequenceEqual(sources, StringComparer.OrdinalIgnoreCase))
+                        Clipboard.Clear();
+                }
+                catch (ExternalException) { }
+            });
+        });
+    }
+
+    static void CopyThenCommit(string source, string target)
+    {
+        var temporary = Path.Combine(Path.GetDirectoryName(target)!, ".fylr-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            CopyItem(source, temporary);
+            if (Directory.Exists(source)) Directory.Move(temporary, target);
+            else File.Move(temporary, target);
+        }
+        catch
+        {
+            try { DeleteItem(temporary); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            throw;
+        }
+    }
+
+    static string UniqueTarget(string destination, string name, bool folder)
+    {
+        var result = Path.Combine(destination, name);
+        var stem = folder ? name : Path.GetFileNameWithoutExtension(name);
+        var extension = folder ? "" : Path.GetExtension(name);
+        for (var index = 2; File.Exists(result) || Directory.Exists(result); index++)
+            result = Path.Combine(destination, $"{stem} ({index}){extension}");
+        return result;
+    }
+
+    static void CopyItem(string source, string destination)
+    {
+        var attributes = File.GetAttributes(source);
+        if (attributes.HasFlag(FileAttributes.ReparsePoint))
+        {
+            if (attributes.HasFlag(FileAttributes.Directory) && new DirectoryInfo(source).LinkTarget is string folderTarget)
+                Directory.CreateSymbolicLink(destination, folderTarget);
+            else if (new FileInfo(source).LinkTarget is string fileTarget)
+                File.CreateSymbolicLink(destination, fileTarget);
+            else throw new IOException("Windows could not copy this reparse point.");
+            return;
+        }
+        if (!attributes.HasFlag(FileAttributes.Directory)) { File.Copy(source, destination); return; }
+        Directory.CreateDirectory(destination);
+        foreach (var entry in Directory.EnumerateFileSystemEntries(source))
+            CopyItem(entry, Path.Combine(destination, Path.GetFileName(entry)));
+    }
+
+    static void DeleteItem(string path)
+    {
+        if (Directory.Exists(path)) Directory.Delete(path, true);
+        else File.Delete(path);
+    }
+
+    void Remove(string[] paths, bool recycle)
+    {
+        paths = paths.Where(p => !string.Equals(Path.GetPathRoot(p), p, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (paths.Length == 0) return;
+        var phrase = paths.Length == 1 ? $"“{LabelFor(paths[0])}”" : $"{paths.Length} items";
+        if (!recycle && MessageBox.Show(this, $"Permanently delete {phrase} from the drive?", "Delete permanently", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        RunFileAction(recycle ? "Moved to Trash." : "Deleted permanently.", () =>
+        {
+            if (recycle)
+            {
+                if (paths.Any(p => new DriveInfo(Path.GetPathRoot(p)!).DriveType != DriveType.Fixed))
+                    throw new IOException("This drive does not support moving items to Trash.");
+                if (!Dispatcher.Invoke(() => Native.SendToTrash(new WindowInteropHelper(this).Handle, paths)))
+                    throw new IOException("Windows could not move the selected items to Trash.");
+            }
+            else foreach (var path in paths) DeleteItem(path);
+        });
+    }
+
+    void CreateLink(string path)
+    {
+        var targetFolder = PickFolder("Choose where to save the shortcut", Directory.Exists(Location) ? Location : Path.GetDirectoryName(path));
+        if (targetFolder == null) return;
+        var target = UniqueTarget(targetFolder, LabelFor(path) + ".lnk", false);
+        object? shell = null, shortcut = null;
+        try
+        {
+            shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!);
+            shortcut = ((dynamic)shell!).CreateShortcut(target);
+            ((dynamic)shortcut).TargetPath = path;
+            ((dynamic)shortcut).Save();
+            Refresh();
+            Notify("Shortcut created.");
+        }
+        catch (Exception error) when (error is COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { Notify(error.Message); }
+        finally { Release(shortcut); Release(shell); }
+    }
+
+    string? PickFolder(string title, string? start)
+    {
+        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = title };
+        if (Directory.Exists(start)) dialog.InitialDirectory = start!;
+        return dialog.ShowDialog(this) == true ? dialog.FolderName : null;
+    }
+
+    static bool IsTar(string path) => path.EndsWith(".tar", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase);
+
+    void Extract(string path)
+    {
+        var target = PickFolder("Choose where to extract the archive", Path.GetDirectoryName(path));
+        if (target == null) return;
+        var fileName = Path.GetFileNameWithoutExtension(path);
+        if (path.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase)) fileName = Path.GetFileNameWithoutExtension(fileName);
+        target = UniqueTarget(target, fileName, true);
+        RunFileAction("Archive extracted.", () =>
+        {
+            Directory.CreateDirectory(target);
+            if (IsZip(path)) ZipFile.ExtractToDirectory(path, target, false);
+            else
+            {
+                using var file = File.OpenRead(path);
+                if (path.EndsWith(".tar", StringComparison.OrdinalIgnoreCase)) System.Formats.Tar.TarFile.ExtractToDirectory(file, target, false);
+                else
+                {
+                    using var gzip = new GZipStream(file, CompressionMode.Decompress);
+                    System.Formats.Tar.TarFile.ExtractToDirectory(gzip, target, false);
+                }
+            }
+        });
+    }
+
+    void Compress(string path)
+    {
+        var targetFolder = PickFolder("Choose where to save the ZIP", Path.GetDirectoryName(path));
+        if (targetFolder == null) return;
+        var target = UniqueTarget(targetFolder, LabelFor(path) + ".zip", false);
+        if (Directory.Exists(path) && target.StartsWith(path + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        {
+            Notify("Save the archive outside the selected folder.");
+            return;
+        }
+        RunFileAction("ZIP archive created.", () =>
+        {
+            var pending = Path.Combine(targetFolder, ".fylr-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                if (Directory.Exists(path)) CompressFolder(path, pending, Path.GetFileName(path));
+                else
+                {
+                    using var zip = ZipFile.Open(pending, ZipArchiveMode.Create);
+                    zip.CreateEntryFromFile(path, Path.GetFileName(path));
+                }
+                File.Move(pending, target);
+            }
+            finally
+            {
+                try { File.Delete(pending); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            }
+        });
+    }
+
+    static void CompressFolder(string path, string archive, string name)
+    {
+        using var zip = ZipFile.Open(archive, ZipArchiveMode.Create);
+        var folders = new Stack<(string source, string entryName)>();
+        folders.Push((path, name));
+        while (folders.TryPop(out var folder))
+        {
+            zip.CreateEntry(folder.entryName + "/");
+            foreach (var item in new DirectoryInfo(folder.source).EnumerateFileSystemInfos())
+            {
+                if (item.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
+                var entryName = folder.entryName + "/" + item.Name;
+                if (item is DirectoryInfo directory) folders.Push((directory.FullName, entryName));
+                else zip.CreateEntryFromFile(item.FullName, entryName, CompressionLevel.Fastest);
+            }
+        }
+    }
+
+    void NewMenu(FrameworkElement anchor)
+    {
+        if (!Directory.Exists(Location)) return;
+        var path = Location;
+        var menu = new ContextMenu { PlacementTarget = anchor, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        menu.Items.Add(MenuAction("Folder", () => CreateItem(path, true), "Ctrl+Shift+N", "\uE8F4"));
+        menu.Items.Add(MenuAction("Text document", () => CreateItem(path, false), null, "\uE7C3"));
+        menu.IsOpen = true;
+    }
+
+    void CreateItem(string parent, bool folder)
+    {
+        var name = Prompt(folder ? "New folder" : "New text document", "Enter a name.", folder ? "New folder" : "New document.txt", "Create");
+        if (string.IsNullOrWhiteSpace(name)) return;
+        if (!ValidName(name)) { Notify("Enter a valid file or folder name."); return; }
+        if (!folder && !Path.HasExtension(name)) name += ".txt";
+        var path = Path.Combine(parent, name);
+        RunFileAction("Created " + name, () =>
+        {
+            if (File.Exists(path) || Directory.Exists(path)) throw new IOException("An item with that name already exists.");
+            if (folder) Directory.CreateDirectory(path);
+            else File.Open(path, FileMode.CreateNew).Dispose();
+        });
+    }
+
+    void OpenTerminal(string path)
+    {
+        try { Process.Start(new ProcessStartInfo("cmd.exe") { WorkingDirectory = path, UseShellExecute = true }); }
+        catch (System.ComponentModel.Win32Exception error) { Notify(error.Message); }
+    }
+
+    void CopyText(string value)
+    {
+        try { Clipboard.SetText(value); Notify("Copied to the clipboard."); }
+        catch (ExternalException) { Notify("Windows could not access the clipboard."); }
+    }
+
+    async void QuickView(string path)
+    {
+        var item = ReadItem(path);
+        if (item == null) return;
+        var page = new StackPanel { Margin = new Thickness(20) };
+        page.Children.Add(Text(item.Name, 26, Ink, FontWeights.SemiBold));
+        var line = Text(item.Kind + (item.Folder ? "" : " · " + SizeText(item.Bytes)), 12, Violet);
+        line.Margin = new Thickness(0, 8, 0, 12);
+        page.Children.Add(line);
+        var dialog = Dialog($"Quick view · {item.Name}", page, 760, 580, new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        if (IsVideo(path) || Path.GetExtension(path).ToLowerInvariant() is ".mp3" or ".wav" or ".wma" or ".m4a")
+        {
+            var videoView = new MediaElement { Source = new Uri(path), LoadedBehavior = MediaState.Manual, UnloadedBehavior = MediaState.Close, Height = 340 };
+            videoView.MediaFailed += (_, e) => page.Children.Add(Text(e.ErrorException.Message, 12, Muted));
+            page.Children.Add(videoView);
+            var controls = new StackPanel { Orientation = Orientation.Horizontal };
+            controls.Children.Add(Capsule("\uE768", "Play", videoView.Play));
+            controls.Children.Add(Capsule("\uE769", "Pause", videoView.Pause));
+            page.Children.Add(controls);
+            dialog.Closed += (_, _) => videoView.Close();
+        }
+        else
+        {
+            var image = IsImage(path) ? await Task.Run(() => Bitmap(path, 1280)) : await GetThumb(item);
+            var (text, truncated) = await Task.Run(() => ReadQuickView(item));
+            if (image != null) page.Children.Add(new Image { Source = image, Height = 370, Stretch = Stretch.Uniform });
+            if (text.Length > 0)
+            {
+                var contents = new TextBox { Text = text, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontFamily = new FontFamily("Cascadia Mono"), MinHeight = 120, MaxHeight = 365, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+                page.Children.Add(contents);
+            }
+            if (truncated) page.Children.Add(Text("Open the item to see the rest.", 12, Muted));
+            if (image == null && text.Length == 0) page.Children.Add(Text("Open with your default Windows app to view this file.", 13, Muted));
+        }
+        var open = Capsule("\uE8E5", "Open", () => { dialog.Close(); OpenPath(path); });
+        open.HorizontalAlignment = HorizontalAlignment.Left;
+        open.Margin = new Thickness(0, 12, 0, 0);
+        page.Children.Add(open);
+        dialog.Show();
+    }
+
+    static (string contents, bool truncated) ReadQuickView(FileEntry entry)
+    {
+        try
+        {
+            if (IsText(entry.Path))
+            {
+                using var reader = new StreamReader(entry.Path);
+                var chars = new char[256 * 1024];
+                var length = reader.ReadBlock(chars, 0, chars.Length);
+                return (new string(chars, 0, length), !reader.EndOfStream);
+            }
+            if (entry.Folder)
+            {
+                var entries = Directory.EnumerateFileSystemEntries(entry.Path).Take(501).ToArray();
+                return (string.Join("\n", entries.Take(500).Select(Path.GetFileName)), entries.Length > 500);
+            }
+            if (IsZip(entry.Path))
+            {
+                using var zip = ZipFile.OpenRead(entry.Path);
+                return (string.Join("\n", zip.Entries.Take(500).Select(x => x.FullName)), zip.Entries.Count > 500);
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException) { return (error.Message, false); }
+        return ("", false);
+    }
+
+    void Print(string path)
+    {
+        if (IsText(path) || IsImage(path))
+        {
+            var printer = new PrintDialog();
+            if (printer.ShowDialog() != true) return;
+            if (IsImage(path) && Bitmap(path, 2000) is { } bitmap)
+            {
+                var image = new Image { Source = bitmap, Stretch = Stretch.Uniform };
+                var printSize = new Size(printer.PrintableAreaWidth, printer.PrintableAreaHeight);
+                image.Measure(printSize);
+                image.Arrange(new Rect(printSize));
+                printer.PrintVisual(image, LabelFor(path));
+                return;
+            }
+            if (IsText(path))
+            {
+                try
+                {
+                    var document = new System.Windows.Documents.FlowDocument(new System.Windows.Documents.Paragraph(new System.Windows.Documents.Run(File.ReadAllText(path))))
+                    {
+                        FontFamily = FontFamily, FontSize = 12, Foreground = Brushes.Black, PagePadding = new Thickness(36),
+                        PageWidth = printer.PrintableAreaWidth, PageHeight = printer.PrintableAreaHeight
+                    };
+                    printer.PrintDocument(((System.Windows.Documents.IDocumentPaginatorSource)document).DocumentPaginator, LabelFor(path));
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Notify(error.Message); }
+                return;
+            }
+        }
+        ShellExecute(path, "print");
+    }
+
+    async void RunFileAction(string done, Action action)
+    {
+        Notify("Working…");
+        await fileActions.WaitAsync();
+        try
+        {
+            await Task.Run(action);
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (shuttingDown) return;
+                Refresh();
+                ScheduleIndexRefresh();
+                Notify(done);
+            });
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or OperationCanceledException)
+        {
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (shuttingDown) return;
+                Refresh();
+                Notify(error.Message);
+            });
+        }
+        finally { fileActions.Release(); }
+    }
+
+    readonly System.Threading.SemaphoreSlim fileActions = new(1);
+
+    void HandleKeyboard(object sender, KeyEventArgs e)
+    {
+        var ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
+        var shift = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
+        var alt = Keyboard.Modifiers.HasFlag(ModifierKeys.Alt);
+        var text = Keyboard.FocusedElement is TextBox;
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (ctrl && key is Key.K or Key.F) { search.Focus(); search.SelectAll(); }
+        else if (ctrl && key == Key.L) { address.Focus(); address.SelectAll(); }
+        else if (ctrl && key == Key.T) NewTab(Home);
+        else if (ctrl && key == Key.W) CloseTab(currentTab);
+        else if (ctrl && key == Key.Tab) SwitchTab((currentTab + (shift ? tabs.Count - 1 : 1)) % tabs.Count);
+        else if (alt && key == Key.Left) History(false);
+        else if (alt && key == Key.Right) History(true);
+        else if (alt && key == Key.Up) GoUp();
+        else if (key == Key.F5) Refresh();
+        else if (key == Key.Escape && search.Text.Length > 0) search.Clear();
+        else if (key == Key.Escape && selection.Count > 0) { selection.Clear(); RefreshSelection(); }
+        else if (text) return;
+        else if (ctrl && key == Key.A) { selection.UnionWith(drawnItems.Keys); RefreshSelection(); }
+        else if (ctrl && key is Key.C or Key.X) Stage(selection.ToArray(), key == Key.X);
+        else if (ctrl && key == Key.V) Paste(Location);
+        else if (ctrl && shift && key == Key.N && Directory.Exists(Location)) CreateItem(Location, true);
+        else if (key == Key.F2 && selection.Count == 1) Rename(selection.First());
+        else if (key == Key.Delete && selection.Count > 0) Remove(selection.ToArray(), !shift);
+        else if (key == Key.Space && selection.Count == 1) QuickView(selection.First());
+        else if (key == Key.Enter && selection.Count == 1) OpenPath(selection.First());
+        else return;
+        e.Handled = true;
+    }
+}

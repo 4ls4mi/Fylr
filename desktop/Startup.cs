@@ -1,0 +1,80 @@
+using Microsoft.Win32;
+using System;
+using System.IO;
+using System.Security;
+using System.Windows;
+using Forms = System.Windows.Forms;
+
+namespace Fylr;
+
+sealed partial class FylrWindow
+{
+    const string StartupKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    Forms.NotifyIcon? trayIcon;
+    Forms.ContextMenuStrip? trayMenu;
+    System.Drawing.Icon? trayImage;
+
+    static string LauncherPath => Environment.GetEnvironmentVariable("FYLR_ENGINE") ?? Environment.ProcessPath!;
+
+    static bool StartsWithWindows()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(StartupKey);
+            return string.Equals(key?.GetValue("Fylr") as string, $"\"{LauncherPath}\"", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException)
+        {
+            return false;
+        }
+    }
+
+    void SetWindowsStartup(bool enabled)
+    {
+        if (visualTest) return;
+        try
+        {
+            using var key = enabled ? Registry.CurrentUser.CreateSubKey(StartupKey) : Registry.CurrentUser.OpenSubKey(StartupKey, true);
+            if (enabled) key!.SetValue("Fylr", $"\"{LauncherPath}\"");
+            else if (key?.GetValue("Fylr") is string command && string.Equals(command, $"\"{LauncherPath}\"", StringComparison.OrdinalIgnoreCase))
+                key.DeleteValue("Fylr", false);
+        }
+        catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException)
+        {
+            Notify("Windows could not update Fylr’s startup setting.");
+        }
+    }
+
+    void SendToTray()
+    {
+        trayImage = System.Drawing.Icon.ExtractAssociatedIcon(LauncherPath);
+        trayMenu = new Forms.ContextMenuStrip();
+        trayMenu.Items.Add("Open Fylr", null, (_, _) => ShowFromTray());
+        trayMenu.Items.Add("Exit Fylr", null, (_, _) => Close());
+        trayIcon = new Forms.NotifyIcon
+        {
+            Text = "Fylr",
+            Icon = trayImage ?? System.Drawing.SystemIcons.Application,
+            ContextMenuStrip = trayMenu,
+            Visible = true
+        };
+        trayIcon.DoubleClick += (_, _) => ShowFromTray();
+    }
+
+    void ShowFromTray()
+    {
+        Show();
+        Activate();
+        DisposeTray();
+    }
+
+    void DisposeTray()
+    {
+        trayIcon?.Dispose();
+        trayMenu?.Dispose();
+        trayImage?.Dispose();
+        trayIcon = null;
+        trayMenu = null;
+        trayImage = null;
+    }
+}

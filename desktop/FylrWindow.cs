@@ -1,0 +1,691 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Shell;
+using System.Windows.Threading;
+
+namespace Fylr;
+
+sealed class Preferences
+{
+    public Dictionary<string, string> Layouts { get; set; } = new();
+    public Dictionary<string, string> Icons { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, string> Tags { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, string> Workspaces { get; set; } = new();
+    public List<string> Favorites { get; set; } = new();
+    public List<string> Recent { get; set; } = new();
+    public string Material { get; set; } = "Solid";
+    public string Background { get; set; } = "";
+    public string Font { get; set; } = "";
+    public string Sort { get; set; } = "Name";
+    public string LastTab { get; set; } = "Go to Home";
+    public bool BoldActiveTab { get; set; } = true;
+    public bool RestoreTabs { get; set; } = true;
+    public bool StartInTray { get; set; }
+    public bool WiderItems { get; set; }
+    public List<string> PreviousTabs { get; set; } = new();
+    public int PreviousActiveTab { get; set; }
+    public List<string> SearchExclusions { get; set; } = new();
+    public bool SearchFiles { get; set; } = true;
+    public bool SearchFolders { get; set; } = true;
+    public bool SearchExact { get; set; }
+    public bool SearchTypos { get; set; } = true;
+    public bool SearchAutoRefresh { get; set; } = true;
+    public int SearchLimit { get; set; } = 600;
+    public bool Group { get; set; }
+    public bool Hidden { get; set; }
+    public bool Directories { get; set; }
+    public bool Preview { get; set; } = true;
+}
+
+sealed class BrowserTab(string location)
+{
+    public string Location = location;
+    public string SearchFrom = location;
+    public string Query = "";
+    public Stack<string> Back { get; } = new();
+    public Stack<string> Forward { get; } = new();
+}
+
+sealed partial class FylrWindow : Window
+{
+    const string Home = "@home", Favorites = "@favorites", Recent = "@recent", Tags = "@tags", Network = "@network", Settings = "@settings", Search = "@search";
+    static readonly string[] Views = ["Extra large icons", "Large icons", "Medium icons", "Small icons", "List", "Details", "Tiles", "Content"];
+    static readonly string[] Materials = ["Solid", "Translucent", "Mica", "Mica light", "Mica dark", "Mica Alt", "Mica Alt light", "Mica Alt dark", "Acrylic", "Acrylic light", "Acrylic dark", "Blur", "Glass"];
+    static readonly string[] Accents = ["#B594FB", "#75D7CE", "#F6B382", "#83ABFF", "#F196BB"];
+    static readonly string DataDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Fylr");
+    static readonly string SettingsFile = Path.Combine(DataDirectory, "preferences.json");
+    static readonly Brush Ink = BrushOf("#F0EFF8"), Muted = BrushOf("#A6A3BE"), Faint = BrushOf("#8C89A5"),
+        Edge = BrushOf("#2E2B45"), Violet = BrushOf("#C6AAFF"), Hover = BrushOf("#32284F"), Clear = Brushes.Transparent;
+    static readonly FontFamily IconFont = new("Segoe MDL2 Assets");
+    static readonly FontFamily RegularFont = new("Segoe UI");
+    static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+
+    readonly Preferences prefs;
+    readonly List<BrowserTab> tabs = [new(Home)];
+    readonly List<DriveInfo> drives = [];
+    readonly HashSet<string> selection = new(StringComparer.OrdinalIgnoreCase);
+    readonly Dictionary<string, Border> drawnItems = new(StringComparer.OrdinalIgnoreCase);
+    readonly Grid root = new();
+    readonly Grid background = new();
+    readonly Grid workspace = new();
+    readonly Grid main = new();
+    readonly DockPanel chrome = new();
+    readonly StackPanel tabsBar = new() { Orientation = Orientation.Horizontal };
+    DockPanel? tabHost;
+    readonly StackPanel sidebar = new();
+    readonly StackPanel header = new();
+    readonly ScrollViewer scroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+    readonly TextBox search = new();
+    readonly TextBox address = new();
+    readonly TextBlock status = new();
+    readonly ContentControl preview = new();
+    readonly DispatcherTimer queryTimer = new() { Interval = TimeSpan.FromMilliseconds(140) };
+    readonly DispatcherTimer toastTimer = new() { Interval = TimeSpan.FromSeconds(5) };
+    readonly DispatcherTimer refreshTimer = new() { Interval = TimeSpan.FromMilliseconds(320) };
+    MediaElement? video;
+    Border? previewBorder;
+    FileSystemWatcher? watcher;
+    string? firstSelection;
+    bool cut;
+    string[] clipboard = [];
+    Point dragStart;
+    string? dragItem;
+    bool visualTest;
+    bool fileChangePending;
+    int currentTab;
+    string defaultStatus = "";
+    string Location => tabs[currentTab].Location;
+    Brush Surface => BrushOf(prefs.Background.Length > 0 ? "#EA1A182B" : prefs.Material == "Solid" ? "#1B192D" : "#CE1B192D");
+    Brush CardSurface => BrushOf(prefs.Background.Length > 0 || prefs.Material != "Solid" ? "#BC24213A" : "#242139");
+
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        var screenshot = Array.IndexOf(args, "--screenshot");
+        string? output = screenshot >= 0 && screenshot + 1 < args.Length ? args[screenshot + 1] : null;
+        var application = new Application();
+        application.Resources.MergedDictionaries.Add(new ResourceDictionary
+        {
+            Source = new Uri("pack://application:,,,/Fylr.Desktop;component/Theme.xaml")
+        });
+        var window = new FylrWindow(output);
+        var requestedLocation = output == null ? args.FirstOrDefault(arg => arg != "--show") : args.Skip(screenshot + 2).FirstOrDefault();
+        if (requestedLocation != null)
+        {
+            if (Directory.Exists(requestedLocation)) window.Navigate(Path.GetFullPath(requestedLocation));
+            else if (output != null && requestedLocation == "@settings") window.Navigate(Settings);
+        }
+        application.MainWindow = window;
+        if (output == null && window.prefs.StartInTray && !args.Contains("--show") && requestedLocation == null)
+            window.SendToTray();
+        else
+            window.Show();
+        if (output == null) application.Dispatcher.BeginInvoke(window.StartIndex, DispatcherPriority.ContextIdle);
+        return application.Run();
+    }
+
+    FylrWindow(string? screenshot)
+    {
+        visualTest = screenshot != null;
+        prefs = visualTest ? new() : LoadPreferences();
+        if (prefs.RestoreTabs && prefs.PreviousTabs.Count > 0)
+        {
+            var restore = prefs.PreviousTabs.Where(IsFolderOrPage).Select(path => new BrowserTab(path)).ToList();
+            if (restore.Count > 0) { tabs.Clear(); tabs.AddRange(restore); currentTab = Math.Clamp(prefs.PreviousActiveTab, 0, tabs.Count - 1); }
+        }
+        Title = "Fylr";
+        Width = 1280;
+        Height = 824;
+        MinWidth = 850;
+        MinHeight = 560;
+        Background = Clear;
+        FontFamily = RegularFont;
+        Foreground = Ink;
+        WindowStyle = WindowStyle.None;
+        ShowActivated = !visualTest;
+        var iconUri = new Uri("pack://application:,,,/Fylr.Desktop;component/Fylr.ico");
+        Icon = BitmapDecoder.Create(iconUri, BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames.OrderBy(frame => Math.Abs(frame.PixelWidth - 64)).First();
+        WindowChrome.SetWindowChrome(this, new WindowChrome
+        {
+            CaptionHeight = 52, ResizeBorderThickness = new Thickness(6), GlassFrameThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false
+        });
+        RefreshDrives();
+        BuildFrame();
+        ApplyFont();
+        ApplyBackground();
+        SourceInitialized += (_, _) => ApplyMaterial();
+        if (screenshot != null) Loaded += (_, _) => QueueScreenshot(screenshot);
+        Closed += (_, _) =>
+        {
+            DisposeTray();
+            ShutdownServices();
+        };
+        PreviewKeyDown += HandleKeyboard;
+        ConfigureDrop(scroll, () => Directory.Exists(Location) ? Location : null);
+        search.TextChanged += (_, _) => { queryTimer.Stop(); queryTimer.Start(); };
+        queryTimer.Tick += (_, _) => { queryTimer.Stop(); ChangeQuery(); };
+        toastTimer.Tick += (_, _) => { toastTimer.Stop(); status.Text = defaultStatus; };
+        refreshTimer.Tick += (_, _) =>
+        {
+            refreshTimer.Stop();
+            if (!fileChangePending) return;
+            fileChangePending = false;
+            if (Location != Search) RenderContent();
+        };
+        StateChanged += (_, _) => RenderTabs();
+        RenderAll();
+    }
+
+    static Preferences LoadPreferences()
+    {
+        try
+        {
+            var settings = JsonSerializer.Deserialize<Preferences>(File.ReadAllText(SettingsFile)) ?? new();
+            settings.Icons = new(settings.Icons, StringComparer.OrdinalIgnoreCase);
+            settings.Tags = new(settings.Tags, StringComparer.OrdinalIgnoreCase);
+            return settings;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return new(); }
+    }
+
+    void Save()
+    {
+        if (visualTest) return;
+        try
+        {
+            Directory.CreateDirectory(DataDirectory);
+            var pending = SettingsFile + ".tmp";
+            File.WriteAllText(pending, JsonSerializer.Serialize(prefs, JsonOptions));
+            File.Move(pending, SettingsFile, true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Notify(ex.Message); }
+    }
+
+    static Brush BrushOf(string color)
+    {
+        var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color));
+        brush.Freeze();
+        return brush;
+    }
+
+    static bool IsFolderOrPage(string path) => path is Home or Favorites or Recent or Tags or Network or Settings || Directory.Exists(path);
+
+    static Thickness Box(double x, double y) => new(x, y, x, y);
+    static TextBlock Text(string value, double size = 13, Brush? color = null, FontWeight? weight = null) => new()
+    {
+        Text = value, FontSize = size, Foreground = color ?? Ink, FontWeight = weight ?? FontWeights.Normal,
+        VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis
+    };
+    static TextBlock Glyph(string code, double size = 16, Brush? color = null) => new()
+    {
+        Text = code, FontSize = size, Foreground = color ?? Muted, FontFamily = IconFont, VerticalAlignment = VerticalAlignment.Center,
+        HorizontalAlignment = HorizontalAlignment.Center, IsHitTestVisible = false
+    };
+    static Border Pill(UIElement child, Brush fill, double radius = 8, Thickness? padding = null, Brush? outline = null) => new()
+    {
+        Child = child, Background = fill, CornerRadius = new CornerRadius(radius), Padding = padding ?? new Thickness(),
+        BorderBrush = outline, BorderThickness = new Thickness(outline == null ? 0 : 1)
+    };
+    static DockPanel Horizontal() => new() { LastChildFill = true };
+    static void Put(DockPanel panel, UIElement element, Dock dock = Dock.Left) { DockPanel.SetDock(element, dock); panel.Children.Add(element); }
+    static void At(Grid grid, UIElement element, int row, int column)
+    {
+        Grid.SetRow(element, row);
+        Grid.SetColumn(element, column);
+        grid.Children.Add(element);
+    }
+    static Button ButtonFor(object child, Action action, string? tooltip = null)
+    {
+        var result = new Button { Content = child, ToolTip = tooltip };
+        if (tooltip != null) System.Windows.Automation.AutomationProperties.SetName(result, tooltip);
+        result.Click += (_, _) => action();
+        return result;
+    }
+    static Button IconButton(string glyph, string label, Action action, Brush? color = null) =>
+        ButtonFor(Glyph(glyph, 15, color), action, label);
+    static FrameworkElement Inline(string icon, string label, Brush? color = null, double size = 13)
+    {
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        panel.Children.Add(Glyph(icon, 15, color));
+        var text = Text(label, size, color);
+        text.Margin = new Thickness(9, 0, 0, 0);
+        panel.Children.Add(text);
+        return panel;
+    }
+
+    void BuildFrame()
+    {
+        Content = root;
+        root.Children.Add(background);
+        root.Children.Add(workspace);
+        workspace.RowDefinitions.Add(new RowDefinition { Height = new GridLength(53) });
+        workspace.RowDefinitions.Add(new RowDefinition { Height = new GridLength(61) });
+        workspace.RowDefinitions.Add(new RowDefinition());
+        workspace.RowDefinitions.Add(new RowDefinition { Height = new GridLength(32) });
+        workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(230) });
+        workspace.ColumnDefinitions.Add(new ColumnDefinition());
+
+        var bar = Pill(chrome, BrushOf("#EB151426"), 0);
+        chrome.SizeChanged += (_, _) => ResizeTabHost();
+        bar.BorderBrush = Edge;
+        bar.BorderThickness = new Thickness(0, 0, 0, 1);
+        Grid.SetColumnSpan(bar, 2);
+        At(workspace, bar, 0, 0);
+
+        var tools = new Grid { Margin = new Thickness(14, 0, 14, 0) };
+        tools.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        tools.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.35, GridUnitType.Star) });
+        tools.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var navigation = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true };
+        navigation.Children.Add(IconButton("\uE72B", "Back (Alt+Left)", () => History(false)));
+        navigation.Children.Add(IconButton("\uE72A", "Forward (Alt+Right)", () => History(true)));
+        navigation.Children.Add(IconButton("\uE74A", "Up one folder (Alt+Up)", GoUp));
+        navigation.Children.Add(IconButton("\uE72C", "Refresh (F5)", Refresh));
+        navigation.Children.Add(IconButton("\uE80F", "Home", () => Navigate(Home)));
+        address.Width = 175;
+        tools.SizeChanged += (_, args) => address.Width = Math.Clamp(args.NewSize.Width / 3.35 - 184, 60, 175);
+        address.Margin = Box(6, 0);
+        address.ToolTip = "Type a folder path and press Enter (Ctrl+L)";
+        address.IsReadOnly = true;
+        address.Foreground = Muted;
+        address.GotKeyboardFocus += (_, _) => { address.IsReadOnly = false; address.Text = Location.StartsWith('@') ? "" : Location; address.SelectAll(); };
+        address.LostKeyboardFocus += (_, _) => ResetAddress();
+        address.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter)
+            {
+                OpenAddress(address.Text);
+                Keyboard.ClearFocus();
+                ResetAddress();
+                e.Handled = true;
+            }
+        };
+        navigation.Children.Add(address);
+        At(tools, navigation, 0, 0);
+        var searchLine = Horizontal();
+        var magnifier = Glyph("\uE721", 16, Violet);
+        magnifier.Margin = new Thickness(13, 0, 3, 0);
+        Put(searchLine, magnifier);
+        var shortcut = Pill(Text("Ctrl + K", 10.5, Muted), BrushOf("#2C2740"), 5, Box(7, 4));
+        shortcut.VerticalAlignment = VerticalAlignment.Center;
+        shortcut.Margin = new Thickness(0, 0, 6, 0);
+        Put(searchLine, shortcut, Dock.Right);
+        var searchHost = new Grid();
+        var placeholder = Text("Search files and folders", 13, Muted);
+        placeholder.Margin = new Thickness(8, 0, 0, 0);
+        placeholder.IsHitTestVisible = false;
+        searchHost.Children.Add(placeholder);
+        search.Background = Clear;
+        search.BorderThickness = new Thickness(0);
+        search.Padding = Box(8, 7);
+        search.ToolTip = "Search by name, path, or extension across indexed drives";
+        search.TextChanged += (_, _) => placeholder.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        searchHost.Children.Add(search);
+        Put(searchLine, searchHost);
+        var searchSurface = Pill(searchLine, BrushOf("#201D34"), 10, Box(0, 2), BrushOf("#383050"));
+        searchSurface.Height = 39;
+        searchSurface.VerticalAlignment = VerticalAlignment.Center;
+        searchSurface.MaxWidth = 590;
+        At(tools, searchSurface, 0, 1);
+        var topRight = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        topRight.Children.Add(IconButton("\uE95F", "Toggle preview pane", () => { prefs.Preview = !prefs.Preview; Save(); UpdatePreview(); }));
+        topRight.Children.Add(IconButton("\uE713", "Appearance and settings", () => Navigate(Settings)));
+        At(tools, topRight, 0, 2);
+        var toolSurface = Pill(tools, BrushOf("#EB18162A"), 0);
+        toolSurface.BorderBrush = Edge;
+        toolSurface.BorderThickness = new Thickness(0, 0, 0, 1);
+        Grid.SetColumnSpan(toolSurface, 2);
+        At(workspace, toolSurface, 1, 0);
+
+        var navScroll = new ScrollViewer { Content = sidebar, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        var navSurface = Pill(navScroll, BrushOf("#E618172A"), 0, new Thickness(14, 20, 14, 12));
+        navSurface.BorderBrush = Edge;
+        navSurface.BorderThickness = new Thickness(0, 0, 1, 0);
+        At(workspace, navSurface, 2, 0);
+
+        var contentGrid = new Grid();
+        contentGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        contentGrid.RowDefinitions.Add(new RowDefinition());
+        contentGrid.ColumnDefinitions.Add(new ColumnDefinition());
+        contentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var page = new DockPanel { LastChildFill = true };
+        Put(page, header, Dock.Top);
+        Put(page, scroll);
+        At(contentGrid, page, 0, 0);
+        Grid.SetRowSpan(page, 2);
+        previewBorder = Pill(new ScrollViewer { Content = preview, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, BrushOf("#E91F1C33"), 12, new Thickness(15), Edge);
+        previewBorder.Width = 266;
+        previewBorder.Margin = new Thickness(0, 22, 18, 18);
+        previewBorder.Visibility = Visibility.Collapsed;
+        Grid.SetRowSpan(previewBorder, 2);
+        At(contentGrid, previewBorder, 0, 1);
+        main.Children.Add(contentGrid);
+        At(workspace, main, 2, 1);
+
+        var strip = Horizontal();
+        var right = Inline("\uE8B7", "Fylr", Faint, 11);
+        Put(strip, right, Dock.Right);
+        status.FontSize = 11.5;
+        status.Foreground = Muted;
+        status.VerticalAlignment = VerticalAlignment.Center;
+        Put(strip, status);
+        var statusSurface = Pill(strip, BrushOf("#EB161426"), 0, new Thickness(17, 0, 20, 0));
+        statusSurface.BorderBrush = Edge;
+        statusSurface.BorderThickness = new Thickness(0, 1, 0, 0);
+        Grid.SetColumnSpan(statusSurface, 2);
+        At(workspace, statusSurface, 3, 0);
+    }
+
+    void RenderAll()
+    {
+        RenderTabs();
+        RenderSidebar();
+        ResetAddress();
+        RenderContent();
+        ObserveFolder();
+    }
+
+    void ResetAddress()
+    {
+        address.IsReadOnly = true;
+        address.Text = Location.StartsWith('@') ? LabelFor(Location) : Location;
+    }
+
+    void RenderTabs()
+    {
+        chrome.Children.Clear();
+        tabsBar.Children.Clear();
+        var mark = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 24, 0) };
+        mark.Children.Add(new Image { Source = Icon, Width = 34, Height = 34 });
+        var word = Text("Fylr", 21, Ink, FontWeights.SemiBold);
+        word.Margin = new Thickness(8, 0, 0, 2);
+        mark.Children.Add(word);
+        Put(chrome, mark);
+        var windowActions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
+        windowActions.Children.Add(FrameButton("\uE921", "Minimize", () => WindowState = WindowState.Minimized));
+        windowActions.Children.Add(FrameButton(WindowState == WindowState.Maximized ? "\uE923" : "\uE922", "Maximize or restore", () => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized));
+        var close = FrameButton("\uE8BB", "Close Fylr", Close);
+        close.Style = (Style)FindResource("CloseButton");
+        windowActions.Children.Add(close);
+        Put(chrome, windowActions, Dock.Right);
+        for (var i = 0; i < tabs.Count; i++)
+        {
+            var index = i;
+            var tab = tabs[i];
+            var body = Horizontal();
+            var label = Inline(IconFor(tab.Location), LabelFor(tab.Location), index == currentTab ? Violet : Muted);
+            if (index == currentTab && prefs.BoldActiveTab && label is StackPanel stack && stack.Children[^1] is TextBlock text)
+                text.FontWeight = FontWeights.SemiBold;
+            var action = ButtonFor(label, () => SwitchTab(index), tab.Location.StartsWith('@') ? LabelFor(tab.Location) : tab.Location);
+            action.HorizontalContentAlignment = HorizontalAlignment.Left;
+            action.Padding = Box(10, 3);
+            var remove = IconButton("\uE711", "Close tab", () => CloseTab(index));
+            remove.Width = 25;
+            remove.MinWidth = 25;
+            remove.Height = 29;
+            remove.Padding = new Thickness(0);
+            Put(body, remove, Dock.Right);
+            Put(body, action);
+            var tabSurface = Pill(body, index == currentTab ? BrushOf("#2C2446") : Clear, 8, Box(1, 0),
+                index == currentTab ? BrushOf("#483760") : null);
+            tabSurface.Width = 148;
+            tabSurface.Height = 34;
+            tabSurface.Margin = new Thickness(0, 0, 5, 0);
+            tabsBar.Children.Add(tabSurface);
+        }
+        var tabScroll = new ScrollViewer
+        {
+            Content = tabsBar, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Left
+        };
+        tabHost = Horizontal();
+        tabHost.HorizontalAlignment = HorizontalAlignment.Left;
+        tabHost.VerticalAlignment = VerticalAlignment.Center;
+        Put(tabHost, IconButton("\uE710", "New tab (Ctrl+T)", () => NewTab(Home), Violet), Dock.Right);
+        Put(tabHost, tabScroll);
+        WindowChrome.SetIsHitTestVisibleInChrome(tabHost, true);
+        Put(chrome, tabHost);
+        ResizeTabHost();
+        tabScroll.PreviewMouseWheel += (_, e) => { tabScroll.ScrollToHorizontalOffset(tabScroll.HorizontalOffset - e.Delta); e.Handled = true; };
+        tabScroll.Loaded += (_, _) =>
+        {
+            var offset = currentTab * 153.0;
+            if (offset + 190 > tabScroll.ViewportWidth) tabScroll.ScrollToHorizontalOffset(offset + 190 - tabScroll.ViewportWidth);
+        };
+    }
+
+    void ResizeTabHost()
+    {
+        if (tabHost == null || chrome.ActualWidth <= 0) return;
+        tabHost.Width = Math.Min(tabs.Count * 153 + 35, Math.Max(48, chrome.ActualWidth - 250));
+    }
+
+    Button FrameButton(string icon, string label, Action action)
+    {
+        var button = IconButton(icon, label, action);
+        button.Width = 45;
+        button.Height = 40;
+        WindowChrome.SetIsHitTestVisibleInChrome(button, true);
+        return button;
+    }
+
+    void RenderSidebar()
+    {
+        sidebar.Children.Clear();
+        SideLabel("LIBRARY");
+        SideLink(Home, "Home", "\uE80F");
+        SideLink(Favorites, "Favourites", "\uE734");
+        SideLink(Recent, "Recent", "\uE823");
+        SideLink(Tags, "Tags", "\uE8EC");
+        SideLink(Network, "Network", "\uE968");
+        SideLabel("THIS PC", 22);
+        for (var i = 0; i < drives.Count; i++)
+        {
+            var drive = drives[i];
+            var color = BrushOf(Accents[i % Accents.Length]);
+            SideLink(drive.Name, DriveTitle(drive) + "  (" + drive.Name[..2] + ")", "\uEDA2", color);
+        }
+        SideLabel("WORKSPACES", 23);
+        foreach (var (name, _) in prefs.Workspaces)
+            SideLink("@work:" + name, name, "\uE838");
+        var saveWorkspace = ButtonFor(Inline("\uE710", "Save workspace", Muted), SaveWorkspace);
+        saveWorkspace.HorizontalContentAlignment = HorizontalAlignment.Left;
+        saveWorkspace.Padding = Box(10, 7);
+        sidebar.Children.Add(saveWorkspace);
+        SideLabel("PREFERENCES", 22);
+        SideLink(Settings, "Appearance", "\uE790");
+    }
+
+    void SideLabel(string title, double top = 0)
+    {
+        var label = Text(title, 10.5, Faint, FontWeights.SemiBold);
+        label.Margin = new Thickness(11, top, 0, 8);
+        sidebar.Children.Add(label);
+    }
+
+    void SideLink(string destination, string label, string icon, Brush? color = null)
+    {
+        var active = StringComparer.OrdinalIgnoreCase.Equals(Location, destination);
+        var content = new StackPanel { Orientation = Orientation.Horizontal };
+        var mark = IconVisual(destination, icon, 17, color ?? (active ? Violet : Muted));
+        mark.Margin = new Thickness(2, 0, 9, 0);
+        content.Children.Add(mark);
+        var text = Text(label, 12.5, active ? Violet : Ink, active ? FontWeights.SemiBold : null);
+        text.MaxWidth = 154;
+        content.Children.Add(text);
+        var button = ButtonFor(content, () =>
+        {
+            if (destination.StartsWith("@work:", StringComparison.Ordinal)) OpenWorkspace(destination[6..]);
+            else Navigate(destination);
+        }, label);
+        button.HorizontalContentAlignment = HorizontalAlignment.Left;
+        button.Padding = Box(9, 5);
+        button.Height = 36;
+        button.Margin = new Thickness(0, 0, 0, 3);
+        if (active) { button.Background = BrushOf("#33274D"); button.BorderBrush = BrushOf("#4A3965"); }
+        if (!destination.StartsWith('@')) button.ContextMenu = ItemMenu(destination);
+        if (destination.StartsWith("@work:", StringComparison.Ordinal))
+        {
+            button.ContextMenu = new ContextMenu();
+            button.ContextMenu.Items.Add(MenuAction("Remove workspace", () => { prefs.Workspaces.Remove(destination[6..]); Save(); RenderSidebar(); }));
+        }
+        sidebar.Children.Add(button);
+    }
+
+    string LabelFor(string location) => location switch
+    {
+        Home => "Home", Favorites => "Favourites", Recent => "Recent", Tags => "Tags", Network => "Network",
+        Settings => "Appearance", Search => "Search", _ => drives.Find(d => d.Name.Equals(location, StringComparison.OrdinalIgnoreCase)) is DriveInfo drive
+            ? $"{DriveTitle(drive)} ({drive.Name[..2]})" : Path.GetFileName(location.TrimEnd(Path.DirectorySeparatorChar)) is { Length: > 0 } name ? name : location
+    };
+
+    static string IconFor(string location) => location switch
+    {
+        Home => "\uE80F", Favorites => "\uE734", Recent => "\uE823", Tags => "\uE8EC", Network => "\uE968", Settings => "\uE790", Search => "\uE721",
+        _ => Path.GetPathRoot(location)?.Equals(location, StringComparison.OrdinalIgnoreCase) == true ? "\uEDA2" : "\uE838"
+    };
+
+    void Navigate(string destination, bool preserveSearch = false)
+    {
+        if (Location == destination) return;
+        var tab = tabs[currentTab];
+        tab.Back.Push(tab.Location == Search ? tab.SearchFrom : tab.Location);
+        tab.Forward.Clear();
+        tab.Location = destination;
+        tab.Query = "";
+        BrowserLocationChanged(preserveSearch);
+    }
+
+    void BrowserLocationChanged(bool preserveSearch = false)
+    {
+        selection.Clear();
+        firstSelection = null;
+        if (!preserveSearch)
+        {
+            matching?.Cancel();
+            searchResults.Clear();
+            previousQuery = "";
+            search.Text = "";
+        }
+        RenderAll();
+        scroll.ScrollToTop();
+    }
+
+    void History(bool forward)
+    {
+        var tab = tabs[currentTab];
+        if (tab.Location == Search)
+        {
+            tab.Location = tab.SearchFrom;
+            tab.Query = "";
+            BrowserLocationChanged();
+            return;
+        }
+        var origin = forward ? tab.Forward : tab.Back;
+        var destination = forward ? tab.Back : tab.Forward;
+        if (!origin.TryPop(out var path)) return;
+        destination.Push(tab.Location);
+        tab.Location = path;
+        BrowserLocationChanged();
+    }
+
+    void NewTab(string destination)
+    {
+        tabs.Add(new BrowserTab(destination));
+        SwitchTab(tabs.Count - 1);
+    }
+
+    void SwitchTab(int index)
+    {
+        matching?.Cancel();
+        searchResults.Clear();
+        previousQuery = "";
+        currentTab = index;
+        search.Text = tabs[currentTab].Query;
+        BrowserLocationChanged(true);
+        if (Location == Search) ChangeQuery();
+    }
+
+    void CloseTab(int index)
+    {
+        if (tabs.Count == 1)
+        {
+            if (prefs.LastTab == "Close window") Close();
+            else if (prefs.LastTab == "Create a new Home tab") { tabs[0] = new BrowserTab(Home); SwitchTab(0); }
+            else Navigate(Home);
+            return;
+        }
+        tabs.RemoveAt(index);
+        SwitchTab(index <= currentTab ? Math.Max(0, currentTab - 1) : currentTab);
+    }
+
+    void GoUp()
+    {
+        if (Location.StartsWith('@')) return;
+        Navigate(Directory.GetParent(Location)?.FullName ?? Home);
+    }
+
+    void OpenAddress(string value)
+    {
+        var path = Environment.ExpandEnvironmentVariables(value.Trim().Trim('"'));
+        if (Directory.Exists(path)) Navigate(Path.GetFullPath(path));
+        else if (File.Exists(path)) OpenPath(path);
+        else if (path.Length != 0) Notify("Windows could not find that location.");
+    }
+
+    void Notify(string message)
+    {
+        status.Text = message;
+        toastTimer.Stop();
+        toastTimer.Start();
+    }
+
+    void SetStatus(string message)
+    {
+        defaultStatus = message;
+        if (!toastTimer.IsEnabled) status.Text = message;
+    }
+
+    void QueueScreenshot(string output)
+    {
+        var handle = new WindowInteropHelper(this).Handle;
+        Native.SetWindowPos(handle, new IntPtr(1), 0, 0, 0, 0, 0x0013);
+        var timer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16) };
+        var frames = 0;
+        timer.Tick += (_, _) =>
+        {
+            root.InvalidateVisual();
+            if (++frames < 120) return;
+            timer.Stop();
+            try
+            {
+                root.UpdateLayout();
+                var bitmap = new RenderTargetBitmap((int)Math.Ceiling(root.ActualWidth), (int)Math.Ceiling(root.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+                bitmap.Render(root);
+                var file = Path.GetFullPath(output);
+                Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                using var target = File.Create(file);
+                var encoder = new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                encoder.Save(target);
+                Application.Current.Shutdown();
+            }
+            catch (Exception error) { Console.Error.WriteLine(error); Application.Current.Shutdown(1); }
+        };
+        timer.Start();
+    }
+}

@@ -1,0 +1,134 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media.Imaging;
+
+namespace Fylr;
+
+static class Native
+{
+    [DllImport("user32")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int w, int h, uint flags);
+    [DllImport("user32")] static extern bool SetWindowCompositionAttribute(IntPtr hwnd, ref CompositionData data);
+    [DllImport("dwmapi")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+    [DllImport("gdi32")] static extern bool DeleteObject(IntPtr handle);
+    [DllImport("shell32", CharSet = CharSet.Unicode)] static extern int SHCreateItemFromParsingName(string path, IntPtr context, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out ShellImage result);
+    [DllImport("shell32", CharSet = CharSet.Unicode, ExactSpelling = true, EntryPoint = "SHCreateItemFromParsingName")]
+    static extern int OpenShellItem(string path, IntPtr context, ref Guid iid, out IntPtr item);
+    [DllImport("shell32", CharSet = CharSet.Unicode)] static extern int SHGetKnownFolderPath(ref Guid folder, uint flags, IntPtr token, out IntPtr path);
+
+    [StructLayout(LayoutKind.Sequential)] struct CompositionData { public int Attribute; public IntPtr Data; public int Size; }
+    [StructLayout(LayoutKind.Sequential)] struct Accent { public int State, Flags; public uint Color; public int Animation; }
+    [StructLayout(LayoutKind.Sequential)] readonly struct ImageSize(int width, int height) { public readonly int Width = width, Height = height; }
+    [ComImport, Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface ShellImage { [PreserveSig] int GetImage(ImageSize size, int flags, out IntPtr bitmap); }
+
+    [ComImport, Guid("947aab5f-0a5c-4c13-b4d6-4bf7836fc9f8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface FileOperation
+    {
+        void Advise();
+        void Unadvise();
+        [PreserveSig] int SetOperationFlags(uint flags);
+        void SetProgressMessage();
+        void SetProgressDialog();
+        void SetProperties();
+        [PreserveSig] int SetOwnerWindow(IntPtr owner);
+        void ApplyPropertiesToItem();
+        void ApplyPropertiesToItems();
+        void RenameItem();
+        void RenameItems();
+        void MoveItem();
+        void MoveItems();
+        void CopyItem();
+        void CopyItems();
+        [PreserveSig] int DeleteItem(IntPtr item, IntPtr progress);
+        void DeleteItems();
+        void NewItem();
+        [PreserveSig] int PerformOperations();
+        [PreserveSig] int GetAnyOperationsAborted([MarshalAs(UnmanagedType.Bool)] out bool aborted);
+    }
+
+    public static void SetBackdrop(IntPtr hwnd, string style)
+    {
+        var dark = style.EndsWith(" light", StringComparison.Ordinal) || style is "Mica" or "Mica Alt" or "Acrylic"
+            && Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 0) is 1 ? 0 : 1;
+        DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
+        var backdrop = style switch
+        {
+            "Mica" or "Mica light" or "Mica dark" => 2,
+            "Mica Alt" or "Mica Alt light" or "Mica Alt dark" => 4,
+            "Acrylic" or "Acrylic light" or "Acrylic dark" => 3,
+            _ => 1
+        };
+        var ok = DwmSetWindowAttribute(hwnd, 38, ref backdrop, sizeof(int)) == 0;
+        var accent = new Accent
+        {
+            State = style switch { "Acrylic" or "Acrylic light" or "Acrylic dark" when !ok => 4, "Blur" or "Glass" => 3, "Translucent" => 2, _ => 0 },
+            Color = style == "Glass" ? 0x472D1A22 : dark == 0 ? 0x973F3A52 : 0x972D1A22
+        };
+        var size = Marshal.SizeOf<Accent>();
+        var address = Marshal.AllocHGlobal(size);
+        try
+        {
+            Marshal.StructureToPtr(accent, address, false);
+            var data = new CompositionData { Attribute = 19, Data = address, Size = size };
+            SetWindowCompositionAttribute(hwnd, ref data);
+        }
+        finally { Marshal.FreeHGlobal(address); }
+    }
+
+    public static string? KnownFolder(string id)
+    {
+        var folder = new Guid(id);
+        if (SHGetKnownFolderPath(ref folder, 0, IntPtr.Zero, out var path) != 0) return null;
+        try { return Marshal.PtrToStringUni(path); }
+        finally { Marshal.FreeCoTaskMem(path); }
+    }
+
+    public static bool SendToTrash(IntPtr owner, IEnumerable<string> paths)
+    {
+        const uint recycleOnDelete = 0x00080000, allowUndo = 0x0040, noErrorUi = 0x0400, noConfirmation = 0x0010;
+        FileOperation? operation = null;
+        try
+        {
+            var fileOperationClass = Type.GetTypeFromCLSID(new Guid("3ad05575-8857-4850-9277-11b85bdb8e09"));
+            if (fileOperationClass == null) return false;
+            operation = (FileOperation?)Activator.CreateInstance(fileOperationClass);
+            if (operation == null || operation.SetOperationFlags(recycleOnDelete | allowUndo | noErrorUi | noConfirmation) < 0) return false;
+            operation.SetOwnerWindow(owner);
+            var shellItemId = new Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe");
+            foreach (var path in paths)
+            {
+                if (OpenShellItem(path, IntPtr.Zero, ref shellItemId, out var item) < 0 || item == IntPtr.Zero) return false;
+                try { if (operation.DeleteItem(item, IntPtr.Zero) < 0) return false; }
+                finally { Marshal.Release(item); }
+            }
+            return operation.PerformOperations() >= 0 && operation.GetAnyOperationsAborted(out var aborted) >= 0 && !aborted;
+        }
+        catch (COMException) { return false; }
+        finally { if (operation != null) Marshal.ReleaseComObject(operation); }
+    }
+
+    public static BitmapSource? Thumbnail(string path, int width)
+    {
+        var iid = typeof(ShellImage).GUID;
+        try
+        {
+            if (SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out var factory) != 0 || factory == null) return null;
+            try
+            {
+                if (factory.GetImage(new ImageSize(width, width), 0x09, out var handle) != 0 || handle == IntPtr.Zero) return null;
+                try
+                {
+                    var image = Imaging.CreateBitmapSourceFromHBitmap(handle, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                    image.Freeze();
+                    return image;
+                }
+                finally { DeleteObject(handle); }
+            }
+            finally { Marshal.ReleaseComObject(factory); }
+        }
+        catch (COMException) { return null; }
+    }
+}

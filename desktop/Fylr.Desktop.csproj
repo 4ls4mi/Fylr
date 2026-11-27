@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <AssemblyName>Fylr.Desktop</AssemblyName>
+    <Product>Fylr</Product>
+    <ApplicationIcon>Fylr.ico</ApplicationIcon>
+    <ApplicationManifest>Fylr.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="Fylr.ico" />
+  </ItemGroup>
+</Project>

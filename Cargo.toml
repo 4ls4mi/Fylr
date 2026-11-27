@@ -1,0 +1,12 @@
+[package]
+name = "fylr"
+version = "0.1.0"
+edition = "2024"
+
+[profile.dev]
+# Avoid incremental object hard links that the Windows build runner cannot remove.
+incremental = false
+
+[profile.release]
+lto = "thin"
+strip = true
