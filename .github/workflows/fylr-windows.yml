@@ -29,9 +29,26 @@ jobs:
     outputs:
       version: ${{ steps.package.outputs.version }}
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-        with:
-          persist-credentials: false
+      - name: Check out the exact commit using native Windows Git
+        shell: pwsh
+        env:
+          FYLR_CHECKOUT_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = Join-Path $env:RUNNER_TEMP "fylr-src-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          New-Item -ItemType Directory -Path $source | Out-Null
+          $env:GIT_TERMINAL_PROMPT = '0'
+          $env:GIT_CONFIG_COUNT = '1'
+          $env:GIT_CONFIG_KEY_0 = "http.$env:GITHUB_SERVER_URL/.extraheader"
+          $env:GIT_CONFIG_VALUE_0 = 'Authorization: Basic ' +
+            [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:$env:FYLR_CHECKOUT_TOKEN"))
+          git -C $source init --quiet
+          if ($LASTEXITCODE) { throw 'Git could not initialize the build directory.' }
+          git -C $source fetch --quiet --no-tags --depth 1 "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY.git" $env:GITHUB_SHA
+          if ($LASTEXITCODE) { throw 'Git could not fetch the selected Fylr commit.' }
+          git -C $source checkout --quiet --detach FETCH_HEAD
+          if ($LASTEXITCODE) { throw 'Git could not check out the selected Fylr commit.' }
+          "FYLR_SOURCE=$source" >> $env:GITHUB_ENV
 
       - name: Prepare Rust and check the Windows toolchain
         shell: pwsh
@@ -75,6 +92,7 @@ jobs:
           FYLR_PUBLISH_REQUESTED: ${{ inputs.publish }}
         run: |
           $ErrorActionPreference = 'Stop'
+          Set-Location -LiteralPath $env:FYLR_SOURCE
           if ($env:FYLR_PUBLISH_REQUESTED -eq 'true' -and
               (!$env:FYLR_UPDATE_BASE_URL -or !$env:FYLR_UPDATE_PUBLIC_KEY_PEM)) {
             throw 'Configure the Fylr update URL and public key in GitHub Actions variables before publishing.'
