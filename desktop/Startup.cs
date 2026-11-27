@@ -3,6 +3,7 @@ using System;
 using System.IO;
 using System.Security;
 using System.Windows;
+using System.Windows.Controls;
 using Forms = System.Windows.Forms;
 
 namespace Fylr;
@@ -15,6 +16,21 @@ sealed partial class FylrWindow
     System.Drawing.Icon? trayImage;
 
     static string LauncherPath => Environment.GetEnvironmentVariable("FYLR_ENGINE") ?? Environment.ProcessPath!;
+
+    StackPanel StartupAndTrayOptions()
+    {
+        var options = new StackPanel();
+        var startWithWindows = Toggle("Start Fylr when I sign in to Windows", !visualTest && StartsWithWindows(), SetWindowsStartup);
+        startWithWindows.Click += (_, _) => startWithWindows.IsChecked = !visualTest && StartsWithWindows();
+        options.Children.Add(startWithWindows);
+        options.Children.Add(Toggle("Start minimized in the system tray", prefs.StartInTray, value => prefs.StartInTray = value));
+        options.Children.Add(Toggle("Keep Fylr in the system tray on close", prefs.KeepInTray, value => prefs.KeepInTray = value));
+        var hide = Capsule("\uE73F", "Send to system tray", MoveToTray);
+        hide.HorizontalAlignment = HorizontalAlignment.Left;
+        hide.Margin = new Thickness(0, 3, 0, 0);
+        options.Children.Add(hide);
+        return options;
+    }
 
     static bool StartsWithWindows()
     {
@@ -52,6 +68,11 @@ sealed partial class FylrWindow
         catch (ArgumentException) { trayImage = null; }
         trayMenu = new Forms.ContextMenuStrip();
         trayMenu.Items.Add("Open Fylr", null, (_, _) => ShowFromTray());
+        trayMenu.Items.Add("Settings", null, (_, _) =>
+        {
+            ShowFromTray();
+            OpenSettings();
+        });
         if (updateChannel != null && InstalledForUpdates)
         {
             trayMenu.Items.Add(new Forms.ToolStripSeparator());

@@ -26,7 +26,18 @@ sealed class Preferences
     public List<string> Favorites { get; set; } = new();
     public List<string> Recent { get; set; } = new();
     public string Material { get; set; } = "Acrylic";
+    public string AccentColor { get; set; } = ThemeColors.DefaultAccent;
     public string Background { get; set; } = "";
+    public string BackgroundFit { get; set; } = "Cover";
+    public int BackgroundOpacity { get; set; } = 100;
+    public int BackgroundDim { get; set; } = 41;
+    public int BackgroundBlur { get; set; }
+    public string BackgroundFill { get; set; } = "";
+    public bool PauseInactiveMedia { get; set; }
+    public string HomeBanner { get; set; } = "";
+    public bool ShowHomeBanner { get; set; } = true;
+    public int HomeBannerHeight { get; set; } = 164;
+    public string HomeBannerFit { get; set; } = "Cover";
     public string Font { get; set; } = "";
     public string Sort { get; set; } = "Name";
     public string LastTab { get; set; } = "Go to Home";
@@ -51,6 +62,19 @@ sealed class Preferences
     public bool Hidden { get; set; }
     public bool Directories { get; set; }
     public bool Preview { get; set; } = true;
+    public int? TooltipDelayMilliseconds { get; set; }
+    public bool WindowsFolderIcons { get; set; }
+    public bool WindowsFileIcons { get; set; }
+    public bool AutoPreviewImages { get; set; } = true;
+    public bool AutoPreviewVideos { get; set; } = true;
+    public bool AutoPreviewAudio { get; set; } = true;
+    public bool AutoPreviewPdfs { get; set; } = true;
+    public bool AutoPreviewText { get; set; } = true;
+    public bool AutoPreviewLists { get; set; } = true;
+    public int LargePreviewLimitMb { get; set; } = 25;
+    public bool FullResolutionPreviews { get; set; }
+    public bool MuteVideoPreviews { get; set; } = true;
+    public bool AutoplayVideoPreviews { get; set; }
 }
 
 sealed class BrowserTab(string location)
@@ -70,8 +94,8 @@ sealed partial class FylrWindow : Window
     static readonly string[] Accents = ["#B594FB", "#75D7CE", "#F6B382", "#83ABFF", "#F196BB"];
     static readonly string DataDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Fylr");
     static readonly string SettingsFile = Path.Combine(DataDirectory, "preferences.json");
-    static readonly Brush Ink = BrushOf("#F0EFF8"), Muted = BrushOf("#A6A3BE"), Faint = BrushOf("#8C89A5"),
-        Edge = BrushOf("#2E2B45"), Violet = BrushOf("#C6AAFF"), Hover = BrushOf("#32284F"), Clear = Brushes.Transparent;
+    static readonly Brush Ink = ThemeBrush("#F0EFF8"), Muted = ThemeBrush("#A6A3BE"), Faint = ThemeBrush("#8C89A5"),
+        Edge = ThemeBrush("#2E2B45"), Violet = ThemeBrush(ThemeColors.DefaultAccent), Hover = ThemeBrush("#32284F"), Clear = Brushes.Transparent;
     static readonly FontFamily IconFont = new("Segoe MDL2 Assets");
     static readonly FontFamily RegularFont = new("Segoe UI");
     static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
@@ -90,6 +114,7 @@ sealed partial class FylrWindow : Window
     DockPanel? tabHost;
     readonly StackPanel sidebar = new();
     readonly StackPanel header = new();
+    readonly StackPanel fileCommands = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
     readonly ScrollViewer scroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     readonly TextBox search = new();
     readonly TextBox address = new();
@@ -149,6 +174,7 @@ sealed partial class FylrWindow : Window
     {
         visualTest = screenshot != null;
         prefs = visualTest ? new() : LoadPreferences();
+        InitializeThemeColors();
         if (prefs.RestoreTabs && prefs.PreviousTabs.Count > 0)
         {
             var restore = prefs.PreviousTabs.Where(IsFolderOrPage).Select(path => new BrowserTab(path)).ToList();
@@ -172,9 +198,11 @@ sealed partial class FylrWindow : Window
             CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false
         });
         RefreshDrives();
+        InitializeTooltipOptions();
         BuildFrame();
         ApplyFont();
         ApplyBackground();
+        InitializeAppearanceMedia();
         SourceInitialized += (_, _) =>
         {
             if (PresentationSource.FromVisual(this) is HwndSource source) source.AddHook(Native.FitMaximizedWindow);
@@ -307,9 +335,9 @@ sealed partial class FylrWindow : Window
         At(workspace, bar, 0, 0);
 
         var tools = new Grid { Margin = new Thickness(14, 0, 14, 0) };
-        tools.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        tools.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.35, GridUnitType.Star) });
-        tools.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        tools.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        tools.ColumnDefinitions.Add(new ColumnDefinition());
+        tools.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var navigation = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true };
         navigation.Children.Add(IconButton("\uE72B", "Back (Alt+Left)", () => History(false)));
         navigation.Children.Add(IconButton("\uE72A", "Forward (Alt+Right)", () => History(true)));
@@ -317,7 +345,6 @@ sealed partial class FylrWindow : Window
         navigation.Children.Add(IconButton("\uE72C", "Refresh (F5)", Refresh));
         navigation.Children.Add(IconButton("\uE80F", "Home", () => Navigate(Home)));
         address.Width = 175;
-        tools.SizeChanged += (_, args) => address.Width = Math.Clamp(args.NewSize.Width / 3.35 - 184, 60, 175);
         address.Margin = Box(6, 0);
         address.ToolTip = "Type a folder path and press Enter (Ctrl+L)";
         address.IsReadOnly = true;
@@ -345,13 +372,13 @@ sealed partial class FylrWindow : Window
         shortcut.Margin = new Thickness(0, 0, 6, 0);
         Put(searchLine, shortcut, Dock.Right);
         var searchHost = new Grid();
-        var placeholder = Text("Search files and folders", 13, BrushOf("#D5D0E7"));
+        var placeholder = Text("Search files and folders", 13, ThemeBrush("#D5D0E7"));
         placeholder.Margin = new Thickness(9, 0, 4, 0);
         placeholder.IsHitTestVisible = false;
         search.Background = Clear;
         search.Foreground = Brushes.White;
-        search.CaretBrush = BrushOf("#EAD9FF");
-        search.SelectionBrush = BrushOf("#7355A3");
+        search.CaretBrush = ThemeBrush("#EAD9FF");
+        search.SelectionBrush = ThemeBrush("#7355A3");
         search.SelectionTextBrush = Brushes.White;
         search.SelectionOpacity = .9;
         search.BorderThickness = new Thickness(0);
@@ -363,16 +390,26 @@ sealed partial class FylrWindow : Window
         searchHost.Children.Add(search);
         searchHost.Children.Add(placeholder);
         Put(searchLine, searchHost);
-        var searchSurface = FrameSurface(searchLine, "#201D34", "#8018132D", 10, Box(0, 2), BrushOf("#A36D5D9D"));
+        var searchSurface = FrameSurface(searchLine, "#201D34", "#8018132D", 10, Box(0, 2), ThemeBrush("#A36D5D9D"));
         searchSurface.Height = 39;
         searchSurface.VerticalAlignment = VerticalAlignment.Center;
         searchSurface.MaxWidth = 590;
+        searchSurface.Margin = new Thickness(8, 0, 8, 0);
         At(tools, searchSurface, 0, 1);
         var topRight = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        fileCommands.Margin = new Thickness(0, 0, 6, 0);
+        topRight.Children.Add(fileCommands);
         topRight.Children.Add(IconButton("\uE95F", "Toggle preview pane", () => { prefs.Preview = !prefs.Preview; Save(); UpdatePreview(); }));
-        topRight.Children.Add(IconButton("\uE713", "Appearance and settings", () => Navigate(Settings)));
+        topRight.Children.Add(IconButton("\uE713", "Settings", OpenSettings));
         topRight.Children.Add(BuildMainMenuButton());
         At(tools, topRight, 0, 2);
+        tools.SizeChanged += (_, args) =>
+        {
+            var width = args.NewSize.Width;
+            address.Width = Math.Clamp(width * .19 - 36, 92, 175);
+            shortcut.Visibility = width < 1010 ? Visibility.Collapsed : Visibility.Visible;
+            ResizeFolderCommands();
+        };
         var toolSurface = FrameSurface(tools, "#19172A", "#18181229");
         toolSurface.BorderBrush = Edge;
         toolSurface.BorderThickness = new Thickness(0, 0, 0, 1);
@@ -394,7 +431,7 @@ sealed partial class FylrWindow : Window
         At(contentGrid, page, 0, 0);
         Grid.SetRowSpan(page, 2);
         previewBorder = FrameSurface(new ScrollViewer { Content = preview, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
-            "#211E34", "#3025213D", 12, new Thickness(15), BrushOf("#48AD95D2"));
+            "#211E34", "#3025213D", 12, new Thickness(15), ThemeBrush("#48AD95D2"));
         previewBorder.Width = 266;
         previewBorder.Margin = new Thickness(0, 22, 18, 18);
         previewBorder.Visibility = Visibility.Collapsed;
@@ -485,7 +522,7 @@ sealed partial class FylrWindow : Window
             Put(body, remove, Dock.Right);
             Put(body, action);
             var tabSurface = Pill(body, index == currentTab ? SurfaceBrush("#2C2446", "#4B392857") : Clear, 8, Box(1, 0),
-                index == currentTab ? BrushOf("#483760") : null);
+                index == currentTab ? ThemeBrush("#483760") : null);
             tabSurface.Width = 148;
             tabSurface.Height = 34;
             tabSurface.Margin = new Thickness(0, 0, 5, 0);
@@ -541,7 +578,7 @@ sealed partial class FylrWindow : Window
         for (var i = 0; i < drives.Count; i++)
         {
             var drive = drives[i];
-            var color = BrushOf(Accents[i % Accents.Length]);
+            var color = DriveAccent(i);
             SideLink(drive.Name, DriveTitle(drive) + "  (" + drive.Name[..2] + ")", "\uEDA2", color);
         }
         SideLabel("WORKSPACES", 23);
@@ -552,7 +589,7 @@ sealed partial class FylrWindow : Window
         saveWorkspace.Padding = Box(10, 7);
         sidebar.Children.Add(saveWorkspace);
         SideLabel("PREFERENCES", 22);
-        SideLink(Settings, "Appearance", "\uE790");
+        SideLink(Settings, "Settings", "\uE713");
     }
 
     void SideLabel(string title, double top = 0)
@@ -580,7 +617,7 @@ sealed partial class FylrWindow : Window
         button.Padding = Box(7, 4);
         button.Height = 33;
         button.Margin = new Thickness(0, 0, 0, 3);
-        if (active) { button.Background = SurfaceBrush("#33274D", "#61382B57"); button.BorderBrush = BrushOf("#78553F76"); }
+        if (active) { button.Background = SurfaceBrush("#33274D", "#61382B57"); button.BorderBrush = ThemeBrush("#78553F76"); }
         if (!destination.StartsWith('@')) button.ContextMenu = ItemMenu(destination);
         if (destination.StartsWith("@work:", StringComparison.Ordinal))
         {
@@ -593,13 +630,13 @@ sealed partial class FylrWindow : Window
     string LabelFor(string location) => location switch
     {
         Home => "Home", Favorites => "Favourites", Recent => "Recent", Tags => "Tags", Network => "Network",
-        Settings => "Appearance", Search => "Search", _ => drives.Find(d => d.Name.Equals(location, StringComparison.OrdinalIgnoreCase)) is DriveInfo drive
+        Settings => "Settings", Search => "Search", _ => drives.Find(d => d.Name.Equals(location, StringComparison.OrdinalIgnoreCase)) is DriveInfo drive
             ? $"{DriveTitle(drive)} ({drive.Name[..2]})" : Path.GetFileName(location.TrimEnd(Path.DirectorySeparatorChar)) is { Length: > 0 } name ? name : location
     };
 
     static string IconFor(string location) => location switch
     {
-        Home => "\uE80F", Favorites => "\uE734", Recent => "\uE823", Tags => "\uE8EC", Network => "\uE968", Settings => "\uE790", Search => "\uE721",
+        Home => "\uE80F", Favorites => "\uE734", Recent => "\uE823", Tags => "\uE8EC", Network => "\uE968", Settings => "\uE713", Search => "\uE721",
         _ => Path.GetPathRoot(location)?.Equals(location, StringComparison.OrdinalIgnoreCase) == true ? "\uEDA2" : "\uE838"
     };
 

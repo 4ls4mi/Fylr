@@ -16,8 +16,8 @@ sealed partial class FylrWindow
     static readonly Geometry Squircle = ArtworkGeometry("M 50,0 C 91,0 100,9 100,50 C 100,91 91,100 50,100 C 9,100 0,91 0,50 C 0,9 9,0 50,0 Z");
     static readonly Geometry BackdropSquircle = ArtworkGeometry(
         "M 16,0 H 84 C 97,0 100,3 100,16 V 84 C 100,97 97,100 84,100 H 16 C 3,100 0,97 0,84 V 16 C 0,3 3,0 16,0 Z");
-    static readonly Brush BackdropRim = BrushOf("#70A188BC");
-    static readonly Brush BackdropShade = MakeBackdropShade();
+    static readonly Brush BackdropRim = ThemeBrush("#70A188BC");
+    static Brush backdropShade = MakeBackdropShade();
     static readonly Geometry FolderBack = ArtworkGeometry("M 2,12 Q 2,5 9,5 H 24 Q 28,5 31,9 L 37,14 H 69 Q 76,14 76,21 V 49 H 2 Z");
     static readonly Geometry FolderFront = ArtworkGeometry("M 14,21 H 72 Q 79,21 77,28 L 70,51 Q 69,56 63,56 H 8 Q 2,56 3,50 L 7,28 Q 8,21 14,21 Z");
     static readonly Geometry FileSheet = ArtworkGeometry("M 12,2 H 38 L 55,19 V 58 Q 55,65 48,65 H 12 Q 5,65 5,58 V 9 Q 5,2 12,2 Z");
@@ -30,6 +30,7 @@ sealed partial class FylrWindow
     };
 
     readonly ConcurrentDictionary<string, Lazy<Task<ImageSource?>>> folderIcons = new(StringComparer.OrdinalIgnoreCase);
+    readonly ConcurrentDictionary<string, Lazy<Task<ImageSource?>>> systemIcons = new(StringComparer.OrdinalIgnoreCase);
 
     static bool HasExtension(string path, string extension) => Path.GetExtension(path).Equals(extension, StringComparison.OrdinalIgnoreCase);
 
@@ -63,18 +64,25 @@ sealed partial class FylrWindow
         var custom = FileArtwork(entry);
         var icon = ItemIcon(glyph, size, accent, !isDrive && entry.Folder, custom);
         art.Children.Add(icon);
-        if (custom == null && entry.Folder && !isDrive && icon.Child is Grid plate && plate.Children[0] is Border symbol)
-            LoadWindowsFolderArtwork(entry.Path, symbol);
+        if (custom == null && !isDrive && icon.Child is Grid plate && plate.Children[0] is Border symbol)
+            LoadFileArtwork(entry, symbol);
         return art;
     }
 
-    void LoadWindowsFolderArtwork(string path, Border artwork)
+    void LoadFileArtwork(FileEntry entry, Border artwork)
     {
+        var useSystem = entry.Folder ? prefs.WindowsFolderIcons : prefs.WindowsFileIcons;
+        if (!entry.Folder && !useSystem) return;
         artwork.Loaded += async (_, _) =>
         {
-            var windowsIcon = await folderIcons.GetOrAdd(path, source => new Lazy<Task<ImageSource?>>(
-                () => PreviewWork(() => ReadWindowsFolderIcon(source)))).Value;
-            if (windowsIcon != null && artwork.IsLoaded) artwork.Child = IconImage(windowsIcon);
+            var picture = entry.Folder
+                ? await folderIcons.GetOrAdd(entry.Path, path => new Lazy<Task<ImageSource?>>(
+                    () => PreviewWork(() => ReadWindowsFolderIcon(path)))).Value
+                : null;
+            if (picture == null && useSystem && artwork.IsLoaded)
+                picture = await systemIcons.GetOrAdd(entry.Path, path => new Lazy<Task<ImageSource?>>(
+                    () => PreviewWork<ImageSource?>(() => Native.SystemIcon(path, 256)))).Value;
+            if (picture != null && artwork.IsLoaded) artwork.Child = IconImage(picture);
         };
     }
 
@@ -95,14 +103,14 @@ sealed partial class FylrWindow
                 archive ? ArchiveBackdropSymbol(size) : DefaultArtwork(glyph, size * .75, tone, entry.Folder)
         };
         layers.Children.Add(artwork);
-        if (custom == null && entry.Folder) LoadWindowsFolderArtwork(entry.Path, artwork);
+        if (custom == null) LoadFileArtwork(entry, artwork);
 
         var selection = new Border { IsHitTestVisible = false };
         selection.SetBinding(Border.BackgroundProperty, new Binding(nameof(Border.Background)) { Source = frame });
         layers.Children.Add(selection);
         layers.Children.Add(new Border
         {
-            Height = size * .54, VerticalAlignment = VerticalAlignment.Bottom, Background = BackdropShade,
+            Height = size * .54, VerticalAlignment = VerticalAlignment.Bottom, Background = backdropShade,
             IsHitTestVisible = false
         });
 
@@ -127,10 +135,10 @@ sealed partial class FylrWindow
     static Brush MakeBackdropShade()
     {
         var shade = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
-        shade.GradientStops.Add(new GradientStop(Color.FromArgb(0, 18, 13, 27), .03));
-        shade.GradientStops.Add(new GradientStop(Color.FromArgb(35, 16, 11, 28), .36));
-        shade.GradientStops.Add(new GradientStop(Color.FromArgb(230, 18, 13, 27), .79));
-        shade.GradientStops.Add(new GradientStop(Color.FromRgb(18, 13, 27), 1));
+        shade.GradientStops.Add(new GradientStop(ThemeColors.Tint(Color.FromArgb(0, 18, 13, 27)), .03));
+        shade.GradientStops.Add(new GradientStop(ThemeColors.Tint(Color.FromArgb(35, 16, 11, 28)), .36));
+        shade.GradientStops.Add(new GradientStop(ThemeColors.Tint(Color.FromArgb(230, 18, 13, 27)), .79));
+        shade.GradientStops.Add(new GradientStop(ThemeColors.Tint(Color.FromRgb(18, 13, 27)), 1));
         shade.Freeze();
         return shade;
     }
@@ -139,9 +147,9 @@ sealed partial class FylrWindow
     {
         var center = new Point(.39, .22);
         var fill = new RadialGradientBrush { Center = center, GradientOrigin = center, RadiusX = .82, RadiusY = .86 };
-        fill.GradientStops.Add(new GradientStop(Blend(tone, Color.FromRgb(126, 94, 190), .34, 255), 0));
-        fill.GradientStops.Add(new GradientStop(Blend(tone, Color.FromRgb(55, 41, 79), .68, 255), .58));
-        fill.GradientStops.Add(new GradientStop(Color.FromRgb(38, 29, 54), 1));
+        fill.GradientStops.Add(new GradientStop(Blend(tone, ThemeColors.Tint(Color.FromRgb(126, 94, 190)), .34, 255), 0));
+        fill.GradientStops.Add(new GradientStop(Blend(tone, ThemeColors.Tint(Color.FromRgb(55, 41, 79)), .68, 255), .58));
+        fill.GradientStops.Add(new GradientStop(ThemeColors.Tint(Color.FromRgb(38, 29, 54)), 1));
         return fill;
     }
 
@@ -152,11 +160,11 @@ sealed partial class FylrWindow
             Width = size * .40, Height = size * .50, CornerRadius = new CornerRadius(size * .06, size * .13, size * .06, size * .06),
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, size * .09, size * .07), BorderThickness = new Thickness(1),
-            BorderBrush = BrushOf("#C2E5D0FF"),
-            Background = VerticalGradient(Color.FromArgb(156, 213, 179, 253), Color.FromRgb(87, 52, 133)),
+            BorderBrush = ThemeBrush("#C2E5D0FF"),
+            Background = VerticalGradient(ThemeColors.Tint(Color.FromArgb(156, 213, 179, 253)), ThemeColors.Tint(Color.FromRgb(87, 52, 133))),
             Child = new TextBlock
             {
-                Text = "ZIP", FontSize = size * .145, FontWeight = FontWeights.Bold, Foreground = BrushOf("#FAF0FF"),
+                Text = "ZIP", FontSize = size * .145, FontWeight = FontWeights.Bold, Foreground = ThemeBrush("#FAF0FF"),
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false
             }
         };
@@ -217,7 +225,7 @@ sealed partial class FylrWindow
         var plate = new Grid();
         var rim = new System.Windows.Shapes.Path
         {
-            Data = Squircle, Stretch = Stretch.Fill, Stroke = BrushOf("#54DCDAFF"), StrokeThickness = 1
+            Data = Squircle, Stretch = Stretch.Fill, Stroke = ThemeBrush("#54DCDAFF"), StrokeThickness = 1
         };
         var symbol = new Border { Child = picture != null ? IconImage(picture) : DefaultArtwork(glyph, size, tone, folder) };
         plate.Children.Add(symbol);
@@ -226,7 +234,8 @@ sealed partial class FylrWindow
         {
             Width = size, Height = size, Clip = mask,
             HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
-            Background = VerticalGradient(Blend(tone, Color.FromRgb(51, 40, 87), .62, 245), Blend(tone, Color.FromRgb(27, 20, 52), .88, 245)),
+            Background = VerticalGradient(Blend(tone, ThemeColors.Tint(Color.FromRgb(51, 40, 87)), .62, 245),
+                Blend(tone, ThemeColors.Tint(Color.FromRgb(27, 20, 52)), .88, 245)),
             Child = plate
         };
     }
@@ -244,14 +253,14 @@ sealed partial class FylrWindow
 
         var art = new Grid { Width = size * .69, Height = size * .69 };
         var artTop = Blend(tone, Colors.White, .50, 255);
-        var artBottom = Blend(tone, Color.FromRgb(62, 53, 131), .28, 255);
+        var artBottom = Blend(tone, ThemeColors.Tint(Color.FromRgb(62, 53, 131)), .28, 255);
         var face = VerticalGradient(artTop, artBottom);
         var stroke = new SolidColorBrush(Blend(tone, Colors.White, .6, 210));
         var drawing = new System.Windows.Controls.Canvas { Width = 80, Height = 68 };
         var back = new System.Windows.Shapes.Path { Data = folder ? FolderBack : FileSheet, Fill = face, Stroke = stroke, StrokeThickness = 1.6 };
         if (folder)
         {
-            back.Fill = VerticalGradient(artBottom, Blend(tone, Color.FromRgb(44, 35, 87), .52, 255));
+            back.Fill = VerticalGradient(artBottom, Blend(tone, ThemeColors.Tint(Color.FromRgb(44, 35, 87)), .52, 255));
             drawing.Children.Add(back);
             drawing.Children.Add(new System.Windows.Shapes.Path { Data = FolderFront, Fill = face, Stroke = stroke, StrokeThickness = 1.6 });
         }
@@ -262,7 +271,7 @@ sealed partial class FylrWindow
             var detail = new System.Windows.Shapes.Path
             {
                 Data = new GeometryGroup { Children = { FileFold, FileLines } },
-                Stroke = new SolidColorBrush(Blend(tone, Color.FromRgb(46, 39, 101), .55, 240)), StrokeThickness = 2.3,
+                Stroke = new SolidColorBrush(Blend(tone, ThemeColors.Tint(Color.FromRgb(46, 39, 101)), .55, 240)), StrokeThickness = 2.3,
                 StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round
             };
             Canvas.SetLeft(detail, 10);

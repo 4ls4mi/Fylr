@@ -96,11 +96,12 @@ sealed partial class FylrWindow
         drawnItems.Clear();
         header.Children.Clear();
         scroll.Content = null;
+        RenderFolderCommands();
         if (Location == Settings)
         {
-            RenderHeading("Appearance", "Personalize your workspace", false);
+            RenderHeading("Settings", "");
             scroll.Content = SettingsPage();
-            SetStatus("Appearance");
+            SetStatus("Settings");
         }
         else if (Location == Home)
         {
@@ -118,8 +119,11 @@ sealed partial class FylrWindow
                 Network => "Open a shared folder or share an item on your local network",
                 _ => Location
             };
-            RenderHeading(Location == Search ? "Search results" : LabelFor(Location), subtitle, true);
             var body = PageBody();
+            if (Location.StartsWith('@'))
+                RenderHeading(Location == Search ? "Search results" : LabelFor(Location), subtitle);
+            else
+                body.Margin = new Thickness(8, 8, 8, 8);
             if (Location == Network)
             {
                 body.Children.Add(NetworkPanel());
@@ -187,42 +191,65 @@ sealed partial class FylrWindow
 
     StackPanel PageBody() => new() { Margin = new Thickness(30, 0, 30, 14) };
 
-    void RenderHeading(string title, string subtitle, bool canChangeView, bool home = false)
+    void RenderFolderCommands()
     {
-        var bar = Horizontal();
-        bar.Margin = new Thickness(30, 20, 30, home ? 22 : 18);
-        var commands = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        fileCommands.Children.Clear();
+        fileCommands.Visibility = Location == Settings ? Visibility.Collapsed : Visibility.Visible;
+        if (Location == Settings) return;
+
         if (!Location.StartsWith('@'))
         {
-            commands.Children.Add(Capsule("\uE710", "New", () => NewMenu(commands)));
-            commands.Children.Add(Capsule("\uE77F", "Paste", () => Paste(Location)));
+            var create = Capsule("\uE710", "New", () => { });
+            create.Click += (_, _) => NewMenu(create);
+            fileCommands.Children.Add(create);
+            fileCommands.Children.Add(Capsule("\uE77F", "Paste", () => Paste(Location)));
         }
-        if (canChangeView)
+
+        var sort = Capsule("\uE8CB", "Sort", () => { });
+        SetDropdown(sort, new[] { "Name", "Modified", "Size", "Type" }.Select(v => CheckedMenu(v, prefs.Sort == v, () => { prefs.Sort = v; Save(); RenderContent(); })).Append(
+            CheckedMenu("Group by type", prefs.Group, () => { prefs.Group = !prefs.Group; Save(); RenderContent(); })));
+        fileCommands.Children.Add(sort);
+        var view = Capsule("\uE80A", "View", () => { });
+        SetDropdown(view, Views.Select(v => CheckedMenu(v, CurrentView == v, () => { prefs.Layouts[ViewKey] = v; Save(); RenderContent(); })));
+        fileCommands.Children.Add(view);
+        ResizeFolderCommands();
+    }
+
+    void ResizeFolderCommands()
+    {
+        var compact = ActualWidth < 1060;
+        foreach (var button in fileCommands.Children.OfType<Button>())
         {
-            var sort = Capsule("\uE8CB", "Sort", () => { });
-            SetDropdown(sort, new[] { "Name", "Modified", "Size", "Type" }.Select(v => CheckedMenu(v, prefs.Sort == v, () => { prefs.Sort = v; Save(); RenderContent(); })).Append(
-                CheckedMenu("Group by type", prefs.Group, () => { prefs.Group = !prefs.Group; Save(); RenderContent(); })));
-            commands.Children.Add(sort);
-            var view = Capsule("\uE80A", "View", () => { });
-            SetDropdown(view, Views.Select(v => CheckedMenu(v, CurrentView == v, () => { prefs.Layouts[ViewKey] = v; Save(); RenderContent(); })));
-            commands.Children.Add(view);
+            if (button.Content is Panel panel && panel.Children[^1] is TextBlock caption)
+            {
+                caption.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+                System.Windows.Automation.AutomationProperties.SetName(button, caption.Text);
+            }
+            button.Padding = compact ? Box(8, 5) : Box(10, 6);
+            button.Margin = new Thickness(5, 0, 0, 0);
         }
-        Put(bar, commands, Dock.Right);
+    }
+
+    void RenderHeading(string title, string subtitle, bool home = false)
+    {
         var labels = new StackPanel();
+        labels.Margin = new Thickness(30, 20, 30, home ? 22 : 18);
         var titleText = Text(title, home ? 38 : 32, Ink, FontWeights.SemiBold);
         labels.Children.Add(titleText);
-        var note = Text(subtitle, 13, Muted);
-        note.Margin = new Thickness(0, 4, 0, 0);
-        labels.Children.Add(note);
-        Put(bar, labels);
-        header.Children.Add(bar);
+        if (subtitle.Length > 0)
+        {
+            var note = Text(subtitle, 13, Muted);
+            note.Margin = new Thickness(0, 4, 0, 0);
+            labels.Children.Add(note);
+        }
+        header.Children.Add(labels);
     }
 
     Button Capsule(string glyph, string label, Action action)
     {
         var button = ButtonFor(Inline(glyph, label, Ink, 12), action, label);
         button.Background = SurfaceBrush("#27233B", "#32282042");
-        button.BorderBrush = BrushOf("#64585078");
+        button.BorderBrush = ThemeBrush("#64585078");
         button.Padding = Box(11, 7);
         button.Margin = new Thickness(7, 0, 0, 0);
         return button;
@@ -256,8 +283,9 @@ sealed partial class FylrWindow
 
     void RenderHome()
     {
-        RenderHeading("Home", "Your drives, folders, and recent files", true, true);
+        RenderHeading("Home", "Your drives, folders, and recent files", true);
         var body = PageBody();
+        if (BuildHomeBanner() is { } banner) body.Children.Add(banner);
         body.Children.Add(Section("Drives & storage", $"{drives.Count} {(drives.Count == 1 ? "drive" : "drives")}"));
         if (drives.Count == 0) body.Children.Add(EmptyState("\uEDA2", "No drives are available", ""));
         else if (CurrentView == "Tiles")
@@ -327,7 +355,7 @@ sealed partial class FylrWindow
 
     Border DriveCard(DriveInfo drive, int index)
     {
-        var accent = BrushOf(Accents[index % Accents.Length]);
+        var accent = DriveAccent(index);
         var panel = new StackPanel();
         var top = Horizontal();
         var iconPanel = ItemIcon("\uEDA2", 40, accent, false, FindPresetIcon(drive.Name, false));
@@ -391,8 +419,8 @@ sealed partial class FylrWindow
         track.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1 - Math.Clamp(ratio, 0, 1), GridUnitType.Star) });
         var baseCoat = new Border
         {
-            Background = VerticalGradient(Color.FromArgb(55, 186, 177, 218), Color.FromArgb(23, 109, 94, 144)),
-            BorderBrush = BrushOf("#329A89BB"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(height / 2)
+            Background = VerticalGradient(ThemeColors.Tint(Color.FromArgb(55, 186, 177, 218)), ThemeColors.Tint(Color.FromArgb(23, 109, 94, 144))),
+            BorderBrush = ThemeBrush("#329A89BB"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(height / 2)
         };
         Grid.SetColumnSpan(baseCoat, 2);
         At(track, baseCoat, 0, 0);
@@ -412,7 +440,7 @@ sealed partial class FylrWindow
     Border HomeEmpty(string glyph, string heading, string text)
     {
         var row = Horizontal();
-        var box = Pill(Glyph(glyph, 17, Violet), BrushOf("#32284C"), 8);
+        var box = Pill(Glyph(glyph, 17, Violet), ThemeBrush("#32284C"), 8);
         box.Width = 34;
         box.Height = 34;
         box.Margin = new Thickness(0, 0, 13, 0);
@@ -484,6 +512,17 @@ sealed partial class FylrWindow
             foreach (var entry in entries) stack.Children.Add(FileTile(entry, layout, driveCards));
             return stack;
         }
+        if (!driveCards && (layout is "Extra large icons" or "Large icons" or "Medium icons") && entries.Count > 0)
+        {
+            var tiles = entries.Select(entry => FileTile(entry, layout, false)).ToList();
+            var adaptive = new AdaptiveTilePanel(tiles[0].Width, tiles[0].Height / tiles[0].Width, prefs.WiderItems ? 12 : 7);
+            foreach (var tile in tiles)
+            {
+                tile.Margin = new Thickness(0);
+                adaptive.Children.Add(new Viewbox { Child = tile, Stretch = Stretch.Uniform });
+            }
+            return adaptive;
+        }
         var grid = new WrapPanel { Orientation = Orientation.Horizontal };
         foreach (var entry in entries) grid.Children.Add(FileTile(entry, layout, driveCards));
         return grid;
@@ -531,8 +570,8 @@ sealed partial class FylrWindow
 
     Border FileTile(FileEntry entry, string layout, bool isDrive)
     {
-        var accent = isDrive ? BrushOf(Accents[Math.Max(0, drives.FindIndex(d => d.Name == entry.Path)) % Accents.Length]) :
-            entry.Folder ? BrushOf("#D3A3FF") : entry.Kind == "ZIP file" ? BrushOf("#F4B877") : BrushOf("#A6B9FF");
+        var accent = isDrive ? DriveAccent(Math.Max(0, drives.FindIndex(d => d.Name == entry.Path))) :
+            entry.Folder ? ThemeBrush("#D3A3FF") : entry.Kind == "ZIP file" ? BrushOf("#F4B877") : ThemeBrush("#A6B9FF");
         var (width, height, iconSize) = layout switch
         {
             "Extra large icons" => (236d, 172d, 95d), "Large icons" => (186d, 141d, 73d),
@@ -635,8 +674,8 @@ sealed partial class FylrWindow
     void PaintSelection(Border panel, string path, bool hovered)
     {
         var selected = selection.Contains(path);
-        panel.Background = selected ? BrushOf("#694F376F") : hovered ? BrushOf("#373E2E5C") : Clear;
-        panel.BorderBrush = selected ? BrushOf("#A9C6AAFF") : hovered ? BrushOf("#698E6BBF") : Clear;
+        panel.Background = selected ? ThemeBrush("#694F376F") : hovered ? ThemeBrush("#373E2E5C") : Clear;
+        panel.BorderBrush = selected ? ThemeBrush("#A9C6AAFF") : hovered ? ThemeBrush("#698E6BBF") : Clear;
     }
 
     void SelectItem(string path, ModifierKeys modifiers)
@@ -709,7 +748,7 @@ sealed partial class FylrWindow
             VerticalAlignment = VerticalAlignment.Bottom,
             Margin = new Thickness(size * .08, 0, size * .08, size * .09)
         };
-        var title = Text(entry.Name, 13, BrushOf("#FFF8FF"), FontWeights.SemiBold);
+        var title = Text(entry.Name, 13, ThemeBrush("#FFF8FF"), FontWeights.SemiBold);
         title.TextWrapping = TextWrapping.Wrap;
         title.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
         title.LineHeight = 16;
@@ -727,7 +766,7 @@ sealed partial class FylrWindow
             VerticalAlignment = VerticalAlignment.Center, HorizontalContentAlignment = HorizontalAlignment.Stretch,
             Margin = new Thickness(0, 0, 8, 0)
         };
-        var note = Text("Calculating…", 11, BrushOf("#E6DBF0"));
+        var note = Text("Calculating…", 11, ThemeBrush("#E6DBF0"));
         At(line, track, 0, 0);
         At(line, note, 0, 1);
         footer.Children.Add(line);
@@ -779,7 +818,7 @@ sealed partial class FylrWindow
         finally { sizeWorkers.Release(); }
     }
 
-    static BitmapSource? Bitmap(string path, int width)
+    static BitmapSource? Bitmap(string path, int width, bool capLongestEdge = false)
     {
         try
         {
@@ -790,10 +829,20 @@ sealed partial class FylrWindow
                 frame.Freeze();
                 return frame;
             }
+            var decodeWidth = width;
+            var decodeHeight = 0;
+            if (capLongestEdge && width > 0)
+            {
+                var frame = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.OnDemand).Frames[0];
+                decodeWidth = frame.PixelWidth >= frame.PixelHeight && frame.PixelWidth > width ? width : 0;
+                decodeHeight = frame.PixelHeight > frame.PixelWidth && frame.PixelHeight > width ? width : 0;
+                stream.Position = 0;
+            }
             var bitmap = new BitmapImage();
             bitmap.BeginInit();
             bitmap.CacheOption = BitmapCacheOption.OnLoad;
-            bitmap.DecodePixelWidth = width;
+            bitmap.DecodePixelWidth = decodeWidth;
+            bitmap.DecodePixelHeight = decodeHeight;
             bitmap.StreamSource = stream;
             bitmap.EndInit();
             bitmap.Freeze();
@@ -813,7 +862,7 @@ sealed partial class FylrWindow
         var host = new Border
         {
             Width = width, Height = height, CornerRadius = new CornerRadius(5), VerticalAlignment = VerticalAlignment.Center,
-            Visibility = Visibility.Collapsed, BorderBrush = BrushOf("#5AAE9FCB"), BorderThickness = new Thickness(1),
+            Visibility = Visibility.Collapsed, BorderBrush = ThemeBrush("#5AAE9FCB"), BorderThickness = new Thickness(1),
             Clip = new RectangleGeometry(new Rect(0, 0, width, height), 5, 5)
         };
         host.Loaded += async (_, _) =>
@@ -828,13 +877,13 @@ sealed partial class FylrWindow
             if (!entry.Folder && !IsText(entry.Path) && !IsZip(entry.Path)) return;
             var text = await GetGlimpse(entry);
             if (text.Length == 0) return;
-            host.Background = BrushOf(overlay ? "#F0282033" : "#AB302444");
+            host.Background = ThemeBrush(overlay ? "#F0282033" : "#AB302444");
             if (overlay)
             {
                 var lines = new StackPanel { Margin = new Thickness(5, 3, 4, 3) };
                 foreach (var part in text.Split('\n', 4).Take(3))
                 {
-                    var caption = Text(part.TrimEnd('\r'), width < 64 ? 9 : 10, BrushOf("#F2E9FF"));
+                    var caption = Text(part.TrimEnd('\r'), width < 64 ? 9 : 10, ThemeBrush("#F2E9FF"));
                     caption.FontFamily = new FontFamily("Cascadia Mono");
                     lines.Children.Add(caption);
                 }
@@ -844,7 +893,7 @@ sealed partial class FylrWindow
             {
                 host.Child = new TextBlock
                 {
-                    Text = text, FontSize = width < 45 ? 7 : width < 94 ? 9 : 10, TextWrapping = TextWrapping.NoWrap, Foreground = BrushOf("#F0E6FC"),
+                    Text = text, FontSize = width < 45 ? 7 : width < 94 ? 9 : 10, TextWrapping = TextWrapping.NoWrap, Foreground = ThemeBrush("#F0E6FC"),
                     FontFamily = new FontFamily("Cascadia Mono"), Margin = new Thickness(overlap + 4, 4, 4, 2), ClipToBounds = true
                 };
             }
@@ -904,7 +953,7 @@ sealed partial class FylrWindow
         finally { previewWorkers.Release(); }
     }
 
-    async void UpdatePreview()
+    void UpdatePreview()
     {
         if (previewBorder == null) return;
         var path = selection.Count == 1 ? selection.First() : null;
@@ -924,16 +973,6 @@ sealed partial class FylrWindow
         open.Margin = new Thickness(0, 12, 0, 4);
         pane.Children.Add(open);
         preview.Content = pane;
-        var thumb = await GetThumb(entry);
-        if (thumb != null)
-            pane.Children.Add(new Image { Source = thumb, MaxHeight = 180, Margin = new Thickness(0, 10, 0, 5), Stretch = Stretch.Uniform });
-        var words = await GetGlimpse(entry);
-        if (words.Length > 0)
-        {
-            var details = Text(words, 11.5, Muted);
-            details.Margin = new Thickness(0, 7, 0, 0);
-            details.TextWrapping = TextWrapping.Wrap;
-            pane.Children.Add(details);
-        }
+        AddInfoPreview(entry, pane);
     }
 }

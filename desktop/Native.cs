@@ -106,7 +106,7 @@ static class Native
         var ok = DwmSetWindowAttribute(hwnd, 38, ref backdrop, sizeof(int)) == 0;
         var state = style switch { "Acrylic" or "Acrylic light" or "Acrylic dark" when !ok => 4, "Blur" or "Glass" => 3, "Translucent" => 2, _ => 0 };
         var tint = style == "Glass" ? 0x472D1A22u : dark == 0 ? 0x973F3A52u : 0x972D1A22u;
-        SetAccent(hwnd, state, tint);
+        SetAccent(hwnd, state, ThemeColors.TintAbgr(tint));
     }
 
     const string PersonalizationKey = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
@@ -131,7 +131,7 @@ static class Native
                 DwmExtendFrameIntoClientArea(hwnd, ref margins) == 0) return true;
         }
 
-        return SetAccent(hwnd, 4, dark == 0 ? 0xA34D3B55u : 0x922B1A23u);
+        return SetAccent(hwnd, 4, ThemeColors.TintAbgr(dark == 0 ? 0xA34D3B55u : 0x922B1A23u));
     }
 
     public static void ExtendGlass(IntPtr hwnd)
@@ -199,7 +199,13 @@ static class Native
         finally { if (operation != null) Marshal.ReleaseComObject(operation); }
     }
 
-    public static BitmapSource? Thumbnail(string path, int width)
+    const int ShellMayReturnLargerImage = 0x01, ShellIconOnly = 0x04, ShellThumbnailOnly = 0x08;
+
+    public static BitmapSource? Thumbnail(string path, int width) => ShellBitmap(path, width, ShellMayReturnLargerImage | ShellThumbnailOnly);
+
+    public static BitmapSource? SystemIcon(string path, int width) => ShellBitmap(path, width, ShellMayReturnLargerImage | ShellIconOnly);
+
+    static BitmapSource? ShellBitmap(string path, int width, int flags)
     {
         var iid = typeof(ShellImage).GUID;
         try
@@ -207,7 +213,7 @@ static class Native
             if (SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out var factory) != 0 || factory == null) return null;
             try
             {
-                if (factory.GetImage(new ImageSize(width, width), 0x09, out var handle) != 0 || handle == IntPtr.Zero) return null;
+                if (factory.GetImage(new ImageSize(width, width), flags, out var handle) != 0 || handle == IntPtr.Zero) return null;
                 try
                 {
                     var image = Imaging.CreateBitmapSourceFromHBitmap(handle, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());

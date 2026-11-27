@@ -45,7 +45,7 @@ sealed partial class FylrWindow
             var s when s.Contains("folder") || s.Contains("library") => ("\uE8B7", "#FAC48D"),
             _ => ("\uE712", "#CEAEFF")
         };
-        var accent = BrushOf(color ?? tone);
+        var accent = color == null && tone == "#CEAEFF" ? ThemeBrush(tone) : BrushOf(color ?? tone);
         return new MenuItem { Header = text, Icon = Glyph(glyph ?? symbol, 15, accent), BorderBrush = accent };
     }
 
@@ -343,7 +343,7 @@ sealed partial class FylrWindow
         footer.Children.Add(cancel);
         var save = ButtonFor(confirm, () => dialog.DialogResult = true);
         save.IsDefault = true;
-        save.Background = BrushOf("#493467");
+        save.Background = ThemeBrush("#493467");
         save.Margin = new Thickness(7, 0, 0, 0);
         footer.Children.Add(save);
         Put(content, footer, Dock.Bottom);

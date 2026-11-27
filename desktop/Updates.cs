@@ -25,15 +25,13 @@ sealed partial class FylrWindow
     readonly UpdateChannel? updateChannel = UpdateChannel.Open();
     FylrRelease? availableRelease;
     string? readyInstaller;
-    string updateStatus = $"Fylr {UpdateChannel.CurrentVersion.ToString(3)}";
+    string updateStatus = "";
     double? updatePercent;
     bool updateBusy;
     bool updateInstalling;
     bool trayExitRequested;
     bool sessionEnding;
-    MenuItem? updateMenuAction;
-    TextBlock? updateMenuStatus;
-    ProgressBar? updateMenuProgress;
+    Action<string, string, bool>? refreshUpdateSettings;
     System.Windows.Forms.ToolStripMenuItem? trayUpdateStatus;
     System.Windows.Forms.ToolStripMenuItem? trayUpdateAction;
 
@@ -50,41 +48,69 @@ sealed partial class FylrWindow
         menu.MinWidth = 270;
         button.ContextMenu = menu;
         button.Click += (_, _) => menu.IsOpen = true;
-        menu.Items.Add(MenuAction("Appearance and settings", () => Navigate(Settings), null, "\uE713"));
-        menu.Items.Add(new Separator());
-        var automatic = new MenuItem { Header = "Update automatically", IsCheckable = true, IsChecked = prefs.AutomaticUpdates, StaysOpenOnClick = true };
-        automatic.IsEnabled = updateChannel != null && InstalledForUpdates;
+        menu.Items.Add(MenuAction("Settings", OpenSettings, null, "\uE713"));
+        menu.Items.Add(MenuAction("Send to system tray", MoveToTray, null, "\uE73F"));
+        return button;
+    }
+
+    StackPanel UpdateSettingsOptions()
+    {
+        var options = new StackPanel();
+        var automatic = new CheckBox { Content = "Update automatically", Padding = new Thickness(5, 0, 0, 0) };
         automatic.Click += (_, _) =>
         {
-            prefs.AutomaticUpdates = automatic.IsChecked;
-            if (automatic.IsChecked) prefs.LastUpdateAttempt = "";
+            prefs.AutomaticUpdates = automatic.IsChecked == true;
+            if (prefs.AutomaticUpdates) prefs.LastUpdateAttempt = "";
             Save();
-            if (automatic.IsChecked) _ = CheckForUpdates(false);
-            RefreshUpdateControls();
+            if (readyInstaller != null) ShowReadyUpdateStatus();
+            else RefreshUpdateControls();
+            if (prefs.AutomaticUpdates) _ = CheckForUpdates(false);
         };
-        menu.Items.Add(automatic);
-        var keepInTray = new MenuItem { Header = "Keep Fylr in the system tray on close", IsCheckable = true, IsChecked = prefs.KeepInTray, StaysOpenOnClick = true };
-        keepInTray.Click += (_, _) => { prefs.KeepInTray = keepInTray.IsChecked; Save(); };
-        menu.Items.Add(keepInTray);
-        updateMenuAction = MenuAction("Check for updates", () => _ = RunUpdateAction(), null, "\uE895");
-        updateMenuAction.StaysOpenOnClick = true;
-        menu.Items.Add(updateMenuAction);
-        updateMenuStatus = Text(updateStatus, 12, Muted);
-        AutomationProperties.SetLiveSetting(updateMenuStatus, AutomationLiveSetting.Polite);
-        updateMenuProgress = new ProgressBar
+
+        var status = Text("", 12, Muted);
+        status.Margin = new Thickness(0, 9, 0, 0);
+        status.TextWrapping = TextWrapping.Wrap;
+        AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+        var progress = new ProgressBar
         {
-            Minimum = 0, Maximum = 100, Height = 7, Width = 220, Margin = new Thickness(0, 7, 0, 1),
+            Minimum = 0, Maximum = 100, Height = 7, Margin = new Thickness(0, 7, 0, 0),
             Style = (Style)FindResource("FylrUpdateProgress")
         };
-        AutomationProperties.SetName(updateMenuProgress, "Update download progress");
-        var progressPane = new StackPanel { Margin = new Thickness(14, 4, 14, 9), IsHitTestVisible = false };
-        progressPane.Children.Add(updateMenuStatus);
-        progressPane.Children.Add(updateMenuProgress);
-        menu.Items.Add(progressPane);
-        menu.Items.Add(new Separator());
-        menu.Items.Add(MenuAction("Send to system tray", MoveToTray, null, "\uE73F"));
-        RefreshUpdateControls();
-        return button;
+        AutomationProperties.SetName(progress, "Update download progress");
+        var action = ButtonFor("Check for updates", () => _ = RunUpdateAction());
+        action.HorizontalAlignment = HorizontalAlignment.Left;
+        action.Margin = new Thickness(0, 11, 0, 0);
+        action.Padding = Box(12, 6);
+        action.Background = SurfaceBrush("#27233B", "#32282042");
+        action.BorderBrush = ThemeBrush("#64585078");
+        options.Children.Add(automatic);
+        options.Children.Add(status);
+        options.Children.Add(progress);
+        options.Children.Add(action);
+
+        Action<string, string, bool> render = (message, nextAction, enabled) =>
+        {
+            automatic.IsEnabled = enabled;
+            automatic.IsChecked = prefs.AutomaticUpdates;
+            status.Text = message;
+            status.Visibility = message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            progress.Visibility = updatePercent.HasValue ? Visibility.Visible : Visibility.Collapsed;
+            progress.Value = updatePercent.GetValueOrDefault();
+            action.Content = nextAction;
+            action.IsEnabled = enabled && !updateBusy && !updateInstalling;
+        };
+        void Attach()
+        {
+            refreshUpdateSettings = render;
+            RefreshUpdateControls();
+        }
+        options.Loaded += (_, _) => Attach();
+        options.Unloaded += (_, _) =>
+        {
+            if (ReferenceEquals(refreshUpdateSettings, render)) refreshUpdateSettings = null;
+        };
+        Attach();
+        return options;
     }
 
     void StartUpdates()
@@ -210,7 +236,7 @@ sealed partial class FylrWindow
             Directory.CreateDirectory(UpdateCache);
             await updateChannel!.Download(release, file, value => SetUpdateStatus($"Downloading {release.Version}… {value:0}%", value), updateLifetime.Token);
             readyInstaller = file;
-            SetUpdateStatus(prefs.AutomaticUpdates && IsVisible ? "Update ready. It will install when you close Fylr." : "Update downloaded and verified.", 100);
+            ShowReadyUpdateStatus();
             if (prefs.AutomaticUpdates && !IsVisible) BeginUpdateInstall("tray");
         }
         catch (Exception ex) when (UpdateFailure(ex))
@@ -273,24 +299,18 @@ sealed partial class FylrWindow
         RefreshUpdateControls();
     }
 
+    void ShowReadyUpdateStatus() => SetUpdateStatus(
+        prefs.AutomaticUpdates && IsVisible ? "Update ready. It will install when you close Fylr." : "Update downloaded and verified.", 100);
+
     void RefreshUpdateControls()
     {
         var enabled = updateChannel != null && InstalledForUpdates;
         var message = updateChannel == null ? "This build has no update channel." :
             !InstalledForUpdates ? "Install Fylr to use automatic updates." : updateStatus;
         var action = readyInstaller != null ? "Install update now" : availableRelease != null ? "Download update" : "Check for updates";
-        if (updateMenuStatus != null) updateMenuStatus.Text = message;
-        if (updateMenuProgress != null)
-        {
-            updateMenuProgress.Visibility = updatePercent.HasValue ? Visibility.Visible : Visibility.Collapsed;
-            updateMenuProgress.Value = updatePercent.GetValueOrDefault();
-        }
-        if (updateMenuAction != null)
-        {
-            updateMenuAction.Header = action;
-            updateMenuAction.IsEnabled = enabled && !updateBusy && !updateInstalling;
-        }
-        if (trayUpdateStatus != null) trayUpdateStatus.Text = message;
+        refreshUpdateSettings?.Invoke(message, action, enabled);
+        if (trayUpdateStatus != null)
+            trayUpdateStatus.Text = message.Length == 0 ? $"Fylr {UpdateChannel.CurrentVersion.ToString(3)}" : message;
         if (trayUpdateAction != null)
         {
             trayUpdateAction.Text = action;

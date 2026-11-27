@@ -353,6 +353,7 @@ sealed partial class FylrWindow
         thumbnails.Clear();
         glimpses.Clear();
         folderIcons.Clear();
+        systemIcons.Clear();
         RefreshDrives();
         RenderAll();
         if (Location == Search) { _ = Match(); ScheduleIndexRefresh(); }

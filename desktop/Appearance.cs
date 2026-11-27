@@ -17,12 +17,8 @@ sealed partial class FylrWindow
     StackPanel SettingsPage()
     {
         var page = PageBody();
-        var startup = new StackPanel();
-        var startWithWindows = Toggle("Start Fylr when I sign in to Windows", StartsWithWindows(), SetWindowsStartup);
-        startWithWindows.Click += (_, _) => startWithWindows.IsChecked = StartsWithWindows();
-        startup.Children.Add(startWithWindows);
-        startup.Children.Add(Toggle("Start minimized in the system tray", prefs.StartInTray, value => prefs.StartInTray = value));
-        page.Children.Add(SettingCard("Startup", "", startup));
+        page.Children.Add(SettingCard("Updates", $"Version {UpdateChannel.CurrentVersion.ToString(3)}", UpdateSettingsOptions()));
+        page.Children.Add(SettingCard("Startup and system tray", "", StartupAndTrayOptions()));
 
         var folderLauncher = Path.Combine(InstallBin, "Fylr.exe");
         var folderDefault = new CheckBox
@@ -44,44 +40,6 @@ sealed partial class FylrWindow
             folderDefault.IsEnabled
                 ? "For your Windows account, Fylr opens folders and drives launched with the default action. Win+E still opens File Explorer."
                 : "Install Fylr to use it as your default folder opener.", folderDefault));
-
-        var materials = new WrapPanel();
-        foreach (var material in Materials)
-        {
-            var active = material == prefs.Material;
-            var button = ButtonFor(Inline(active ? "\uE73E" : "\uE7F8", material, active ? Violet : Ink), () =>
-            {
-                prefs.Material = material;
-                Save();
-                ApplyBackground();
-                ApplyMaterial();
-                RenderContent();
-            });
-            button.Margin = new Thickness(0, 0, 7, 7);
-            button.Background = active ? BrushOf("#41305F") : CardSurface;
-            button.BorderBrush = active ? BrushOf("#8F70BA") : Edge;
-            button.Padding = Box(12, 7);
-            materials.Children.Add(button);
-        }
-        page.Children.Add(SettingCard("Window material", "Choose a Windows backdrop or a solid surface. Windows may reduce effects based on your system settings.", materials));
-        var backgroundRow = new WrapPanel();
-        backgroundRow.Children.Add(Capsule("\uEB9F", "Choose image or video", ChooseBackground));
-        if (prefs.Background.Length > 0)
-        {
-            backgroundRow.Children.Add(Capsule("\uE711", "Clear background", () =>
-            {
-                prefs.Background = "";
-                Save();
-                ApplyBackground();
-                ApplyMaterial();
-                RenderContent();
-            }));
-        }
-        page.Children.Add(SettingCard("Background", prefs.Background.Length > 0 ? Path.GetFileName(prefs.Background) : "Choose one image or looping video for every page.", backgroundRow));
-        var fontRow = new WrapPanel();
-        fontRow.Children.Add(Capsule("\uE8D2", "Import TTF font", ChooseFont));
-        if (prefs.Font.Length > 0) fontRow.Children.Add(Capsule("\uE711", "Restore Windows font", () => { prefs.Font = ""; Save(); ApplyFont(); RenderContent(); }));
-        page.Children.Add(SettingCard("App font", prefs.Font.Length > 0 ? FontFamily.Source.Split('#').Last() : "Segoe UI", fontRow));
 
         var switches = new StackPanel();
         switches.Children.Add(Toggle("Group files by type", prefs.Group, value => prefs.Group = value));
@@ -142,7 +100,62 @@ sealed partial class FylrWindow
             extensions.Children.Add(feature);
         }
         page.Children.Add(SettingCard("Included extensions", "Available in your file context menu.", extensions));
+
+        var appearance = new StackPanel();
+        var appearanceHeading = Text("Appearance", 21, Ink, FontWeights.SemiBold);
+        appearanceHeading.Margin = new Thickness(0, 13, 0, 11);
+        appearance.Children.Add(appearanceHeading);
+        FillThemeColors(appearance);
+
+        var materials = new WrapPanel();
+        foreach (var material in Materials)
+        {
+            var active = material == prefs.Material;
+            var button = ButtonFor(Inline(active ? "\uE73E" : "\uE7F8", material, active ? Violet : Ink), () =>
+            {
+                prefs.Material = material;
+                Save();
+                ApplyBackground();
+                ApplyMaterial();
+                RenderContent();
+            });
+            button.Margin = new Thickness(0, 0, 7, 7);
+            button.Background = active ? ThemeBrush("#41305F") : CardSurface;
+            button.BorderBrush = active ? ThemeBrush("#8F70BA") : Edge;
+            button.Padding = Box(12, 7);
+            materials.Children.Add(button);
+        }
+        appearance.Children.Add(SettingCard("Window material", "Choose a Windows backdrop or a solid surface. Windows may reduce effects based on your system settings.", materials));
+        var backgroundRow = new WrapPanel();
+        backgroundRow.Children.Add(Capsule("\uEB9F", "Choose image or video", ChooseBackground));
+        if (prefs.Background.Length > 0)
+        {
+            backgroundRow.Children.Add(Capsule("\uE711", "Clear background", () =>
+            {
+                prefs.Background = "";
+                Save();
+                ApplyBackground();
+                ApplyMaterial();
+                RenderContent();
+            }));
+        }
+        appearance.Children.Add(SettingCard("Background", prefs.Background.Length > 0 ? Path.GetFileName(prefs.Background) : "Choose one image or looping video for every page.", backgroundRow));
+        var fontRow = new WrapPanel();
+        fontRow.Children.Add(Capsule("\uE8D2", "Import TTF font", ChooseFont));
+        if (prefs.Font.Length > 0) fontRow.Children.Add(Capsule("\uE711", "Restore Windows font", () => { prefs.Font = ""; Save(); ApplyFont(); RenderContent(); }));
+        appearance.Children.Add(SettingCard("App font", prefs.Font.Length > 0 ? FontFamily.Source.Split('#').Last() : "Segoe UI", fontRow));
+        FillAppearanceOptions(appearance);
+        page.Children.Add(appearance);
         return page;
+    }
+
+    partial void FillThemeColors(StackPanel appearance);
+    partial void FillAppearanceOptions(StackPanel appearance);
+
+    void OpenSettings()
+    {
+        Navigate(Settings);
+        scroll.ScrollToTop();
     }
 
     Border SettingCard(string title, string subtitle, FrameworkElement control)
@@ -178,18 +191,8 @@ sealed partial class FylrWindow
 
     void ChooseBackground()
     {
-        var dialog = new OpenFileDialog
-        {
-            Title = "Choose a Fylr background",
-            Filter = "Images and videos|*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.webp;*.mp4;*.wmv;*.avi;*.mov;*.m4v;*.mpg;*.mkv;*.webm|All files|*.*"
-        };
-        if (dialog.ShowDialog(this) != true) return;
-        var path = dialog.FileName;
-        if (!IsVideo(path) && (!IsImage(path) || Bitmap(path, 180) == null))
-        {
-            Notify("Fylr could not read that image or video.");
-            return;
-        }
+        var path = ChooseAppearanceMedia("Choose a Fylr background");
+        if (path == null) return;
         prefs.Background = path;
         Save();
         ApplyBackground();
@@ -241,35 +244,36 @@ sealed partial class FylrWindow
         ApplySurfaceTheme();
         video?.Close();
         video = null;
+        backgroundMedia = null;
+        backgroundShade = null;
         background.Children.Clear();
-        if (prefs.Background.Length > 0 && File.Exists(prefs.Background))
+        background.ClipToBounds = true;
+        if (BuildAppearanceMedia(prefs.Background, "background", ParseMediaFit(prefs.BackgroundFit)) is { } media)
         {
-            background.Background = BrushOf("#161428");
-            if (IsVideo(prefs.Background))
-            {
-                video = new MediaElement { Source = new Uri(prefs.Background), Stretch = Stretch.UniformToFill, IsMuted = true, LoadedBehavior = MediaState.Manual, UnloadedBehavior = MediaState.Close };
-                video.MediaEnded += (_, _) => { if (video != null) { video.Position = TimeSpan.Zero; video.Play(); } };
-                video.MediaFailed += (_, args) => Notify("Windows could not play this background video: " + args.ErrorException.Message);
-                background.Children.Add(video);
-                video.Play();
-            }
-            else if (Bitmap(prefs.Background, 2400) is { } image)
-            {
-                background.Children.Add(new Image { Source = image, Stretch = Stretch.UniformToFill });
-            }
-            background.Children.Add(new Border { Background = BrushOf("#68151128") });
+            backgroundMedia = media;
+            video = media as MediaElement;
+            backgroundShade = new Border { Background = ThemeBrush("#151128"), IsHitTestVisible = false };
+            background.Children.Add(media);
+            background.Children.Add(backgroundShade);
+            ApplyBackgroundOptions();
+            return;
+        }
+        if (RGBFill() is Color fill)
+        {
+            fill.A = CanBlend ? (byte)150 : (byte)255;
+            background.Background = new SolidColorBrush(fill);
             return;
         }
         if (!CanBlend)
         {
             var gradient = new LinearGradientBrush { StartPoint = new Point(.12, 0), EndPoint = new Point(1, .94) };
-            gradient.GradientStops.Add(new GradientStop(Color.FromRgb(31, 27, 48), 0));
-            gradient.GradientStops.Add(new GradientStop(Color.FromRgb(24, 22, 41), .6));
-            gradient.GradientStops.Add(new GradientStop(Color.FromRgb(24, 28, 48), 1));
+            gradient.GradientStops.Add(new GradientStop(ThemeColors.Tint(Color.FromRgb(31, 27, 48)), 0));
+            gradient.GradientStops.Add(new GradientStop(ThemeColors.Tint(Color.FromRgb(24, 22, 41)), .6));
+            gradient.GradientStops.Add(new GradientStop(ThemeColors.Tint(Color.FromRgb(24, 28, 48)), 1));
             background.Background = gradient;
             return;
         }
-        background.Background = BrushOf(prefs.Material.EndsWith(" light", StringComparison.Ordinal) ? "#7753496C" :
+        background.Background = ThemeBrush(prefs.Material.EndsWith(" light", StringComparison.Ordinal) ? "#7753496C" :
             prefs.Material == "Glass" ? "#59191530" : IsAcrylic ? "#6517132D" : "#701B172D");
     }
 
@@ -280,7 +284,7 @@ sealed partial class FylrWindow
         var value = !CanBlend || prefs.Background.Length > 0 ? "Solid" : prefs.Material;
         var chrome = WindowChrome.GetWindowChrome(this);
         chrome.GlassFrameThickness = value == "Solid" ? new Thickness(0) : new Thickness(-1);
-        if (source.CompositionTarget != null) source.CompositionTarget.BackgroundColor = value == "Solid" ? Color.FromRgb(25, 23, 42) : Colors.Transparent;
+        if (source.CompositionTarget != null) source.CompositionTarget.BackgroundColor = value == "Solid" ? ThemeColors.Tint(Color.FromRgb(25, 23, 42)) : Colors.Transparent;
         Native.SetBackdrop(source.Handle, value);
     }
 

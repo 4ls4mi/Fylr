@@ -1,0 +1,194 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Media;
+using Forms = System.Windows.Forms;
+
+namespace Fylr;
+
+static class ThemeColors
+{
+    public const string DefaultAccent = "#C6AAFF";
+    static readonly Color DefaultColor = Parse(DefaultAccent);
+    static readonly Dictionary<string, (Color Source, SolidColorBrush Brush)> BrushesByColor = new(StringComparer.OrdinalIgnoreCase);
+    static Color accent = DefaultColor;
+
+    public static string Normalize(string? value) =>
+        value is { Length: 7 } && value[0] == '#' &&
+        uint.TryParse(value.AsSpan(1), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var rgb)
+            ? "#" + rgb.ToString("X6", CultureInfo.InvariantCulture) : DefaultAccent;
+
+    public static Color Parse(string value) => (Color)ColorConverter.ConvertFromString(value);
+
+    public static SolidColorBrush Brush(string value)
+    {
+        if (BrushesByColor.TryGetValue(value, out var entry)) return entry.Brush;
+        var source = Parse(value);
+        var brush = new SolidColorBrush(Tint(source));
+        BrushesByColor.Add(value, (source, brush));
+        return brush;
+    }
+
+    public static void Apply(string value, ResourceDictionary resources)
+    {
+        accent = Parse(Normalize(value));
+        foreach (var (source, brush) in BrushesByColor.Values) brush.Color = Tint(source);
+        foreach (var defaults in resources.MergedDictionaries)
+        {
+            foreach (var key in defaults.Keys.OfType<string>().Where(key => key.StartsWith("FylrTheme", StringComparison.Ordinal)))
+            {
+                if (defaults[key] is SolidColorBrush brush) resources[key] = new SolidColorBrush(Tint(brush.Color));
+                else if (defaults[key] is Color color) resources[key] = Tint(color);
+            }
+        }
+    }
+
+    public static Color Tint(Color original)
+    {
+        if (accent == DefaultColor || SystemParameters.HighContrast) return original;
+
+        var min = Math.Min(accent.ScR, Math.Min(accent.ScG, accent.ScB));
+        var max = Math.Max(accent.ScR, Math.Max(accent.ScG, accent.ScB));
+        var chroma = max - min;
+        var brightness = Luminance(original.ScR, original.ScG, original.ScB);
+        if (chroma <= 0) return Color.FromScRgb(original.ScA, brightness, brightness, brightness);
+
+        var red = (accent.ScR - min) / chroma;
+        var green = (accent.ScG - min) / chroma;
+        var blue = (accent.ScB - min) / chroma;
+        var tintBrightness = Luminance(red, green, blue);
+        var sourceChroma = Math.Max(original.ScR, Math.Max(original.ScG, original.ScB)) -
+            Math.Min(original.ScR, Math.Min(original.ScG, original.ScB));
+        var strength = Math.Min(sourceChroma * (chroma / max), Math.Min(brightness / tintBrightness, (1 - brightness) / (1 - tintBrightness)));
+
+        // Keep the original luminance and alpha so a new hue does not lower the text contrast.
+        return Color.FromScRgb(original.ScA, brightness + strength * (red - tintBrightness),
+            brightness + strength * (green - tintBrightness), brightness + strength * (blue - tintBrightness));
+    }
+
+    static float Luminance(float red, float green, float blue) => .2126f * red + .7152f * green + .0722f * blue;
+
+    public static uint TintAbgr(uint value)
+    {
+        var tint = Tint(Color.FromArgb((byte)(value >> 24), (byte)value, (byte)(value >> 8), (byte)(value >> 16)));
+        return (uint)tint.A << 24 | (uint)tint.B << 16 | (uint)tint.G << 8 | tint.R;
+    }
+}
+
+sealed partial class FylrWindow
+{
+    static readonly (string Name, string Hex)[] AccentPresets =
+    [
+        ("Lavender", ThemeColors.DefaultAccent), ("Teal", "#73DACA"), ("Blue", "#8BAEFF"),
+        ("Rose", "#F497BD"), ("Gold", "#F5BC74"), ("Neutral", "#B3B3B3")
+    ];
+
+    static SolidColorBrush ThemeBrush(string value) => ThemeColors.Brush(value);
+
+    static Brush DriveAccent(int index)
+    {
+        var accentIndex = index % Accents.Length;
+        return accentIndex == 0 ? ThemeBrush(Accents[0]) : BrushOf(Accents[accentIndex]);
+    }
+
+    partial void FillThemeColors(StackPanel appearance)
+    {
+        var controls = new StackPanel();
+        var swatches = new WrapPanel();
+        var current = Text("", 12, Muted);
+        current.Margin = new Thickness(0, 0, 0, 9);
+        controls.Children.Add(current);
+        controls.Children.Add(swatches);
+        var buttons = new List<(string Hex, Button Button)>();
+
+        void ShowSelection()
+        {
+            var hex = ThemeColors.Normalize(prefs.AccentColor);
+            var name = AccentPresets.FirstOrDefault(preset => preset.Hex == hex).Name ?? "Custom";
+            current.Text = $"{name} · {hex}";
+            foreach (var (itemColor, button) in buttons)
+            {
+                button.Background = itemColor == hex ? ThemeBrush("#41305F") : CardSurface;
+                button.BorderBrush = itemColor == hex ? Violet : Edge;
+            }
+        }
+
+        foreach (var (name, hex) in AccentPresets)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            var sample = new Border
+            {
+                Width = 14, Height = 14, CornerRadius = new CornerRadius(7), Background = BrushOf(hex),
+                BorderBrush = Ink, BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 7, 0)
+            };
+            row.Children.Add(sample);
+            row.Children.Add(Text(name, 12));
+            var button = ButtonFor(row, () => { SetAccentColor(hex); ShowSelection(); });
+            AutomationProperties.SetName(button, name + " accent color");
+            button.Margin = new Thickness(0, 0, 7, 7);
+            buttons.Add((hex, button));
+            swatches.Children.Add(button);
+        }
+
+        var custom = Capsule("\uE790", "Choose custom color", () =>
+        {
+            var color = ThemeColors.Parse(ThemeColors.Normalize(prefs.AccentColor));
+            using var picker = new Forms.ColorDialog
+            {
+                Color = System.Drawing.Color.FromArgb(color.R, color.G, color.B),
+                FullOpen = true,
+                AnyColor = true
+            };
+            if (picker.ShowDialog() != Forms.DialogResult.OK) return;
+            SetAccentColor($"#{picker.Color.R:X2}{picker.Color.G:X2}{picker.Color.B:X2}");
+            ShowSelection();
+        });
+        custom.Margin = new Thickness(0, 0, 7, 7);
+        swatches.Children.Add(custom);
+        ShowSelection();
+        appearance.Children.Add(SettingCard("Accent color", "Tint the app’s surfaces, highlights, and menus.", controls));
+    }
+
+    void InitializeThemeColors()
+    {
+        RefreshAccentPalette();
+        SystemParameters.StaticPropertyChanged += ThemeSystemChanged;
+        Closed += (_, _) => SystemParameters.StaticPropertyChanged -= ThemeSystemChanged;
+    }
+
+    void ThemeSystemChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName == nameof(SystemParameters.HighContrast))
+            Dispatcher.BeginInvoke(ApplyAccentAppearance);
+    }
+
+    void SetAccentColor(string value)
+    {
+        var color = ThemeColors.Normalize(value);
+        if (prefs.AccentColor == color) return;
+        prefs.AccentColor = color;
+        Save();
+        ApplyAccentAppearance();
+    }
+
+    void ApplyAccentAppearance()
+    {
+        RefreshAccentPalette();
+        if (!File.Exists(prefs.Background)) ApplyBackground();
+        else ApplySurfaceTheme();
+        ApplyMaterial();
+        if (Location != Settings) RenderContent();
+    }
+
+    void RefreshAccentPalette()
+    {
+        ThemeColors.Apply(prefs.AccentColor, Application.Current.Resources);
+        backdropShade = MakeBackdropShade();
+    }
+}
