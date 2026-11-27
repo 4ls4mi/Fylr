@@ -248,7 +248,7 @@ sealed partial class FylrWindow
             SetUpdateStatus("Installing the update…");
             if (closeWindow) Close();
         }
-        catch (Exception ex) when (ex is Win32Exception or IOException or UnauthorizedAccessException or CryptographicException)
+        catch (Exception ex) when (ex is Win32Exception or IOException or InvalidDataException or UnauthorizedAccessException or CryptographicException)
         {
             readyInstaller = null;
             DeleteUpdateInstaller(installer);
@@ -256,7 +256,7 @@ sealed partial class FylrWindow
         }
     }
 
-    static bool UpdateFailure(Exception error) => error is IOException or UnauthorizedAccessException or HttpRequestException
+    static bool UpdateFailure(Exception error) => error is IOException or InvalidDataException or UnauthorizedAccessException or HttpRequestException
         or CryptographicException or JsonException or FormatException or InvalidOperationException
         or System.Collections.Generic.KeyNotFoundException or OperationCanceledException;
 

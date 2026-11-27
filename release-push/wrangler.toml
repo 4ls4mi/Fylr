@@ -1,0 +1,21 @@
+name = "fylr-release-push"
+main = "worker.mjs"
+compatibility_date = "2026-11-01"
+workers_dev = true
+preview_urls = false
+
+[[durable_objects.bindings]]
+name = "RELEASE_HUB"
+class_name = "ReleaseHub"
+
+[[durable_objects.bindings]]
+name = "INSTALLERS"
+class_name = "InstallerStore"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ReleaseHub"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["InstallerStore"]
