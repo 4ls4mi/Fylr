@@ -141,10 +141,10 @@ internal static class Setup
         using (var dialog = Dialog())
         {
             var picker = LanguagePicker(dialog, language);
-            var desktop = Option(dialog, 120, installed && OwnsShortcut(DesktopLink));
-            var start = Option(dialog, 156, !installed || OwnsShortcut(StartLink));
-            var pin = Option(dialog, 192, false);
-            var open = Option(dialog, 120, true);
+            var desktop = Option(dialog, 124, installed && OwnsShortcut(DesktopLink));
+            var start = Option(dialog, 180, !installed || OwnsShortcut(StartLink));
+            var pin = Option(dialog, 236, false);
+            var open = Option(dialog, 124, true);
             var install = ActionButton(dialog);
             bool finished = false;
             Action localize = delegate
@@ -154,7 +154,7 @@ internal static class Setup
                 start.Text = language[InstallerText.StartShortcut];
                 pin.Text = language[InstallerText.TaskbarHelp];
                 open.Text = language[InstallerText.OpenAfterSetup];
-                install.Text = language[finished ? InstallerText.Finish : InstallerText.Install];
+                LocalizeButton(dialog, install, language[finished ? InstallerText.Finish : InstallerText.Install]);
                 desktop.Visible = start.Visible = pin.Visible = picker.Visible = dialog.Controls["LanguageLabel"].Visible = !finished;
                 open.Visible = finished;
                 ((Control)dialog.CancelButton).Enabled = !finished;
@@ -218,13 +218,13 @@ internal static class Setup
         using (var dialog = Dialog())
         {
             var picker = LanguagePicker(dialog, language);
-            var delete = Option(dialog, 120, false);
+            var delete = Option(dialog, 124, false);
             var uninstall = ActionButton(dialog);
             Action localize = delegate
             {
                 LocalizeDialog(dialog, language, InstallerText.Uninstall);
                 delete.Text = language[InstallerText.DeleteData];
-                uninstall.Text = language[InstallerText.Uninstall];
+                LocalizeButton(dialog, uninstall, language[InstallerText.Uninstall]);
             };
             localize();
             picker.SelectionChangeCommitted += delegate { language = (InstallerLanguage)picker.SelectedItem; localize(); };
@@ -528,7 +528,7 @@ internal static class Setup
         var dialog = new Form
         {
             Text = "Fylr",
-            ClientSize = new Size(530, 315),
+            ClientSize = new Size(600, 366),
             AutoScaleMode = AutoScaleMode.Dpi,
             FormBorderStyle = FormBorderStyle.FixedDialog,
             StartPosition = FormStartPosition.CenterScreen,
@@ -537,8 +537,8 @@ internal static class Setup
             Font = SystemFonts.MessageBoxFont,
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath)
         };
-        dialog.Controls.Add(new Label { Name = "Heading", Font = new Font(SystemFonts.MessageBoxFont.FontFamily, 18), Bounds = new Rectangle(24, 20, 482, 42) });
-        var cancel = new Button { DialogResult = DialogResult.Cancel, Bounds = new Rectangle(378, 259, 128, 32) };
+        dialog.Controls.Add(new Label { Name = "Heading", Font = new Font(SystemFonts.MessageBoxFont.FontFamily, 17), Bounds = new Rectangle(24, 20, 552, 52) });
+        var cancel = new Button { DialogResult = DialogResult.Cancel, Bounds = new Rectangle(448, 308, 128, 34) };
         dialog.Controls.Add(cancel);
         dialog.CancelButton = cancel;
         return dialog;
@@ -546,8 +546,8 @@ internal static class Setup
 
     static ComboBox LanguagePicker(Form dialog, InstallerLanguage language)
     {
-        dialog.Controls.Add(new Label { Name = "LanguageLabel", TextAlign = ContentAlignment.MiddleLeft, Bounds = new Rectangle(24, 73, 165, 28) });
-        var picker = new ComboBox { Name = "LanguagePicker", DropDownStyle = ComboBoxStyle.DropDownList, Bounds = new Rectangle(203, 73, 303, 30), MaxDropDownItems = 12 };
+        dialog.Controls.Add(new Label { Name = "LanguageLabel", TextAlign = ContentAlignment.MiddleLeft, Bounds = new Rectangle(24, 76, 165, 30) });
+        var picker = new ComboBox { Name = "LanguagePicker", DropDownStyle = ComboBoxStyle.DropDownList, Bounds = new Rectangle(203, 76, 373, 30), MaxDropDownItems = 12 };
         picker.Items.AddRange(InstallerLanguage.All);
         picker.SelectedItem = language;
         dialog.Controls.Add(picker);
@@ -566,16 +566,27 @@ internal static class Setup
 
     static CheckBox Option(Form dialog, int top, bool selected)
     {
-        var check = new CheckBox { Checked = selected, Bounds = new Rectangle(24, top, 482, 34) };
+        var check = new CheckBox { Checked = selected, Bounds = new Rectangle(24, top, 552, 54) };
         dialog.Controls.Add(check);
         return check;
     }
 
     static Button ActionButton(Form dialog)
     {
-        var button = new Button { Bounds = new Rectangle(240, 259, 128, 32) };
+        var button = new Button { Bounds = new Rectangle(310, 308, 128, 34) };
         dialog.Controls.Add(button);
         dialog.AcceptButton = button;
         return button;
+    }
+
+    static void LocalizeButton(Form dialog, Button action, string text)
+    {
+        var cancel = (Button)dialog.CancelButton;
+        int rightEdge = cancel.Right;
+        action.Text = text;
+        cancel.Width = Math.Max(128, TextRenderer.MeasureText(cancel.Text, cancel.Font).Width + 16);
+        action.Width = Math.Max(128, TextRenderer.MeasureText(action.Text, action.Font).Width + 16);
+        cancel.Left = rightEdge - cancel.Width;
+        action.Left = cancel.Left - action.Width - 10;
     }
 }

@@ -5,6 +5,33 @@
     <SolidColorBrush x:Key="FylrFieldFill" Color="#211E35"/>
     <SolidColorBrush x:Key="FylrFieldEdge" Color="#3A344E"/>
     <SolidColorBrush x:Key="FylrScrollTrack" Color="#1426203A"/>
+    <Style x:Key="FylrUpdateProgress" TargetType="ProgressBar">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ProgressBar">
+                    <Grid x:Name="PART_Track" ClipToBounds="True">
+                        <Border CornerRadius="4" BorderThickness="1" BorderBrush="#677E6A9D">
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                    <GradientStop Color="#70463C5F" Offset="0"/>
+                                    <GradientStop Color="#45201835" Offset="1"/>
+                                </LinearGradientBrush>
+                            </Border.Background>
+                        </Border>
+                        <Border x:Name="PART_Indicator" CornerRadius="4" HorizontalAlignment="Left">
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                    <GradientStop Color="#F1DDFF" Offset="0"/>
+                                    <GradientStop Color="#CFACFF" Offset=".31"/>
+                                    <GradientStop Color="#8A59DF" Offset="1"/>
+                                </LinearGradientBrush>
+                            </Border.Background>
+                        </Border>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
     <ControlTemplate x:Key="SidebarDivider" TargetType="GridSplitter">
         <Grid Background="Transparent">
             <Border x:Name="DividerLine" Width="1" HorizontalAlignment="Right" Background="#459F8ABF"/>

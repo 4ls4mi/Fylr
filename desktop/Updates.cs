@@ -73,8 +73,8 @@ sealed partial class FylrWindow
         AutomationProperties.SetLiveSetting(updateMenuStatus, AutomationLiveSetting.Polite);
         updateMenuProgress = new ProgressBar
         {
-            Minimum = 0, Maximum = 100, Height = 7, Width = 220, Foreground = Violet,
-            Background = BrushOf("#443C4C77"), BorderThickness = new Thickness(0), Margin = new Thickness(0, 7, 0, 1)
+            Minimum = 0, Maximum = 100, Height = 7, Width = 220, Margin = new Thickness(0, 7, 0, 1),
+            Style = (Style)FindResource("FylrUpdateProgress")
         };
         AutomationProperties.SetName(updateMenuProgress, "Update download progress");
         var progressPane = new StackPanel { Margin = new Thickness(14, 4, 14, 9), IsHitTestVisible = false };

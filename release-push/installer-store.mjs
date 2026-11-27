@@ -13,7 +13,6 @@ export class InstallerStore {
   constructor(ctx) {
     this.storage = ctx.storage;
     this.sql = ctx.storage.sql;
-    this.sql.exec('CREATE TABLE IF NOT EXISTS chunks (position INTEGER PRIMARY KEY, content BLOB NOT NULL)');
   }
 
   async fetch(request) {
@@ -41,6 +40,7 @@ export class InstallerStore {
     }
     if (this.uploading) return new Response('An upload is in progress', { status: 409 });
 
+    this.sql.exec('CREATE TABLE IF NOT EXISTS chunks (position INTEGER PRIMARY KEY, content BLOB NOT NULL)');
     const reader = request.body.getReader({ mode: 'byob' });
     this.uploading = true;
     let verified = false;
