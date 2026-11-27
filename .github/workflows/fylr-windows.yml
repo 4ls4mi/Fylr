@@ -11,6 +11,10 @@ on:
         description: Release notes (optional)
         type: string
         required: false
+      source_run:
+        description: When publishing, reuse the artifact from this successful Fylr run ID
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -23,7 +27,7 @@ jobs:
   windows:
     name: Build installer on your PC
     # Only run code from the owner-controlled default branch on the personal PC.
-    if: github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch'
+    if: github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch' && inputs.source_run == ''
     runs-on: [self-hosted, Windows, X64, fylr]
     timeout-minutes: 45
     outputs:
@@ -130,25 +134,81 @@ jobs:
 
   publish:
     name: Publish the signed update
-    if: inputs.publish
+    if: >-
+      ${{ !cancelled() && inputs.publish && github.ref == 'refs/heads/main' &&
+      github.event.repository.default_branch == 'main' &&
+      ((inputs.source_run == '' && needs.windows.result == 'success') ||
+       (inputs.source_run != '' && needs.windows.result == 'skipped')) }}
     needs: windows
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      actions: read
       contents: write
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: inputs.source_run == ''
         with:
           name: fylr-windows-x64
           path: release-artifact
+      - name: Verify and download the previous Windows artifact
+        id: source
+        if: inputs.source_run != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FYLR_SOURCE_RUN: ${{ inputs.source_run }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $sourceRun = $env:FYLR_SOURCE_RUN
+          if ($sourceRun -notmatch '^[1-9][0-9]{0,17}$') { throw 'Enter a numeric GitHub Actions run ID.' }
+          $repoApi = "repos/$env:GITHUB_REPOSITORY"
+          $workflow = gh api "$repoApi/actions/workflows/fylr-windows.yml" | ConvertFrom-Json
+          $run = gh api "$repoApi/actions/runs/$sourceRun" | ConvertFrom-Json
+          if ([string]$run.id -ne $sourceRun -or $run.workflow_id -ne $workflow.id -or
+              [string]$run.repository.id -ne $env:GITHUB_REPOSITORY_ID -or
+              [string]$run.head_repository.id -ne $env:GITHUB_REPOSITORY_ID -or
+              $run.head_branch -cne $env:GITHUB_REF_NAME -or $run.event -ne 'workflow_dispatch' -or
+              $run.status -ne 'completed' -or $run.conclusion -ne 'success' -or
+              $run.head_sha -notmatch '^[0-9a-f]{40}$') {
+            throw 'The run must be a successful dispatch of the Fylr Windows workflow from main in this repository.'
+          }
+          $listed = gh api "$repoApi/actions/runs/$sourceRun/artifacts?name=fylr-windows-x64" | ConvertFrom-Json
+          $artifacts = @($listed.artifacts | Where-Object { $_.name -ceq 'fylr-windows-x64' -and !$_.expired })
+          if ($artifacts.Count -ne 1 -or $artifacts[0].digest -notmatch '^sha256:[0-9a-f]{64}$' -or
+              [string]$artifacts[0].id -notmatch '^[1-9][0-9]{0,17}$' -or
+              $artifacts[0].size_in_bytes -lt 1 -or $artifacts[0].size_in_bytes -gt 17MB) {
+            throw 'The run must have one unexpired Windows artifact with a SHA-256 digest.'
+          }
+          $artifact = $artifacts[0]
+          $archive = Join-Path $env:RUNNER_TEMP 'fylr-promoted-artifact.zip'
+          $archiveUrl = "$env:GITHUB_API_URL/$repoApi/actions/artifacts/$($artifact.id)/zip"
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          Invoke-WebRequest $archiveUrl -Headers $headers -MaximumRedirection 4 -TimeoutSec 90 -OutFile $archive
+          $archiveHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+          if ("sha256:$archiveHash" -ine $artifact.digest) { throw 'The GitHub artifact ZIP digest does not match.' }
+          $zip = [IO.Compression.ZipFile]::OpenRead($archive)
+          try {
+            if ($zip.Entries.Count -ne 1) { throw 'Expected exactly one Windows installer inside the artifact.' }
+            $entry = $zip.Entries[0]
+            if ($entry.FullName -cne $entry.Name -or $entry.Name -cnotmatch '^Fylr-(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})-x64-setup\.exe$' -or
+                $entry.Length -lt 1 -or $entry.Length -gt 16MB) {
+              throw 'The artifact must contain a single, versioned Windows installer.'
+            }
+            $destination = New-Item -ItemType Directory -Path 'release-artifact'
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $destination.FullName $entry.Name))
+          } finally { $zip.Dispose() }
+          "commit=$($run.head_sha)" >> $env:GITHUB_OUTPUT
       - name: Publish GitHub release and notify the update feed
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           FYLR_RELEASE_VERSION: ${{ needs.windows.outputs.version }}
+          FYLR_RELEASE_COMMIT: ${{ steps.source.outputs.commit }}
           FYLR_RELEASE_NOTES: ${{ inputs.notes }}
           FYLR_UPDATE_BASE_URL: ${{ vars.FYLR_UPDATE_BASE_URL }}
           FYLR_UPDATE_PUBLIC_KEY_PEM: ${{ vars.FYLR_UPDATE_PUBLIC_KEY_PEM }}
