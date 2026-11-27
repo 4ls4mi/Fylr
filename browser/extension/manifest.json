@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "Fylr download picker",
+  "description": "Choose download destinations in Fylr while Arc handles the download.",
+  "version": "0.1.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxVY3XbVGwQKJY4SBNKy2VywBUvEoKhujp1uNd6VhDSOdvT4dAyXljKWFLzN7xUYDuEPDqtfjcjH/htt09crwkDoMziIeRaTMM0gKXBSw1uN1s5EPbtPhMA1mlr/nAEyzYSHlvUvUroaLYH1/NvD3JJzJ9jaGlVMmPoOoWxMOyUBaG6Rp+8lGVxSMUAXBBhcp+lo6LQGHRuE00goDA02X6/4Nvq579ihyKP02Uscgg0asUH5+AJcK/gqJ3+GHfdfErQj48+3bMFS4jjQEDHTCOvEZqJxnu0q2GygDDtFYLGT0eLSua32q0zDoxbNhnKxDeICMf36D2Gg7Hyug4DvbPQIDAQAB",
+  "permissions": [
+    "downloads",
+    "nativeMessaging",
+    "storage"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "action": {
+    "default_title": "Fylr download picker",
+    "default_popup": "popup.html"
+  },
+  "incognito": "not_allowed"
+}

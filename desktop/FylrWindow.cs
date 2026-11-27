@@ -157,6 +157,7 @@ sealed partial class FylrWindow : Window
         {
             Source = new Uri("pack://application:,,,/Fylr.Desktop;component/Theme.xaml")
         });
+        if (args.Length != 0 && args[0] == "--pick-save-path") return RunSavePicker(application, args);
         var window = new FylrWindow(output);
         application.SessionEnding += (_, _) => window.sessionEnding = true;
         var requestedLocation = output == null ? args.FirstOrDefault(arg => arg is not ("--show" or "--tray")) : args.Skip(screenshot + 2).FirstOrDefault();
@@ -175,16 +176,20 @@ sealed partial class FylrWindow : Window
         {
             application.Dispatcher.BeginInvoke(window.StartIndex, DispatcherPriority.ContextIdle);
             application.Dispatcher.BeginInvoke(window.StartUpdates, DispatcherPriority.ContextIdle);
+            window.RefreshArcBridge();
         }
         return application.Run();
     }
 
-    FylrWindow(string? screenshot)
+    FylrWindow(string? screenshot) : this(screenshot, pickerOnly: false) { }
+
+    FylrWindow(string? screenshot, bool pickerOnly)
     {
         visualTest = screenshot != null;
         prefs = visualTest ? new() : LoadPreferences();
-        InitializeThemeColors();
-        if (prefs.RestoreTabs && prefs.PreviousTabs.Count > 0)
+        if (pickerOnly) RefreshAccentPalette();
+        else InitializeThemeColors();
+        if (!pickerOnly && prefs.RestoreTabs && prefs.PreviousTabs.Count > 0)
         {
             var restore = prefs.PreviousTabs.Where(IsFolderOrPage).Select(path => new BrowserTab(path)).ToList();
             if (restore.Count > 0) { tabs.Clear(); tabs.AddRange(restore); currentTab = Math.Clamp(prefs.PreviousActiveTab, 0, tabs.Count - 1); }
@@ -201,6 +206,12 @@ sealed partial class FylrWindow : Window
         ShowActivated = !visualTest;
         var iconUri = new Uri("pack://application:,,,/Fylr.Desktop;component/Fylr.ico");
         Icon = BitmapDecoder.Create(iconUri, BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames.OrderBy(frame => Math.Abs(frame.PixelWidth - 64)).First();
+        if (pickerOnly)
+        {
+            ApplyFont();
+            ApplySurfaceTheme();
+            return;
+        }
         WindowChrome.SetWindowChrome(this, new WindowChrome
         {
             CaptionHeight = 52, ResizeBorderThickness = new Thickness(6), GlassFrameThickness = new Thickness(0),

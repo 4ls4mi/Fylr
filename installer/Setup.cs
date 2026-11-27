@@ -251,6 +251,7 @@ internal static class Setup
                 CheckInstallPaths();
                 RequireFylrClosed();
                 Fylr.FolderAssociation.SetEnabled(Launcher, false);
+                FylrBrowserBridge.BridgeRegistration.Unregister();
                 RemoveDirectory(Bin);
                 UpdateShortcut(DesktopLink, false);
                 UpdateShortcut(StartLink, false);
@@ -372,8 +373,20 @@ internal static class Setup
         using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("Fylr.zip"))
         using (var archive = new ZipArchive(resource, ZipArchiveMode.Read))
         {
-            foreach (var file in new[] { "Fylr.exe", "fylr-engine.exe", "Fylr.Desktop.dll", "Fylr.Desktop.deps.json", "Fylr.Desktop.runtimeconfig.json" })
-                archive.GetEntry(file).ExtractToFile(Path.Combine(destination, file));
+            foreach (var file in new[] {
+                "Fylr.exe", "fylr-engine.exe", "Fylr.Desktop.dll", "Fylr.Desktop.deps.json", "Fylr.Desktop.runtimeconfig.json",
+                "browser/extension/manifest.json", "browser/extension/worker.js",
+                "browser/extension/popup.html", "browser/extension/popup.css", "browser/extension/popup.js",
+                "browser/host/Fylr.DownloadHost.exe", "browser/host/Fylr.DownloadHost.dll",
+                "browser/host/Fylr.DownloadHost.deps.json", "browser/host/Fylr.DownloadHost.runtimeconfig.json"
+            })
+            {
+                var entry = archive.GetEntry(file);
+                if (entry == null) throw new InvalidDataException("The Fylr installer is missing " + file + ".");
+                var path = Path.Combine(destination, file.Replace('/', Path.DirectorySeparatorChar));
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                entry.ExtractToFile(path);
+            }
         }
         File.WriteAllText(Path.Combine(destination, "version.txt"), SetupVersion());
     }

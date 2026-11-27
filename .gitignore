@@ -1,5 +1,7 @@
 /target/
 /desktop/bin/
 /desktop/obj/
+/browser/host/bin/
+/browser/host/obj/
 /checks/
 /shots/

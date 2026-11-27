@@ -1,4 +1,3 @@
-using Microsoft.Win32;
 using System;
 using System.Globalization;
 using System.IO;
@@ -144,13 +143,10 @@ sealed partial class FylrWindow
 
     string? ChooseAppearanceMedia(string title)
     {
-        var dialog = new OpenFileDialog
-        {
-            Title = title,
-            Filter = "Images and videos|*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.webp;*.mp4;*.wmv;*.avi;*.mov;*.m4v;*.mpg;*.mkv;*.webm|All files|*.*"
-        };
-        if (dialog.ShowDialog(this) != true) return null;
-        var path = dialog.FileName;
+        var path = ChoosePath(title, null, ("Images and videos",
+            [".jpg", ".jpeg", ".png", ".bmp", ".gif", ".webp", ".mp4", ".wmv", ".avi", ".mov", ".m4v", ".mpg", ".mkv", ".webm"]),
+            ("All files", []));
+        if (path == null) return null;
         if (IsVideo(path) || (IsImage(path) && Bitmap(path, 180) != null)) return path;
         Notify("Fylr could not read that image or video.");
         return null;

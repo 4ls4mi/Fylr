@@ -18,11 +18,14 @@ namespace Fylr
         const string Owner = "FylrLauncher";
         const string Previous = "FylrPreviousDefault";
         const string Created = "FylrCreatedKeys";
+        const string ProgrammaticOnly = "ProgrammaticAccessOnly";
         const int CreatedClass = 1, CreatedShell = 2, CreatedClsid = 4;
         const int ShellAssociationsChanged = 0x08000000;
         const uint ShellItemIdList = 0;
         const RegistryValueOptions RawValue = RegistryValueOptions.DoNotExpandEnvironmentNames;
         static readonly string[] Associations = { DirectoryClass, DriveClass, ThisPc };
+        static readonly string[] PhysicalFolderClasses = { DirectoryClass, DriveClass };
+        static readonly string[] FolderRequests = { "open", "explore" };
         static readonly object MissingDefault = new object();
 
         internal static bool IsEnabled(string launcher)
@@ -58,17 +61,23 @@ namespace Fylr
 
         internal static void Upgrade(string launcher)
         {
-            MutateClasses(false, classes => CanUpgrade(classes, launcher), classes => Upgrade(classes, launcher));
+            MutateClasses(false, classes => UsesFylrForPhysicalFolders(classes, launcher), classes => Upgrade(classes, launcher));
         }
 
         internal static void Upgrade(RegistryKey classes, string launcher)
         {
-            if (CanUpgrade(classes, launcher)) Register(classes, ThisPc, launcher);
+            if (!UsesFylrForPhysicalFolders(classes, launcher)) return;
+            if (CanAddThisPc(classes, launcher)) Register(classes, ThisPc, launcher);
+            RegisterFolderRequests(classes, launcher);
         }
 
-        static bool CanUpgrade(RegistryKey classes, string launcher)
+        static bool UsesFylrForPhysicalFolders(RegistryKey classes, string launcher)
         {
-            if (!IsEnabled(classes, DirectoryClass, launcher) || !IsEnabled(classes, DriveClass, launcher)) return false;
+            return IsEnabled(classes, DirectoryClass, launcher) && IsEnabled(classes, DriveClass, launcher);
+        }
+
+        static bool CanAddThisPc(RegistryKey classes, string launcher)
+        {
             using (var shell = classes.OpenSubKey(ThisPc + @"\shell"))
             {
                 if (shell == null) return true;
@@ -111,6 +120,11 @@ namespace Fylr
                 using (var verb = classes.OpenSubKey(association + @"\shell\" + Verb))
                     if (verb != null && CanManage(verb, association, launcher)) return true;
             }
+            foreach (var path in FolderRequestPaths())
+            {
+                using (var verb = classes.OpenSubKey(path))
+                    if (verb != null && CanManage(verb, DirectoryClass, launcher)) return true;
+            }
             return false;
         }
 
@@ -118,6 +132,7 @@ namespace Fylr
         {
             if (!enabled)
             {
+                foreach (var path in FolderRequestPaths()) RestoreFolderRequest(classes, path, launcher);
                 foreach (var association in Associations) Restore(classes, association, launcher);
                 return;
             }
@@ -127,12 +142,67 @@ namespace Fylr
             {
                 foreach (var association in Associations)
                     if (Register(classes, association, launcher)) changed.Add(association);
+                RegisterFolderRequests(classes, launcher);
             }
             catch
             {
                 foreach (var association in changed) Restore(classes, association, launcher);
                 throw;
             }
+        }
+
+        static IEnumerable<string> FolderRequestPaths()
+        {
+            foreach (var association in PhysicalFolderClasses)
+                foreach (var request in FolderRequests)
+                    yield return association + @"\shell\" + request;
+        }
+
+        static void RegisterFolderRequests(RegistryKey classes, string launcher)
+        {
+            var added = new List<string>();
+            try
+            {
+                foreach (var path in FolderRequestPaths())
+                {
+                    using (var userVerb = classes.OpenSubKey(path))
+                    using (var machineVerb = Registry.LocalMachine.OpenSubKey(Classes + @"\" + path))
+                        if (userVerb != null || machineVerb != null) continue;
+
+                    using (var verb = classes.CreateSubKey(path))
+                    {
+                        if (verb.ValueCount != 0 || verb.SubKeyCount != 0) continue;
+                        added.Add(path);
+                        verb.SetValue(Owner, launcher, RegistryValueKind.String);
+                        verb.SetValue(ProgrammaticOnly, "", RegistryValueKind.String);
+                        using (var command = verb.CreateSubKey("command"))
+                            command.SetValue("", Command(DirectoryClass, launcher), RegistryValueKind.String);
+                    }
+                }
+            }
+            catch
+            {
+                foreach (var path in added)
+                {
+                    RestoreFolderRequest(classes, path, launcher);
+                    DeleteEmptyKey(classes, path);
+                }
+                throw;
+            }
+        }
+
+        static void RestoreFolderRequest(RegistryKey classes, string path, string launcher)
+        {
+            using (var verb = classes.OpenSubKey(path, true))
+            {
+                if (verb == null || !CanManage(verb, DirectoryClass, launcher)) return;
+                using (var command = verb.OpenSubKey("command", true))
+                    if (command != null) command.DeleteValue("", false);
+                verb.DeleteValue(Owner, false);
+                if (Matches(verb, ProgrammaticOnly, "")) verb.DeleteValue(ProgrammaticOnly, false);
+            }
+            DeleteEmptyKey(classes, path + @"\command");
+            DeleteEmptyKey(classes, path);
         }
 
         static bool Register(RegistryKey classes, string association, string launcher)

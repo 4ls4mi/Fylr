@@ -1,4 +1,3 @@
-using Microsoft.Win32;
 using System;
 using System.IO;
 using System.Linq;
@@ -19,6 +18,7 @@ sealed partial class FylrWindow
         var page = PageBody();
         page.Children.Add(SettingCard("Updates", $"Version {UpdateChannel.CurrentVersion.ToString(3)}", UpdateSettingsOptions()));
         page.Children.Add(SettingCard("Startup and system tray", "", StartupAndTrayOptions()));
+        page.Children.Add(SettingCard("Arc downloads", "Choose where Arc saves downloads using Fylr.", ArcDownloadOptions()));
 
         var folderLauncher = Path.Combine(InstallBin, "Fylr.exe");
         var folderDefault = new CheckBox
@@ -38,7 +38,7 @@ sealed partial class FylrWindow
         };
         page.Children.Add(SettingCard("Default file manager",
             folderDefault.IsEnabled
-                ? "Applies when you use the default Open action in Windows, including the This PC desktop icon."
+                ? "Applies to Windows folder commands and the This PC desktop icon. Each app controls its own Open and Save As dialogs."
                 : "Install Fylr to use it as your default file manager.", folderDefault));
 
         var switches = new StackPanel();
@@ -202,13 +202,13 @@ sealed partial class FylrWindow
 
     void ChooseFont()
     {
-        var dialog = new OpenFileDialog { Title = "Import a TrueType font", Filter = "TrueType fonts (*.ttf)|*.ttf" };
-        if (dialog.ShowDialog(this) != true) return;
+        var file = ChoosePath("Import a TrueType font", null, ("TrueType fonts", [".ttf"]));
+        if (file == null) return;
         try
         {
-            var typeface = new GlyphTypeface(new Uri(dialog.FileName));
+            var typeface = new GlyphTypeface(new Uri(file));
             var family = typeface.FamilyNames.Values.FirstOrDefault() ?? throw new FormatException();
-            prefs.Font = ImportAsset(dialog.FileName, "fonts") + "|" + family;
+            prefs.Font = ImportAsset(file, "fonts") + "|" + family;
             Save();
             ApplyFont();
             RenderAll();
@@ -292,13 +292,14 @@ sealed partial class FylrWindow
 
     void ChangeIcon(string path, bool forExtension = false)
     {
-        var dialog = new OpenFileDialog { Filter = "Icons and images|*.ico;*.png;*.jpg;*.jpeg;*.bmp;*.webp", Title = forExtension ? "Choose an icon for this file type" : "Choose a custom icon" };
-        if (dialog.ShowDialog(this) != true) return;
-        if (Bitmap(dialog.FileName, 128) == null) { Notify("Fylr could not read that icon."); return; }
+        var file = ChoosePath(forExtension ? "Choose an icon for this file type" : "Choose a custom icon", null,
+            ("Icons and images", [".ico", ".png", ".jpg", ".jpeg", ".bmp", ".webp"]));
+        if (file == null) return;
+        if (Bitmap(file, 128) == null) { Notify("Fylr could not read that icon."); return; }
         try
         {
             var key = forExtension ? "ext:" + Path.GetExtension(path).ToLowerInvariant() : path;
-            prefs.Icons[key] = ImportAsset(dialog.FileName, "icons");
+            prefs.Icons[key] = ImportAsset(file, "icons");
             Save();
             RenderAll();
         }

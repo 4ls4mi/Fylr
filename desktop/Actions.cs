@@ -305,13 +305,14 @@ sealed partial class FylrWindow
         catch (JsonException) { Notify("Fylr could not open that workspace."); }
     }
 
-    Window Dialog(string title, FrameworkElement content, double width, double height, ScrollViewer? scroller = null)
+    Window Dialog(string title, FrameworkElement content, double width, double height, ScrollViewer? scroller = null, bool standalone = false)
     {
         var dialog = new Window
         {
-            Owner = this, Title = title, Width = width, Height = height, Background = SurfaceBrush("#1F1B32", "#78201A33"),
-            Foreground = Ink, FontFamily = FontFamily, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            ShowInTaskbar = false, Icon = Icon, ResizeMode = ResizeMode.CanResize
+            Owner = standalone ? null : this, Title = title, Width = width, Height = height,
+            Background = SurfaceBrush("#1F1B32", "#78201A33"), Foreground = Ink, FontFamily = FontFamily,
+            WindowStartupLocation = standalone ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner,
+            ShowInTaskbar = standalone, Icon = Icon, ResizeMode = ResizeMode.CanResize
         };
         if (CanBlend && backgroundMedia == null)
         {
@@ -598,12 +599,7 @@ sealed partial class FylrWindow
         finally { Release(shortcut); Release(shell); }
     }
 
-    string? PickFolder(string title, string? start)
-    {
-        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = title };
-        if (Directory.Exists(start)) dialog.InitialDirectory = start!;
-        return dialog.ShowDialog(this) == true ? dialog.FolderName : null;
-    }
+    string? PickFolder(string title, string? start) => ChoosePath(title, start);
 
     static bool IsTar(string path) => path.EndsWith(".tar", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase);
 
