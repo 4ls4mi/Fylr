@@ -22,6 +22,8 @@ static class Native
     [DllImport("user32")] static extern bool DestroyIcon(IntPtr icon);
     [DllImport("shell32", CharSet = CharSet.Unicode, EntryPoint = "ExtractIconExW")]
     static extern uint ExtractIconEx(string file, int index, out IntPtr large, IntPtr small, uint count);
+    [DllImport("shell32", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    static extern IntPtr SHGetFileInfoW(string path, uint attributes, out ShellFileInfo info, uint size, uint flags);
     [DllImport("gdi32")] static extern bool DeleteObject(IntPtr handle);
     [DllImport("shell32", CharSet = CharSet.Unicode)] static extern int SHCreateItemFromParsingName(string path, IntPtr context, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out ShellImage result);
     [DllImport("shell32", CharSet = CharSet.Unicode, ExactSpelling = true, EntryPoint = "SHCreateItemFromParsingName")]
@@ -35,6 +37,15 @@ static class Native
     [StructLayout(LayoutKind.Sequential)] struct Accent { public int State, Flags; public uint Color; public int Animation; }
     [StructLayout(LayoutKind.Sequential)] struct FrameMargins { public int Left, Right, Top, Bottom; }
     [StructLayout(LayoutKind.Sequential)] readonly struct ImageSize(int width, int height) { public readonly int Width = width, Height = height; }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct ShellFileInfo
+    {
+        public IntPtr Icon;
+        public int IconIndex;
+        public uint Attributes;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string DisplayName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)] public string TypeName;
+    }
     [ComImport, Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface ShellImage { [PreserveSig] int GetImage(ImageSize size, int flags, out IntPtr bitmap); }
 
@@ -210,10 +221,19 @@ static class Native
     }
 
     const int ShellMayReturnLargerImage = 0x01, ShellIconOnly = 0x04, ShellThumbnailOnly = 0x08;
+    const uint ShellUseFileAttributes = 0x0010, ShellSystemIconIndex = 0x4000, FileAttributeNormal = 0x0080;
+    static readonly uint shellFileInfoSize = (uint)Marshal.SizeOf<ShellFileInfo>();
+    static readonly Lazy<int?> genericFileIconIndex = new(() => FileIconIndex("File", ShellUseFileAttributes));
 
     public static BitmapSource? Thumbnail(string path, int width) => ShellBitmap(path, width, ShellMayReturnLargerImage | ShellThumbnailOnly);
 
     public static BitmapSource? SystemIcon(string path, int width) => ShellBitmap(path, width, ShellMayReturnLargerImage | ShellIconOnly);
+
+    public static bool HasGenericFileIcon(string path) => genericFileIconIndex.Value is int index && FileIconIndex(path, 0) == index;
+
+    static int? FileIconIndex(string path, uint flags) =>
+        SHGetFileInfoW(path, FileAttributeNormal, out var info, shellFileInfoSize, flags | ShellSystemIconIndex) != IntPtr.Zero
+            ? info.IconIndex : null;
 
     static BitmapSource? ShellBitmap(string path, int width, int flags)
     {

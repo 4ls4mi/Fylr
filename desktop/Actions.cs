@@ -333,9 +333,16 @@ sealed partial class FylrWindow
         question.TextWrapping = TextWrapping.Wrap;
         question.Margin = new Thickness(0, 0, 0, 12);
         Put(content, question, Dock.Top);
-        var box = new TextBox { Text = initial, Height = 34, VerticalAlignment = VerticalAlignment.Top };
-        var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var box = PickerField(message, initial);
+        box.VerticalAlignment = VerticalAlignment.Top;
+        var footer = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 8, 0, 0)
+        };
         var dialog = Dialog(title, content, 484, 190);
+        dialog.MinHeight = 190;
+        dialog.SizeToContent = SizeToContent.Height;
         var cancel = ButtonFor("Cancel", () => dialog.DialogResult = false);
         cancel.IsCancel = true;
         footer.Children.Add(cancel);

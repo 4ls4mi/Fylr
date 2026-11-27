@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -66,7 +67,8 @@ sealed partial class FylrWindow
         }
 
         var custom = FileArtwork(entry);
-        var icon = ItemIcon(glyph, size, accent, false, custom);
+        var extension = custom == null && !isDrive ? FileExtensionLabel(entry.Path) : "";
+        var icon = ItemIcon(glyph, size, accent, false, custom, extension);
         art.Children.Add(icon);
         if (custom == null && !isDrive && icon.Child is Grid plate && plate.Children[0] is Border symbol)
             LoadFileArtwork(entry, symbol);
@@ -85,9 +87,20 @@ sealed partial class FylrWindow
                 : null;
             if (picture == null && useSystem && artwork.IsLoaded)
                 picture = await systemIcons.GetOrAdd(entry.Path, path => new Lazy<Task<ImageSource?>>(
-                    () => PreviewWork<ImageSource?>(() => Native.SystemIcon(path, 256)))).Value;
+                    () => PreviewWork(() => ReadSystemItemIcon(path, entry.Folder)))).Value;
             if (picture != null && artwork.IsLoaded) artwork.Child = IconImage(picture);
         };
+    }
+
+    static ImageSource? ReadSystemItemIcon(string path, bool folder)
+    {
+        if (folder) return Native.SystemIcon(path, 256);
+        if (HasExtension(path, ".exe"))
+        {
+            var embedded = Native.ExtractIcon(path, 0);
+            return embedded == null ? null : Native.SystemIcon(path, 256) ?? embedded;
+        }
+        return Path.HasExtension(path) && Native.HasGenericFileIcon(path) ? null : Native.SystemIcon(path, 256);
     }
 
     static Geometry BackdropMask(double size)
@@ -103,11 +116,12 @@ sealed partial class FylrWindow
         var archive = IsZip(entry.Path) && !entry.Folder;
         var tone = ((SolidColorBrush)(archive ? Violet : accent)).Color;
         var custom = FileArtwork(entry, imageWidth);
+        var extension = custom == null && !entry.Folder ? FileExtensionLabel(entry.Path) : "";
         var artwork = new Border
         {
             Background = BackdropGradient(tone),
-            Child = custom != null ? IconImage(custom) :
-                archive ? ArchiveBackdropSymbol(size) : DefaultArtwork(glyph, size * .75, tone, entry.Folder)
+            Child = custom != null ? IconImage(custom) : extension.Length > 0
+                ? ExtensionArtwork(extension, size, tone, true) : DefaultArtwork(glyph, size * .75, tone, entry.Folder)
         };
         if (custom == null) LoadFileArtwork(entry, artwork);
         return artwork;
@@ -190,19 +204,45 @@ sealed partial class FylrWindow
         return fill;
     }
 
-    static Border ArchiveBackdropSymbol(double size)
+    static string FileExtensionLabel(string path)
     {
+        var extension = Path.GetExtension(path);
+        if (extension.Length <= 1) return "";
+        var label = string.Concat(extension[1..].Where(character =>
+            !char.IsControl(character) && (char.GetUnicodeCategory(character) != UnicodeCategory.Format ||
+                character is '\u200C' or '\u200D'))).ToUpperInvariant();
+        var text = new StringInfo(label);
+        return text.LengthInTextElements > 8 ? text.SubstringByTextElements(0, 7) + "…" : label;
+    }
+
+    static Border ExtensionArtwork(string extension, double size, Color tone, bool backdrop)
+    {
+        var verticalInset = size * (backdrop ? .07 : .025);
+        var label = new TextBlock
+        {
+            Text = extension,
+            FontFamily = RegularFont,
+            FontSize = 24,
+            FontWeight = FontWeights.Bold,
+            Foreground = ThemeBrush("#FFF5FF"),
+            FlowDirection = FlowDirection.LeftToRight
+        };
         return new Border
         {
-            Width = size * .40, Height = size * .50, CornerRadius = new CornerRadius(size * .06, size * .13, size * .06, size * .06),
+            Width = size * (backdrop ? .48 : .91),
+            Height = size * (backdrop ? .45 : .64),
+            CornerRadius = new CornerRadius(size * .055, size * .12, size * .055, size * .055),
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, size * .09, size * .07), BorderThickness = new Thickness(1),
-            BorderBrush = ThemeBrush("#C2E5D0FF"),
-            Background = VerticalGradient(ThemeColors.Tint(Color.FromArgb(156, 213, 179, 253)), ThemeColors.Tint(Color.FromRgb(87, 52, 133))),
-            Child = new TextBlock
+            Margin = backdrop ? new Thickness(0, 0, size * .22, size * .15) : new Thickness(0),
+            BorderThickness = new Thickness(1),
+            BorderBrush = new SolidColorBrush(Blend(tone, Colors.White, .58, 210)),
+            Background = VerticalGradient(Blend(tone, ThemeColors.Tint(Color.FromRgb(41, 34, 65)), .65, 250),
+                Blend(tone, ThemeColors.Tint(Color.FromRgb(25, 20, 43)), .78, 250)),
+            IsHitTestVisible = false,
+            Child = new Viewbox
             {
-                Text = "ZIP", FontSize = size * .145, FontWeight = FontWeights.Bold, Foreground = ThemeBrush("#FAF0FF"),
-                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false
+                Margin = new Thickness(size * .04, verticalInset, size * .04, verticalInset),
+                Child = label
             }
         };
     }
@@ -254,7 +294,7 @@ sealed partial class FylrWindow
         }
     }
 
-    static Border ItemIcon(string glyph, double size, Brush accent, bool folder, ImageSource? picture = null)
+    static Border ItemIcon(string glyph, double size, Brush accent, bool folder, ImageSource? picture = null, string extension = "")
     {
         var mask = Squircle.Clone();
         mask.Transform = new ScaleTransform(size / 100, size / 100);
@@ -264,7 +304,11 @@ sealed partial class FylrWindow
         {
             Data = Squircle, Stretch = Stretch.Fill, Stroke = ThemeBrush("#54DCDAFF"), StrokeThickness = 1
         };
-        var symbol = new Border { Child = picture != null ? IconImage(picture) : DefaultArtwork(glyph, size, tone, folder) };
+        var symbol = new Border
+        {
+            Child = picture != null ? IconImage(picture) : extension.Length > 0
+                ? ExtensionArtwork(extension, size, tone, false) : DefaultArtwork(glyph, size, tone, folder)
+        };
         plate.Children.Add(symbol);
         plate.Children.Add(rim);
         return new Border
