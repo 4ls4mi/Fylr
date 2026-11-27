@@ -59,7 +59,22 @@ jobs:
             throw 'Install the x64 .NET 10 SDK for the Windows runner.'
           }
           $rustup = Get-Command rustup -CommandType Application -ErrorAction SilentlyContinue
-          if (!$rustup) {
+          $toolchain = '1.100.0-x86_64-pc-windows-msvc'
+          $installed = $false
+          if ($rustup) {
+            $active = ((& $rustup show active-toolchain | Select-Object -First 1) -split ' ')[0]
+            if ($active) {
+              $version = & $rustup run $active rustc --version
+              if (!$LASTEXITCODE -and $version -match '^rustc 1\.100\.0 ') {
+                $toolchain = $active
+                $installed = $true
+              }
+            }
+            if (!$installed) {
+              $installed = [bool](& $rustup toolchain list | Where-Object { ($_ -split ' ')[0] -eq $toolchain })
+            }
+          }
+          if (!$installed) {
             $toolsPath = Join-Path $env:RUNNER_TEMP 'fylr-rust'
             $env:CARGO_HOME = Join-Path $toolsPath 'cargo'
             $env:RUSTUP_HOME = Join-Path $toolsPath 'toolchains'
@@ -77,10 +92,9 @@ jobs:
             $bin >> $env:GITHUB_PATH
             "CARGO_HOME=$env:CARGO_HOME" >> $env:GITHUB_ENV
             "RUSTUP_HOME=$env:RUSTUP_HOME" >> $env:GITHUB_ENV
+            & $rustup toolchain install $toolchain --profile minimal --no-self-update
+            if ($LASTEXITCODE) { throw 'The pinned Rust toolchain could not be installed.' }
           }
-          $toolchain = '1.100.0-x86_64-pc-windows-msvc'
-          & $rustup toolchain install $toolchain --profile minimal --no-self-update
-          if ($LASTEXITCODE) { throw 'The pinned Rust toolchain could not be installed.' }
           "RUSTUP_TOOLCHAIN=$toolchain" >> $env:GITHUB_ENV
 
       - name: Build and stage the installer
