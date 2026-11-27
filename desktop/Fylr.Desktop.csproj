@@ -9,8 +9,10 @@
     <Product>Fylr</Product>
     <ApplicationIcon>Fylr.ico</ApplicationIcon>
     <ApplicationManifest>Fylr.manifest</ApplicationManifest>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="Fylr.ico" />
+    <EmbeddedResource Include="$(FylrUpdateChannel)" LogicalName="Fylr.UpdateChannel" Condition="'$(FylrUpdateChannel)' != ''" />
   </ItemGroup>
 </Project>

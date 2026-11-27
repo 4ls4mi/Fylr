@@ -221,8 +221,8 @@ sealed partial class FylrWindow
     Button Capsule(string glyph, string label, Action action)
     {
         var button = ButtonFor(Inline(glyph, label, Ink, 12), action, label);
-        button.Background = BrushOf("#27233B");
-        button.BorderBrush = BrushOf("#3A334E");
+        button.Background = SurfaceBrush("#27233B", "#32282042");
+        button.BorderBrush = BrushOf("#64585078");
         button.Padding = Box(11, 7);
         button.Margin = new Thickness(7, 0, 0, 0);
         return button;
@@ -236,9 +236,11 @@ sealed partial class FylrWindow
         return menu;
     }
 
-    static void SetDropdown(Button button, IEnumerable<MenuItem> actions)
+    void SetDropdown(Button button, IEnumerable<MenuItem> actions)
     {
-        button.ContextMenu = new ContextMenu { Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom, PlacementTarget = button };
+        button.ContextMenu = AcrylicMenu();
+        button.ContextMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        button.ContextMenu.PlacementTarget = button;
         foreach (var action in actions) button.ContextMenu.Items.Add(action);
         button.Click += (_, _) => button.ContextMenu.IsOpen = true;
     }
@@ -299,7 +301,7 @@ sealed partial class FylrWindow
         Put(directoryTitle, Text("Desktop, Documents, Downloads and more", 11.5, Faint), Dock.Right);
         Put(directoryTitle, directoryLabel);
         var expand = ButtonFor(directoryTitle, () => { prefs.Directories = !prefs.Directories; Save(); RenderContent(); }, "Expand or collapse user directories");
-        expand.Background = BrushOf("#222037");
+        expand.Background = SurfaceBrush("#222037", "#2E25223E");
         expand.BorderBrush = Edge;
         expand.Padding = Box(12, 10);
         expand.HorizontalContentAlignment = HorizontalAlignment.Stretch;
@@ -328,10 +330,7 @@ sealed partial class FylrWindow
         var accent = BrushOf(Accents[index % Accents.Length]);
         var panel = new StackPanel();
         var top = Horizontal();
-        var icon = IconVisual(drive.Name, "\uEDA2", 23, accent);
-        var iconPanel = Pill(icon, ColoredWash(accent, 30), 9);
-        iconPanel.Width = 46;
-        iconPanel.Height = 38;
+        var iconPanel = ItemIcon("\uEDA2", 40, accent, false, FindPresetIcon(drive.Name, false));
         iconPanel.Margin = new Thickness(0, 0, 11, 0);
         Put(top, iconPanel);
         var open = IconButton("\uE72A", "Open " + drive.Name[..2], () => Navigate(drive.Name), accent);
@@ -390,10 +389,23 @@ sealed partial class FylrWindow
         var track = new Grid { Height = height };
         track.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Clamp(ratio, 0, 1), GridUnitType.Star) });
         track.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1 - Math.Clamp(ratio, 0, 1), GridUnitType.Star) });
-        var baseCoat = new Border { Background = BrushOf("#383249"), CornerRadius = new CornerRadius(height / 2) };
+        var baseCoat = new Border
+        {
+            Background = VerticalGradient(Color.FromArgb(55, 186, 177, 218), Color.FromArgb(23, 109, 94, 144)),
+            BorderBrush = BrushOf("#329A89BB"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(height / 2)
+        };
         Grid.SetColumnSpan(baseCoat, 2);
         At(track, baseCoat, 0, 0);
-        if (ratio > 0) At(track, new Border { Background = accent, CornerRadius = new CornerRadius(height / 2), MinWidth = 2 }, 0, 0);
+        if (ratio > 0)
+        {
+            var tone = ((SolidColorBrush)accent).Color;
+            var shine = Blend(tone, Colors.White, .31, 255);
+            At(track, new Border
+            {
+                Background = VerticalGradient(shine, Color.FromArgb(157, tone.R, tone.G, tone.B)),
+                CornerRadius = new CornerRadius(height / 2), MinWidth = 2
+            }, 0, 0);
+        }
         return track;
     }
 
@@ -523,23 +535,25 @@ sealed partial class FylrWindow
             entry.Folder ? BrushOf("#D3A3FF") : entry.Kind == "ZIP file" ? BrushOf("#F4B877") : BrushOf("#A6B9FF");
         var (width, height, iconSize) = layout switch
         {
-            "Extra large icons" => (236d, 170d, 52d), "Large icons" => (186d, 141d, 40d),
-            "Medium icons" => (141d, 114d, 31d), "Small icons" => (155d, 49d, 17d),
-            "List" => (259d, 48d, 17d), "Tiles" => (272d, 96d, 29d),
-            "Content" => (double.NaN, 83d, 24d), _ => (double.NaN, entry.Folder ? 54d : 37d, 17d)
+            "Extra large icons" => (236d, 172d, 95d), "Large icons" => (186d, 141d, 73d),
+            "Medium icons" => (141d, 114d, 52d), "Small icons" => (170d, 49d, 25d),
+            "List" => (259d, 48d, 27d), "Tiles" => (272d, 96d, 56d),
+            "Content" => (double.NaN, 83d, 57d), _ => (double.NaN, entry.Folder ? 54d : 39d, 26d)
         };
         var glyph = isDrive ? "\uEDA2" : entry.Folder ? "\uE8B7" : entry.Kind == "ZIP file" ? "\uF012" : "\uE7C3";
-        var icon = IconVisual(entry.Path, glyph, iconSize, accent, entry.Kind);
+        var previewSize = layout switch
+        {
+            "Extra large icons" => (136d, 86d), "Large icons" => (105d, 65d), "Medium icons" => (76d, 46d),
+            "Content" => (97d, 49d), "Tiles" => (67d, 47d), "Details" => (43d, 23d), "List" => (42d, 23d), _ => (29d, 20d)
+        };
+        var graphic = FileGraphic(entry, glyph, iconSize, accent, previewSize.Item1, previewSize.Item2, isDrive);
         var name = Text(entry.Name, layout is "Small icons" or "List" ? 11.5 : 12.5, Ink, FontWeights.SemiBold);
         name.Margin = Box(8, 0);
         FrameworkElement content;
         if (layout is "Extra large icons" or "Large icons" or "Medium icons")
         {
             var column = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            var graphic = Horizontal();
             graphic.HorizontalAlignment = HorizontalAlignment.Center;
-            Put(graphic, icon);
-            Put(graphic, MiniPreview(entry, layout == "Extra large icons" ? 91 : 65, layout == "Extra large icons" ? 56 : 34));
             column.Children.Add(graphic);
             name.HorizontalAlignment = HorizontalAlignment.Center;
             name.Margin = new Thickness(5, 5, 5, 3);
@@ -550,7 +564,7 @@ sealed partial class FylrWindow
         else
         {
             var namePanel = Horizontal();
-            Put(namePanel, icon);
+            Put(namePanel, graphic);
             if (layout is "Details" or "Content" or "Tiles")
             {
                 var column = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
@@ -562,7 +576,6 @@ sealed partial class FylrWindow
                     info.Margin = new Thickness(8, 4, 0, 0);
                     column.Children.Add(info);
                 }
-                Put(namePanel, MiniPreview(entry, layout == "Content" ? 136 : layout == "Tiles" ? 74 : 76, layout == "Content" ? 49 : 25), Dock.Right);
                 Put(namePanel, column);
             }
             else
@@ -570,7 +583,6 @@ sealed partial class FylrWindow
                 var column = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
                 column.Children.Add(name);
                 if (entry.Folder) column.Children.Add(FolderMeter(entry, accent, isDrive, true));
-                Put(namePanel, MiniPreview(entry, 33, 19), Dock.Right);
                 Put(namePanel, column);
             }
             if (layout == "Details")
@@ -580,8 +592,7 @@ sealed partial class FylrWindow
             }
             else content = namePanel;
         }
-        var panel = Pill(content, layout is "Details" or "List" or "Small icons" ? Surface : CardSurface,
-            layout == "Details" ? 6 : 9, Box(layout == "Details" ? 12 : 7, 3), Edge);
+        var panel = Pill(content, Clear, layout == "Details" ? 6 : 9, Box(layout == "Details" ? 10 : 7, 3), Clear);
         panel.Width = width;
         panel.Height = height;
         var spacing = prefs.WiderItems ? 7 : 3;
@@ -609,7 +620,6 @@ sealed partial class FylrWindow
         panel.KeyDown += (_, e) => { if (e.Key == Key.Enter) { OpenPath(entry.Path); e.Handled = true; } };
         panel.MouseEnter += (_, _) => PaintSelection(panel, entry.Path, true);
         panel.MouseLeave += (_, _) => PaintSelection(panel, entry.Path, false);
-        panel.Tag = layout is "Details" or "List" or "Small icons" ? Surface : CardSurface;
         drawnItems[entry.Path] = panel;
         return panel;
     }
@@ -617,8 +627,8 @@ sealed partial class FylrWindow
     void PaintSelection(Border panel, string path, bool hovered)
     {
         var selected = selection.Contains(path);
-        panel.Background = selected ? BrushOf("#4F376F") : hovered ? Hover : (Brush)panel.Tag;
-        panel.BorderBrush = selected ? Violet : hovered ? BrushOf("#8E6BBF") : Edge;
+        panel.Background = selected ? BrushOf("#694F376F") : hovered ? BrushOf("#373E2E5C") : Clear;
+        panel.BorderBrush = selected ? BrushOf("#A9C6AAFF") : hovered ? BrushOf("#698E6BBF") : Clear;
     }
 
     void SelectItem(string path, ModifierKeys modifiers)
@@ -651,14 +661,10 @@ sealed partial class FylrWindow
         UpdatePreview();
     }
 
-    FrameworkElement IconVisual(string path, string glyph, double size, Brush color, string? kind = null)
+    FrameworkElement IconVisual(string path, string glyph, double size, Brush color)
     {
-        var ext = Path.GetExtension(path).ToLowerInvariant();
-        if (prefs.Icons.TryGetValue(path, out var icon) || (kind != null && prefs.Icons.TryGetValue("ext:" + ext, out icon)))
-        {
-            var picture = Bitmap(icon, 128);
-            if (picture != null) return new Image { Source = picture, Width = size + 3, Height = size + 3, VerticalAlignment = VerticalAlignment.Center, Stretch = Stretch.Uniform };
-        }
+        if (prefs.Icons.TryGetValue(path, out var icon) && Bitmap(icon, 128) is { } picture)
+            return ItemIcon(glyph, size + 3, color, false, picture);
         return Glyph(glyph, size, color);
     }
 
@@ -742,28 +748,33 @@ sealed partial class FylrWindow
     static bool IsVideo(string path) => Path.GetExtension(path).ToLowerInvariant() is ".mp4" or ".wmv" or ".avi" or ".mov" or ".m4v" or ".mpg" or ".mkv" or ".webm";
     static bool IsZip(string path) => Path.GetExtension(path).Equals(".zip", StringComparison.OrdinalIgnoreCase);
 
-    FrameworkElement MiniPreview(FileEntry entry, double width, double height)
+    FrameworkElement MiniPreview(FileEntry entry, double width, double height, double overlap)
     {
-        var host = new Border { Width = width, Height = height, Margin = new Thickness(4, 0, 3, 0), CornerRadius = new CornerRadius(5), ClipToBounds = true, VerticalAlignment = VerticalAlignment.Center };
-        if (entry.Path.Equals(Path.GetPathRoot(entry.Path), StringComparison.OrdinalIgnoreCase)) return host;
+        var host = new Border
+        {
+            Width = width, Height = height, CornerRadius = new CornerRadius(5), VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed, BorderBrush = BrushOf("#5AAE9FCB"), BorderThickness = new Thickness(1),
+            Clip = new RectangleGeometry(new Rect(0, 0, width, height), 5, 5)
+        };
         host.Loaded += async (_, _) =>
         {
             var image = await GetThumb(entry);
             if (image != null)
             {
-                host.Child = new Image { Source = image, Stretch = Stretch.UniformToFill, Opacity = .9 };
-                host.Background = BrushOf("#493961");
+                host.Child = new Image { Source = image, Stretch = Stretch.UniformToFill };
+                host.Visibility = Visibility.Visible;
                 return;
             }
             if (!entry.Folder && !IsText(entry.Path) && !IsZip(entry.Path)) return;
             var text = await GetGlimpse(entry);
             if (text.Length == 0) return;
-            host.Background = BrushOf("#342A46");
+            host.Background = BrushOf("#AB302444");
             host.Child = new TextBlock
             {
-                Text = text, FontSize = width < 45 ? 6 : 8, TextWrapping = TextWrapping.NoWrap, Foreground = BrushOf("#DBCBEE"),
-                FontFamily = new FontFamily("Cascadia Mono"), Margin = Box(4, 2), ClipToBounds = true
+                Text = text, FontSize = width < 45 ? 7 : width < 94 ? 9 : 10, TextWrapping = TextWrapping.NoWrap, Foreground = BrushOf("#F0E6FC"),
+                FontFamily = new FontFamily("Cascadia Mono"), Margin = new Thickness(overlap + 4, 4, 4, 2), ClipToBounds = true
             };
+            host.Visibility = Visibility.Visible;
         };
         return host;
     }
@@ -774,9 +785,15 @@ sealed partial class FylrWindow
         {
             if (entry.Folder)
             {
-                var found = Directory.EnumerateFiles(entry.Path).Take(36).FirstOrDefault(IsImage);
-                return found == null ? null : Bitmap(found, 240) ?? Native.Thumbnail(found, 240);
+                foreach (var item in Directory.EnumerateFiles(entry.Path, "*", VisiblePreviewFiles).Where(ShowInFolderPreview).Take(48))
+                {
+                    ImageSource? preview = IsImage(item) ? Bitmap(item, 240) ?? Native.Thumbnail(item, 240)
+                        : IsVideo(item) || HasExtension(item, ".pdf") ? Native.Thumbnail(item, 240) : null;
+                    if (preview != null) return preview;
+                }
+                return null;
             }
+            if (HasExtension(entry.Path, ".ico")) return null;
             if (IsImage(entry.Path)) return Bitmap(entry.Path, 380) ?? Native.Thumbnail(entry.Path, 320);
             return IsVideo(entry.Path) || Path.GetExtension(entry.Path).Equals(".pdf", StringComparison.OrdinalIgnoreCase) ? Native.Thumbnail(entry.Path, 320) : null;
         }
@@ -787,7 +804,8 @@ sealed partial class FylrWindow
     {
         try
         {
-            if (entry.Folder) return string.Join("\n", Directory.EnumerateFileSystemEntries(entry.Path).Take(9).Select(Path.GetFileName));
+            if (entry.Folder) return string.Join("\n", Directory.EnumerateFileSystemEntries(entry.Path, "*", VisiblePreviewFiles)
+                .Where(ShowInFolderPreview).Take(9).Select(Path.GetFileName));
             if (IsZip(entry.Path))
             {
                 using var zip = ZipFile.OpenRead(entry.Path);

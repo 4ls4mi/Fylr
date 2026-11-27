@@ -19,15 +19,41 @@ sealed partial class FylrWindow
 {
     static MenuItem MenuAction(string text, Action click, string? key = null, string? glyph = null)
     {
-        var item = new MenuItem { Header = text, InputGestureText = key ?? "" };
-        if (glyph != null) item.Icon = Glyph(glyph, 14, Violet);
+        var item = MenuEntry(text, glyph);
+        item.InputGestureText = key ?? "";
         item.Click += (_, _) => click();
         return item;
     }
 
+    static MenuItem MenuEntry(string text, string? glyph = null, string? color = null)
+    {
+        var label = text.ToLowerInvariant();
+        var (symbol, tone) = label switch
+        {
+            var s when s.Contains("delete") || s.Contains("trash") || s.Contains("remove") => ("\uE74D", "#FFA5B8"),
+            var s when s.Contains("archive") || s.Contains("compress") || s.Contains("extract") => ("\uE7B8", "#FFD282"),
+            var s when s.Contains("playlist") || s.Contains("play ") || s.Contains("queue") => ("\uE768", "#FFBA81"),
+            var s when s.Contains("git") || s.Contains("terminal") || s.Contains("wezterm") => ("\uE756", "#97E8B9"),
+            var s when s.Contains("scan") || s.Contains("access to") => ("\uEA18", "#78DFED"),
+            var s when s.Contains("pin") || s.Contains("favourite") => ("\uE718", "#FFE08D"),
+            var s when s.Contains("copy") || s.Contains("paste") => ("\uE8C8", "#A9C6FF"),
+            var s when s.Contains("share") || s.Contains("send") => ("\uE72D", "#81E3D6"),
+            var s when s.Contains("previous") || s.Contains("reset") => ("\uE777", "#A9C6FF"),
+            var s when s.Contains("icon") || s.Contains("view") => ("\uE790", "#DDB1FF"),
+            var s when s.Contains("open") => ("\uE8E5", "#9BBCFF"),
+            var s when s.Contains("print") => ("\uE749", "#B7E5FF"),
+            var s when s.Contains("folder") || s.Contains("library") => ("\uE8B7", "#FAC48D"),
+            _ => ("\uE712", "#CEAEFF")
+        };
+        var accent = BrushOf(color ?? tone);
+        return new MenuItem { Header = text, Icon = Glyph(glyph ?? symbol, 15, accent), BorderBrush = accent };
+    }
+
     ContextMenu ItemMenu(string path)
     {
-        var menu = new ContextMenu { MinWidth = 280, MaxHeight = 660, FontFamily = FontFamily };
+        var menu = AcrylicMenu();
+        menu.MinWidth = 280;
+        menu.MaxHeight = Math.Min(660, SystemParameters.WorkArea.Height * .84);
         ShellMenu? shellMenu = null;
         menu.Closed += (_, _) =>
         {
@@ -73,7 +99,7 @@ sealed partial class FylrWindow
             var typeIcon = "ext:" + Path.GetExtension(path).ToLowerInvariant();
             if (File.Exists(path) && prefs.Icons.ContainsKey(typeIcon))
                 menu.Items.Add(MenuAction("Reset file type icon", () => { prefs.Icons.Remove(typeIcon); Save(); RenderAll(); }));
-            var more = new MenuItem { Header = "More options", Icon = Glyph("\uE712", 15, Violet) };
+            var more = MenuEntry("More options");
             var extract = MenuAction("Extract…", () => Extract(path), null, "\uE8B5");
             extract.IsEnabled = IsZip(path) || IsTar(path);
             more.Items.Add(extract);
@@ -99,7 +125,7 @@ sealed partial class FylrWindow
     {
         if (action.Children.Count == 0)
             return MenuAction(action.Label, () => { if (!shellMenu.Invoke(action.Command, path)) Notify("Windows could not run that action."); });
-        var parent = new MenuItem { Header = action.Label };
+        var parent = MenuEntry(action.Label);
         foreach (var child in action.Children) parent.Items.Add(ShellAction(shellMenu, child, path));
         return parent;
     }
@@ -122,6 +148,8 @@ sealed partial class FylrWindow
         title.HorizontalAlignment = HorizontalAlignment.Center;
         items.Children.Add(title);
         var button = ButtonFor(items, () => { menu.IsOpen = false; click(); }, label);
+        button.Style = (Style)FindResource("ContextActionButton");
+        button.Foreground = accent;
         button.Background = ColoredWash(accent, 39);
         button.BorderBrush = ColoredWash(accent, 90);
         button.Padding = Box(6, 6);
@@ -131,9 +159,10 @@ sealed partial class FylrWindow
 
     MenuItem DestructiveAction(string label, string glyph, string color, Action click)
     {
-        var item = MenuAction(label, click, label.StartsWith("Delete", StringComparison.Ordinal) ? "Shift+Del" : "Del");
-        item.Foreground = BrushOf(color);
-        item.Icon = Glyph(glyph, 16, item.Foreground);
+        var item = MenuEntry(label, glyph, color);
+        item.InputGestureText = label.StartsWith("Delete", StringComparison.Ordinal) ? "Shift+Del" : "Del";
+        item.Foreground = item.BorderBrush;
+        item.Click += (_, _) => click();
         return item;
     }
 
@@ -279,10 +308,20 @@ sealed partial class FylrWindow
     {
         var dialog = new Window
         {
-            Owner = this, Title = title, Width = width, Height = height, Background = BrushOf("#1F1B32"),
+            Owner = this, Title = title, Width = width, Height = height, Background = SurfaceBrush("#1F1B32", "#78201A33"),
             Foreground = Ink, FontFamily = FontFamily, WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ShowInTaskbar = false, Icon = Icon, ResizeMode = ResizeMode.CanResize
         };
+        if (CanBlend && prefs.Background.Length == 0)
+        {
+            dialog.SourceInitialized += (_, _) =>
+            {
+                if (PresentationSource.FromVisual(dialog) is not HwndSource source) return;
+                source.CompositionTarget.BackgroundColor = Colors.Transparent;
+                Native.ExtendGlass(source.Handle);
+                Native.SetBackdrop(source.Handle, prefs.Material);
+            };
+        }
         if (scroller != null) { scroller.Content = content; dialog.Content = scroller; }
         else dialog.Content = content;
         return dialog;
@@ -645,7 +684,9 @@ sealed partial class FylrWindow
     {
         if (!Directory.Exists(Location)) return;
         var path = Location;
-        var menu = new ContextMenu { PlacementTarget = anchor, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        var menu = AcrylicMenu();
+        menu.PlacementTarget = anchor;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
         menu.Items.Add(MenuAction("Folder", () => CreateItem(path, true), "Ctrl+Shift+N", "\uE8F4"));
         menu.Items.Add(MenuAction("Text document", () => CreateItem(path, false), null, "\uE7C3"));
         menu.IsOpen = true;

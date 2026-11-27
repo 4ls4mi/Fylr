@@ -47,10 +47,23 @@ sealed partial class FylrWindow
 
     void SendToTray()
     {
-        trayImage = System.Drawing.Icon.ExtractAssociatedIcon(LauncherPath);
+        if (trayIcon != null) return;
+        try { trayImage = System.Drawing.Icon.ExtractAssociatedIcon(LauncherPath); }
+        catch (ArgumentException) { trayImage = null; }
         trayMenu = new Forms.ContextMenuStrip();
         trayMenu.Items.Add("Open Fylr", null, (_, _) => ShowFromTray());
-        trayMenu.Items.Add("Exit Fylr", null, (_, _) => Close());
+        if (updateChannel != null && InstalledForUpdates)
+        {
+            trayMenu.Items.Add(new Forms.ToolStripSeparator());
+            trayUpdateStatus = new Forms.ToolStripMenuItem { Enabled = false };
+            trayUpdateAction = new Forms.ToolStripMenuItem();
+            trayUpdateAction.Click += async (_, _) => await RunUpdateAction();
+            trayMenu.Items.Add(trayUpdateStatus);
+            trayMenu.Items.Add(trayUpdateAction);
+            trayMenu.Items.Add(new Forms.ToolStripSeparator());
+            RefreshUpdateControls();
+        }
+        trayMenu.Items.Add("Exit Fylr", null, (_, _) => ExitFromTray());
         trayIcon = new Forms.NotifyIcon
         {
             Text = "Fylr",
@@ -76,5 +89,7 @@ sealed partial class FylrWindow
         trayIcon = null;
         trayMenu = null;
         trayImage = null;
+        trayUpdateStatus = null;
+        trayUpdateAction = null;
     }
 }

@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media.Imaging;
+using Microsoft.Win32;
 
 namespace Fylr;
 
@@ -12,6 +13,11 @@ static class Native
     [DllImport("user32")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int w, int h, uint flags);
     [DllImport("user32")] static extern bool SetWindowCompositionAttribute(IntPtr hwnd, ref CompositionData data);
     [DllImport("dwmapi")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+    [DllImport("dwmapi")] static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref FrameMargins margins);
+    [DllImport("user32", EntryPoint = "GetWindowLongW")] static extern int GetWindowLong(IntPtr window, int index);
+    [DllImport("user32")] static extern bool DestroyIcon(IntPtr icon);
+    [DllImport("shell32", CharSet = CharSet.Unicode, EntryPoint = "ExtractIconExW")]
+    static extern uint ExtractIconEx(string file, int index, out IntPtr large, IntPtr small, uint count);
     [DllImport("gdi32")] static extern bool DeleteObject(IntPtr handle);
     [DllImport("shell32", CharSet = CharSet.Unicode)] static extern int SHCreateItemFromParsingName(string path, IntPtr context, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out ShellImage result);
     [DllImport("shell32", CharSet = CharSet.Unicode, ExactSpelling = true, EntryPoint = "SHCreateItemFromParsingName")]
@@ -20,6 +26,7 @@ static class Native
 
     [StructLayout(LayoutKind.Sequential)] struct CompositionData { public int Attribute; public IntPtr Data; public int Size; }
     [StructLayout(LayoutKind.Sequential)] struct Accent { public int State, Flags; public uint Color; public int Animation; }
+    [StructLayout(LayoutKind.Sequential)] struct FrameMargins { public int Left, Right, Top, Bottom; }
     [StructLayout(LayoutKind.Sequential)] readonly struct ImageSize(int width, int height) { public readonly int Width = width, Height = height; }
     [ComImport, Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface ShellImage { [PreserveSig] int GetImage(ImageSize size, int flags, out IntPtr bitmap); }
@@ -51,8 +58,7 @@ static class Native
 
     public static void SetBackdrop(IntPtr hwnd, string style)
     {
-        var dark = style.EndsWith(" light", StringComparison.Ordinal) || style is "Mica" or "Mica Alt" or "Acrylic"
-            && Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 0) is 1 ? 0 : 1;
+        var dark = DarkBackdrop(style);
         DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
         var backdrop = style switch
         {
@@ -62,18 +68,52 @@ static class Native
             _ => 1
         };
         var ok = DwmSetWindowAttribute(hwnd, 38, ref backdrop, sizeof(int)) == 0;
-        var accent = new Accent
+        var state = style switch { "Acrylic" or "Acrylic light" or "Acrylic dark" when !ok => 4, "Blur" or "Glass" => 3, "Translucent" => 2, _ => 0 };
+        var tint = style == "Glass" ? 0x472D1A22u : dark == 0 ? 0x973F3A52u : 0x972D1A22u;
+        SetAccent(hwnd, state, tint);
+    }
+
+    const string PersonalizationKey = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+    public static bool TransparencyEnabled => Registry.GetValue(PersonalizationKey, "EnableTransparency", 1) is not 0;
+
+    static int DarkBackdrop(string style) => style.EndsWith(" light", StringComparison.Ordinal) ||
+        ((style is "Mica" or "Mica Alt" or "Acrylic") && Registry.GetValue(PersonalizationKey, "AppsUseLightTheme", 0) is 1) ? 0 : 1;
+
+    public static bool SetPopupAcrylic(IntPtr hwnd, string style)
+    {
+        const int extendedStyle = -20, layered = 0x00080000;
+        var dark = DarkBackdrop(style);
+        var round = 2;
+        DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
+        DwmSetWindowAttribute(hwnd, 33, ref round, sizeof(int));
+
+        if ((GetWindowLong(hwnd, extendedStyle) & layered) == 0)
         {
-            State = style switch { "Acrylic" or "Acrylic light" or "Acrylic dark" when !ok => 4, "Blur" or "Glass" => 3, "Translucent" => 2, _ => 0 },
-            Color = style == "Glass" ? 0x472D1A22 : dark == 0 ? 0x973F3A52 : 0x972D1A22
-        };
+            var backdrop = 3;
+            var margins = new FrameMargins { Left = -1 };
+            if (DwmSetWindowAttribute(hwnd, 38, ref backdrop, sizeof(int)) == 0 &&
+                DwmExtendFrameIntoClientArea(hwnd, ref margins) == 0) return true;
+        }
+
+        return SetAccent(hwnd, 4, dark == 0 ? 0xA34D3B55u : 0x922B1A23u);
+    }
+
+    public static void ExtendGlass(IntPtr hwnd)
+    {
+        var margins = new FrameMargins { Left = -1 };
+        DwmExtendFrameIntoClientArea(hwnd, ref margins);
+    }
+
+    static bool SetAccent(IntPtr hwnd, int state, uint tint)
+    {
+        var accent = new Accent { State = state, Color = tint };
         var size = Marshal.SizeOf<Accent>();
         var address = Marshal.AllocHGlobal(size);
         try
         {
             Marshal.StructureToPtr(accent, address, false);
             var data = new CompositionData { Attribute = 19, Data = address, Size = size };
-            SetWindowCompositionAttribute(hwnd, ref data);
+            return SetWindowCompositionAttribute(hwnd, ref data);
         }
         finally { Marshal.FreeHGlobal(address); }
     }
@@ -84,6 +124,19 @@ static class Native
         if (SHGetKnownFolderPath(ref folder, 0, IntPtr.Zero, out var path) != 0) return null;
         try { return Marshal.PtrToStringUni(path); }
         finally { Marshal.FreeCoTaskMem(path); }
+    }
+
+    public static BitmapSource? ExtractIcon(string file, int index)
+    {
+        ExtractIconEx(file, index, out var handle, IntPtr.Zero, 1);
+        if (handle == IntPtr.Zero) return null;
+        try
+        {
+            var image = Imaging.CreateBitmapSourceFromHIcon(handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+            image.Freeze();
+            return image;
+        }
+        finally { DestroyIcon(handle); }
     }
 
     public static bool SendToTrash(IntPtr owner, IEnumerable<string> paths)

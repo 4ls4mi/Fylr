@@ -54,6 +54,8 @@ fn launcher_icon(output: &Path, project: &Path) {
 
 fn main() {
     println!("cargo:rerun-if-changed=desktop");
+    println!("cargo:rerun-if-env-changed=FYLR_UPDATE_BASE_URL");
+    println!("cargo:rerun-if-env-changed=FYLR_UPDATE_PUBLIC_KEY_PEM");
     let output = env::var_os("OUT_DIR").expect("Cargo output directory");
     let profile = Path::new(&output)
         .ancestors()
@@ -78,6 +80,14 @@ fn main() {
         "-p:BaseIntermediateOutputPath={}/",
         Path::new(&output).join("desktop-obj").display()
     );
+    let update_config = Path::new(&output).join("update-channel.txt");
+    let update_url = env::var("FYLR_UPDATE_BASE_URL").unwrap_or_default();
+    let update_key = env::var("FYLR_UPDATE_PUBLIC_KEY_PEM").unwrap_or_default();
+    assert_eq!(update_url.is_empty(), update_key.is_empty(), "Fylr updates require both an HTTPS URL and a public verification key");
+    assert!(!update_url.contains(['\r', '\n']), "Fylr update URL must be one line");
+    fs::write(&update_config, format!("{update_url}\n{update_key}")).expect("write the Fylr update channel");
+    let update_resource = format!("-p:FylrUpdateChannel={}", update_config.display());
+    let app_version = format!("-p:Version={}", env!("CARGO_PKG_VERSION"));
     let result = Command::new("dotnet")
         .args([
             "build",
@@ -88,7 +98,7 @@ fn main() {
             "--output",
         ])
         .arg(&desktop)
-        .args(["-p:NuGetAudit=false", &nuget, &intermediate])
+        .args(["-p:NuGetAudit=false", &nuget, &intermediate, &update_resource, &app_version])
         .env("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
         .env("DOTNET_CLI_HOME", Path::new(&output))
         .env("DOTNET_GENERATE_ASPNET_CERTIFICATE", "false")

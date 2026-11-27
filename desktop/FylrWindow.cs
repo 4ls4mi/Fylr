@@ -25,7 +25,7 @@ sealed class Preferences
     public Dictionary<string, string> Workspaces { get; set; } = new();
     public List<string> Favorites { get; set; } = new();
     public List<string> Recent { get; set; } = new();
-    public string Material { get; set; } = "Solid";
+    public string Material { get; set; } = "Acrylic";
     public string Background { get; set; } = "";
     public string Font { get; set; } = "";
     public string Sort { get; set; } = "Name";
@@ -33,7 +33,11 @@ sealed class Preferences
     public bool BoldActiveTab { get; set; } = true;
     public bool RestoreTabs { get; set; } = true;
     public bool StartInTray { get; set; }
+    public bool KeepInTray { get; set; }
+    public bool AutomaticUpdates { get; set; }
+    public string LastUpdateAttempt { get; set; } = "";
     public bool WiderItems { get; set; }
+    public double SidebarWidth { get; set; } = 172;
     public List<string> PreviousTabs { get; set; } = new();
     public int PreviousActiveTab { get; set; }
     public List<string> SearchExclusions { get; set; } = new();
@@ -107,8 +111,8 @@ sealed partial class FylrWindow : Window
     int currentTab;
     string defaultStatus = "";
     string Location => tabs[currentTab].Location;
-    Brush Surface => BrushOf(prefs.Background.Length > 0 ? "#EA1A182B" : prefs.Material == "Solid" ? "#1B192D" : "#CE1B192D");
-    Brush CardSurface => BrushOf(prefs.Background.Length > 0 || prefs.Material != "Solid" ? "#BC24213A" : "#242139");
+    Brush Surface => SurfaceBrush("#1B192D", "#29131128");
+    Brush CardSurface => SurfaceBrush("#242139", "#262B2443");
 
     [STAThread]
     public static int Main(string[] args)
@@ -121,18 +125,23 @@ sealed partial class FylrWindow : Window
             Source = new Uri("pack://application:,,,/Fylr.Desktop;component/Theme.xaml")
         });
         var window = new FylrWindow(output);
-        var requestedLocation = output == null ? args.FirstOrDefault(arg => arg != "--show") : args.Skip(screenshot + 2).FirstOrDefault();
+        application.SessionEnding += (_, _) => window.sessionEnding = true;
+        var requestedLocation = output == null ? args.FirstOrDefault(arg => arg is not ("--show" or "--tray")) : args.Skip(screenshot + 2).FirstOrDefault();
         if (requestedLocation != null)
         {
             if (Directory.Exists(requestedLocation)) window.Navigate(Path.GetFullPath(requestedLocation));
             else if (output != null && requestedLocation == "@settings") window.Navigate(Settings);
         }
         application.MainWindow = window;
-        if (output == null && window.prefs.StartInTray && !args.Contains("--show") && requestedLocation == null)
+        if (output == null && requestedLocation == null && (args.Contains("--tray") || (window.prefs.StartInTray && !args.Contains("--show"))))
             window.SendToTray();
         else
             window.Show();
-        if (output == null) application.Dispatcher.BeginInvoke(window.StartIndex, DispatcherPriority.ContextIdle);
+        if (output == null)
+        {
+            application.Dispatcher.BeginInvoke(window.StartIndex, DispatcherPriority.ContextIdle);
+            application.Dispatcher.BeginInvoke(window.StartUpdates, DispatcherPriority.ContextIdle);
+        }
         return application.Run();
     }
 
@@ -170,9 +179,11 @@ sealed partial class FylrWindow : Window
         if (screenshot != null) Loaded += (_, _) => QueueScreenshot(screenshot);
         Closed += (_, _) =>
         {
+            StopUpdates();
             DisposeTray();
             ShutdownServices();
         };
+        Closing += OnUpdateWindowClosing;
         PreviewKeyDown += HandleKeyboard;
         ConfigureDrop(scroll, () => Directory.Exists(Location) ? Location : null);
         search.TextChanged += (_, _) => { queryTimer.Stop(); queryTimer.Start(); };
@@ -275,10 +286,16 @@ sealed partial class FylrWindow : Window
         workspace.RowDefinitions.Add(new RowDefinition { Height = new GridLength(61) });
         workspace.RowDefinitions.Add(new RowDefinition());
         workspace.RowDefinitions.Add(new RowDefinition { Height = new GridLength(32) });
-        workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(230) });
+        var sidebarColumn = new ColumnDefinition
+        {
+            Width = new GridLength(Math.Clamp(double.IsFinite(prefs.SidebarWidth) ? prefs.SidebarWidth : 172, 126, 324)),
+            MinWidth = 126,
+            MaxWidth = 324
+        };
+        workspace.ColumnDefinitions.Add(sidebarColumn);
         workspace.ColumnDefinitions.Add(new ColumnDefinition());
 
-        var bar = Pill(chrome, BrushOf("#EB151426"), 0);
+        var bar = FrameSurface(chrome, "#171526", "#2618152B");
         chrome.SizeChanged += (_, _) => ResizeTabHost();
         bar.BorderBrush = Edge;
         bar.BorderThickness = new Thickness(0, 0, 0, 1);
@@ -319,23 +336,30 @@ sealed partial class FylrWindow : Window
         var magnifier = Glyph("\uE721", 16, Violet);
         magnifier.Margin = new Thickness(13, 0, 3, 0);
         Put(searchLine, magnifier);
-        var shortcut = Pill(Text("Ctrl + K", 10.5, Muted), BrushOf("#2C2740"), 5, Box(7, 4));
+        var shortcut = FrameSurface(Text("Ctrl + K", 10.5, Muted), "#2C2740", "#382C2545", 5, Box(7, 4));
         shortcut.VerticalAlignment = VerticalAlignment.Center;
         shortcut.Margin = new Thickness(0, 0, 6, 0);
         Put(searchLine, shortcut, Dock.Right);
         var searchHost = new Grid();
-        var placeholder = Text("Search files and folders", 13, Muted);
-        placeholder.Margin = new Thickness(8, 0, 0, 0);
+        var placeholder = Text("Search files and folders", 13, BrushOf("#D5D0E7"));
+        placeholder.Margin = new Thickness(9, 0, 4, 0);
         placeholder.IsHitTestVisible = false;
-        searchHost.Children.Add(placeholder);
         search.Background = Clear;
+        search.Foreground = Brushes.White;
+        search.CaretBrush = BrushOf("#EAD9FF");
+        search.SelectionBrush = BrushOf("#7355A3");
+        search.SelectionTextBrush = Brushes.White;
+        search.SelectionOpacity = .9;
         search.BorderThickness = new Thickness(0);
-        search.Padding = Box(8, 7);
+        search.Padding = Box(9, 3);
+        search.VerticalContentAlignment = VerticalAlignment.Center;
         search.ToolTip = "Search by name, path, or extension across indexed drives";
+        System.Windows.Automation.AutomationProperties.SetName(search, "Search files and folders");
         search.TextChanged += (_, _) => placeholder.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         searchHost.Children.Add(search);
+        searchHost.Children.Add(placeholder);
         Put(searchLine, searchHost);
-        var searchSurface = Pill(searchLine, BrushOf("#201D34"), 10, Box(0, 2), BrushOf("#383050"));
+        var searchSurface = FrameSurface(searchLine, "#201D34", "#8018132D", 10, Box(0, 2), BrushOf("#A36D5D9D"));
         searchSurface.Height = 39;
         searchSurface.VerticalAlignment = VerticalAlignment.Center;
         searchSurface.MaxWidth = 590;
@@ -343,17 +367,16 @@ sealed partial class FylrWindow : Window
         var topRight = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         topRight.Children.Add(IconButton("\uE95F", "Toggle preview pane", () => { prefs.Preview = !prefs.Preview; Save(); UpdatePreview(); }));
         topRight.Children.Add(IconButton("\uE713", "Appearance and settings", () => Navigate(Settings)));
+        topRight.Children.Add(BuildMainMenuButton());
         At(tools, topRight, 0, 2);
-        var toolSurface = Pill(tools, BrushOf("#EB18162A"), 0);
+        var toolSurface = FrameSurface(tools, "#19172A", "#18181229");
         toolSurface.BorderBrush = Edge;
         toolSurface.BorderThickness = new Thickness(0, 0, 0, 1);
         Grid.SetColumnSpan(toolSurface, 2);
         At(workspace, toolSurface, 1, 0);
 
         var navScroll = new ScrollViewer { Content = sidebar, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-        var navSurface = Pill(navScroll, BrushOf("#E618172A"), 0, new Thickness(14, 20, 14, 12));
-        navSurface.BorderBrush = Edge;
-        navSurface.BorderThickness = new Thickness(0, 0, 1, 0);
+        var navSurface = FrameSurface(navScroll, "#19172A", "#22141025", 0, new Thickness(8, 16, 9, 10));
         At(workspace, navSurface, 2, 0);
 
         var contentGrid = new Grid();
@@ -366,7 +389,8 @@ sealed partial class FylrWindow : Window
         Put(page, scroll);
         At(contentGrid, page, 0, 0);
         Grid.SetRowSpan(page, 2);
-        previewBorder = Pill(new ScrollViewer { Content = preview, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, BrushOf("#E91F1C33"), 12, new Thickness(15), Edge);
+        previewBorder = FrameSurface(new ScrollViewer { Content = preview, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
+            "#211E34", "#3025213D", 12, new Thickness(15), BrushOf("#48AD95D2"));
         previewBorder.Width = 266;
         previewBorder.Margin = new Thickness(0, 22, 18, 18);
         previewBorder.Visibility = Visibility.Collapsed;
@@ -374,6 +398,17 @@ sealed partial class FylrWindow : Window
         At(contentGrid, previewBorder, 0, 1);
         main.Children.Add(contentGrid);
         At(workspace, main, 2, 1);
+        var divider = new GridSplitter
+        {
+            Width = 7, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Stretch,
+            ResizeDirection = GridResizeDirection.Columns, ResizeBehavior = GridResizeBehavior.CurrentAndNext,
+            Background = Clear, ToolTip = "Drag to resize the sidebar", ShowsPreview = false,
+            Template = (ControlTemplate)FindResource("SidebarDivider")
+        };
+        System.Windows.Automation.AutomationProperties.SetName(divider, "Resize sidebar");
+        divider.DragCompleted += (_, _) => SaveSidebarWidth(sidebarColumn.ActualWidth);
+        divider.KeyUp += (_, args) => { if (args.Key is Key.Left or Key.Right) SaveSidebarWidth(sidebarColumn.ActualWidth); };
+        At(workspace, divider, 2, 0);
 
         var strip = Horizontal();
         var right = Inline("\uE8B7", "Fylr", Faint, 11);
@@ -382,11 +417,17 @@ sealed partial class FylrWindow : Window
         status.Foreground = Muted;
         status.VerticalAlignment = VerticalAlignment.Center;
         Put(strip, status);
-        var statusSurface = Pill(strip, BrushOf("#EB161426"), 0, new Thickness(17, 0, 20, 0));
+        var statusSurface = FrameSurface(strip, "#181626", "#2318132D", 0, new Thickness(17, 0, 20, 0));
         statusSurface.BorderBrush = Edge;
         statusSurface.BorderThickness = new Thickness(0, 1, 0, 0);
         Grid.SetColumnSpan(statusSurface, 2);
         At(workspace, statusSurface, 3, 0);
+    }
+
+    void SaveSidebarWidth(double width)
+    {
+        prefs.SidebarWidth = width;
+        Save();
     }
 
     void RenderAll()
@@ -439,7 +480,7 @@ sealed partial class FylrWindow : Window
             remove.Padding = new Thickness(0);
             Put(body, remove, Dock.Right);
             Put(body, action);
-            var tabSurface = Pill(body, index == currentTab ? BrushOf("#2C2446") : Clear, 8, Box(1, 0),
+            var tabSurface = Pill(body, index == currentTab ? SurfaceBrush("#2C2446", "#4B392857") : Clear, 8, Box(1, 0),
                 index == currentTab ? BrushOf("#483760") : null);
             tabSurface.Width = 148;
             tabSurface.Height = 34;
@@ -520,27 +561,26 @@ sealed partial class FylrWindow : Window
     void SideLink(string destination, string label, string icon, Brush? color = null)
     {
         var active = StringComparer.OrdinalIgnoreCase.Equals(Location, destination);
-        var content = new StackPanel { Orientation = Orientation.Horizontal };
+        var content = Horizontal();
         var mark = IconVisual(destination, icon, 17, color ?? (active ? Violet : Muted));
         mark.Margin = new Thickness(2, 0, 9, 0);
-        content.Children.Add(mark);
+        Put(content, mark);
         var text = Text(label, 12.5, active ? Violet : Ink, active ? FontWeights.SemiBold : null);
-        text.MaxWidth = 154;
-        content.Children.Add(text);
+        Put(content, text);
         var button = ButtonFor(content, () =>
         {
             if (destination.StartsWith("@work:", StringComparison.Ordinal)) OpenWorkspace(destination[6..]);
             else Navigate(destination);
         }, label);
-        button.HorizontalContentAlignment = HorizontalAlignment.Left;
-        button.Padding = Box(9, 5);
-        button.Height = 36;
+        button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        button.Padding = Box(7, 4);
+        button.Height = 33;
         button.Margin = new Thickness(0, 0, 0, 3);
-        if (active) { button.Background = BrushOf("#33274D"); button.BorderBrush = BrushOf("#4A3965"); }
+        if (active) { button.Background = SurfaceBrush("#33274D", "#61382B57"); button.BorderBrush = BrushOf("#78553F76"); }
         if (!destination.StartsWith('@')) button.ContextMenu = ItemMenu(destination);
         if (destination.StartsWith("@work:", StringComparison.Ordinal))
         {
-            button.ContextMenu = new ContextMenu();
+            button.ContextMenu = AcrylicMenu();
             button.ContextMenu.Items.Add(MenuAction("Remove workspace", () => { prefs.Workspaces.Remove(destination[6..]); Save(); RenderSidebar(); }));
         }
         sidebar.Children.Add(button);

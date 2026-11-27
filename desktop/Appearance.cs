@@ -210,6 +210,7 @@ sealed partial class FylrWindow
 
     void ApplyBackground()
     {
+        ApplySurfaceTheme();
         video?.Close();
         video = null;
         background.Children.Clear();
@@ -228,10 +229,10 @@ sealed partial class FylrWindow
             {
                 background.Children.Add(new Image { Source = image, Stretch = Stretch.UniformToFill });
             }
-            background.Children.Add(new Border { Background = BrushOf("#90151128") });
+            background.Children.Add(new Border { Background = BrushOf("#68151128") });
             return;
         }
-        if (prefs.Material == "Solid")
+        if (!CanBlend)
         {
             var gradient = new LinearGradientBrush { StartPoint = new Point(.12, 0), EndPoint = new Point(1, .94) };
             gradient.GradientStops.Add(new GradientStop(Color.FromRgb(31, 27, 48), 0));
@@ -240,15 +241,15 @@ sealed partial class FylrWindow
             background.Background = gradient;
             return;
         }
-        background.Background = BrushOf(prefs.Material.EndsWith(" light", StringComparison.Ordinal) ? "#B53D3552" :
-            prefs.Material == "Glass" ? "#76191530" : prefs.Material == "Translucent" ? "#B01C172E" : "#AE1B172D");
+        background.Background = BrushOf(prefs.Material.EndsWith(" light", StringComparison.Ordinal) ? "#7753496C" :
+            prefs.Material == "Glass" ? "#59191530" : IsAcrylic ? "#6517132D" : "#701B172D");
     }
 
     void ApplyMaterial()
     {
         var source = PresentationSource.FromVisual(this) as HwndSource;
         if (source == null) return;
-        var value = prefs.Background.Length > 0 ? "Solid" : prefs.Material;
+        var value = !CanBlend || prefs.Background.Length > 0 ? "Solid" : prefs.Material;
         var chrome = WindowChrome.GetWindowChrome(this);
         chrome.GlassFrameThickness = value == "Solid" ? new Thickness(0) : new Thickness(-1);
         if (source.CompositionTarget != null) source.CompositionTarget.BackgroundColor = value == "Solid" ? Color.FromRgb(25, 23, 42) : Colors.Transparent;

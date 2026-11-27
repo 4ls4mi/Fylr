@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -25,32 +26,110 @@ internal static class Setup
     const string DesktopRuntimeUrl = "https://dotnet.microsoft.com/en-us/download/dotnet/10.0";
 
     [STAThread]
-    static void Main(string[] args)
+    static int Main(string[] args)
     {
+        if (args.Length != 0 && args[0] == "--update") return RunUpdate(args);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         try
         {
             int parentId;
-            if (args.Length == 3 && args[0] == "--uninstall-worker" && int.TryParse(args[2], out parentId)
+            if (args.Length == 4 && args[0] == "--uninstall-worker" && int.TryParse(args[2], out parentId)
                 && Path.GetFileName(Application.ExecutablePath).StartsWith("Fylr Uninstall ", StringComparison.Ordinal)
                 && string.Equals(Path.GetDirectoryName(Application.ExecutablePath), Path.GetDirectoryName(Path.GetTempPath()), StringComparison.OrdinalIgnoreCase))
             {
                 try { using (var parent = Process.GetProcessById(parentId)) parent.WaitForExit(); }
                 catch (ArgumentException) { }
-                UninstallWithLock(args[1] == "delete");
-                return;
+                UninstallWithLock(args[1] == "delete", InstallerLanguage.BestMatch(args[3]));
+                return 0;
             }
             if ((args.Length == 1 && args[0] == "--uninstall") ||
                 string.Equals(Application.ExecutablePath, Uninstaller, StringComparison.OrdinalIgnoreCase))
                 ShowUninstall();
             else
                 ShowSetup();
+            return 0;
         }
         catch (Exception error)
         {
-            MessageBox.Show(error.Message, "Fylr Setup", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(error.Message, "Fylr", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return 1;
         }
+    }
+
+    static int RunUpdate(string[] args)
+    {
+        int parentId;
+        if (args.Length != 5 || args[1] != "--wait-pid" || !int.TryParse(args[2], out parentId) || parentId <= 0 ||
+            args[3] != "--restart" || (args[4] != "tray" && args[4] != "show" && args[4] != "none")) return 2;
+        string restart = args[4] == "none" ? null : "--" + args[4];
+        bool closed = false;
+        try
+        {
+            WithLock(delegate
+            {
+                CheckInstallPaths();
+                if (!File.Exists(Launcher)) throw new IOException("Fylr must already be installed before updating.");
+                if (!HasDesktopRuntime()) throw new IOException("The .NET 10 Desktop Runtime was not found.");
+                WaitForLauncher(parentId);
+                closed = true;
+                for (int attempt = 0; attempt < 20 && IsFylrRunning(); attempt++) Thread.Sleep(150);
+                Version installed;
+                Version update;
+                if (!Version.TryParse(SetupVersion(), out update)) throw new FormatException("Invalid Fylr setup version.");
+                var marker = Path.Combine(Bin, "version.txt");
+                if (File.Exists(marker) && Version.TryParse(File.ReadAllText(marker).Trim(), out installed) && update <= installed) return;
+                Install(null, null, null);
+            }, 10000);
+            if (restart != null) Open(Launcher, restart);
+            return 0;
+        }
+        catch (Exception error)
+        {
+            WriteUpdateFailure(error);
+            if (restart != null && closed && File.Exists(Launcher))
+                try { if (!IsFylrRunning()) Open(Launcher, restart); }
+                catch (Exception restartError) { WriteUpdateFailure(restartError); }
+            return 1;
+        }
+    }
+
+    static void WaitForLauncher(int parentId)
+    {
+        Process parent;
+        try { parent = Process.GetProcessById(parentId); }
+        catch (ArgumentException) { return; }
+        using (parent)
+        {
+            string image;
+            try { image = parent.MainModule.FileName; }
+            catch (InvalidOperationException) { return; }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                if (parent.HasExited) return;
+                throw;
+            }
+            if (!string.Equals(image, Launcher, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("The update request did not come from the installed copy of Fylr.");
+            if (!parent.WaitForExit(30000)) throw new IOException("Fylr did not exit before the update timed out.");
+        }
+    }
+
+    static string SetupVersion()
+    {
+        return ((AssemblyInformationalVersionAttribute)Attribute.GetCustomAttribute(
+            Assembly.GetExecutingAssembly(), typeof(AssemblyInformationalVersionAttribute))).InformationalVersion;
+    }
+
+    static void WriteUpdateFailure(Exception error)
+    {
+        try
+        {
+            Directory.CreateDirectory(DataRoot);
+            File.WriteAllText(Path.Combine(DataRoot, "update-install-error.log"), DateTimeOffset.Now.ToString("O") + Environment.NewLine + error);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     static void ShowSetup()
@@ -58,63 +137,104 @@ internal static class Setup
         bool launch = false;
         bool taskbar = false;
         bool installed = File.Exists(Launcher);
-        using (var dialog = Dialog("Fylr Setup", "Install Fylr", "Choose where you want shortcuts and whether to open Fylr after setup."))
+        var language = ReadInstallLanguage();
+        using (var dialog = Dialog())
         {
-            var desktop = Option(dialog, "Create a desktop shortcut", 108, installed && OwnsShortcut(DesktopLink));
-            var start = Option(dialog, "Create a Start menu shortcut", 140, !installed || OwnsShortcut(StartLink));
-            var pin = Option(dialog, "Show me how to pin Fylr to the taskbar", 172, false);
-            var open = Option(dialog, "Open Fylr after setup closes", 204, true);
-            var install = ActionButton(dialog, "Install", 280);
+            var picker = LanguagePicker(dialog, language);
+            var desktop = Option(dialog, 120, installed && OwnsShortcut(DesktopLink));
+            var start = Option(dialog, 156, !installed || OwnsShortcut(StartLink));
+            var pin = Option(dialog, 192, false);
+            var open = Option(dialog, 120, true);
+            var install = ActionButton(dialog);
+            bool finished = false;
+            Action localize = delegate
+            {
+                LocalizeDialog(dialog, language, finished ? InstallerText.Installed : InstallerText.Install);
+                desktop.Text = language[InstallerText.DesktopShortcut];
+                start.Text = language[InstallerText.StartShortcut];
+                pin.Text = language[InstallerText.TaskbarHelp];
+                open.Text = language[InstallerText.OpenAfterSetup];
+                install.Text = language[finished ? InstallerText.Finish : InstallerText.Install];
+                desktop.Visible = start.Visible = pin.Visible = picker.Visible = dialog.Controls["LanguageLabel"].Visible = !finished;
+                open.Visible = finished;
+                ((Control)dialog.CancelButton).Enabled = !finished;
+            };
+            localize();
+            picker.SelectionChangeCommitted += delegate { language = (InstallerLanguage)picker.SelectedItem; localize(); };
             install.Click += delegate
             {
-                TryAction(dialog, delegate
+                if (finished)
+                {
+                    dialog.DialogResult = DialogResult.OK;
+                    return;
+                }
+                TryAction(dialog, language, delegate
                 {
                     if (!HasDesktopRuntime())
                     {
-                        if (MessageBox.Show(dialog, "Fylr needs the .NET 10 Desktop Runtime. Open Microsoft’s download page for the Windows x64 Desktop Runtime?", dialog.Text, MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+                        if (MessageBox.Show(dialog, language[InstallerText.DesktopRuntime], dialog.Text, MessageBoxButtons.YesNo, MessageBoxIcon.Information, MessageBoxDefaultButton.Button2, language.DialogDirection) == DialogResult.Yes)
                             Open(DesktopRuntimeUrl, "");
                         return;
                     }
-                    WithLock(delegate { Install(desktop.Checked, start.Checked); });
-                    launch = open.Checked;
+                    WithLock(delegate { Install(desktop.Checked, start.Checked, language); });
                     taskbar = pin.Checked;
-                    foreach (var control in new[] { desktop, start, pin, open }) control.Enabled = false;
-                    dialog.Controls["Heading"].Text = "Fylr is installed";
-                    dialog.Controls["Description"].Text = "Select Finish to close setup.";
-                    install.Text = "Finish";
-                    install.DialogResult = DialogResult.OK;
-                    ((Control)dialog.CancelButton).Enabled = false;
+                    finished = true;
+                    localize();
+                    install.Focus();
                 });
             };
             dialog.FormClosing += delegate(object sender, FormClosingEventArgs e)
             {
-                if (install.DialogResult == DialogResult.OK) dialog.DialogResult = DialogResult.OK;
+                if (finished)
+                {
+                    launch = open.Checked;
+                    dialog.DialogResult = DialogResult.OK;
+                }
             };
             dialog.ShowDialog();
             if (dialog.DialogResult != DialogResult.OK) return;
         }
         if (taskbar)
         {
-            MessageBox.Show("In the folder that opens, right-click Fylr and select Pin to taskbar. On Windows 11 you may need to choose Show more options first.", "Pin Fylr to the taskbar", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            if (!launch) Open("explorer.exe", "/select,\"" + Launcher + "\"");
+            if (launch) Open(Launcher, "--show");
+            MessageBox.Show(language[InstallerText.PinInstructions], "Fylr", MessageBoxButtons.OK, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1, language.DialogDirection);
         }
-        if (launch) Open(Launcher, "--show");
-        if (taskbar) Open("explorer.exe", "/select,\"" + Launcher + "\"");
+        else if (launch) Open(Launcher, "--show");
+    }
+
+    static InstallerLanguage ReadInstallLanguage()
+    {
+        using (var key = Registry.CurrentUser.OpenSubKey(UninstallKey))
+        {
+            return InstallerLanguage.BestMatch(key == null ? null : key.GetValue("InstallerLanguage") as string, CultureInfo.CurrentUICulture.Name);
+        }
     }
 
     static void ShowUninstall()
     {
+        var language = ReadInstallLanguage();
         bool removeData;
-        using (var dialog = Dialog("Uninstall Fylr", "Uninstall Fylr", "You can also delete Fylr’s leftover installation files and saved app data."))
+        using (var dialog = Dialog())
         {
-            var delete = Option(dialog, "Delete Fylr’s root files and saved app data", 108, false);
-            var uninstall = ActionButton(dialog, "Uninstall", 280);
+            var picker = LanguagePicker(dialog, language);
+            var delete = Option(dialog, 120, false);
+            var uninstall = ActionButton(dialog);
+            Action localize = delegate
+            {
+                LocalizeDialog(dialog, language, InstallerText.Uninstall);
+                delete.Text = language[InstallerText.DeleteData];
+                uninstall.Text = language[InstallerText.Uninstall];
+            };
+            localize();
+            picker.SelectionChangeCommitted += delegate { language = (InstallerLanguage)picker.SelectedItem; localize(); };
             uninstall.DialogResult = DialogResult.OK;
             if (dialog.ShowDialog() != DialogResult.OK) return;
             removeData = delete.Checked;
         }
         var worker = Path.Combine(Path.GetTempPath(), "Fylr Uninstall " + Guid.NewGuid().ToString("N") + ".exe");
         File.Copy(Application.ExecutablePath, worker);
-        var process = Process.Start(new ProcessStartInfo(worker, "--uninstall-worker " + (removeData ? "delete" : "keep") + " " + Process.GetCurrentProcess().Id)
+        var process = Process.Start(new ProcessStartInfo(worker, "--uninstall-worker " + (removeData ? "delete" : "keep") + " " + Process.GetCurrentProcess().Id + " " + language.Culture)
         {
             UseShellExecute = false,
             WorkingDirectory = Path.GetTempPath()
@@ -122,7 +242,7 @@ internal static class Setup
         if (process != null) process.Dispose();
     }
 
-    static void UninstallWithLock(bool removeData)
+    static void UninstallWithLock(bool removeData, InstallerLanguage language)
     {
         try
         {
@@ -148,7 +268,11 @@ internal static class Setup
                     Directory.Delete(InstallRoot);
                 Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false);
             });
-            MessageBox.Show("Fylr was uninstalled. If you pinned it to the taskbar, right-click the pin and choose Unpin from taskbar.", "Uninstall Fylr", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(language[InstallerText.Uninstalled], "Fylr", MessageBoxButtons.OK, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1, language.DialogDirection);
+        }
+        catch (Exception error)
+        {
+            ShowError(null, language, error);
         }
         finally
         {
@@ -166,41 +290,74 @@ internal static class Setup
         }
     }
 
-    static void Install(bool desktop, bool start)
+    static void Install(bool? desktop, bool? start, InstallerLanguage language)
     {
         CheckInstallPaths();
         RequireFylrClosed();
         Directory.CreateDirectory(InstallRoot);
         var staging = Path.Combine(InstallRoot, "staging-" + Guid.NewGuid().ToString("N"));
         var backup = Path.Combine(InstallRoot, "backup-" + Guid.NewGuid().ToString("N"));
+        var stagingUninstaller = staging + ".exe";
+        var backupUninstaller = backup + ".exe";
+        bool swappedBin = false;
+        bool swappedUninstaller = false;
         try
         {
+            if (desktop == true) RequireShortcutAvailable(DesktopLink);
+            if (start == true) RequireShortcutAvailable(StartLink);
             ExtractPayload(staging);
+            File.Copy(Application.ExecutablePath, stagingUninstaller);
             if (Directory.Exists(Bin)) Directory.Move(Bin, backup);
-            try { Directory.Move(staging, Bin); }
-            catch
-            {
-                if (Directory.Exists(backup)) Directory.Move(backup, Bin);
-                throw;
-            }
-            File.Copy(Application.ExecutablePath, Uninstaller, true);
+            Directory.Move(staging, Bin);
+            swappedBin = true;
+            if (File.Exists(Uninstaller)) File.Replace(stagingUninstaller, Uninstaller, backupUninstaller);
+            else File.Move(stagingUninstaller, Uninstaller);
+            swappedUninstaller = true;
+            if (desktop.HasValue) UpdateShortcut(DesktopLink, desktop.Value);
+            if (start.HasValue) UpdateShortcut(StartLink, start.Value);
             using (var key = Registry.CurrentUser.CreateSubKey(UninstallKey))
             {
-                key.SetValue("DisplayName", "Fylr");
-                key.SetValue("InstallLocation", InstallRoot);
-                key.SetValue("DisplayIcon", Launcher);
-                key.SetValue("UninstallString", Quote(Uninstaller) + " --uninstall");
-                key.SetValue("NoModify", 1);
-                key.SetValue("NoRepair", 1);
+                if (language != null || key.GetValue("UninstallString") == null)
+                {
+                    key.SetValue("DisplayName", "Fylr");
+                    key.SetValue("InstallLocation", InstallRoot);
+                    key.SetValue("DisplayIcon", Launcher);
+                    key.SetValue("UninstallString", Quote(Uninstaller) + " --uninstall");
+                    key.SetValue("NoModify", 1);
+                    key.SetValue("NoRepair", 1);
+                    if (language != null) key.SetValue("InstallerLanguage", language.Culture);
+                }
+                key.SetValue("DisplayVersion", SetupVersion());
             }
-            UpdateShortcut(DesktopLink, desktop);
-            UpdateShortcut(StartLink, start);
         }
-        finally
+        catch
         {
-            RemoveDirectory(staging);
-            if (Directory.Exists(Bin)) RemoveDirectory(backup);
+            if (swappedUninstaller)
+            {
+                if (File.Exists(backupUninstaller)) File.Replace(backupUninstaller, Uninstaller, null);
+                else File.Delete(Uninstaller);
+            }
+            if (swappedBin) Directory.Move(Bin, staging);
+            if (Directory.Exists(backup)) Directory.Move(backup, Bin);
+            TryDelete(staging);
+            TryDelete(stagingUninstaller);
+            throw;
         }
+        TryDelete(staging);
+        TryDelete(stagingUninstaller);
+        TryDelete(backup);
+        TryDelete(backupUninstaller);
+    }
+
+    static void TryDelete(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path)) RemoveDirectory(path);
+            else File.Delete(path);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     static void ExtractPayload(string destination)
@@ -212,6 +369,7 @@ internal static class Setup
             foreach (var file in new[] { "Fylr.exe", "fylr-engine.exe", "Fylr.Desktop.dll", "Fylr.Desktop.deps.json", "Fylr.Desktop.runtimeconfig.json" })
                 archive.GetEntry(file).ExtractToFile(Path.Combine(destination, file));
         }
+        File.WriteAllText(Path.Combine(destination, "version.txt"), SetupVersion());
     }
 
     static void CheckInstallPaths()
@@ -242,6 +400,11 @@ internal static class Setup
 
     static void RequireFylrClosed()
     {
+        if (IsFylrRunning()) throw new IOException("Exit Fylr and try again. If Fylr is in the system tray, right-click its icon and choose Exit Fylr.");
+    }
+
+    static bool IsFylrRunning()
+    {
         foreach (var name in new[] { "Fylr", "fylr-engine" })
         {
             foreach (var process in Process.GetProcessesByName(name))
@@ -253,10 +416,11 @@ internal static class Setup
                     catch (System.ComponentModel.Win32Exception) { continue; }
                     catch (InvalidOperationException) { continue; }
                     if (string.Equals(Path.GetDirectoryName(executable), Bin, StringComparison.OrdinalIgnoreCase))
-                        throw new IOException("Exit Fylr and try again. If Fylr is in the system tray, right-click its icon and choose Exit Fylr.");
+                        return true;
                 }
             }
         }
+        return false;
     }
 
     static bool HasDesktopRuntime()
@@ -291,12 +455,17 @@ internal static class Setup
     {
         if (create)
         {
-            if (file == null) throw new IOException("Windows could not find the chosen shortcut folder.");
-            if (File.Exists(file) && !OwnsShortcut(file))
-                throw new IOException("A different shortcut named Fylr already exists at " + file);
+            RequireShortcutAvailable(file);
             EditShortcut(file, true);
         }
         else if (OwnsShortcut(file)) File.Delete(file);
+    }
+
+    static void RequireShortcutAvailable(string file)
+    {
+        if (file == null) throw new IOException("Windows could not find the chosen shortcut folder.");
+        if (File.Exists(file) && !OwnsShortcut(file))
+            throw new IOException("A different shortcut named Fylr already exists at " + file);
     }
 
     static bool EditShortcut(string file, bool save)
@@ -320,12 +489,12 @@ internal static class Setup
         finally { Marshal.FinalReleaseComObject(shell); }
     }
 
-    static void WithLock(Action action)
+    static void WithLock(Action action, int waitMilliseconds = 0)
     {
         using (var gate = new Mutex(false, @"Local\FylrInstaller"))
         {
             bool acquired;
-            try { acquired = gate.WaitOne(0); }
+            try { acquired = gate.WaitOne(waitMilliseconds); }
             catch (AbandonedMutexException) { acquired = true; }
             if (!acquired) throw new IOException("Close the other Fylr Setup window and try again.");
             try { action(); }
@@ -333,28 +502,33 @@ internal static class Setup
         }
     }
 
-    static void TryAction(IWin32Window parent, Action action)
+    static void TryAction(IWin32Window parent, InstallerLanguage language, Action action)
     {
         try { action(); }
-        catch (Exception error)
-        {
-            MessageBox.Show(parent, error.Message, "Fylr Setup", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        }
+        catch (Exception error) { ShowError(parent, language, error); }
+    }
+
+    static void ShowError(IWin32Window parent, InstallerLanguage language, Exception error)
+    {
+        MessageBox.Show(parent, language[InstallerText.OperationFailed] + Environment.NewLine + Environment.NewLine + error.Message,
+            "Fylr", MessageBoxButtons.OK, MessageBoxIcon.Error, MessageBoxDefaultButton.Button1, language.DialogDirection);
     }
 
     static string Quote(string path) { return "\"" + path + "\""; }
 
     static void Open(string file, string arguments)
     {
-        using (var process = Process.Start(new ProcessStartInfo(file, arguments) { UseShellExecute = true })) { }
+        var start = new ProcessStartInfo(file, arguments) { UseShellExecute = true };
+        if (string.Equals(file, Launcher, StringComparison.OrdinalIgnoreCase)) start.WorkingDirectory = Bin;
+        using (var process = Process.Start(start)) { }
     }
 
-    static Form Dialog(string title, string heading, string description)
+    static Form Dialog()
     {
         var dialog = new Form
         {
-            Text = title,
-            ClientSize = new Size(500, 330),
+            Text = "Fylr",
+            ClientSize = new Size(530, 315),
             AutoScaleMode = AutoScaleMode.Dpi,
             FormBorderStyle = FormBorderStyle.FixedDialog,
             StartPosition = FormStartPosition.CenterScreen,
@@ -363,24 +537,43 @@ internal static class Setup
             Font = SystemFonts.MessageBoxFont,
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath)
         };
-        dialog.Controls.Add(new Label { Name = "Heading", Text = heading, Font = new Font(SystemFonts.MessageBoxFont.FontFamily, 18), Bounds = new Rectangle(24, 20, 450, 34) });
-        dialog.Controls.Add(new Label { Name = "Description", Text = description, Bounds = new Rectangle(24, 66, 450, 34) });
-        var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Bounds = new Rectangle(390, 280, 86, 30) };
+        dialog.Controls.Add(new Label { Name = "Heading", Font = new Font(SystemFonts.MessageBoxFont.FontFamily, 18), Bounds = new Rectangle(24, 20, 482, 42) });
+        var cancel = new Button { DialogResult = DialogResult.Cancel, Bounds = new Rectangle(378, 259, 128, 32) };
         dialog.Controls.Add(cancel);
         dialog.CancelButton = cancel;
         return dialog;
     }
 
-    static CheckBox Option(Form dialog, string text, int top, bool selected)
+    static ComboBox LanguagePicker(Form dialog, InstallerLanguage language)
     {
-        var check = new CheckBox { Text = text, Checked = selected, AutoSize = true, Location = new Point(24, top) };
+        dialog.Controls.Add(new Label { Name = "LanguageLabel", TextAlign = ContentAlignment.MiddleLeft, Bounds = new Rectangle(24, 73, 165, 28) });
+        var picker = new ComboBox { Name = "LanguagePicker", DropDownStyle = ComboBoxStyle.DropDownList, Bounds = new Rectangle(203, 73, 303, 30), MaxDropDownItems = 12 };
+        picker.Items.AddRange(InstallerLanguage.All);
+        picker.SelectedItem = language;
+        dialog.Controls.Add(picker);
+        return picker;
+    }
+
+    static void LocalizeDialog(Form dialog, InstallerLanguage language, InstallerText heading)
+    {
+        dialog.RightToLeft = language.IsRightToLeft ? RightToLeft.Yes : RightToLeft.No;
+        dialog.RightToLeftLayout = language.IsRightToLeft;
+        dialog.Controls["Heading"].Text = "Fylr · " + language[heading];
+        dialog.Controls["LanguageLabel"].Text = language[InstallerText.Language];
+        dialog.Controls["LanguagePicker"].AccessibleName = language[InstallerText.Language];
+        ((Button)dialog.CancelButton).Text = language[InstallerText.Cancel];
+    }
+
+    static CheckBox Option(Form dialog, int top, bool selected)
+    {
+        var check = new CheckBox { Checked = selected, Bounds = new Rectangle(24, top, 482, 34) };
         dialog.Controls.Add(check);
         return check;
     }
 
-    static Button ActionButton(Form dialog, string text, int top)
+    static Button ActionButton(Form dialog)
     {
-        var button = new Button { Text = text, Bounds = new Rectangle(286, top, 94, 30) };
+        var button = new Button { Bounds = new Rectangle(240, 259, 128, 32) };
         dialog.Controls.Add(button);
         dialog.AcceptButton = button;
         return button;

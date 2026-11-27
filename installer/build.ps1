@@ -7,6 +7,11 @@ $archive = Join-Path $output 'Fylr.zip'
 $setup = Join-Path $output 'Fylr Setup.exe'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $icon = Join-Path $app 'desktop/Fylr.ico'
+$assemblyInfo = Join-Path $output 'SetupVersion.cs'
+
+$versionMatch = [regex]::Match((Get-Content -Raw -LiteralPath (Join-Path $app 'Cargo.toml')), '(?m)^version\s*=\s*"(\d+\.\d+\.\d+)"\s*$')
+if (!$versionMatch.Success) { throw 'Expected a numeric major.minor.patch package version in Cargo.toml.' }
+$version = $versionMatch.Groups[1].Value
 
 Push-Location $app
 try {
@@ -17,6 +22,12 @@ try {
 }
 
 New-Item -ItemType Directory -Force -Path $payload | Out-Null
+Set-Content -LiteralPath $assemblyInfo -Encoding Ascii -Value @"
+[assembly: System.Reflection.AssemblyTitle("Fylr Setup")]
+[assembly: System.Reflection.AssemblyProduct("Fylr")]
+[assembly: System.Reflection.AssemblyFileVersion("$version.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("$version")]
+"@
 foreach ($file in 'Fylr.Desktop.dll', 'Fylr.Desktop.deps.json', 'Fylr.Desktop.runtimeconfig.json') {
     Copy-Item -LiteralPath (Join-Path $release "desktop/$file") -Destination $payload
 }
@@ -24,6 +35,7 @@ Copy-Item -LiteralPath (Join-Path $release 'desktop/Fylr.Desktop.exe') -Destinat
 Copy-Item -LiteralPath (Join-Path $release 'fylr.exe') -Destination (Join-Path $payload 'fylr-engine.exe')
 Compress-Archive -LiteralPath (Get-ChildItem -LiteralPath $payload -File).FullName -DestinationPath $archive -Force
 
-& $compiler /nologo /target:winexe /platform:x64 /optimize+ "/win32icon:$icon" "/out:$setup" "/resource:$archive,Fylr.zip" /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:Microsoft.CSharp.dll (Join-Path $PSScriptRoot 'Setup.cs')
+$languageCatalog = Join-Path $PSScriptRoot 'installer-languages.psv'
+& $compiler /nologo /target:winexe /platform:x64 /optimize+ "/win32icon:$icon" "/out:$setup" "/resource:$archive,Fylr.zip" "/resource:$languageCatalog,installer-languages.psv" /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:Microsoft.CSharp.dll (Join-Path $PSScriptRoot 'Setup.cs') (Join-Path $PSScriptRoot 'InstallerLanguage.cs') $assemblyInfo
 if ($LASTEXITCODE -ne 0) { throw 'Fylr installer build failed.' }
 Get-Item -LiteralPath $setup

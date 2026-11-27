@@ -352,6 +352,7 @@ sealed partial class FylrWindow
         sizes.Clear();
         thumbnails.Clear();
         glimpses.Clear();
+        folderIcons.Clear();
         RefreshDrives();
         RenderAll();
         if (Location == Search) { _ = Match(); ScheduleIndexRefresh(); }
