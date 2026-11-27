@@ -61,8 +61,14 @@ sealed partial class FylrWindow
             art.Children.Add(peek);
         }
 
+        if (entry.Folder && !isDrive)
+        {
+            art.Children.Add(CompactFolderBackdrop(entry, glyph, size, accent));
+            return art;
+        }
+
         var custom = FileArtwork(entry);
-        var icon = ItemIcon(glyph, size, accent, !isDrive && entry.Folder, custom);
+        var icon = ItemIcon(glyph, size, accent, false, custom);
         art.Children.Add(icon);
         if (custom == null && !isDrive && icon.Child is Grid plate && plate.Children[0] is Border symbol)
             LoadFileArtwork(entry, symbol);
@@ -86,24 +92,48 @@ sealed partial class FylrWindow
         };
     }
 
-    Border FileBackdrop(FileEntry entry, string glyph, double size, Brush accent)
+    static Geometry BackdropMask(double size)
     {
         var mask = BackdropSquircle.Clone();
         mask.Transform = new ScaleTransform(size / 100, size / 100);
         mask.Freeze();
-        var layers = new Grid();
-        var frame = new Border { Background = Clear, BorderBrush = Clear, Child = layers, Clip = mask };
+        return mask;
+    }
+
+    Border BackdropArtwork(FileEntry entry, string glyph, double size, Brush accent, int imageWidth)
+    {
         var archive = IsZip(entry.Path) && !entry.Folder;
         var tone = ((SolidColorBrush)(archive ? Violet : accent)).Color;
-        var custom = FileArtwork(entry, 384);
+        var custom = FileArtwork(entry, imageWidth);
         var artwork = new Border
         {
             Background = BackdropGradient(tone),
             Child = custom != null ? IconImage(custom) :
                 archive ? ArchiveBackdropSymbol(size) : DefaultArtwork(glyph, size * .75, tone, entry.Folder)
         };
-        layers.Children.Add(artwork);
         if (custom == null) LoadFileArtwork(entry, artwork);
+        return artwork;
+    }
+
+    Border CompactFolderBackdrop(FileEntry entry, string glyph, double size, Brush accent)
+    {
+        var mask = BackdropMask(size);
+        var layers = new Grid();
+        layers.Children.Add(BackdropArtwork(entry, glyph, size, accent, 160));
+        layers.Children.Add(new ShapePath { Data = mask, Stroke = BackdropRim, StrokeThickness = 1, IsHitTestVisible = false });
+        return new Border
+        {
+            Width = size, Height = size, Clip = mask, Child = layers,
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center
+        };
+    }
+
+    Border FileBackdrop(FileEntry entry, string glyph, double size, Brush accent)
+    {
+        var mask = BackdropMask(size);
+        var layers = new Grid();
+        var frame = new Border { Background = Clear, BorderBrush = Clear, Child = layers, Clip = mask };
+        layers.Children.Add(BackdropArtwork(entry, glyph, size, accent, 384));
 
         var selection = new Border { IsHitTestVisible = false };
         selection.SetBinding(Border.BackgroundProperty, new Binding(nameof(Border.Background)) { Source = frame });

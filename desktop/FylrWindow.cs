@@ -123,6 +123,7 @@ sealed partial class FylrWindow : Window
     readonly ScrollViewer scroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     readonly TextBox search = new();
     readonly TextBox address = new();
+    Button? copyAddressButton;
     readonly TextBlock status = new();
     readonly ContentControl preview = new();
     readonly DispatcherTimer queryTimer = new() { Interval = TimeSpan.FromMilliseconds(140) };
@@ -341,7 +342,8 @@ sealed partial class FylrWindow : Window
 
         var tools = new Grid { Margin = new Thickness(14, 0, 14, 0) };
         tools.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        tools.ColumnDefinitions.Add(new ColumnDefinition());
+        tools.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
+        tools.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star), MinWidth = 140, MaxWidth = 405 });
         tools.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var navigation = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true };
         navigation.Children.Add(IconButton("\uE72B", "Back (Alt+Left)", () => History(false)));
@@ -349,25 +351,8 @@ sealed partial class FylrWindow : Window
         navigation.Children.Add(IconButton("\uE74A", "Up one folder (Alt+Up)", GoUp));
         navigation.Children.Add(IconButton("\uE72C", "Refresh (F5)", Refresh));
         navigation.Children.Add(IconButton("\uE80F", "Home", () => Navigate(Home)));
-        address.Width = 175;
-        address.Margin = Box(6, 0);
-        address.ToolTip = "Type a folder path and press Enter (Ctrl+L)";
-        address.IsReadOnly = true;
-        address.Foreground = Muted;
-        address.GotKeyboardFocus += (_, _) => { address.IsReadOnly = false; address.Text = Location.StartsWith('@') ? "" : Location; address.SelectAll(); };
-        address.LostKeyboardFocus += (_, _) => ResetAddress();
-        address.KeyDown += (_, e) =>
-        {
-            if (e.Key == Key.Enter)
-            {
-                OpenAddress(address.Text);
-                Keyboard.ClearFocus();
-                ResetAddress();
-                e.Handled = true;
-            }
-        };
-        navigation.Children.Add(address);
         At(tools, navigation, 0, 0);
+        At(tools, BuildAddressBar(), 0, 1);
         var searchLine = Horizontal();
         var magnifier = Glyph("\uE721", 16, Violet);
         magnifier.Margin = new Thickness(13, 0, 3, 0);
@@ -398,9 +383,10 @@ sealed partial class FylrWindow : Window
         var searchSurface = FrameSurface(searchLine, "#201D34", "#8018132D", 10, Box(0, 2), ThemeBrush("#A36D5D9D"));
         searchSurface.Height = 39;
         searchSurface.VerticalAlignment = VerticalAlignment.Center;
-        searchSurface.MaxWidth = 590;
         searchSurface.Margin = new Thickness(8, 0, 8, 0);
-        At(tools, searchSurface, 0, 1);
+        searchSurface.SizeChanged += (_, args) =>
+            shortcut.Visibility = args.NewSize.Width < 245 ? Visibility.Collapsed : Visibility.Visible;
+        At(tools, searchSurface, 0, 2);
         var topRight = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         fileCommands.Margin = new Thickness(0, 0, 6, 0);
         topRight.Children.Add(fileCommands);
@@ -412,14 +398,8 @@ sealed partial class FylrWindow : Window
         topRight.Children.Add(previewPaneButton);
         topRight.Children.Add(IconButton("\uE713", "Settings", OpenSettings));
         topRight.Children.Add(BuildMainMenuButton());
-        At(tools, topRight, 0, 2);
-        tools.SizeChanged += (_, args) =>
-        {
-            var width = args.NewSize.Width;
-            address.Width = Math.Clamp(width * .19 - 36, 92, 175);
-            shortcut.Visibility = width < 1010 ? Visibility.Collapsed : Visibility.Visible;
-            ResizeFolderCommands();
-        };
+        At(tools, topRight, 0, 3);
+        tools.SizeChanged += (_, _) => ResizeFolderCommands();
         var toolSurface = FrameSurface(tools, "#19172A", "#18181229");
         toolSurface.BorderBrush = Edge;
         toolSurface.BorderThickness = new Thickness(0, 0, 0, 1);
@@ -475,6 +455,49 @@ sealed partial class FylrWindow : Window
         At(workspace, statusSurface, 3, 0);
     }
 
+    Grid BuildAddressBar()
+    {
+        var bar = new Grid { Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        bar.ColumnDefinitions.Add(new ColumnDefinition());
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        address.Height = 39;
+        address.Foreground = Muted;
+        address.HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden;
+        System.Windows.Automation.AutomationProperties.SetName(address, "Address");
+        System.Windows.Automation.AutomationProperties.SetHelpText(address, "Type a path and press Enter (Ctrl+L)");
+        address.GotKeyboardFocus += (_, _) =>
+        {
+            address.IsReadOnly = false;
+            address.Text = Location.StartsWith('@') ? "" : Location;
+            address.SelectAll();
+        };
+        address.LostKeyboardFocus += (_, _) => ResetAddress();
+        address.KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Enter) return;
+            OpenAddress(address.Text);
+            Keyboard.ClearFocus();
+            ResetAddress();
+            e.Handled = true;
+        };
+        At(bar, address, 0, 0);
+
+        copyAddressButton = IconButton("\uE8C8", "Copy full path", () => CopyText(Location));
+        var pasteAddressButton = IconButton("\uE77F", "Paste path", PasteAddress);
+        foreach (var button in new[] { copyAddressButton, pasteAddressButton })
+        {
+            button.Width = 33;
+            button.Height = 39;
+            button.Margin = new Thickness(4, 0, 0, 0);
+            button.Padding = new Thickness(0);
+        }
+        At(bar, copyAddressButton, 0, 1);
+        At(bar, pasteAddressButton, 0, 2);
+        return bar;
+    }
+
     void SaveSidebarWidth(double width)
     {
         prefs.SidebarWidth = width;
@@ -492,8 +515,15 @@ sealed partial class FylrWindow : Window
 
     void ResetAddress()
     {
+        var hasPath = !Location.StartsWith('@');
         address.IsReadOnly = true;
-        address.Text = Location.StartsWith('@') ? LabelFor(Location) : Location;
+        address.Text = hasPath ? Location : LabelFor(Location);
+        address.CaretIndex = 0;
+        address.ScrollToHorizontalOffset(0);
+        address.ToolTip = hasPath
+            ? new TextBlock { Text = Location, TextWrapping = TextWrapping.Wrap, MaxWidth = 620 }
+            : "Type a path and press Enter (Ctrl+L)";
+        if (copyAddressButton != null) copyAddressButton.IsEnabled = hasPath;
     }
 
     void RenderTabs()
@@ -744,6 +774,33 @@ sealed partial class FylrWindow : Window
         if (Directory.Exists(path)) Navigate(Path.GetFullPath(path));
         else if (File.Exists(path)) OpenPath(path);
         else if (path.Length != 0) Notify("Windows could not find that location.");
+    }
+
+    void PasteAddress()
+    {
+        try
+        {
+            var path = Clipboard.GetText();
+            if (string.IsNullOrWhiteSpace(path) && Clipboard.ContainsFileDropList() && Clipboard.GetFileDropList() is { Count: 1 } items)
+                path = items[0] ?? "";
+            EditPastedAddress(path);
+        }
+        catch (Exception error) when (error is ExternalException or UnauthorizedAccessException)
+        { Notify("Windows could not access the clipboard."); }
+    }
+
+    void EditPastedAddress(string value)
+    {
+        var path = value.Trim();
+        if (path.Length == 0 || path.Contains('\r') || path.Contains('\n'))
+        {
+            Notify("The clipboard does not contain a single path.");
+            return;
+        }
+        address.Focus();
+        address.IsReadOnly = false;
+        address.Text = path;
+        address.CaretIndex = path.Length;
     }
 
     void Notify(string message)

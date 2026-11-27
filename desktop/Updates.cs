@@ -58,7 +58,7 @@ sealed partial class FylrWindow
     StackPanel UpdateSettingsOptions()
     {
         var options = new StackPanel();
-        var automatic = new CheckBox { Content = "Update automatically", Padding = new Thickness(5, 0, 0, 0) };
+        var automatic = new CheckBox { Content = "Install updates in the background", Padding = new Thickness(5, 0, 0, 0) };
         automatic.Click += (_, _) =>
         {
             prefs.AutomaticUpdates = automatic.IsChecked == true;
@@ -69,6 +69,9 @@ sealed partial class FylrWindow
             if (prefs.AutomaticUpdates) _ = CheckForUpdates(false);
         };
 
+        var backgroundInstallHelp = Text("Downloads updates while Fylr is open and installs them when you close it or leave it in the tray.", 12, Muted);
+        backgroundInstallHelp.Margin = new Thickness(5, 5, 0, 0);
+        backgroundInstallHelp.TextWrapping = TextWrapping.Wrap;
         var status = Text("", 12, Muted);
         status.Margin = new Thickness(0, 9, 0, 0);
         status.TextWrapping = TextWrapping.Wrap;
@@ -86,6 +89,7 @@ sealed partial class FylrWindow
         action.Background = SurfaceBrush("#27233B", "#32282042");
         action.BorderBrush = ThemeBrush("#64585078");
         options.Children.Add(automatic);
+        options.Children.Add(backgroundInstallHelp);
         options.Children.Add(BuildUpdateNotificationChoice());
         options.Children.Add(status);
         options.Children.Add(progress);
@@ -142,9 +146,10 @@ sealed partial class FylrWindow
 
     void StopUpdates()
     {
-        DisposeDesktopUpdateNotification();
         updatePoll.Stop();
         updateLifetime.Cancel();
+        CloseCornerUpdateNotification();
+        DisposeDesktopUpdateNotification();
         if (!updateInstalling && readyInstaller != null) DeleteUpdateInstaller(readyInstaller);
     }
 
@@ -153,7 +158,14 @@ sealed partial class FylrWindow
         if (trayIcon == null) SendToTray();
         updateWindow?.Close();
         Hide();
-        if (prefs.AutomaticUpdates && readyInstaller != null) BeginUpdateInstall("tray");
+        TryInstallUpdateFromTray();
+    }
+
+    void TryInstallUpdateFromTray()
+    {
+        if (!IsVisible && prefs.AutomaticUpdates && readyInstaller != null && fileActions.CurrentCount > 0 &&
+            !updateLifetime.IsCancellationRequested)
+            BeginUpdateInstall("tray");
     }
 
     void OnUpdateWindowClosing(object? sender, CancelEventArgs e)
@@ -165,7 +177,8 @@ sealed partial class FylrWindow
             Dispatcher.BeginInvoke(MoveToTray);
             return;
         }
-        if (prefs.AutomaticUpdates && readyInstaller != null) BeginUpdateInstall("none", closeWindow: false);
+        if (prefs.AutomaticUpdates && readyInstaller != null && fileActions.CurrentCount > 0)
+            BeginUpdateInstall("none", closeWindow: false);
     }
 
     void ExitFromTray()
@@ -185,7 +198,7 @@ sealed partial class FylrWindow
         }
         if (readyInstaller != null)
         {
-            if (prefs.AutomaticUpdates && !IsVisible) BeginUpdateInstall("tray");
+            TryInstallUpdateFromTray();
             return;
         }
         updateBusy = true;
@@ -253,7 +266,7 @@ sealed partial class FylrWindow
             await updateChannel!.Download(release, file, value => SetUpdateStatus($"Downloading {release.Version}… {value:0}%", value), updateLifetime.Token);
             readyInstaller = file;
             ShowReadyUpdateStatus();
-            if (prefs.AutomaticUpdates && !IsVisible) BeginUpdateInstall("tray");
+            TryInstallUpdateFromTray();
         }
         catch (Exception ex) when (UpdateFailure(ex))
         {
@@ -316,7 +329,7 @@ sealed partial class FylrWindow
     }
 
     void ShowReadyUpdateStatus() => SetUpdateStatus(
-        prefs.AutomaticUpdates && IsVisible ? "Update ready. It will install when you close Fylr." : "Update downloaded and verified.", 100);
+        prefs.AutomaticUpdates && IsVisible ? "Update ready. It will install when you close Fylr or send it to the tray." : "Update downloaded and verified.", 100);
 
     void RefreshUpdateControls()
     {

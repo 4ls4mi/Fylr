@@ -582,7 +582,7 @@ sealed partial class FylrWindow
             "Content" => (double.NaN, 83d, 57d), _ => (double.NaN, entry.Folder ? 54d : 39d, 26d)
         };
         var glyph = isDrive ? "\uEDA2" : entry.Folder ? "\uE8B7" : entry.Kind == "ZIP file" ? "\uF012" : "\uE7C3";
-        var useBackdrop = !isDrive && layout is ("Extra large icons" or "Large icons");
+        var useBackdrop = !isDrive && layout is ("Extra large icons" or "Large icons" or "Medium icons");
         var panel = useBackdrop ? FileBackdrop(entry, glyph, width, accent) :
             Pill(FileTileContent(entry, layout, isDrive, glyph, iconSize, accent), Clear, layout == "Details" ? 6 : 9,
                 Box(layout == "Details" ? 10 : 7, 3), Clear);

@@ -716,7 +716,8 @@ sealed partial class FylrWindow
     void CopyText(string value)
     {
         try { Clipboard.SetText(value); Notify("Copied to the clipboard."); }
-        catch (ExternalException) { Notify("Windows could not access the clipboard."); }
+        catch (Exception error) when (error is ExternalException or UnauthorizedAccessException)
+        { Notify("Windows could not access the clipboard."); }
     }
 
     async void QuickView(string path)
@@ -843,7 +844,11 @@ sealed partial class FylrWindow
                 Notify(error.Message);
             });
         }
-        finally { fileActions.Release(); }
+        finally
+        {
+            fileActions.Release();
+            TryInstallUpdateFromTray();
+        }
     }
 
     readonly System.Threading.SemaphoreSlim fileActions = new(1);

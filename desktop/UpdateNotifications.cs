@@ -12,26 +12,37 @@ using Forms = System.Windows.Forms;
 
 namespace Fylr;
 
-enum UpdateNotificationMode { InApp, Desktop, Quiet }
+enum UpdateNotificationMode { InApp = 0, Desktop = 1, Quiet = 2, Corner = 3, DesktopAndCorner = 4 }
 
 sealed partial class FylrWindow
 {
     static readonly (UpdateNotificationMode Mode, string Label)[] UpdateNotificationChoices =
     [
-        (UpdateNotificationMode.InApp, "Fylr update window"),
-        (UpdateNotificationMode.Desktop, "Windows desktop notification"),
-        (UpdateNotificationMode.Quiet, "Quiet")
+        (UpdateNotificationMode.Quiet, "Show in Fylr only"),
+        (UpdateNotificationMode.Corner, "Fylr corner popup"),
+        (UpdateNotificationMode.DesktopAndCorner, "Windows notification and Fylr corner popup"),
+        (UpdateNotificationMode.InApp, "Open update details immediately"),
+        (UpdateNotificationMode.Desktop, "Windows notification only")
     ];
 
     readonly DispatcherTimer desktopUpdateTimer = new() { Interval = TimeSpan.FromMinutes(2) };
+    readonly DispatcherTimer cornerUpdateTimer = new() { Interval = TimeSpan.FromSeconds(12) };
     Window? updateWindow;
+    Border? cornerUpdateNotification;
+    string? deferredCornerUpdateVersion;
     bool automaticUpdateWindow;
     Action<string, string, bool>? refreshUpdateWindow;
     Forms.NotifyIcon? desktopUpdateIcon;
 
+    bool CanShowUpdateInApp => IsLoaded && IsVisible && WindowState != WindowState.Minimized;
+
+    UpdateNotificationMode NotificationMode => Enum.IsDefined(prefs.UpdateNotifications)
+        ? prefs.UpdateNotifications : UpdateNotificationMode.InApp;
+
     void InitializeUpdateNotifications()
     {
         desktopUpdateTimer.Tick += (_, _) => DisposeDesktopUpdateNotification();
+        cornerUpdateTimer.Tick += (_, _) => CloseCornerUpdateNotification();
         Loaded += (_, _) => QueueUpdateNotification();
         StateChanged += (_, _) => QueueUpdateNotification();
         IsVisibleChanged += (_, _) => QueueUpdateNotification();
@@ -39,19 +50,24 @@ sealed partial class FylrWindow
 
     void QueueUpdateNotification()
     {
-        if (IsLoaded && IsVisible && WindowState != WindowState.Minimized && availableRelease != null)
+        if (!CanShowUpdateInApp)
+        {
+            CloseCornerUpdateNotification();
+            return;
+        }
+        if (availableRelease != null)
             Dispatcher.BeginInvoke(NotifyAvailableUpdate, DispatcherPriority.Loaded);
     }
 
     Button BuildUpdateNotificationChoice()
     {
-        var label = UpdateNotificationChoices.FirstOrDefault(choice => choice.Mode == prefs.UpdateNotifications).Label
-            ?? UpdateNotificationChoices[0].Label;
+        var mode = NotificationMode;
+        var label = UpdateNotificationChoices.First(choice => choice.Mode == mode).Label;
         var button = Capsule("\uE7E7", $"Update notifications · {label}", () => { });
         button.HorizontalAlignment = HorizontalAlignment.Left;
         button.Margin = new Thickness(5, 8, 0, 0);
         AutomationProperties.SetName(button, $"Update notifications: {label}");
-        SetDropdown(button, UpdateNotificationChoices.Select(choice => CheckedMenu(choice.Label, choice.Label == label, () =>
+        SetDropdown(button, UpdateNotificationChoices.Select(choice => CheckedMenu(choice.Label, choice.Mode == mode, () =>
         {
             SetUpdateNotificationMode(choice.Mode);
             RenderContent();
@@ -64,7 +80,11 @@ sealed partial class FylrWindow
         if (mode == prefs.UpdateNotifications) return;
         prefs.UpdateNotifications = mode;
         prefs.LastNotifiedUpdate = "";
-        if (mode != UpdateNotificationMode.Desktop) DisposeDesktopUpdateNotification();
+        deferredCornerUpdateVersion = null;
+        if (mode is not (UpdateNotificationMode.Desktop or UpdateNotificationMode.DesktopAndCorner))
+            DisposeDesktopUpdateNotification();
+        if (mode is not (UpdateNotificationMode.Corner or UpdateNotificationMode.DesktopAndCorner))
+            CloseCornerUpdateNotification();
         if (mode != UpdateNotificationMode.InApp && automaticUpdateWindow) updateWindow?.Close();
         Save();
         NotifyAvailableUpdate();
@@ -72,19 +92,40 @@ sealed partial class FylrWindow
 
     void NotifyAvailableUpdate()
     {
-        if (availableRelease is not { } release || release.Version == prefs.LastNotifiedUpdate ||
-            updateLifetime.IsCancellationRequested || updateInstalling ||
-            prefs.UpdateNotifications == UpdateNotificationMode.Quiet)
+        var mode = NotificationMode;
+        if (availableRelease is not { } release || updateLifetime.IsCancellationRequested ||
+            updateInstalling || mode == UpdateNotificationMode.Quiet)
             return;
+
+        if (release.Version == prefs.LastNotifiedUpdate)
+        {
+            if (deferredCornerUpdateVersion == release.Version && CanShowUpdateInApp)
+            {
+                deferredCornerUpdateVersion = null;
+                if (updateWindow?.IsVisible != true) ShowCornerUpdateNotification(release.Version);
+            }
+            return;
+        }
 
         if (updateWindow?.IsVisible != true)
         {
-            if (prefs.UpdateNotifications == UpdateNotificationMode.Desktop)
-                ShowDesktopUpdateNotification(release.Version);
-            else
+            if (!CanShowUpdateInApp && mode is (UpdateNotificationMode.InApp or UpdateNotificationMode.Corner)) return;
+            switch (mode)
             {
-                if (!IsLoaded || !IsVisible || WindowState == WindowState.Minimized) return;
-                ShowUpdateWindow(activate: false);
+                case UpdateNotificationMode.Desktop:
+                    ShowDesktopUpdateNotification(release.Version);
+                    break;
+                case UpdateNotificationMode.DesktopAndCorner:
+                    ShowDesktopUpdateNotification(release.Version);
+                    if (CanShowUpdateInApp) ShowCornerUpdateNotification(release.Version);
+                    else deferredCornerUpdateVersion = release.Version;
+                    break;
+                case UpdateNotificationMode.Corner:
+                    ShowCornerUpdateNotification(release.Version);
+                    break;
+                case UpdateNotificationMode.InApp:
+                    ShowUpdateWindow(activate: false);
+                    break;
             }
         }
         prefs.LastNotifiedUpdate = release.Version;
@@ -94,11 +135,64 @@ sealed partial class FylrWindow
     void OpenUpdateWindow()
     {
         DisposeDesktopUpdateNotification();
+        CloseCornerUpdateNotification();
+        deferredCornerUpdateVersion = null;
         if (!IsVisible) ShowFromTray();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         ShowUpdateWindow(activate: true);
         if (availableRelease != null) NotifyAvailableUpdate();
         else _ = CheckForUpdates(true);
+    }
+
+    void ShowCornerUpdateNotification(string version)
+    {
+        CloseCornerUpdateNotification();
+        var content = new StackPanel();
+        var header = Horizontal();
+        var close = IconButton("\uE8BB", "Dismiss update notification", CloseCornerUpdateNotification);
+        AutomationProperties.SetName(close, "Dismiss update notification");
+        Put(header, close, Dock.Right);
+        var title = Text($"Fylr {version} is available", 15, Ink, FontWeights.SemiBold);
+        title.TextWrapping = TextWrapping.Wrap;
+        AutomationProperties.SetLiveSetting(title, AutomationLiveSetting.Polite);
+        Put(header, title);
+        content.Children.Add(header);
+
+        var view = ButtonFor("View update", OpenUpdateWindow);
+        view.HorizontalAlignment = HorizontalAlignment.Left;
+        view.Margin = new Thickness(0, 8, 0, 0);
+        view.Padding = Box(12, 6);
+        view.Background = ThemeBrush("#493467");
+        content.Children.Add(view);
+
+        var card = Pill(content, ThemeBrush("#1F1B32"), 10, new Thickness(14, 8, 10, 12), Violet);
+        card.MaxWidth = 340;
+        card.HorizontalAlignment = HorizontalAlignment.Right;
+        card.VerticalAlignment = VerticalAlignment.Top;
+        card.Margin = new Thickness(12, 12, 16, 0);
+        card.MouseEnter += (_, _) => PauseCornerUpdateTimer(card);
+        card.MouseLeave += (_, _) => PauseCornerUpdateTimer(card);
+        card.IsKeyboardFocusWithinChanged += (_, _) => PauseCornerUpdateTimer(card);
+        Panel.SetZIndex(card, 2);
+        Grid.SetColumnSpan(card, 2);
+        cornerUpdateNotification = card;
+        At(workspace, card, 2, 0);
+        cornerUpdateTimer.Start();
+    }
+
+    void PauseCornerUpdateTimer(Border card)
+    {
+        if (cornerUpdateNotification != card) return;
+        cornerUpdateTimer.Stop();
+        if (!card.IsMouseOver && !card.IsKeyboardFocusWithin) cornerUpdateTimer.Start();
+    }
+
+    void CloseCornerUpdateNotification()
+    {
+        cornerUpdateTimer.Stop();
+        if (cornerUpdateNotification is not { } card) return;
+        cornerUpdateNotification = null;
+        workspace.Children.Remove(card);
     }
 
     void ShowUpdateWindow(bool activate)
