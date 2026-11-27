@@ -59,7 +59,10 @@ internal sealed class InstallerLanguage
             {
                 for (var culture = CultureInfo.GetCultureInfo(name); culture.Name != ""; culture = culture.Parent)
                 {
-                    var match = All.FirstOrDefault(language => culture.Name.Equals(language.Culture, StringComparison.OrdinalIgnoreCase));
+                    string locale = culture.Name;
+                    if (locale == "zh-Hans") locale = "zh-CN";
+                    if (locale == "zh-Hant") locale = "zh-TW";
+                    var match = All.FirstOrDefault(language => locale.Equals(language.Culture, StringComparison.OrdinalIgnoreCase));
                     if (match != null) return match;
                     var related = All.Where(language => language.Culture.StartsWith(culture.Name + "-", StringComparison.OrdinalIgnoreCase)).ToArray();
                     if (related.Length == 1 || culture.IsNeutralCulture && related.Length > 0) return related[0];
