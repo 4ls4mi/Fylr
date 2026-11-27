@@ -2,15 +2,21 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $env:GH_PROMPT_DISABLED = '1'
 
-foreach ($name in 'GH_TOKEN', 'GITHUB_REPOSITORY', 'GITHUB_SHA', 'FYLR_RELEASE_VERSION',
+foreach ($name in 'GH_TOKEN', 'GITHUB_REPOSITORY', 'GITHUB_SHA',
     'FYLR_UPDATE_BASE_URL', 'FYLR_UPDATE_PUBLIC_KEY_PEM', 'FYLR_UPDATE_SIGNING_KEY_PEM', 'FYLR_UPDATE_PUBLISH_TOKEN') {
     if (![Environment]::GetEnvironmentVariable($name)) { throw "Missing $name." }
 }
 
-$version = $env:FYLR_RELEASE_VERSION
-if ($version -notmatch '^(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})$') {
-    throw 'A stable X.Y.Z release version is required.'
+$releaseCommit = if ($env:FYLR_RELEASE_COMMIT) { $env:FYLR_RELEASE_COMMIT } else { $env:GITHUB_SHA }
+if ($releaseCommit -notmatch '^[a-f0-9]{40}$') { throw 'A full release commit SHA is required.' }
+$items = @(Get-ChildItem -LiteralPath 'release-artifact' -Force)
+if ($items.Count -ne 1 -or $items[0] -isnot [IO.FileInfo] -or
+    $items[0].Name -cnotmatch '^Fylr-((?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8}))-x64-setup\.exe$') {
+    throw 'Expected one Fylr-X.Y.Z-x64-setup.exe installer in the GitHub artifact.'
 }
+$installer = $items[0]
+$version = $Matches[1]
+if ($env:FYLR_RELEASE_VERSION -and $env:FYLR_RELEASE_VERSION -cne $version) { throw 'The installer version does not match the build.' }
 $baseUrl = [uri]$env:FYLR_UPDATE_BASE_URL
 if (!$baseUrl.IsAbsoluteUri -or $baseUrl.Scheme -ne 'https' -or !$baseUrl.Host -or $baseUrl.UserInfo -or
     $baseUrl.AbsolutePath -ne '/' -or $baseUrl.Query -or $baseUrl.Fragment) {
@@ -18,8 +24,7 @@ if (!$baseUrl.IsAbsoluteUri -or $baseUrl.Scheme -ne 'https' -or !$baseUrl.Host -
 }
 $origin = $baseUrl.GetLeftPart([System.UriPartial]::Authority)
 $tag = "v$version"
-$fileName = "Fylr-$version-x64-setup.exe"
-$installer = Get-Item -LiteralPath (Join-Path 'release-artifact' $fileName)
+$fileName = $installer.Name
 $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $installer.FullName).Hash.ToLowerInvariant()
 if ($installer.Length -lt 1 -or $installer.Length -gt 16MB) { throw 'The installer must fit within 16 MiB.' }
 
@@ -28,10 +33,10 @@ $releases = gh api --paginate --slurp "$repoApi/releases?per_page=100" | Convert
 $existing = $releases | ForEach-Object { $_ } | Where-Object tag_name -ceq $tag | Select-Object -First 1
 if ($existing) {
     if ($existing.prerelease) { throw "$tag already belongs to a prerelease." }
-    if ($existing.draft -and $existing.target_commitish -ne $env:GITHUB_SHA) { throw "$tag targets a different commit." }
+    if ($existing.draft -and $existing.target_commitish -ne $releaseCommit) { throw "$tag targets a different commit." }
     if (!$existing.draft) {
         $tagCommit = gh api "$repoApi/commits/$tag" --jq '.sha'
-        if ($tagCommit -ne $env:GITHUB_SHA) { throw "$tag belongs to a different commit." }
+        if ($tagCommit -ne $releaseCommit) { throw "$tag belongs to a different commit." }
     }
 }
 $notes = if ($existing) { [string]$existing.body } elseif ($env:FYLR_RELEASE_NOTES) {
@@ -78,7 +83,7 @@ try {
     $publicKey.Dispose()
 }
 
-$artifactDir = $installer.DirectoryName
+$artifactDir = $installer.Directory.Parent.FullName
 $manifestName = 'fylr-update.json'
 $manifestPath = Join-Path $artifactDir $manifestName
 if ([Text.Encoding]::UTF8.GetByteCount($envelope) -gt 64KB) { throw 'The release notes make the signed manifest too large.' }
@@ -104,10 +109,12 @@ Invoke-WebRequest $downloadUrl -Method Put -InFile $installer.FullName -ContentT
     -Headers $headers -MaximumRedirection 0 -TimeoutSec 240 | Out-Null
 
 if (!$existing) {
-    gh release create $tag --draft --target $env:GITHUB_SHA --title "Fylr $version" --notes-file $notesPath
+    gh release create $tag --draft --target $releaseCommit --title "Fylr $version" --notes-file $notesPath
 }
 if ($missing) { gh release upload $tag @missing }
 if (!$existing -or $existing.draft) { gh release edit $tag --draft=false --latest }
+$tagCommit = gh api "$repoApi/commits/$tag" --jq '.sha'
+if ($tagCommit -ne $releaseCommit) { throw "$tag was published against a different commit." }
 
 Invoke-WebRequest "$origin/publish" -Method Post -InFile $manifestPath -ContentType 'application/json' `
     -Headers $headers -MaximumRedirection 0 -TimeoutSec 30 | Out-Null
