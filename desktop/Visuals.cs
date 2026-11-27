@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Shell;
 using System.Windows.Threading;
 
 namespace Fylr;
@@ -13,10 +14,11 @@ sealed partial class FylrWindow
 {
     readonly List<(Border Panel, string Solid, string Tint)> frameSurfaces = [];
     DispatcherOperation? pendingMaterialRefresh;
+    bool windowBackdropApplied;
 
     bool IsAcrylic => prefs.Material.StartsWith("Acrylic", StringComparison.Ordinal);
-    bool CanBlend => !SystemParameters.HighContrast && (backgroundMedia != null ||
-        (prefs.Material != "Solid" && Native.TransparencyEnabled));
+    static bool DesktopEffectsEnabled => !SystemParameters.HighContrast && Native.TransparencyEnabled;
+    bool CanBlend => !SystemParameters.HighContrast && (backgroundMedia != null || windowBackdropApplied);
 
     void InitializeMaterial()
     {
@@ -37,9 +39,14 @@ sealed partial class FylrWindow
 
     IntPtr HandleMaterialChange(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        const int settingsChanged = 0x001A, themeChanged = 0x031A, compositionChanged = 0x031E;
-        if (message is settingsChanged or themeChanged or compositionChanged) QueueMaterialRefresh();
+        if (IsBackdropChange(message)) QueueMaterialRefresh();
         return IntPtr.Zero;
+    }
+
+    static bool IsBackdropChange(int message)
+    {
+        const int settingsChanged = 0x001A, themeChanged = 0x031A, compositionChanged = 0x031E;
+        return message is settingsChanged or themeChanged or compositionChanged;
     }
 
     void QueueMaterialRefresh()
@@ -48,9 +55,26 @@ sealed partial class FylrWindow
         pendingMaterialRefresh = Dispatcher.InvokeAsync(() =>
         {
             if (!IsVisible || WindowState == WindowState.Minimized) return;
-            RefreshMaterialSurfaces();
             ApplyMaterial();
         }, DispatcherPriority.Loaded);
+    }
+
+    static bool ApplyWindowBackdrop(Window window, string style)
+    {
+        if (PresentationSource.FromVisual(window) is not HwndSource { CompositionTarget: { } target } source) return false;
+        var material = DesktopEffectsEnabled ? style : "Solid";
+        var chrome = WindowChrome.GetWindowChrome(window);
+        if (chrome != null) chrome.GlassFrameThickness = new Thickness(material == "Solid" ? 0 : -1);
+        var applied = Native.SetBackdrop(source.Handle, material);
+        if (!applied && chrome != null) chrome.GlassFrameThickness = new Thickness(0);
+        target.BackgroundColor = applied ? Color.FromArgb(0, 0, 0, 0) : ThemeColors.Tint(Color.FromRgb(25, 23, 42));
+        return applied;
+    }
+
+    void ApplyMaterial()
+    {
+        windowBackdropApplied = ApplyWindowBackdrop(this, prefs.Material);
+        RefreshMaterialSurfaces();
     }
 
     void RefreshMaterialSurfaces()
@@ -60,7 +84,39 @@ sealed partial class FylrWindow
         else ApplyBackgroundOptions();
     }
 
-    Brush SurfaceBrush(string solid, string tint) => ThemeBrush(CanBlend ? tint : solid);
+    Brush SurfaceBrush(string solid, string tint) => SurfaceBrush(solid, tint, CanBlend);
+
+    Brush SurfaceBrush(string solid, string tint, bool blend) => ThemeBrush(!blend ? solid : prefs.Material switch
+    {
+        "Translucent" => WithMaterialAlpha(tint, .68),
+        "Glass" => WithMaterialAlpha(tint, .81),
+        "Blur" => WithMaterialAlpha(tint, 1.20),
+        _ => tint
+    });
+
+    static string WithMaterialAlpha(string value, double scale)
+    {
+        var color = ThemeColors.Parse(value);
+        color.A = (byte)Math.Min(255, Math.Round(color.A * scale));
+        return color.ToString();
+    }
+
+    SolidColorBrush MaterialTint() => ThemeBrush(prefs.Material switch
+    {
+        "Translucent" => "#331E142E",
+        "Glass" => "#583C3254",
+        "Blur" => "#84211932",
+        "Mica" => Native.UsesLightBackdrop(prefs.Material) ? "#A0413754" : "#62201B33",
+        "Mica light" => "#A8322943",
+        "Mica dark" => "#90191229",
+        "Mica Alt" => Native.UsesLightBackdrop(prefs.Material) ? "#98504367" : "#63403057",
+        "Mica Alt light" => "#A83D3053",
+        "Mica Alt dark" => "#953A274A",
+        "Acrylic" => Native.UsesLightBackdrop(prefs.Material) ? "#98433755" : "#66221A39",
+        "Acrylic light" => "#A8352946",
+        "Acrylic dark" => "#9F140F25",
+        _ => "#00151328"
+    });
 
     Border FrameSurface(UIElement child, string solid, string tint, double radius = 0, Thickness? padding = null, Brush? outline = null)
     {

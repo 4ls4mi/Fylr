@@ -4,10 +4,8 @@ using System.Linq;
 using System.Security;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using System.Windows.Shell;
 
 namespace Fylr;
 
@@ -18,7 +16,6 @@ sealed partial class FylrWindow
         var page = PageBody();
         page.Children.Add(SettingCard("Updates", $"Version {UpdateChannel.CurrentVersion.ToString(3)}", UpdateSettingsOptions()));
         page.Children.Add(SettingCard("Startup and system tray", "", StartupAndTrayOptions()));
-        page.Children.Add(SettingCard("Arc downloads", "Choose where Arc saves downloads using Fylr.", ArcDownloadOptions()));
 
         var folderLauncher = Path.Combine(InstallBin, "Fylr.exe");
         var folderDefault = new CheckBox
@@ -36,10 +33,25 @@ sealed partial class FylrWindow
             { Notify("Windows could not change the default file manager. " + error.Message); }
             folderDefault.IsChecked = ReadsFylrFolderDefault(folderLauncher);
         };
+        var windowsDefaults = Capsule("\uE713", "Open Windows Default apps", () =>
+        {
+            try
+            {
+                WindowsDefaultApps.Register(folderLauncher);
+                ShellExecute(WindowsDefaultApps.SettingsUri);
+            }
+            catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException)
+            { Notify("Windows could not register Fylr. " + error.Message); }
+        });
+        windowsDefaults.IsEnabled = folderDefault.IsEnabled;
+        windowsDefaults.HorizontalAlignment = HorizontalAlignment.Left;
+        var defaults = new StackPanel();
+        defaults.Children.Add(folderDefault);
+        defaults.Children.Add(windowsDefaults);
         page.Children.Add(SettingCard("Default file manager",
             folderDefault.IsEnabled
-                ? "Applies to Windows folder commands and the This PC desktop icon. Each app controls its own Open and Save As dialogs."
-                : "Install Fylr to use it as your default file manager.", folderDefault));
+                ? "Turn on folder handling here, including Explorer shortcuts such as Win+E. Choose the default app for ZIP files in Windows Settings."
+                : "Install Fylr to use it as your default file manager.", defaults));
 
         var switches = new StackPanel();
         switches.Children.Add(Toggle("Group files by type", prefs.Group, value => prefs.Group = value));
@@ -115,7 +127,6 @@ sealed partial class FylrWindow
             {
                 prefs.Material = material;
                 Save();
-                ApplyBackground();
                 ApplyMaterial();
                 RenderContent();
             });
@@ -125,7 +136,9 @@ sealed partial class FylrWindow
             button.Padding = Box(12, 7);
             materials.Children.Add(button);
         }
-        appearance.Children.Add(SettingCard("Window material", "Choose a Windows backdrop or a solid surface. Windows may reduce effects based on your system settings.", materials));
+        var materialHelp = !DesktopEffectsEnabled ? "Windows transparency effects are currently unavailable."
+            : "Acrylic, Translucent, Blur, and Glass blend with the desktop. Mica uses your wallpaper. Lower media opacity to blend a custom background.";
+        appearance.Children.Add(SettingCard("Window material", materialHelp, materials));
         var backgroundRow = new WrapPanel();
         backgroundRow.Children.Add(Capsule("\uEB9F", "Choose image or video", ChooseBackground));
         if (prefs.Background.Length > 0)
@@ -135,15 +148,11 @@ sealed partial class FylrWindow
                 prefs.Background = "";
                 Save();
                 ApplyBackground();
-                ApplyMaterial();
                 RenderContent();
             }));
         }
         appearance.Children.Add(SettingCard("Background", prefs.Background.Length > 0 ? Path.GetFileName(prefs.Background) : "Choose one image or looping video for every page.", backgroundRow));
-        var fontRow = new WrapPanel();
-        fontRow.Children.Add(Capsule("\uE8D2", "Import TTF font", ChooseFont));
-        if (prefs.Font.Length > 0) fontRow.Children.Add(Capsule("\uE711", "Restore Windows font", () => { prefs.Font = ""; Save(); ApplyFont(); RenderContent(); }));
-        appearance.Children.Add(SettingCard("App font", prefs.Font.Length > 0 ? FontFamily.Source.Split('#').Last() : "Segoe UI", fontRow));
+        appearance.Children.Add(AppFontSetting());
         FillAppearanceOptions(appearance);
         page.Children.Add(appearance);
         return page;
@@ -196,27 +205,7 @@ sealed partial class FylrWindow
         prefs.Background = path;
         Save();
         ApplyBackground();
-        ApplyMaterial();
         RenderAll();
-    }
-
-    void ChooseFont()
-    {
-        var file = ChoosePath("Import a TrueType font", null, ("TrueType fonts", [".ttf"]));
-        if (file == null) return;
-        try
-        {
-            var typeface = new GlyphTypeface(new Uri(file));
-            var family = typeface.FamilyNames.Values.FirstOrDefault() ?? throw new FormatException();
-            prefs.Font = ImportAsset(file, "fonts") + "|" + family;
-            Save();
-            ApplyFont();
-            RenderAll();
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or FormatException or ArgumentException)
-        {
-            Notify("Fylr could not import that TrueType font.");
-        }
     }
 
     static string ImportAsset(string source, string category)
@@ -226,17 +215,6 @@ sealed partial class FylrWindow
         var target = Path.Combine(dir, Guid.NewGuid().ToString("N") + Path.GetExtension(source));
         File.Copy(source, target);
         return target;
-    }
-
-    void ApplyFont()
-    {
-        var parts = prefs.Font.Split('|', 2);
-        if (parts.Length == 2 && File.Exists(parts[0]))
-        {
-            var parent = Path.GetDirectoryName(parts[0])! + Path.DirectorySeparatorChar;
-            FontFamily = new FontFamily(new Uri(parent), "./#" + parts[1]);
-        }
-        else FontFamily = RegularFont;
     }
 
     void ApplyBackground()
@@ -251,44 +229,29 @@ sealed partial class FylrWindow
         {
             backgroundMedia = media;
             video = media as MediaElement;
-            backgroundShade = new Border { Background = ThemeBrush("#151128"), IsHitTestVisible = false };
+            backgroundShade = new Border { IsHitTestVisible = false };
             background.Children.Add(media);
             background.Children.Add(backgroundShade);
         }
-        RefreshMaterialSurfaces();
+        ApplyMaterial();
     }
 
-    void ApplyBackgroundSurface() => background.Background = AppearanceBackgroundFill(CanBlend);
+    void ApplyBackgroundSurface() => background.Background = AppearanceBackgroundFill(windowBackdropApplied);
 
     Brush AppearanceBackgroundFill(bool blend, bool media = false)
     {
         if (RGBFill() is Color fill)
         {
-            fill.A = blend && !media ? (byte)150 : (byte)255;
+            fill.A = blend ? MaterialTint().Color.A : (byte)255;
             return new SolidColorBrush(fill);
         }
+        if (blend) return MaterialTint();
         if (media) return ThemeBrush("#161428");
-        if (!blend)
-        {
-            var gradient = new LinearGradientBrush { StartPoint = new Point(.12, 0), EndPoint = new Point(1, .94) };
-            gradient.GradientStops.Add(new GradientStop(ThemeColors.Tint(Color.FromRgb(31, 27, 48)), 0));
-            gradient.GradientStops.Add(new GradientStop(ThemeColors.Tint(Color.FromRgb(24, 22, 41)), .6));
-            gradient.GradientStops.Add(new GradientStop(ThemeColors.Tint(Color.FromRgb(24, 28, 48)), 1));
-            return gradient;
-        }
-        return ThemeBrush(Native.UsesLightBackdrop(prefs.Material) ? "#7753496C" :
-            prefs.Material == "Glass" ? "#59191530" : IsAcrylic ? "#6517132D" : "#701B172D");
-    }
-
-    void ApplyMaterial()
-    {
-        if (PresentationSource.FromVisual(this) is not HwndSource { CompositionTarget: { } target } source) return;
-        var value = CanBlend && backgroundMedia == null ? prefs.Material : "Solid";
-        var chrome = WindowChrome.GetWindowChrome(this);
-        chrome.GlassFrameThickness = value == "Solid" ? new Thickness(0) : new Thickness(-1);
-        var applied = Native.SetBackdrop(source.Handle, value);
-        if (!applied) chrome.GlassFrameThickness = new Thickness(0);
-        target.BackgroundColor = applied ? Colors.Transparent : ThemeColors.Tint(Color.FromRgb(25, 23, 42));
+        var gradient = new LinearGradientBrush { StartPoint = new Point(.12, 0), EndPoint = new Point(1, .94) };
+        gradient.GradientStops.Add(new GradientStop(ThemeColors.Tint(Color.FromRgb(31, 27, 48)), 0));
+        gradient.GradientStops.Add(new GradientStop(ThemeColors.Tint(Color.FromRgb(24, 22, 41)), .6));
+        gradient.GradientStops.Add(new GradientStop(ThemeColors.Tint(Color.FromRgb(24, 28, 48)), 1));
+        return gradient;
     }
 
     void ChangeIcon(string path, bool forExtension = false)

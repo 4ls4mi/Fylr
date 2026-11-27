@@ -12,7 +12,6 @@
     <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\browser\registration\BridgeRegistration.cs" Link="BridgeRegistration.cs" />
     <Resource Include="Fylr.ico" />
     <EmbeddedResource Include="$(FylrUpdateChannel)" LogicalName="Fylr.UpdateChannel" Condition="'$(FylrUpdateChannel)' != ''" />
   </ItemGroup>

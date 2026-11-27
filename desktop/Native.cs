@@ -94,25 +94,24 @@ static class Native
 
     public static bool SetBackdrop(IntPtr hwnd, string style)
     {
-        const int none = 1;
+        const int none = 1, mica = 2, desktopAcrylic = 3, micaAlt = 4;
         var dark = UsesLightBackdrop(style) ? 0 : 1;
         DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
         // Remove the legacy accent before enabling a system backdrop on this HWND.
         SetAccent(hwnd, 0, 0);
         var backdrop = style switch
         {
-            "Mica" or "Mica light" or "Mica dark" => 2,
-            "Mica Alt" or "Mica Alt light" or "Mica Alt dark" => 4,
-            "Acrylic" or "Acrylic light" or "Acrylic dark" => 3,
+            "Mica" or "Mica light" or "Mica dark" => mica,
+            "Mica Alt" or "Mica Alt light" or "Mica Alt dark" => micaAlt,
+            "Acrylic" or "Acrylic light" or "Acrylic dark" or "Translucent" or "Blur" or "Glass" => desktopAcrylic,
             _ => none
         };
-        var glass = style != "Solid" && SetGlassFrame(hwnd, true);
-        if (backdrop != none && glass && SetSystemBackdrop(hwnd, backdrop)) return true;
-
+        var glass = backdrop != none && SetGlassFrame(hwnd, true);
+        if (glass && SetSystemBackdrop(hwnd, backdrop)) return true;
         SetSystemBackdrop(hwnd, none);
-        var state = style switch { "Acrylic" or "Acrylic light" or "Acrylic dark" => 4, "Blur" or "Glass" => 3, "Translucent" => 2, _ => 0 };
-        var tint = style == "Glass" ? 0x472D1A22u : dark == 0 ? 0x973F3A52u : 0x972D1A22u;
-        if (state != 0 && SetAccent(hwnd, state, ThemeColors.TintAbgr(tint))) return true;
+        // Older Windows builds lack the system backdrop attribute.
+        if (glass && backdrop == desktopAcrylic && SetAccent(hwnd, 4,
+            ThemeColors.TintAbgr(dark == 0 ? 0x703F3A52u : 0x632D1A22u))) return true;
         SetGlassFrame(hwnd, false);
         return false;
     }
@@ -121,7 +120,8 @@ static class Native
     public static bool TransparencyEnabled => Registry.GetValue(PersonalizationKey, "EnableTransparency", 1) is not 0;
 
     public static bool UsesLightBackdrop(string style) => style.EndsWith(" light", StringComparison.Ordinal) ||
-        ((style is "Mica" or "Mica Alt" or "Acrylic") && Registry.GetValue(PersonalizationKey, "AppsUseLightTheme", 0) is 1);
+        ((style is "Mica" or "Mica Alt" or "Acrylic" or "Translucent" or "Blur" or "Glass") &&
+            Registry.GetValue(PersonalizationKey, "AppsUseLightTheme", 0) is 1);
 
     public static bool SetPopupAcrylic(IntPtr hwnd, string style)
     {

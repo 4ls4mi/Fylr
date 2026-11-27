@@ -150,6 +150,18 @@ sealed partial class FylrWindow : Window
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args is ["--shell-folder", var shellFolder])
+        {
+            var folder = ResolveShellFolder(shellFolder, out var nativeFolder);
+            if (folder == null) return OpenNativeShellFolder(nativeFolder);
+            args = ["--show", folder];
+        }
+        string? archive = null;
+        if (args.Length != 0 && args[0] == "--open-zip")
+        {
+            if (args is not [_, var file] || !Path.IsPathFullyQualified(file) || !IsZip(file) || !File.Exists(file)) return 2;
+            archive = Path.GetFullPath(file);
+        }
         var screenshot = Array.IndexOf(args, "--screenshot");
         string? output = screenshot >= 0 && screenshot + 1 < args.Length ? args[screenshot + 1] : null;
         var application = new Application();
@@ -160,7 +172,8 @@ sealed partial class FylrWindow : Window
         if (args.Length != 0 && args[0] == "--pick-save-path") return RunSavePicker(application, args);
         var window = new FylrWindow(output);
         application.SessionEnding += (_, _) => window.sessionEnding = true;
-        var requestedLocation = output == null ? args.FirstOrDefault(arg => arg is not ("--show" or "--tray")) : args.Skip(screenshot + 2).FirstOrDefault();
+        var requestedLocation = archive != null ? Path.GetDirectoryName(archive) :
+            output == null ? args.FirstOrDefault(arg => arg is not ("--show" or "--tray")) : args.Skip(screenshot + 2).FirstOrDefault();
         if (requestedLocation != null)
         {
             if (requestedLocation == "--this-pc") window.OpenThisPc();
@@ -172,11 +185,11 @@ sealed partial class FylrWindow : Window
             window.SendToTray();
         else
             window.Show();
+        if (archive != null) application.Dispatcher.BeginInvoke(() => window.ShowQuickView(archive, zipActivation: true), DispatcherPriority.Loaded);
         if (output == null)
         {
             application.Dispatcher.BeginInvoke(window.StartIndex, DispatcherPriority.ContextIdle);
             application.Dispatcher.BeginInvoke(window.StartUpdates, DispatcherPriority.ContextIdle);
-            window.RefreshArcBridge();
         }
         return application.Run();
     }

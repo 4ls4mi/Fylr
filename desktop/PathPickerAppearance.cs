@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Shell;
+using System.Windows.Threading;
 
 namespace Fylr;
 
@@ -76,10 +77,10 @@ sealed partial class FylrWindow
         dialog.Content = frame;
 
         var media = BuildAppearanceMedia(prefs.Background, "background", ParseMediaFit(prefs.BackgroundFit), RefreshVideo);
+        Border? shade = null;
         if (media != null)
         {
-            var shade = new Border { Background = ThemeBrush("#151128") };
-            ApplyAppearanceEffects(media, shade);
+            shade = new Border();
             backdrop.Children.Add(media);
             backdrop.Children.Add(shade);
         }
@@ -93,14 +94,18 @@ sealed partial class FylrWindow
             {
                 backdrop.Children.Clear();
                 media = null;
+                shade = null;
                 RefreshBackdrop();
             };
         }
 
         dialog.SourceInitialized += (_, _) =>
         {
-            if (resizable && PresentationSource.FromVisual(dialog) is HwndSource source)
-                source.AddHook(Native.FitMaximizedWindow);
+            if (PresentationSource.FromVisual(dialog) is HwndSource source)
+            {
+                if (resizable) source.AddHook(Native.FitMaximizedWindow);
+                source.AddHook(HandlePickerMaterialChange);
+            }
             RefreshBackdrop();
         };
         dialog.Activated += (_, _) => RefreshBackdrop();
@@ -111,24 +116,25 @@ sealed partial class FylrWindow
             UpdatePlayback(video, dialog.IsVisible && dialog.WindowState != WindowState.Minimized &&
                 (!prefs.PauseInactiveMedia || dialog.IsActive));
 
-        void RefreshBackdrop()
+        IntPtr HandlePickerMaterialChange(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
-            if (PresentationSource.FromVisual(dialog) is not HwndSource { CompositionTarget: { } target } source) return;
-            var material = media == null && !SystemParameters.HighContrast && Native.TransparencyEnabled
-                ? prefs.Material : "Solid";
-            windowChrome.GlassFrameThickness = new Thickness(material == "Solid" ? 0 : -1);
-            var applied = Native.SetBackdrop(source.Handle, material);
-            if (!applied) windowChrome.GlassFrameThickness = new Thickness(0);
-            target.BackgroundColor = applied ? Colors.Transparent : ThemeColors.Tint(Color.FromRgb(25, 23, 42));
-            Paint(applied);
+            if (IsBackdropChange(message))
+                dialog.Dispatcher.BeginInvoke(() =>
+                {
+                    if (dialog.IsVisible && dialog.WindowState != WindowState.Minimized) RefreshBackdrop();
+                }, DispatcherPriority.Loaded);
+            return IntPtr.Zero;
         }
+
+        void RefreshBackdrop() => Paint(ApplyWindowBackdrop(dialog, prefs.Material));
 
         void Paint(bool nativeBackdrop)
         {
             var blend = !SystemParameters.HighContrast && (nativeBackdrop || media != null);
             backdrop.Background = AppearanceBackgroundFill(nativeBackdrop, media != null);
-            header.Background = ThemeBrush(blend ? "#2618152B" : "#171526");
-            dialog.Resources["FylrPickerCardFill"] = ThemeBrush(blend ? "#262B2443" : "#242139").Clone();
+            if (media != null && shade != null) ApplyAppearanceEffects(media, shade, nativeBackdrop);
+            header.Background = SurfaceBrush("#171526", "#2618152B", blend);
+            dialog.Resources["FylrPickerCardFill"] = SurfaceBrush("#242139", "#262B2443", blend).Clone();
             ApplyFieldTheme(dialog.Resources, blend);
         }
     }

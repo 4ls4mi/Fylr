@@ -179,7 +179,7 @@ sealed partial class FylrWindow
     void ApplyBackgroundOptions()
     {
         if (backgroundMedia == null || backgroundShade == null) return;
-        background.Background = AppearanceBackgroundFill(blend: false, media: true);
+        background.Background = AppearanceBackgroundFill(windowBackdropApplied, media: true);
         var fit = ParseMediaFit(prefs.BackgroundFit);
         if (backgroundMedia is Image image)
         {
@@ -191,11 +191,15 @@ sealed partial class FylrWindow
             image.Stretch = fit;
         }
         if (backgroundMedia is MediaElement movie) movie.Stretch = fit;
-        ApplyAppearanceEffects(backgroundMedia, backgroundShade);
+        ApplyAppearanceEffects(backgroundMedia, backgroundShade, windowBackdropApplied);
     }
 
-    void ApplyAppearanceEffects(FrameworkElement media, Border shade)
+    void ApplyAppearanceEffects(FrameworkElement media, Border shade, bool nativeBackdrop = false)
     {
+        var tint = MaterialTint().Color;
+        shade.Background = nativeBackdrop
+            ? new SolidColorBrush(Color.FromRgb((byte)(tint.R * .8), (byte)(tint.G * .8), (byte)(tint.B * .8)))
+            : ThemeBrush("#151128");
         media.Opacity = Math.Clamp(prefs.BackgroundOpacity, 0, 100) / 100d;
         media.Effect = prefs.BackgroundBlur > 0 && !SystemParameters.HighContrast
             ? new BlurEffect { Radius = Math.Clamp(prefs.BackgroundBlur, 0, 32) }

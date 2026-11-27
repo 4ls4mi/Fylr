@@ -181,8 +181,7 @@ sealed partial class FylrWindow
     {
         RefreshAccentPalette();
         if (!File.Exists(prefs.Background)) ApplyBackground();
-        else ApplySurfaceTheme();
-        ApplyMaterial();
+        else ApplyMaterial();
         if (Location != Settings) RenderContent();
     }
 

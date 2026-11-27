@@ -314,13 +314,11 @@ sealed partial class FylrWindow
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ShowInTaskbar = false, Icon = Icon, ResizeMode = ResizeMode.CanResize
         };
-        if (CanBlend && backgroundMedia == null)
+        if (DesktopEffectsEnabled && prefs.Material != "Solid")
         {
             dialog.SourceInitialized += (_, _) =>
             {
-                if (PresentationSource.FromVisual(dialog) is not HwndSource { CompositionTarget: { } target } source) return;
-                if (Native.SetBackdrop(source.Handle, prefs.Material)) target.BackgroundColor = Colors.Transparent;
-                else dialog.Background = ThemeBrush("#1F1B32");
+                dialog.Background = SurfaceBrush("#1F1B32", "#78201A33", ApplyWindowBackdrop(dialog, prefs.Material));
             };
         }
         if (scroller != null) { scroller.Content = content; dialog.Content = scroller; }
@@ -716,7 +714,9 @@ sealed partial class FylrWindow
         { Notify("Windows could not access the clipboard."); }
     }
 
-    async void QuickView(string path)
+    void QuickView(string path) => ShowQuickView(path);
+
+    async void ShowQuickView(string path, bool zipActivation = false)
     {
         var item = ReadItem(path);
         if (item == null) return;
@@ -725,7 +725,8 @@ sealed partial class FylrWindow
         var line = Text(item.Kind + (item.Folder ? "" : " · " + SizeText(item.Bytes)), 12, Violet);
         line.Margin = new Thickness(0, 8, 0, 12);
         page.Children.Add(line);
-        var dialog = Dialog($"Quick view · {item.Name}", page, 760, 580, new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        var dialog = Dialog(zipActivation ? $"ZIP archive · {item.Name}" : $"Quick view · {item.Name}", page, 760, 580,
+            new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         if (IsVideo(path) || Path.GetExtension(path).ToLowerInvariant() is ".mp3" or ".wav" or ".wma" or ".m4a")
         {
             var videoView = new MediaElement { Source = new Uri(path), LoadedBehavior = MediaState.Manual, UnloadedBehavior = MediaState.Close, Height = 340 };
@@ -747,10 +748,13 @@ sealed partial class FylrWindow
                 var contents = new TextBox { Text = text, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontFamily = new FontFamily("Cascadia Mono"), MinHeight = 120, MaxHeight = 365, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
                 page.Children.Add(contents);
             }
-            if (truncated) page.Children.Add(Text("Open the item to see the rest.", 12, Muted));
-            if (image == null && text.Length == 0) page.Children.Add(Text("Open with your default Windows app to view this file.", 13, Muted));
+            if (truncated) page.Children.Add(Text(zipActivation ? "Showing the first 500 entries." : "Open the item to see the rest.", 12, Muted));
+            if (image == null && text.Length == 0)
+                page.Children.Add(Text(zipActivation ? "This ZIP archive is empty." : "Open with your default Windows app to view this file.", 13, Muted));
         }
-        var open = Capsule("\uE8E5", "Open", () => { dialog.Close(); OpenPath(path); });
+        var open = zipActivation
+            ? Capsule("\uE8B7", "Extract…", () => { dialog.Close(); Extract(path); })
+            : Capsule("\uE8E5", "Open", () => { dialog.Close(); OpenPath(path); });
         open.HorizontalAlignment = HorizontalAlignment.Left;
         open.Margin = new Thickness(0, 12, 0, 0);
         page.Children.Add(open);

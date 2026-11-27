@@ -13,6 +13,8 @@ namespace Fylr
         const string Classes = @"Software\Classes";
         const string Clsid = "CLSID";
         const string ThisPc = Clsid + @"\{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
+        const string ExplorerShortcut = Clsid + @"\{52205FD8-5DFB-447D-801A-D0B52F2E83E1}\shell\opennewwindow\command";
+        const string DelegateExecute = "DelegateExecute";
         const string DirectoryClass = "Directory", DriveClass = "Drive";
         const string Verb = "Fylr.OpenFolder";
         const string Owner = "FylrLauncher";
@@ -26,6 +28,9 @@ namespace Fylr
         static readonly string[] Associations = { DirectoryClass, DriveClass, ThisPc };
         static readonly string[] PhysicalFolderClasses = { DirectoryClass, DriveClass };
         static readonly string[] FolderRequests = { "open", "explore" };
+        static readonly string[] ExplorerCommands = {
+            @"Folder\shell\open\command", @"Folder\shell\explore\command", ExplorerShortcut
+        };
         static readonly object MissingDefault = new object();
 
         internal static bool IsEnabled(string launcher)
@@ -69,6 +74,7 @@ namespace Fylr
             if (!UsesFylrForPhysicalFolders(classes, launcher)) return;
             if (CanAddThisPc(classes, launcher)) Register(classes, ThisPc, launcher);
             RegisterFolderRequests(classes, launcher);
+            RegisterExplorerCommands(classes, launcher);
         }
 
         static bool UsesFylrForPhysicalFolders(RegistryKey classes, string launcher)
@@ -125,6 +131,9 @@ namespace Fylr
                 using (var verb = classes.OpenSubKey(path))
                     if (verb != null && CanManage(verb, DirectoryClass, launcher)) return true;
             }
+            foreach (var path in ExplorerCommands)
+                using (var command = classes.OpenSubKey(path))
+                    if (command != null && Owns(command, launcher)) return true;
             return false;
         }
 
@@ -132,20 +141,24 @@ namespace Fylr
         {
             if (!enabled)
             {
+                foreach (var path in ExplorerCommands) RestoreExplorerCommand(classes, path, launcher);
                 foreach (var path in FolderRequestPaths()) RestoreFolderRequest(classes, path, launcher);
                 foreach (var association in Associations) Restore(classes, association, launcher);
                 return;
             }
 
             var changed = new List<string>();
+            IEnumerable<string> folderRequests = new string[0];
             try
             {
                 foreach (var association in Associations)
                     if (Register(classes, association, launcher)) changed.Add(association);
-                RegisterFolderRequests(classes, launcher);
+                folderRequests = RegisterFolderRequests(classes, launcher);
+                RegisterExplorerCommands(classes, launcher);
             }
             catch
             {
+                foreach (var path in folderRequests) RestoreFolderRequest(classes, path, launcher);
                 foreach (var association in changed) Restore(classes, association, launcher);
                 throw;
             }
@@ -158,7 +171,55 @@ namespace Fylr
                     yield return association + @"\shell\" + request;
         }
 
-        static void RegisterFolderRequests(RegistryKey classes, string launcher)
+        static void RegisterExplorerCommands(RegistryKey classes, string launcher)
+        {
+            var added = new List<string>();
+            try
+            {
+                foreach (var path in ExplorerCommands)
+                {
+                    using (var existing = classes.OpenSubKey(path))
+                        if (existing != null && (existing.ValueCount != 0 || existing.SubKeyCount != 0)) continue;
+                    using (var command = classes.CreateSubKey(path))
+                    {
+                        if (command.ValueCount != 0 || command.SubKeyCount != 0) continue;
+                        added.Add(path);
+                        command.SetValue(Owner, launcher, RegistryValueKind.String);
+                        command.SetValue("", ExplorerCommand(path, launcher), RegistryValueKind.String);
+                        // Suppress the inherited Explorer delegate so the per-user command is used.
+                        command.SetValue(DelegateExecute, "", RegistryValueKind.String);
+                    }
+                }
+            }
+            catch
+            {
+                foreach (var path in added) RestoreExplorerCommand(classes, path, launcher);
+                throw;
+            }
+        }
+
+        static void RestoreExplorerCommand(RegistryKey classes, string path, string launcher)
+        {
+            using (var command = classes.OpenSubKey(path, true))
+            {
+                if (command == null || !Owns(command, launcher)) return;
+                var target = command.GetValue("", null, RawValue);
+                var handler = command.GetValue(DelegateExecute, null, RawValue);
+                if ((target != null && !SameValue(target, ExplorerCommand(path, launcher))) ||
+                    (handler != null && !SameValue(handler, ""))) return;
+                command.DeleteValue("", false);
+                command.DeleteValue(DelegateExecute, false);
+                command.DeleteValue(Owner, false);
+            }
+            DeleteEmptyKey(classes, path);
+        }
+
+        static string ExplorerCommand(string path, string launcher)
+        {
+            return "\"" + launcher + (path == ExplorerShortcut ? "\" --show" : "\" --shell-folder \"%1\\.\"");
+        }
+
+        static List<string> RegisterFolderRequests(RegistryKey classes, string launcher)
         {
             var added = new List<string>();
             try
@@ -189,6 +250,7 @@ namespace Fylr
                 }
                 throw;
             }
+            return added;
         }
 
         static void RestoreFolderRequest(RegistryKey classes, string path, string launcher)
@@ -341,7 +403,12 @@ namespace Fylr
 
         static bool Matches(RegistryKey key, string name, string expected)
         {
-            return string.Equals(key.GetValue(name, null, RawValue) as string, expected, StringComparison.OrdinalIgnoreCase);
+            return SameValue(key.GetValue(name, null, RawValue) ?? MissingDefault, expected);
+        }
+
+        static bool SameValue(object value, string expected)
+        {
+            return string.Equals(value as string, expected, StringComparison.OrdinalIgnoreCase);
         }
 
         static string Command(string association, string launcher)
