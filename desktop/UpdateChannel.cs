@@ -10,7 +10,7 @@ using System.Threading.Tasks;
 
 namespace Fylr;
 
-sealed record FylrRelease(string Version, Uri Download, byte[] Sha256, long Size);
+sealed record FylrRelease(string Version, Uri Download, byte[] Sha256, long Size, string Notes);
 
 sealed class UpdateChannel(Uri origin, string publicKey)
 {
@@ -86,7 +86,8 @@ sealed class UpdateChannel(Uri origin, string publicKey)
             url.UserInfo.Length != 0 || url.Fragment.Length != 0 || url.Query.Length != 0 ||
             url.AbsolutePath != $"/downloads/Fylr-{versionText}-{hashText}-x64-setup.exe")
             throw new InvalidDataException("The release download is invalid.");
-        return new(versionText, url, Convert.FromHexString(hashText), size);
+        var notes = fields.TryGetProperty("notes", out var note) && note.ValueKind == JsonValueKind.String ? note.GetString() ?? "" : "";
+        return new(versionText, url, Convert.FromHexString(hashText), size, notes);
     }
 
     public async Task Download(FylrRelease release, string destination, Action<double> progress, CancellationToken cancellation)

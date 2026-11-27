@@ -241,7 +241,6 @@ sealed partial class FylrWindow
 
     void ApplyBackground()
     {
-        ApplySurfaceTheme();
         video?.Close();
         video = null;
         backgroundMedia = null;
@@ -255,9 +254,12 @@ sealed partial class FylrWindow
             backgroundShade = new Border { Background = ThemeBrush("#151128"), IsHitTestVisible = false };
             background.Children.Add(media);
             background.Children.Add(backgroundShade);
-            ApplyBackgroundOptions();
-            return;
         }
+        RefreshMaterialSurfaces();
+    }
+
+    void ApplyBackgroundSurface()
+    {
         if (RGBFill() is Color fill)
         {
             fill.A = CanBlend ? (byte)150 : (byte)255;
@@ -273,19 +275,19 @@ sealed partial class FylrWindow
             background.Background = gradient;
             return;
         }
-        background.Background = ThemeBrush(prefs.Material.EndsWith(" light", StringComparison.Ordinal) ? "#7753496C" :
+        background.Background = ThemeBrush(Native.UsesLightBackdrop(prefs.Material) ? "#7753496C" :
             prefs.Material == "Glass" ? "#59191530" : IsAcrylic ? "#6517132D" : "#701B172D");
     }
 
     void ApplyMaterial()
     {
-        var source = PresentationSource.FromVisual(this) as HwndSource;
-        if (source == null) return;
-        var value = !CanBlend || prefs.Background.Length > 0 ? "Solid" : prefs.Material;
+        if (PresentationSource.FromVisual(this) is not HwndSource { CompositionTarget: { } target } source) return;
+        var value = CanBlend && backgroundMedia == null ? prefs.Material : "Solid";
         var chrome = WindowChrome.GetWindowChrome(this);
         chrome.GlassFrameThickness = value == "Solid" ? new Thickness(0) : new Thickness(-1);
-        if (source.CompositionTarget != null) source.CompositionTarget.BackgroundColor = value == "Solid" ? ThemeColors.Tint(Color.FromRgb(25, 23, 42)) : Colors.Transparent;
-        Native.SetBackdrop(source.Handle, value);
+        var applied = Native.SetBackdrop(source.Handle, value);
+        if (!applied) chrome.GlassFrameThickness = new Thickness(0);
+        target.BackgroundColor = applied ? Colors.Transparent : ThemeColors.Tint(Color.FromRgb(25, 23, 42));
     }
 
     void ChangeIcon(string path, bool forExtension = false)

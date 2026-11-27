@@ -6,6 +6,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -95,6 +96,7 @@ sealed partial class FylrWindow
         if (!keepCount) shown = PageSize;
         drawnItems.Clear();
         header.Children.Clear();
+        previewPaneSetting = null;
         scroll.Content = null;
         RenderFolderCommands();
         if (Location == Settings)
@@ -953,15 +955,35 @@ sealed partial class FylrWindow
         finally { previewWorkers.Release(); }
     }
 
+    void SetPreviewPane(bool show)
+    {
+        prefs.Preview = show;
+        if (previewPaneSetting != null) previewPaneSetting.IsChecked = show;
+        UpdatePreview();
+    }
+
     void UpdatePreview()
     {
-        if (previewBorder == null) return;
-        var path = selection.Count == 1 ? selection.First() : null;
-        var entry = path == null ? null : ReadItem(path);
-        previewBorder.Visibility = entry != null && prefs.Preview ? Visibility.Visible : Visibility.Collapsed;
-        if (entry == null || !prefs.Preview) { preview.Content = null; return; }
+        if (previewBorder == null || previewPaneButton == null) return;
+        var label = prefs.Preview ? "Hide preview pane" : "Show preview pane";
+        previewPaneButton.ToolTip = label;
+        AutomationProperties.SetName(previewPaneButton, label);
+        if (previewPaneButton.Content is TextBlock icon) icon.Foreground = prefs.Preview ? Violet : Muted;
+        previewBorder.Visibility = prefs.Preview ? Visibility.Visible : Visibility.Collapsed;
+        if (!prefs.Preview) { preview.Content = null; return; }
+
         var pane = new StackPanel();
         pane.Children.Add(Text("Preview", 16, Violet, FontWeights.SemiBold));
+        var entry = selection.Count == 1 ? ReadItem(selection.First()) : null;
+        if (entry == null)
+        {
+            var hint = Text("Select a single file or folder to see its preview.", 12, Muted);
+            hint.TextWrapping = TextWrapping.Wrap;
+            hint.Margin = new Thickness(0, 10, 0, 0);
+            pane.Children.Add(hint);
+            preview.Content = pane;
+            return;
+        }
         var title = Text(entry.Name, 18, Ink, FontWeights.SemiBold);
         title.Margin = new Thickness(0, 10, 0, 6);
         title.TextWrapping = TextWrapping.Wrap;

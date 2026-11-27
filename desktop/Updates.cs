@@ -28,6 +28,7 @@ sealed partial class FylrWindow
     string updateStatus = "";
     double? updatePercent;
     bool updateBusy;
+    bool updateCheckPending;
     bool updateInstalling;
     bool trayExitRequested;
     bool sessionEnding;
@@ -49,6 +50,7 @@ sealed partial class FylrWindow
         button.ContextMenu = menu;
         button.Click += (_, _) => menu.IsOpen = true;
         menu.Items.Add(MenuAction("Settings", OpenSettings, null, "\uE713"));
+        menu.Items.Add(MenuAction("Updates", OpenUpdateWindow, null, "\uE895"));
         menu.Items.Add(MenuAction("Send to system tray", MoveToTray, null, "\uE73F"));
         return button;
     }
@@ -84,6 +86,7 @@ sealed partial class FylrWindow
         action.Background = SurfaceBrush("#27233B", "#32282042");
         action.BorderBrush = ThemeBrush("#64585078");
         options.Children.Add(automatic);
+        options.Children.Add(BuildUpdateNotificationChoice());
         options.Children.Add(status);
         options.Children.Add(progress);
         options.Children.Add(action);
@@ -139,6 +142,7 @@ sealed partial class FylrWindow
 
     void StopUpdates()
     {
+        DisposeDesktopUpdateNotification();
         updatePoll.Stop();
         updateLifetime.Cancel();
         if (!updateInstalling && readyInstaller != null) DeleteUpdateInstaller(readyInstaller);
@@ -147,6 +151,7 @@ sealed partial class FylrWindow
     void MoveToTray()
     {
         if (trayIcon == null) SendToTray();
+        updateWindow?.Close();
         Hide();
         if (prefs.AutomaticUpdates && readyInstaller != null) BeginUpdateInstall("tray");
     }
@@ -171,8 +176,13 @@ sealed partial class FylrWindow
 
     async Task CheckForUpdates(bool userRequested)
     {
-        if (updateChannel == null || !InstalledForUpdates || updateBusy || updateInstalling || updateLifetime.IsCancellationRequested)
+        if (updateChannel == null || !InstalledForUpdates || updateInstalling || updateLifetime.IsCancellationRequested)
             return;
+        if (updateBusy)
+        {
+            if (!userRequested) updateCheckPending = true;
+            return;
+        }
         if (readyInstaller != null)
         {
             if (prefs.AutomaticUpdates && !IsVisible) BeginUpdateInstall("tray");
@@ -192,21 +202,18 @@ sealed partial class FylrWindow
             var version = availableRelease.Version;
             if (prefs.LastUpdateAttempt == version)
                 SetUpdateStatus($"Update {version} did not finish. Select Download to retry.");
-            else if (prefs.AutomaticUpdates)
-                await DownloadUpdate(availableRelease);
             else
                 SetUpdateStatus($"Update {version} is available.");
+            if (!userRequested) NotifyAvailableUpdate();
+            if (prefs.AutomaticUpdates && prefs.LastUpdateAttempt != version)
+                await DownloadUpdate(availableRelease);
         }
         catch (Exception ex) when (UpdateFailure(ex))
         {
             if (!updateLifetime.IsCancellationRequested)
                 SetUpdateStatus(ex is HttpRequestException or OperationCanceledException ? "Could not reach the update service." : "Could not verify the update.");
         }
-        finally
-        {
-            updateBusy = false;
-            RefreshUpdateControls();
-        }
+        finally { FinishUpdateOperation(); }
     }
 
     async Task RunUpdateAction()
@@ -224,7 +231,16 @@ sealed partial class FylrWindow
         }
         updateBusy = true;
         try { await DownloadUpdate(availableRelease); }
-        finally { updateBusy = false; RefreshUpdateControls(); }
+        finally { FinishUpdateOperation(); }
+    }
+
+    void FinishUpdateOperation()
+    {
+        updateBusy = false;
+        RefreshUpdateControls();
+        if (!updateCheckPending) return;
+        updateCheckPending = false;
+        _ = CheckForUpdates(false);
     }
 
     async Task DownloadUpdate(FylrRelease release)
@@ -309,6 +325,7 @@ sealed partial class FylrWindow
             !InstalledForUpdates ? "Install Fylr to use automatic updates." : updateStatus;
         var action = readyInstaller != null ? "Install update now" : availableRelease != null ? "Download update" : "Check for updates";
         refreshUpdateSettings?.Invoke(message, action, enabled);
+        refreshUpdateWindow?.Invoke(message, action, enabled);
         if (trayUpdateStatus != null)
             trayUpdateStatus.Text = message.Length == 0 ? $"Fylr {UpdateChannel.CurrentVersion.ToString(3)}" : message;
         if (trayUpdateAction != null)

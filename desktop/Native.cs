@@ -92,52 +92,62 @@ static class Native
         return IntPtr.Zero;
     }
 
-    public static void SetBackdrop(IntPtr hwnd, string style)
+    public static bool SetBackdrop(IntPtr hwnd, string style)
     {
-        var dark = DarkBackdrop(style);
+        const int none = 1;
+        var dark = UsesLightBackdrop(style) ? 0 : 1;
         DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
+        // Remove the legacy accent before enabling a system backdrop on this HWND.
+        SetAccent(hwnd, 0, 0);
         var backdrop = style switch
         {
             "Mica" or "Mica light" or "Mica dark" => 2,
             "Mica Alt" or "Mica Alt light" or "Mica Alt dark" => 4,
             "Acrylic" or "Acrylic light" or "Acrylic dark" => 3,
-            _ => 1
+            _ => none
         };
-        var ok = DwmSetWindowAttribute(hwnd, 38, ref backdrop, sizeof(int)) == 0;
-        var state = style switch { "Acrylic" or "Acrylic light" or "Acrylic dark" when !ok => 4, "Blur" or "Glass" => 3, "Translucent" => 2, _ => 0 };
+        var glass = style != "Solid" && SetGlassFrame(hwnd, true);
+        if (backdrop != none && glass && SetSystemBackdrop(hwnd, backdrop)) return true;
+
+        SetSystemBackdrop(hwnd, none);
+        var state = style switch { "Acrylic" or "Acrylic light" or "Acrylic dark" => 4, "Blur" or "Glass" => 3, "Translucent" => 2, _ => 0 };
         var tint = style == "Glass" ? 0x472D1A22u : dark == 0 ? 0x973F3A52u : 0x972D1A22u;
-        SetAccent(hwnd, state, ThemeColors.TintAbgr(tint));
+        if (state != 0 && SetAccent(hwnd, state, ThemeColors.TintAbgr(tint))) return true;
+        SetGlassFrame(hwnd, false);
+        return false;
     }
 
     const string PersonalizationKey = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
     public static bool TransparencyEnabled => Registry.GetValue(PersonalizationKey, "EnableTransparency", 1) is not 0;
 
-    static int DarkBackdrop(string style) => style.EndsWith(" light", StringComparison.Ordinal) ||
-        ((style is "Mica" or "Mica Alt" or "Acrylic") && Registry.GetValue(PersonalizationKey, "AppsUseLightTheme", 0) is 1) ? 0 : 1;
+    public static bool UsesLightBackdrop(string style) => style.EndsWith(" light", StringComparison.Ordinal) ||
+        ((style is "Mica" or "Mica Alt" or "Acrylic") && Registry.GetValue(PersonalizationKey, "AppsUseLightTheme", 0) is 1);
 
     public static bool SetPopupAcrylic(IntPtr hwnd, string style)
     {
         const int extendedStyle = -20, layered = 0x00080000;
-        var dark = DarkBackdrop(style);
+        var dark = UsesLightBackdrop(style) ? 0 : 1;
         var round = 2;
         DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
         DwmSetWindowAttribute(hwnd, 33, ref round, sizeof(int));
 
         if ((GetWindowLong(hwnd, extendedStyle) & layered) == 0)
         {
-            var backdrop = 3;
-            var margins = new FrameMargins { Left = -1 };
-            if (DwmSetWindowAttribute(hwnd, 38, ref backdrop, sizeof(int)) == 0 &&
-                DwmExtendFrameIntoClientArea(hwnd, ref margins) == 0) return true;
+            SetAccent(hwnd, 0, 0);
+            if (SetGlassFrame(hwnd, true) && SetSystemBackdrop(hwnd, 3)) return true;
+            SetSystemBackdrop(hwnd, 1);
         }
 
         return SetAccent(hwnd, 4, ThemeColors.TintAbgr(dark == 0 ? 0xA34D3B55u : 0x922B1A23u));
     }
 
-    public static void ExtendGlass(IntPtr hwnd)
+    static bool SetSystemBackdrop(IntPtr hwnd, int backdrop) =>
+        DwmSetWindowAttribute(hwnd, 38, ref backdrop, sizeof(int)) == 0;
+
+    static bool SetGlassFrame(IntPtr hwnd, bool extend)
     {
-        var margins = new FrameMargins { Left = -1 };
-        DwmExtendFrameIntoClientArea(hwnd, ref margins);
+        var margins = new FrameMargins { Left = extend ? -1 : 0 };
+        return DwmExtendFrameIntoClientArea(hwnd, ref margins) == 0;
     }
 
     static bool SetAccent(IntPtr hwnd, int state, uint tint)

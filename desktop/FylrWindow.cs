@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -46,6 +47,8 @@ sealed class Preferences
     public bool StartInTray { get; set; }
     public bool KeepInTray { get; set; }
     public bool AutomaticUpdates { get; set; }
+    public UpdateNotificationMode UpdateNotifications { get; set; }
+    public string LastNotifiedUpdate { get; set; } = "";
     public string LastUpdateAttempt { get; set; } = "";
     public bool WiderItems { get; set; }
     public double SidebarWidth { get; set; } = 172;
@@ -61,7 +64,9 @@ sealed class Preferences
     public bool Group { get; set; }
     public bool Hidden { get; set; }
     public bool Directories { get; set; }
-    public bool Preview { get; set; } = true;
+    // The old Preview setting was enabled automatically. The persistent pane is opt-in.
+    [JsonPropertyName("ShowPreviewPane")]
+    public bool Preview { get; set; }
     public int? TooltipDelayMilliseconds { get; set; }
     public bool WindowsFolderIcons { get; set; }
     public bool WindowsFileIcons { get; set; }
@@ -125,6 +130,8 @@ sealed partial class FylrWindow : Window
     readonly DispatcherTimer refreshTimer = new() { Interval = TimeSpan.FromMilliseconds(320) };
     MediaElement? video;
     Border? previewBorder;
+    Button? previewPaneButton;
+    CheckBox? previewPaneSetting;
     FileSystemWatcher? watcher;
     string? firstSelection;
     bool cut;
@@ -203,11 +210,7 @@ sealed partial class FylrWindow : Window
         ApplyFont();
         ApplyBackground();
         InitializeAppearanceMedia();
-        SourceInitialized += (_, _) =>
-        {
-            if (PresentationSource.FromVisual(this) is HwndSource source) source.AddHook(Native.FitMaximizedWindow);
-            ApplyMaterial();
-        };
+        InitializeMaterial();
         if (screenshot != null) Loaded += (_, _) => QueueScreenshot(screenshot);
         Closed += (_, _) =>
         {
@@ -229,6 +232,7 @@ sealed partial class FylrWindow : Window
             if (Location != Search) RenderContent();
         };
         StateChanged += (_, _) => RenderTabs();
+        InitializeUpdateNotifications();
         RenderAll();
     }
 
@@ -399,7 +403,12 @@ sealed partial class FylrWindow : Window
         var topRight = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         fileCommands.Margin = new Thickness(0, 0, 6, 0);
         topRight.Children.Add(fileCommands);
-        topRight.Children.Add(IconButton("\uE95F", "Toggle preview pane", () => { prefs.Preview = !prefs.Preview; Save(); UpdatePreview(); }));
+        previewPaneButton = IconButton("\uE95F", "Show preview pane", () =>
+        {
+            SetPreviewPane(!prefs.Preview);
+            Save();
+        });
+        topRight.Children.Add(previewPaneButton);
         topRight.Children.Add(IconButton("\uE713", "Settings", OpenSettings));
         topRight.Children.Add(BuildMainMenuButton());
         At(tools, topRight, 0, 2);

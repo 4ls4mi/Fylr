@@ -93,6 +93,7 @@ sealed partial class FylrWindow
             Visible = true
         };
         trayIcon.DoubleClick += (_, _) => ShowFromTray();
+        trayIcon.BalloonTipClicked += (_, _) => Dispatcher.BeginInvoke(OpenUpdateWindow);
     }
 
     void ShowFromTray()

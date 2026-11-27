@@ -313,14 +313,13 @@ sealed partial class FylrWindow
             Foreground = Ink, FontFamily = FontFamily, WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ShowInTaskbar = false, Icon = Icon, ResizeMode = ResizeMode.CanResize
         };
-        if (CanBlend && prefs.Background.Length == 0)
+        if (CanBlend && backgroundMedia == null)
         {
             dialog.SourceInitialized += (_, _) =>
             {
-                if (PresentationSource.FromVisual(dialog) is not HwndSource source) return;
-                source.CompositionTarget.BackgroundColor = Colors.Transparent;
-                Native.ExtendGlass(source.Handle);
-                Native.SetBackdrop(source.Handle, prefs.Material);
+                if (PresentationSource.FromVisual(dialog) is not HwndSource { CompositionTarget: { } target } source) return;
+                if (Native.SetBackdrop(source.Handle, prefs.Material)) target.BackgroundColor = Colors.Transparent;
+                else dialog.Background = ThemeBrush("#1F1B32");
             };
         }
         if (scroller != null) { scroller.Content = content; dialog.Content = scroller; }
