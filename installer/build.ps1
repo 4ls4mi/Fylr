@@ -36,6 +36,6 @@ Copy-Item -LiteralPath (Join-Path $release 'fylr.exe') -Destination (Join-Path $
 Compress-Archive -LiteralPath (Get-ChildItem -LiteralPath $payload -File).FullName -DestinationPath $archive -Force
 
 $languageCatalog = Join-Path $PSScriptRoot 'installer-languages.psv'
-& $compiler /nologo /target:winexe /platform:x64 /optimize+ "/win32icon:$icon" "/out:$setup" "/resource:$archive,Fylr.zip" "/resource:$languageCatalog,installer-languages.psv" /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:Microsoft.CSharp.dll (Join-Path $PSScriptRoot 'Setup.cs') (Join-Path $PSScriptRoot 'InstallerLanguage.cs') $assemblyInfo
+& $compiler /nologo /target:winexe /platform:x64 /optimize+ "/win32icon:$icon" "/out:$setup" "/resource:$archive,Fylr.zip" "/resource:$languageCatalog,installer-languages.psv" /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:Microsoft.CSharp.dll (Join-Path $PSScriptRoot 'Setup.cs') (Join-Path $PSScriptRoot 'InstallerLanguage.cs') (Join-Path $app 'desktop/FolderAssociation.cs') $assemblyInfo
 if ($LASTEXITCODE -ne 0) { throw 'Fylr installer build failed.' }
 Get-Item -LiteralPath $setup

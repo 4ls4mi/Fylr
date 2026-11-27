@@ -2,6 +2,7 @@ using Microsoft.Win32;
 using System;
 using System.IO;
 using System.Linq;
+using System.Security;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
@@ -22,6 +23,27 @@ sealed partial class FylrWindow
         startup.Children.Add(startWithWindows);
         startup.Children.Add(Toggle("Start minimized in the system tray", prefs.StartInTray, value => prefs.StartInTray = value));
         page.Children.Add(SettingCard("Startup", "", startup));
+
+        var folderLauncher = Path.Combine(InstallBin, "Fylr.exe");
+        var folderDefault = new CheckBox
+        {
+            Content = "Open folders and drives in Fylr by default",
+            IsEnabled = InstalledForUpdates && !visualTest,
+            Padding = new Thickness(5, 0, 0, 0)
+        };
+        folderDefault.IsChecked = folderDefault.IsEnabled && ReadsFylrFolderDefault(folderLauncher);
+        folderDefault.Click += (_, _) =>
+        {
+            if (!folderDefault.IsEnabled) return;
+            try { FolderAssociation.SetEnabled(folderLauncher, folderDefault.IsChecked == true); }
+            catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException)
+            { Notify("Windows could not change the default folder opener. " + error.Message); }
+            folderDefault.IsChecked = ReadsFylrFolderDefault(folderLauncher);
+        };
+        page.Children.Add(SettingCard("Default file manager",
+            folderDefault.IsEnabled
+                ? "For your Windows account, Fylr opens folders and drives launched with the default action. Win+E still opens File Explorer."
+                : "Install Fylr to use it as your default folder opener.", folderDefault));
 
         var materials = new WrapPanel();
         foreach (var material in Materials)
@@ -139,6 +161,12 @@ sealed partial class FylrWindow
         var card = Pill(group, Surface, 12, new Thickness(16), Edge);
         card.Margin = new Thickness(0, 0, 0, 11);
         return card;
+    }
+
+    static bool ReadsFylrFolderDefault(string launcher)
+    {
+        try { return FolderAssociation.IsEnabled(launcher); }
+        catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException) { return false; }
     }
 
     CheckBox Toggle(string label, bool on, Action<bool> change)

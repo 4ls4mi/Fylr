@@ -250,6 +250,7 @@ internal static class Setup
             {
                 CheckInstallPaths();
                 RequireFylrClosed();
+                Fylr.FolderAssociation.SetEnabled(Launcher, false);
                 RemoveDirectory(Bin);
                 UpdateShortcut(DesktopLink, false);
                 UpdateShortcut(StartLink, false);

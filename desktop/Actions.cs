@@ -66,6 +66,18 @@ sealed partial class FylrWindow
             menu.Items.Clear();
             var paths = selection.Contains(path) ? selection.ToArray() : [path];
             var rootDrive = Path.GetPathRoot(path)?.Equals(path, StringComparison.OrdinalIgnoreCase) == true;
+            if (!rootDrive)
+            {
+                var actions = new UniformActionRow();
+                actions.Add(ActionButton("\uE8AC", "Rename", "#C6A5FF", () => Rename(path), menu));
+                actions.Add(ActionButton("\uE8C8", "Copy", "#9BBCFF", () => Stage(paths, false), menu));
+                actions.Add(ActionButton("\uE7C0", "Move", "#84DCCE", () => Stage(paths, true), menu));
+                actions.Add(ActionButton("\uE71B", "Create link", "#FFD089", () => CreateLink(path), menu));
+                menu.Items.Add(actions);
+                menu.Items.Add(DestructiveAction("Move to Trash", "\uE74D", "#FFBC89", () => Remove(paths, true)));
+                menu.Items.Add(DestructiveAction("Delete permanently", "\uEA39", "#FFA8BE", () => Remove(paths, false)));
+                menu.Items.Add(new Separator());
+            }
             menu.Items.Add(MenuAction("Open", () => OpenPath(path), "Enter", "\uE8E5"));
             if (Directory.Exists(path)) menu.Items.Add(MenuAction("Open in new tab", () => NewTab(path), null, "\uE8F6"));
             if (!visualTest)
@@ -79,18 +91,6 @@ sealed partial class FylrWindow
                 else AddShellVerbs(menu, path);
             }
             menu.Items.Add(new Separator());
-            if (!rootDrive)
-            {
-                var actions = new UniformActionRow();
-                actions.Add(ActionButton("\uE8AC", "Rename", "#C6A5FF", () => Rename(path), menu));
-                actions.Add(ActionButton("\uE8C8", "Copy", "#9BBCFF", () => Stage(paths, false), menu));
-                actions.Add(ActionButton("\uE7C0", "Move", "#84DCCE", () => Stage(paths, true), menu));
-                actions.Add(ActionButton("\uE71B", "Create link", "#FFD089", () => CreateLink(path), menu));
-                menu.Items.Add(actions);
-                menu.Items.Add(DestructiveAction("Move to Trash", "\uE74D", "#FFBC89", () => Remove(paths, true)));
-                menu.Items.Add(DestructiveAction("Delete permanently", "\uEA39", "#FFA8BE", () => Remove(paths, false)));
-                menu.Items.Add(new Separator());
-            }
             menu.Items.Add(MenuAction("Change icon…", () => ChangeIcon(path), null, "\uE790"));
             if (File.Exists(path) && Path.HasExtension(path))
                 menu.Items.Add(MenuAction("Change icon for this file type…", () => ChangeIcon(path, true)));
@@ -117,6 +117,7 @@ sealed partial class FylrWindow
             more.Items.Add(MenuAction("Open Windows Properties", () => ShellExecute(path, "properties"), null, "\uE946"));
             if (Directory.Exists(path)) more.Items.Add(MenuAction("Open in Terminal", () => OpenTerminal(path), null, "\uE756"));
             menu.Items.Add(more);
+            if (menu.Template.FindName("ContextMenuScroll", menu) is ScrollViewer scroll) scroll.ScrollToTop();
         };
         return menu;
     }
@@ -130,7 +131,7 @@ sealed partial class FylrWindow
         return parent;
     }
 
-    static bool DuplicatesFylrAction(string label) => label.ToLowerInvariant() is "open" or "rename" or "copy" or "cut" or "delete" or "create shortcut" or "print" or "properties";
+    static bool DuplicatesFylrAction(string label) => label.ToLowerInvariant() is "open" or "open in fylr" or "rename" or "copy" or "cut" or "delete" or "create shortcut" or "print" or "properties";
 
     sealed class UniformActionRow : System.Windows.Controls.Primitives.UniformGrid
     {

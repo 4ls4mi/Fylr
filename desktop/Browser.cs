@@ -541,6 +541,43 @@ sealed partial class FylrWindow
             "Content" => (double.NaN, 83d, 57d), _ => (double.NaN, entry.Folder ? 54d : 39d, 26d)
         };
         var glyph = isDrive ? "\uEDA2" : entry.Folder ? "\uE8B7" : entry.Kind == "ZIP file" ? "\uF012" : "\uE7C3";
+        var useBackdrop = !isDrive && layout is ("Extra large icons" or "Large icons");
+        var panel = useBackdrop ? FileBackdrop(entry, glyph, width, accent) :
+            Pill(FileTileContent(entry, layout, isDrive, glyph, iconSize, accent), Clear, layout == "Details" ? 6 : 9,
+                Box(layout == "Details" ? 10 : 7, 3), Clear);
+        panel.Width = width;
+        panel.Height = useBackdrop ? width : height;
+        var spacing = prefs.WiderItems ? 7 : 3;
+        panel.Margin = new Thickness(0, spacing, double.IsNaN(width) ? 0 : spacing + 4, spacing);
+        panel.Cursor = Cursors.Hand;
+        panel.Focusable = true;
+        panel.ToolTip = entry.Path;
+        panel.ContextMenu = ItemMenu(entry.Path);
+        panel.ContextMenuOpening += (_, _) => { if (!selection.Contains(entry.Path)) SelectItem(entry.Path, ModifierKeys.None); };
+        panel.MouseLeftButtonDown += (_, e) =>
+        {
+            if (e.ClickCount == 2) OpenPath(entry.Path);
+            else
+            {
+                Keyboard.Focus(panel);
+                SelectItem(entry.Path, Keyboard.Modifiers);
+                dragStart = e.GetPosition(this);
+                dragItem = entry.Path;
+            }
+            e.Handled = true;
+        };
+        panel.MouseMove += (_, e) => BeginDrag(panel, entry.Path, e);
+        panel.MouseLeftButtonUp += (_, _) => dragItem = null;
+        if (entry.Folder) ConfigureDrop(panel, () => entry.Path);
+        panel.KeyDown += (_, e) => { if (e.Key == Key.Enter) { OpenPath(entry.Path); e.Handled = true; } };
+        panel.MouseEnter += (_, _) => PaintSelection(panel, entry.Path, true);
+        panel.MouseLeave += (_, _) => PaintSelection(panel, entry.Path, false);
+        drawnItems[entry.Path] = panel;
+        return panel;
+    }
+
+    FrameworkElement FileTileContent(FileEntry entry, string layout, bool isDrive, string glyph, double iconSize, Brush accent)
+    {
         var previewSize = layout switch
         {
             "Extra large icons" => (136d, 86d), "Large icons" => (105d, 65d), "Medium icons" => (76d, 46d),
@@ -592,36 +629,7 @@ sealed partial class FylrWindow
             }
             else content = namePanel;
         }
-        var panel = Pill(content, Clear, layout == "Details" ? 6 : 9, Box(layout == "Details" ? 10 : 7, 3), Clear);
-        panel.Width = width;
-        panel.Height = height;
-        var spacing = prefs.WiderItems ? 7 : 3;
-        panel.Margin = new Thickness(0, spacing, double.IsNaN(width) ? 0 : spacing + 4, spacing);
-        panel.Cursor = Cursors.Hand;
-        panel.Focusable = true;
-        panel.ToolTip = entry.Path;
-        panel.ContextMenu = ItemMenu(entry.Path);
-        panel.ContextMenuOpening += (_, _) => { if (!selection.Contains(entry.Path)) SelectItem(entry.Path, ModifierKeys.None); };
-        panel.MouseLeftButtonDown += (_, e) =>
-        {
-            if (e.ClickCount == 2) OpenPath(entry.Path);
-            else
-            {
-                Keyboard.Focus(panel);
-                SelectItem(entry.Path, Keyboard.Modifiers);
-                dragStart = e.GetPosition(this);
-                dragItem = entry.Path;
-            }
-            e.Handled = true;
-        };
-        panel.MouseMove += (_, e) => BeginDrag(panel, entry.Path, e);
-        panel.MouseLeftButtonUp += (_, _) => dragItem = null;
-        if (entry.Folder) ConfigureDrop(panel, () => entry.Path);
-        panel.KeyDown += (_, e) => { if (e.Key == Key.Enter) { OpenPath(entry.Path); e.Handled = true; } };
-        panel.MouseEnter += (_, _) => PaintSelection(panel, entry.Path, true);
-        panel.MouseLeave += (_, _) => PaintSelection(panel, entry.Path, false);
-        drawnItems[entry.Path] = panel;
-        return panel;
+        return content;
     }
 
     void PaintSelection(Border panel, string path, bool hovered)
@@ -686,13 +694,65 @@ sealed partial class FylrWindow
         section.Children.Add(note);
         section.Loaded += async (_, _) =>
         {
-            var size = await sizes.GetOrAdd(entry.Path, path => new Lazy<Task<long>>(() => ScanSize(path))).Value;
+            var size = await FolderSize(entry.Path);
             track.Content = CapacityBar(total == 0 ? 0 : (double)size / total, accent, 4);
             note.Text = $"{SizeText(size)}{freeText}";
             note.ToolTip = note.Text + (owner != null ? $" on {owner.Name[..2]}" : "");
         };
         return section;
     }
+
+    FrameworkElement FileBackdropFooter(FileEntry entry, double size)
+    {
+        var footer = new StackPanel
+        {
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(size * .08, 0, size * .08, size * .09)
+        };
+        var title = Text(entry.Name, 13, BrushOf("#FFF8FF"), FontWeights.SemiBold);
+        title.TextWrapping = TextWrapping.Wrap;
+        title.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+        title.LineHeight = 16;
+        title.MaxHeight = 32;
+        title.Margin = new Thickness(0, 0, 0, 4);
+        footer.Children.Add(title);
+
+        var owner = drives.FirstOrDefault(drive => entry.Path.StartsWith(drive.Name, StringComparison.OrdinalIgnoreCase));
+        var (total, free) = Space(owner);
+        var line = new Grid();
+        line.ColumnDefinitions.Add(new ColumnDefinition());
+        line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var track = new ContentControl
+        {
+            VerticalAlignment = VerticalAlignment.Center, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Margin = new Thickness(0, 0, 8, 0)
+        };
+        var note = Text("Calculating…", 11, BrushOf("#E6DBF0"));
+        At(line, track, 0, 0);
+        At(line, note, 0, 1);
+        footer.Children.Add(line);
+
+        void ShowSize(long bytes)
+        {
+            note.Text = SizeText(bytes);
+            if (owner != null && total > 0) note.ToolTip = $"{note.Text} · {SizeText(free)} free on {owner.Name[..2]}";
+            track.Content = CapacityBar(total == 0 ? 0 : (double)bytes / total, Violet, 5);
+        }
+
+        if (entry.Folder)
+        {
+            track.Content = CapacityBar(0, Violet, 5);
+            footer.Loaded += async (_, _) =>
+            {
+                var bytes = await FolderSize(entry.Path);
+                if (footer.IsLoaded) ShowSize(bytes);
+            };
+        }
+        else ShowSize(entry.Bytes);
+        return footer;
+    }
+
+    Task<long> FolderSize(string path) => sizes.GetOrAdd(path, source => new Lazy<Task<long>>(() => ScanSize(source))).Value;
 
     async Task<long> ScanSize(string path)
     {
@@ -748,7 +808,7 @@ sealed partial class FylrWindow
     static bool IsVideo(string path) => Path.GetExtension(path).ToLowerInvariant() is ".mp4" or ".wmv" or ".avi" or ".mov" or ".m4v" or ".mpg" or ".mkv" or ".webm";
     static bool IsZip(string path) => Path.GetExtension(path).Equals(".zip", StringComparison.OrdinalIgnoreCase);
 
-    FrameworkElement MiniPreview(FileEntry entry, double width, double height, double overlap)
+    FrameworkElement MiniPreview(FileEntry entry, double width, double height, double overlap, bool overlay = false)
     {
         var host = new Border
         {
@@ -768,12 +828,26 @@ sealed partial class FylrWindow
             if (!entry.Folder && !IsText(entry.Path) && !IsZip(entry.Path)) return;
             var text = await GetGlimpse(entry);
             if (text.Length == 0) return;
-            host.Background = BrushOf("#AB302444");
-            host.Child = new TextBlock
+            host.Background = BrushOf(overlay ? "#F0282033" : "#AB302444");
+            if (overlay)
             {
-                Text = text, FontSize = width < 45 ? 7 : width < 94 ? 9 : 10, TextWrapping = TextWrapping.NoWrap, Foreground = BrushOf("#F0E6FC"),
-                FontFamily = new FontFamily("Cascadia Mono"), Margin = new Thickness(overlap + 4, 4, 4, 2), ClipToBounds = true
-            };
+                var lines = new StackPanel { Margin = new Thickness(5, 3, 4, 3) };
+                foreach (var part in text.Split('\n', 4).Take(3))
+                {
+                    var caption = Text(part.TrimEnd('\r'), width < 64 ? 9 : 10, BrushOf("#F2E9FF"));
+                    caption.FontFamily = new FontFamily("Cascadia Mono");
+                    lines.Children.Add(caption);
+                }
+                host.Child = lines;
+            }
+            else
+            {
+                host.Child = new TextBlock
+                {
+                    Text = text, FontSize = width < 45 ? 7 : width < 94 ? 9 : 10, TextWrapping = TextWrapping.NoWrap, Foreground = BrushOf("#F0E6FC"),
+                    FontFamily = new FontFamily("Cascadia Mono"), Margin = new Thickness(overlap + 4, 4, 4, 2), ClipToBounds = true
+                };
+            }
             host.Visibility = Visibility.Visible;
         };
         return host;

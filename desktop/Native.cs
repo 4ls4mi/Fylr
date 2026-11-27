@@ -12,6 +12,10 @@ static class Native
 {
     [DllImport("user32")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int w, int h, uint flags);
     [DllImport("user32")] static extern bool SetWindowCompositionAttribute(IntPtr hwnd, ref CompositionData data);
+    [DllImport("user32")] static extern bool IsZoomed(IntPtr hwnd);
+    [DllImport("user32")] static extern bool GetWindowRect(IntPtr hwnd, out WindowRect rect);
+    [DllImport("user32")] static extern IntPtr MonitorFromRect(ref WindowRect rect, uint flags);
+    [DllImport("user32", ExactSpelling = true)] static extern bool GetMonitorInfoW(IntPtr monitor, ref MonitorInfo info);
     [DllImport("dwmapi")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
     [DllImport("dwmapi")] static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref FrameMargins margins);
     [DllImport("user32", EntryPoint = "GetWindowLongW")] static extern int GetWindowLong(IntPtr window, int index);
@@ -25,6 +29,9 @@ static class Native
     [DllImport("shell32", CharSet = CharSet.Unicode)] static extern int SHGetKnownFolderPath(ref Guid folder, uint flags, IntPtr token, out IntPtr path);
 
     [StructLayout(LayoutKind.Sequential)] struct CompositionData { public int Attribute; public IntPtr Data; public int Size; }
+    [StructLayout(LayoutKind.Sequential)] struct WindowPosition { public IntPtr Window, InsertAfter; public int X, Y, Width, Height; public uint Flags; }
+    [StructLayout(LayoutKind.Sequential)] struct WindowRect { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] struct MonitorInfo { public int Size; public WindowRect Monitor, Work; public uint Flags; }
     [StructLayout(LayoutKind.Sequential)] struct Accent { public int State, Flags; public uint Color; public int Animation; }
     [StructLayout(LayoutKind.Sequential)] struct FrameMargins { public int Left, Right, Top, Bottom; }
     [StructLayout(LayoutKind.Sequential)] readonly struct ImageSize(int width, int height) { public readonly int Width = width, Height = height; }
@@ -54,6 +61,35 @@ static class Native
         void NewItem();
         [PreserveSig] int PerformOperations();
         [PreserveSig] int GetAnyOperationsAborted([MarshalAs(UnmanagedType.Bool)] out bool aborted);
+    }
+
+    public static IntPtr FitMaximizedWindow(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        const int windowPositionChanging = 0x0046;
+        const uint noSize = 0x0001, noMove = 0x0002, nearestMonitor = 0x0002;
+        if (message != windowPositionChanging || lParam == IntPtr.Zero || !IsZoomed(hwnd)) return IntPtr.Zero;
+
+        var position = Marshal.PtrToStructure<WindowPosition>(lParam);
+        if ((position.Flags & (noMove | noSize)) == (noMove | noSize)) return IntPtr.Zero;
+        if (!GetWindowRect(hwnd, out var current)) return IntPtr.Zero;
+
+        var left = (position.Flags & noMove) == 0 ? position.X : current.Left;
+        var top = (position.Flags & noMove) == 0 ? position.Y : current.Top;
+        var width = (position.Flags & noSize) == 0 ? position.Width : current.Right - current.Left;
+        var height = (position.Flags & noSize) == 0 ? position.Height : current.Bottom - current.Top;
+        var proposed = new WindowRect { Left = left, Top = top, Right = left + width, Bottom = top + height };
+        var monitor = MonitorFromRect(ref proposed, nearestMonitor);
+        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+        if (monitor == IntPtr.Zero || !GetMonitorInfoW(monitor, ref info)) return IntPtr.Zero;
+
+        // Use Windows' proposed pixel bounds to choose the monitor even during a move between displays.
+        position.X = info.Work.Left;
+        position.Y = info.Work.Top;
+        position.Width = info.Work.Right - info.Work.Left;
+        position.Height = info.Work.Bottom - info.Work.Top;
+        position.Flags &= ~(noMove | noSize);
+        Marshal.StructureToPtr(position, lParam, false);
+        return IntPtr.Zero;
     }
 
     public static void SetBackdrop(IntPtr hwnd, string style)

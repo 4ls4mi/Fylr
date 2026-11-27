@@ -175,7 +175,11 @@ sealed partial class FylrWindow : Window
         BuildFrame();
         ApplyFont();
         ApplyBackground();
-        SourceInitialized += (_, _) => ApplyMaterial();
+        SourceInitialized += (_, _) =>
+        {
+            if (PresentationSource.FromVisual(this) is HwndSource source) source.AddHook(Native.FitMaximizedWindow);
+            ApplyMaterial();
+        };
         if (screenshot != null) Loaded += (_, _) => QueueScreenshot(screenshot);
         Closed += (_, _) =>
         {

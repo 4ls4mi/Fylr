@@ -5,13 +5,19 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Media;
+using ShapePath = System.Windows.Shapes.Path;
 
 namespace Fylr;
 
 sealed partial class FylrWindow
 {
     static readonly Geometry Squircle = ArtworkGeometry("M 50,0 C 91,0 100,9 100,50 C 100,91 91,100 50,100 C 9,100 0,91 0,50 C 0,9 9,0 50,0 Z");
+    static readonly Geometry BackdropSquircle = ArtworkGeometry(
+        "M 16,0 H 84 C 97,0 100,3 100,16 V 84 C 100,97 97,100 84,100 H 16 C 3,100 0,97 0,84 V 16 C 0,3 3,0 16,0 Z");
+    static readonly Brush BackdropRim = BrushOf("#70A188BC");
+    static readonly Brush BackdropShade = MakeBackdropShade();
     static readonly Geometry FolderBack = ArtworkGeometry("M 2,12 Q 2,5 9,5 H 24 Q 28,5 31,9 L 37,14 H 69 Q 76,14 76,21 V 49 H 2 Z");
     static readonly Geometry FolderFront = ArtworkGeometry("M 14,21 H 72 Q 79,21 77,28 L 70,51 Q 69,56 63,56 H 8 Q 2,56 3,50 L 7,28 Q 8,21 14,21 Z");
     static readonly Geometry FileSheet = ArtworkGeometry("M 12,2 H 38 L 55,19 V 58 Q 55,65 48,65 H 12 Q 5,65 5,58 V 9 Q 5,2 12,2 Z");
@@ -30,13 +36,17 @@ sealed partial class FylrWindow
     static bool ShowInFolderPreview(string path) => !HasExtension(path, ".ico") &&
         !Path.GetFileName(path).Equals("desktop.ini", StringComparison.OrdinalIgnoreCase);
 
-    ImageSource? FindPresetIcon(string path, bool useExtension)
+    ImageSource? FindPresetIcon(string path, bool useExtension, int width = 160)
     {
-        if (prefs.Icons.TryGetValue(path, out var individual) && Bitmap(individual, 160) is { } custom) return custom;
+        if (prefs.Icons.TryGetValue(path, out var individual) && Bitmap(individual, width) is { } custom) return custom;
         if (useExtension && Path.GetExtension(path) is { Length: > 0 } extension &&
-            prefs.Icons.TryGetValue("ext:" + extension.ToLowerInvariant(), out var typeIcon)) return Bitmap(typeIcon, 160);
+            prefs.Icons.TryGetValue("ext:" + extension.ToLowerInvariant(), out var typeIcon)) return Bitmap(typeIcon, width);
         return null;
     }
+
+    ImageSource? FileArtwork(FileEntry entry, int width = 160) =>
+        FindPresetIcon(entry.Path, !entry.Folder, width) ??
+        (!entry.Folder && HasExtension(entry.Path, ".ico") ? Bitmap(entry.Path, width) : null);
 
     FrameworkElement FileGraphic(FileEntry entry, string glyph, double size, Brush accent, double previewWidth, double previewHeight, bool isDrive)
     {
@@ -50,21 +60,106 @@ sealed partial class FylrWindow
             art.Children.Add(peek);
         }
 
-        var custom = FindPresetIcon(entry.Path, !entry.Folder) ?? (!entry.Folder && HasExtension(entry.Path, ".ico") ? Bitmap(entry.Path, 160) : null);
+        var custom = FileArtwork(entry);
         var icon = ItemIcon(glyph, size, accent, !isDrive && entry.Folder, custom);
         art.Children.Add(icon);
-        if (custom == null && entry.Folder && !isDrive)
+        if (custom == null && entry.Folder && !isDrive && icon.Child is Grid plate && plate.Children[0] is Border symbol)
+            LoadWindowsFolderArtwork(entry.Path, symbol);
+        return art;
+    }
+
+    void LoadWindowsFolderArtwork(string path, Border artwork)
+    {
+        artwork.Loaded += async (_, _) =>
         {
-            art.Loaded += async (_, _) =>
-            {
-                var windowsIcon = await folderIcons.GetOrAdd(entry.Path, path => new Lazy<Task<ImageSource?>>(
-                    () => PreviewWork(() => ReadWindowsFolderIcon(path)))).Value;
-                if (windowsIcon != null && art.IsLoaded && icon.Child is Grid plate && plate.Children[0] is Border symbol)
-                    symbol.Child = IconImage(windowsIcon);
-            };
+            var windowsIcon = await folderIcons.GetOrAdd(path, source => new Lazy<Task<ImageSource?>>(
+                () => PreviewWork(() => ReadWindowsFolderIcon(source)))).Value;
+            if (windowsIcon != null && artwork.IsLoaded) artwork.Child = IconImage(windowsIcon);
+        };
+    }
+
+    Border FileBackdrop(FileEntry entry, string glyph, double size, Brush accent)
+    {
+        var mask = BackdropSquircle.Clone();
+        mask.Transform = new ScaleTransform(size / 100, size / 100);
+        mask.Freeze();
+        var layers = new Grid();
+        var frame = new Border { Background = Clear, BorderBrush = Clear, Child = layers, Clip = mask };
+        var archive = IsZip(entry.Path) && !entry.Folder;
+        var tone = ((SolidColorBrush)(archive ? Violet : accent)).Color;
+        var custom = FileArtwork(entry, 384);
+        var artwork = new Border
+        {
+            Background = BackdropGradient(tone),
+            Child = custom != null ? IconImage(custom) :
+                archive ? ArchiveBackdropSymbol(size) : DefaultArtwork(glyph, size * .75, tone, entry.Folder)
+        };
+        layers.Children.Add(artwork);
+        if (custom == null && entry.Folder) LoadWindowsFolderArtwork(entry.Path, artwork);
+
+        var selection = new Border { IsHitTestVisible = false };
+        selection.SetBinding(Border.BackgroundProperty, new Binding(nameof(Border.Background)) { Source = frame });
+        layers.Children.Add(selection);
+        layers.Children.Add(new Border
+        {
+            Height = size * .54, VerticalAlignment = VerticalAlignment.Bottom, Background = BackdropShade,
+            IsHitTestVisible = false
+        });
+
+        if (!HasExtension(entry.Path, ".ico"))
+        {
+            var previewHeight = size * .245;
+            var preview = MiniPreview(entry, size * .30, previewHeight, 0, overlay: true);
+            preview.HorizontalAlignment = HorizontalAlignment.Right;
+            preview.VerticalAlignment = VerticalAlignment.Top;
+            preview.Margin = new Thickness(0, size * .42 - previewHeight / 2, size * .07, 0);
+            layers.Children.Add(preview);
         }
 
-        return art;
+        layers.Children.Add(FileBackdropFooter(entry, size));
+        layers.Children.Add(new ShapePath { Data = mask, Stroke = BackdropRim, StrokeThickness = 2, IsHitTestVisible = false });
+        var highlight = new ShapePath { Data = mask, StrokeThickness = 3, IsHitTestVisible = false };
+        highlight.SetBinding(ShapePath.StrokeProperty, new Binding(nameof(Border.BorderBrush)) { Source = frame });
+        layers.Children.Add(highlight);
+        return frame;
+    }
+
+    static Brush MakeBackdropShade()
+    {
+        var shade = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
+        shade.GradientStops.Add(new GradientStop(Color.FromArgb(0, 18, 13, 27), .03));
+        shade.GradientStops.Add(new GradientStop(Color.FromArgb(35, 16, 11, 28), .36));
+        shade.GradientStops.Add(new GradientStop(Color.FromArgb(230, 18, 13, 27), .79));
+        shade.GradientStops.Add(new GradientStop(Color.FromRgb(18, 13, 27), 1));
+        shade.Freeze();
+        return shade;
+    }
+
+    static Brush BackdropGradient(Color tone)
+    {
+        var center = new Point(.39, .22);
+        var fill = new RadialGradientBrush { Center = center, GradientOrigin = center, RadiusX = .82, RadiusY = .86 };
+        fill.GradientStops.Add(new GradientStop(Blend(tone, Color.FromRgb(126, 94, 190), .34, 255), 0));
+        fill.GradientStops.Add(new GradientStop(Blend(tone, Color.FromRgb(55, 41, 79), .68, 255), .58));
+        fill.GradientStops.Add(new GradientStop(Color.FromRgb(38, 29, 54), 1));
+        return fill;
+    }
+
+    static Border ArchiveBackdropSymbol(double size)
+    {
+        return new Border
+        {
+            Width = size * .40, Height = size * .50, CornerRadius = new CornerRadius(size * .06, size * .13, size * .06, size * .06),
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, size * .09, size * .07), BorderThickness = new Thickness(1),
+            BorderBrush = BrushOf("#C2E5D0FF"),
+            Background = VerticalGradient(Color.FromArgb(156, 213, 179, 253), Color.FromRgb(87, 52, 133)),
+            Child = new TextBlock
+            {
+                Text = "ZIP", FontSize = size * .145, FontWeight = FontWeights.Bold, Foreground = BrushOf("#FAF0FF"),
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false
+            }
+        };
     }
 
     static ImageSource? ReadWindowsFolderIcon(string path)
@@ -104,7 +199,7 @@ sealed partial class FylrWindow
             var iconRoot = Path.GetPathRoot(iconPath);
             if (iconRoot?.StartsWith(@"\\", StringComparison.Ordinal) == true &&
                 !string.Equals(iconRoot, Path.GetPathRoot(path), StringComparison.OrdinalIgnoreCase)) return null;
-            if (HasExtension(iconPath, ".ico") || IsImage(iconPath)) return Bitmap(iconPath, 160);
+            if (HasExtension(iconPath, ".ico") || IsImage(iconPath)) return Bitmap(iconPath, 384);
             return HasExtension(iconPath, ".dll") || HasExtension(iconPath, ".exe") || HasExtension(iconPath, ".icl")
                 ? Native.ExtractIcon(iconPath, index) : null;
         }
