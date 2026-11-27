@@ -1,0 +1,47 @@
+name: Deploy Fylr update service
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fylr-cloudflare-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: release-push
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.23.5'
+      - name: Run update service tests
+        run: node --test worker.test.mjs
+      - name: Deploy to Cloudflare
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+          FYLR_UPDATE_PUBLIC_KEY_PEM: ${{ vars.FYLR_UPDATE_PUBLIC_KEY_PEM }}
+          FYLR_UPDATE_PUBLISH_TOKEN: ${{ secrets.FYLR_UPDATE_PUBLISH_TOKEN }}
+        run: |
+          set -euo pipefail
+          : "${CLOUDFLARE_API_TOKEN:?Set the Cloudflare API token}"
+          : "${CLOUDFLARE_ACCOUNT_ID:?Set the Cloudflare account ID}"
+          : "${FYLR_UPDATE_PUBLIC_KEY_PEM:?Set the Fylr update public key}"
+          : "${FYLR_UPDATE_PUBLISH_TOKEN:?Set the Fylr publish token}"
+          npm install --no-audit --no-fund --prefix "$RUNNER_TEMP/fylr-wrangler" 'wrangler@4.166.0'
+          wrangler="$RUNNER_TEMP/fylr-wrangler/node_modules/.bin/wrangler"
+          "$wrangler" deploy --var "FYLR_UPDATE_PUBLIC_KEY_PEM:$FYLR_UPDATE_PUBLIC_KEY_PEM"
+          printf '%s' "$FYLR_UPDATE_PUBLISH_TOKEN" |
+            env -u FYLR_UPDATE_PUBLISH_TOKEN "$wrangler" secret put FYLR_UPDATE_PUBLISH_TOKEN
