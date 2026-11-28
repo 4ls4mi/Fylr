@@ -101,6 +101,9 @@ internal static class ControlPanelIcons
         ["ProgramsAndFeatures"] = (
             "M 7,11 L 16,6 L 25,11 V 21 L 16,26 L 7,21 Z M 7,11 L 16,16 L 25,11 M 16,16 V 26",
             "M 11.5,8.5 L 20.5,13.5 V 17 L 23,15.5"),
+        ["Fylr.WindowsFeatures"] = (
+            "M 7,8 H 25 V 24 H 7 Z M 7,13 H 25 M 16,13 V 24",
+            "M 10,18 H 13 M 11.5,16.5 V 19.5 M 19,18 H 22 M 9.5,10.5 H 9.6"),
         ["Recovery"] = (
             "M 7,12 A 9,9 0 1 1 8,22 M 6,8 V 13 H 11",
             "M 13,17 H 21 M 17,13 V 21"),

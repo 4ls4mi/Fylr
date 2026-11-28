@@ -18,7 +18,8 @@ sealed partial class FylrWindow
 
     FrameworkElement BuildControlPanelApplet(ControlPanelView.Applet applet)
     {
-        var page = PageBody();
+        var canonical = applet.Canonical.ToUpperInvariant();
+        var fullHeight = canonical is "MICROSOFT.PROGRAMSANDFEATURES" or "MICROSOFT.DEVICEMANAGER" or "MICROSOFT.BITLOCKERDRIVEENCRYPTION";
         var identity = Horizontal();
         identity.Margin = new Thickness(0, 0, 0, 16);
         Put(identity, new Image
@@ -27,9 +28,8 @@ sealed partial class FylrWindow
             Margin = new Thickness(0, 0, 12, 0), IsHitTestVisible = false
         });
         Put(identity, Text(applet.Label, 23, Ink, FontWeights.SemiBold));
-        page.Children.Add(identity);
 
-        var controls = applet.Canonical.ToUpperInvariant() switch
+        var controls = canonical switch
         {
             "MICROSOFT.MOUSE" => BuildMouseApplet(),
             "MICROSOFT.KEYBOARD" => BuildKeyboardApplet(),
@@ -38,9 +38,12 @@ sealed partial class FylrWindow
             "MICROSOFT.FOLDEROPTIONS" => BuildFolderOptionsApplet(),
             "MICROSOFT.DEVICESANDPRINTERS" => BuildPrintersApplet(),
             "MICROSOFT.DEFAULTPROGRAMS" => BuildFylrDefaultsApplet(),
-            _ => BuildSystemApplet(applet.Canonical)
+            "MICROSOFT.PROGRAMSANDFEATURES" => BuildProgramsApplet(),
+            "MICROSOFT.DEVICEMANAGER" => BuildDeviceManagerApplet(),
+            "MICROSOFT.BITLOCKERDRIVEENCRYPTION" => BuildBitLockerApplet(),
+            "MICROSOFT.WINDOWSFIREWALL" or "MICROSOFT.WINDOWSDEFENDERFIREWALL" => BuildFirewallApplet(),
+            _ => BuildAdditionalControlPanelApplet(applet.Canonical) ?? BuildSystemApplet(applet.Canonical)
         };
-        if (controls != null) page.Children.Add(controls);
 
         var windows = Capsule("\uE8A7", controls == null ? "Open Windows controls" : "Open additional controls in Windows", () =>
         {
@@ -48,8 +51,48 @@ sealed partial class FylrWindow
         });
         windows.HorizontalAlignment = HorizontalAlignment.Left;
         windows.Margin = new Thickness(0, 12, 0, 0);
+        if (fullHeight && controls != null)
+        {
+            var pageLayout = new DockPanel { Margin = new Thickness(30, 0, 30, 14) };
+            Put(pageLayout, identity, Dock.Top);
+            if (canonical != "MICROSOFT.PROGRAMSANDFEATURES") Put(pageLayout, windows, Dock.Bottom);
+            Put(pageLayout, controls);
+            return pageLayout;
+        }
+
+        var page = PageBody();
+        page.Children.Add(identity);
+        if (controls != null) page.Children.Add(controls);
         page.Children.Add(windows);
         return new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+    }
+
+    bool ConfirmWindowsChange(string artwork, string title, string subject, string explanation, string action)
+    {
+        var content = new StackPanel { Margin = new Thickness(19) };
+        var heading = Text(subject, 17, Ink, FontWeights.SemiBold);
+        heading.TextTrimming = TextTrimming.None;
+        heading.TextWrapping = TextWrapping.Wrap;
+        content.Children.Add(heading);
+        var detail = Text(explanation + " Windows may ask for administrator approval.", 13, Muted);
+        detail.TextTrimming = TextTrimming.None;
+        detail.TextWrapping = TextWrapping.Wrap;
+        detail.Margin = new Thickness(0, 10, 0, 14);
+        content.Children.Add(detail);
+        var dialog = Dialog(title, content, 484, 195);
+        dialog.SizeToContent = SizeToContent.Height;
+        dialog.Icon = ControlPanelIcons.Create(artwork);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var cancel = ButtonFor("Cancel", () => dialog.DialogResult = false);
+        cancel.IsCancel = true;
+        cancel.IsDefault = true;
+        buttons.Children.Add(cancel);
+        var apply = ButtonFor(action, () => dialog.DialogResult = true);
+        apply.Margin = new Thickness(7, 0, 0, 0);
+        buttons.Children.Add(apply);
+        content.Children.Add(buttons);
+        dialog.Loaded += (_, _) => cancel.Focus();
+        return dialog.ShowDialog() == true;
     }
 
     FrameworkElement BuildMouseApplet()

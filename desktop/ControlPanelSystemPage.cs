@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Security;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -24,7 +26,6 @@ sealed partial class FylrWindow
         "MICROSOFT.REGIONANDLANGUAGE" or "MICROSOFT.REGION" => BuildRegionInformation(),
         "MICROSOFT.NETWORKANDSHARINGCENTER" => BuildNetworkInformation(),
         "MICROSOFT.FONTS" => BuildInstalledFonts(),
-        "MICROSOFT.PROGRAMSANDFEATURES" => BuildInstalledPrograms(),
         _ => null
     };
 
@@ -139,7 +140,41 @@ sealed partial class FylrWindow
         display.Unloaded += (_, _) => timer.Stop();
         timer.Tick += (_, _) => RefreshClock();
         RefreshClock();
-        return AppletSection("Local time", display);
+        var settings = new StackPanel();
+        settings.Children.Add(AppletSection("Local time", display));
+        var zones = new ComboBox
+        {
+            ItemsSource = TimeZoneInfo.GetSystemTimeZones(), DisplayMemberPath = nameof(TimeZoneInfo.DisplayName),
+            SelectedValuePath = nameof(TimeZoneInfo.Id), SelectedValue = TimeZoneInfo.Local.Id, MaxWidth = 560,
+            HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 0, 0, 8)
+        };
+        AutomationProperties.SetName(zones, "Windows time zone");
+        var zoneControls = new StackPanel();
+        zoneControls.Children.Add(zones);
+        var changing = false;
+        var applyZone = ManagementButton("Apply time zone");
+        applyZone.HorizontalAlignment = HorizontalAlignment.Left;
+        zoneControls.Children.Add(applyZone);
+        zones.SelectionChanged += (_, _) => UpdateZoneButton();
+        UpdateZoneButton();
+        applyZone.Click += async (_, _) =>
+        {
+            if (zones.SelectedItem is not TimeZoneInfo zone || changing) return;
+            changing = true;
+            UpdateZoneButton();
+            try
+            {
+                var exit = await WindowsManagementQuery.RunApprovedTool("tzutil.exe", ["/s", zone.Id]);
+                if (exit == 0) { TimeZoneInfo.ClearCachedData(); RefreshClock(); }
+                Notify(WindowsManagementResult(exit, "Windows time zone updated."));
+            }
+            catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error)) { Notify(ManagementOperationFailure(error)); }
+            finally { changing = false; UpdateZoneButton(); }
+        };
+        settings.Children.Add(AppletSection("Windows time zone", zoneControls));
+        return settings;
+
+        void UpdateZoneButton() => applyZone.IsEnabled = !changing && zones.SelectedValue is string id && id != TimeZoneInfo.Local.Id;
     }
 
     FrameworkElement BuildRegionInformation()
@@ -162,7 +197,70 @@ sealed partial class FylrWindow
             ("First day of the week", culture.DateTimeFormat.GetDayName(culture.DateTimeFormat.FirstDayOfWeek)),
             ("Number", 12345.67M.ToString("N", culture)),
             ("Currency", 12345.67M.ToString("C", culture)))));
+        var formats = new ComboBox
+        {
+            ItemsSource = CultureInfo.GetCultures(CultureTypes.SpecificCultures).Where(candidate =>
+                candidate.Name.Length > 0 && candidate.Name.All(character => char.IsAsciiLetterOrDigit(character) || character == '-'))
+                .OrderBy(candidate => candidate.DisplayName, StringComparer.CurrentCultureIgnoreCase).ToArray(),
+            DisplayMemberPath = nameof(CultureInfo.DisplayName),
+            SelectedValuePath = nameof(CultureInfo.Name), SelectedValue = culture.Name, IsTextSearchEnabled = true,
+            MaxWidth = 460, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 0, 0, 8)
+        };
+        AutomationProperties.SetName(formats, "Windows regional format");
+        var formatControls = new StackPanel();
+        formatControls.Children.Add(formats);
+        var apply = ManagementButton("Apply regional format");
+        apply.HorizontalAlignment = HorizontalAlignment.Left;
+        formatControls.Children.Add(apply);
+        var preview = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        formatControls.Children.Add(preview);
+        var working = false;
+        void PreviewFormat()
+        {
+            var selected = formats.SelectedItem as CultureInfo;
+            apply.IsEnabled = !working && selected != null && selected.Name != CultureInfo.CurrentCulture.Name;
+            preview.Content = selected == null ? null : AppletFacts(
+                ("Short date", now.ToString("d", selected)),
+                ("Time", now.ToString("t", selected)),
+                ("Number", 12345.67M.ToString("N", selected)));
+        }
+        formats.SelectionChanged += (_, _) => PreviewFormat();
+        PreviewFormat();
+        apply.Click += async (_, _) =>
+        {
+            if (working || formats.SelectedItem is not CultureInfo selected) return;
+            working = true;
+            PreviewFormat();
+            try
+            {
+                var exit = await SetWindowsRegionalFormat(selected.Name);
+                if (exit == 0)
+                {
+                    CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(selected.Name);
+                    Notify("Windows regional format updated.");
+                }
+                else Notify("Windows did not change the regional format.");
+            }
+            catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error)) { Notify(ManagementOperationFailure(error)); }
+            finally { working = false; PreviewFormat(); }
+        };
+        sections.Children.Add(AppletSection("Change regional format", formatControls));
         return sections;
+    }
+
+    static async Task<int> SetWindowsRegionalFormat(string culture)
+    {
+        if (culture.Length is not (> 0 and <= 100) || !culture.All(character => char.IsAsciiLetterOrDigit(character) || character == '-'))
+            return 2;
+        var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"))
+        { UseShellExecute = false, CreateNoWindow = true };
+        start.Environment["PSModulePath"] = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\Modules");
+        foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+            $"$ErrorActionPreference = 'Stop'; International\\Set-Culture -CultureInfo '{culture}'" })
+            start.ArgumentList.Add(argument);
+        using var process = Process.Start(start) ?? throw new IOException("Windows PowerShell did not start.");
+        await process.WaitForExitAsync().ConfigureAwait(false);
+        return process.ExitCode;
     }
 
     FrameworkElement BuildNetworkInformation()
@@ -250,68 +348,6 @@ sealed partial class FylrWindow
                 sample.FontFamily = font ?? RegularFont;
                 sample.IsEnabled = font != null;
             });
-    }
-
-    sealed record AppletProgram(string Name, string? Version, string? Publisher, string? InstallDate, int? EstimatedSize);
-
-    FrameworkElement BuildInstalledPrograms()
-    {
-        var details = new StackPanel();
-        return BuildAppletList("Search installed programs", "Registered desktop programs", ReadAppletPrograms(), nameof(AppletProgram.Name),
-            (program, query) => program.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
-                program.Publisher?.Contains(query, StringComparison.CurrentCultureIgnoreCase) == true ||
-                program.Version?.Contains(query, StringComparison.CurrentCultureIgnoreCase) == true,
-            details,
-            program =>
-            {
-                details.Children.Clear();
-                if (program == null) return;
-                var facts = new List<(string, string?)>();
-                if (!string.IsNullOrWhiteSpace(program.Version)) facts.Add(("Version", program.Version));
-                if (!string.IsNullOrWhiteSpace(program.Publisher)) facts.Add(("Publisher", program.Publisher));
-                if (DateTime.TryParseExact(program.InstallDate, "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
-                    facts.Add(("Install or last service date", date.ToString("d")));
-                if (program.EstimatedSize is > 0) facts.Add(("Estimated installed size", SizeText((long)program.EstimatedSize.Value * 1024)));
-                var properties = facts.Count > 0 ? (FrameworkElement)AppletFacts(facts.ToArray()) : Text("The installer supplied no additional details.", 13, Muted);
-                details.Children.Add(AppletSection(program.Name, properties));
-            });
-    }
-
-    static AppletProgram[] ReadAppletPrograms()
-    {
-        const string uninstallKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
-        var programs = new List<AppletProgram>();
-        foreach (var hive in new[] { RegistryHive.LocalMachine, RegistryHive.CurrentUser })
-        foreach (var view in Environment.Is64BitOperatingSystem ? new[] { RegistryView.Registry64, RegistryView.Registry32 } : new[] { RegistryView.Registry32 })
-        {
-            try
-            {
-                using var registry = RegistryKey.OpenBaseKey(hive, view);
-                using var uninstall = registry.OpenSubKey(uninstallKey);
-                if (uninstall == null) continue;
-                foreach (var name in uninstall.GetSubKeyNames())
-                {
-                    try
-                    {
-                        using var entry = uninstall.OpenSubKey(name);
-                        if (entry?.GetValue("DisplayName") is not string displayName || string.IsNullOrWhiteSpace(displayName) ||
-                            entry.GetValue("SystemComponent") is 1 || entry.GetValue("ParentKeyName") is not null)
-                            continue;
-                        programs.Add(new AppletProgram(displayName.Trim(),
-                            entry.GetValue("DisplayVersion") as string,
-                            entry.GetValue("Publisher") as string,
-                            entry.GetValue("InstallDate") as string,
-                            entry.GetValue("EstimatedSize") as int?));
-                    }
-                    catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException) { }
-                }
-            }
-            catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException) { }
-        }
-        return programs.DistinctBy(program => (program.Name, program.Version, program.Publisher))
-            .OrderBy(program => program.Name, StringComparer.CurrentCultureIgnoreCase)
-            .ThenBy(program => program.Version, StringComparer.CurrentCultureIgnoreCase)
-            .ToArray();
     }
 
     FrameworkElement BuildAppletList<T>(string searchLabel, string listLabel, T[] items, string displayProperty,
