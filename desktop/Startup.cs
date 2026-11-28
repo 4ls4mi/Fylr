@@ -24,7 +24,6 @@ sealed partial class FylrWindow
         startWithWindows.Click += (_, _) => startWithWindows.IsChecked = !visualTest && StartsWithWindows();
         options.Children.Add(startWithWindows);
         options.Children.Add(Toggle("Start minimized in the system tray", prefs.StartInTray, value => prefs.StartInTray = value));
-        options.Children.Add(Toggle("Keep Fylr in the system tray on close", prefs.KeepInTray, value => prefs.KeepInTray = value));
         var hide = Capsule("\uE73F", "Send to system tray", MoveToTray);
         hide.HorizontalAlignment = HorizontalAlignment.Left;
         hide.Margin = new Thickness(0, 3, 0, 0);
@@ -78,11 +77,10 @@ sealed partial class FylrWindow
             trayMenu.Items.Add(new Forms.ToolStripSeparator());
             trayUpdateStatus = new Forms.ToolStripMenuItem { Enabled = false };
             trayUpdateAction = new Forms.ToolStripMenuItem();
-            trayUpdateAction.Click += async (_, _) => await RunUpdateAction();
+            trayUpdateAction.Click += async (_, _) => await UpdateHost.RunUpdateAction();
             trayMenu.Items.Add(trayUpdateStatus);
             trayMenu.Items.Add(trayUpdateAction);
             trayMenu.Items.Add(new Forms.ToolStripSeparator());
-            RefreshUpdateControls();
         }
         trayMenu.Items.Add("Exit Fylr", null, (_, _) => ExitFromTray());
         trayIcon = TakeDesktopUpdateIcon() ?? CreateNotificationIcon();
@@ -91,6 +89,7 @@ sealed partial class FylrWindow
         trayIcon.ContextMenuStrip = trayMenu;
         trayIcon.DoubleClick += (_, _) => ShowFromTray();
         trayIcon.Visible = true;
+        UpdateHost.RefreshUpdateControls();
     }
 
     Forms.NotifyIcon CreateNotificationIcon()

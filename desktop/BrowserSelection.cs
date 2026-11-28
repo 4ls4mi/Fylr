@@ -1,0 +1,352 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+namespace Fylr;
+
+sealed partial class FylrWindow
+{
+    sealed record FileSelectionGesture(ScrollContentPresenter Viewport, ScrollViewer? ListScroll,
+        Point Origin, double VerticalOffset, double HorizontalOffset, HashSet<string> StartingSelection,
+        string? StartingAnchor, string? StartingFocus)
+    {
+        public bool Dragging { get; set; }
+        public ModifierKeys Modifiers { get; set; }
+    }
+
+    const ModifierKeys SelectionModifiers = ModifierKeys.Control | ModifierKeys.Shift;
+    readonly Canvas selectionOverlay = new() { ClipToBounds = true, IsHitTestVisible = false };
+    readonly Border selectionRectangle = new()
+    {
+        BorderThickness = new Thickness(1),
+        Visibility = Visibility.Collapsed
+    };
+    readonly DispatcherTimer selectionScrollTimer = new() { Interval = TimeSpan.FromMilliseconds(35) };
+    FileSelectionGesture? fileSelectionGesture;
+    string? focusedFile;
+    string? fileKeyboardLocation;
+    HashSet<string>? keyboardRangeBase;
+    bool deferItemSelection;
+    ModifierKeys itemSelectionModifiers;
+
+    FrameworkElement BuildBrowserSelectionSurface()
+    {
+        scroll.Background = Clear;
+        scroll.Focusable = true;
+        var layer = new Grid();
+        layer.Children.Add(scroll);
+        layer.Children.Add(selectionOverlay);
+        selectionOverlay.Children.Add(selectionRectangle);
+        scroll.PreviewMouseLeftButtonDown += StartFileSelectionGesture;
+        scroll.PreviewMouseMove += MoveFileSelectionGesture;
+        scroll.PreviewMouseLeftButtonUp += FinishFileSelectionGesture;
+        scroll.LostMouseCapture += (_, e) =>
+        {
+            if (ReferenceEquals(e.OriginalSource, fileSelectionGesture?.Viewport)) CancelFileSelectionGesture();
+        };
+        scroll.ScrollChanged += (_, _) =>
+        {
+            if (fileSelectionGesture is { Dragging: true } gesture)
+                UpdateFileSelectionGesture(gesture, Mouse.GetPosition(gesture.Viewport), Keyboard.Modifiers);
+        };
+        selectionScrollTimer.Tick += ScrollFileSelectionGesture;
+        PreviewKeyUp += (_, e) =>
+        {
+            if (e.Key is Key.LeftShift or Key.RightShift or Key.LeftCtrl or Key.RightCtrl)
+                keyboardRangeBase = null;
+        };
+        return layer;
+    }
+
+    static ScrollContentPresenter? FileViewport(ScrollViewer viewer) =>
+        viewer.Template?.FindName("PART_ScrollContentPresenter", viewer) as ScrollContentPresenter;
+
+    static DependencyObject? SelectionParent(DependencyObject? element) => element switch
+    {
+        Visual visual => VisualTreeHelper.GetParent(visual),
+        FrameworkContentElement content => content.Parent,
+        _ => null
+    };
+
+    void StartFileSelectionGesture(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ClickCount != 1 || drawnItems.Count == 0 || Location == Home ||
+            FileViewport(scroll) is not { } viewport) return;
+
+        var origin = e.GetPosition(viewport);
+        var target = e.OriginalSource as DependencyObject;
+        if (!new Rect(viewport.RenderSize).Contains(origin) || !IsFileSelectionStart(target, out var listScroll)) return;
+
+        var modifiers = Keyboard.Modifiers & SelectionModifiers;
+        var gesture = new FileSelectionGesture(viewport, listScroll, origin, scroll.VerticalOffset,
+            listScroll?.HorizontalOffset ?? 0, new(selection, selection.Comparer), firstSelection, focusedFile);
+        if (!viewport.CaptureMouse()) return;
+        fileSelectionGesture = gesture;
+        dragItem = null;
+        Keyboard.Focus(scroll);
+        keyboardRangeBase = null;
+        if (modifiers == ModifierKeys.None) ClearFileSelection();
+        e.Handled = true;
+    }
+
+    bool IsFileSelectionStart(DependencyObject? target, out ScrollViewer? listScroll)
+    {
+        listScroll = null;
+        for (; target != null && target != scroll; target = SelectionParent(target))
+        {
+            if (target is ButtonBase or ScrollBar or TextBoxBase or Hyperlink ||
+                target is Border { Tag: string path } && drawnItems.ContainsKey(path)) return false;
+            if (target is ScrollViewer nested) listScroll = nested;
+        }
+        return target == scroll;
+    }
+
+    void MoveFileSelectionGesture(object sender, MouseEventArgs e)
+    {
+        if (fileSelectionGesture is not { } gesture) return;
+        if (e.LeftButton != MouseButtonState.Pressed)
+        {
+            CancelFileSelectionGesture();
+            return;
+        }
+        var end = e.GetPosition(gesture.Viewport);
+        if (!gesture.Dragging)
+        {
+            if (Math.Abs(end.X - gesture.Origin.X) < SystemParameters.MinimumHorizontalDragDistance &&
+                Math.Abs(end.Y - gesture.Origin.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+            gesture.Dragging = true;
+            selectionRectangle.Background = ColoredWash(Violet, 46);
+            selectionRectangle.BorderBrush = ColoredWash(Violet, 175);
+            selectionRectangle.Visibility = Visibility.Visible;
+            selectionScrollTimer.Start();
+        }
+        UpdateFileSelectionGesture(gesture, end, Keyboard.Modifiers);
+        e.Handled = true;
+    }
+
+    void FinishFileSelectionGesture(object sender, MouseButtonEventArgs e)
+    {
+        if (fileSelectionGesture is not { } gesture) return;
+        if (gesture.Dragging)
+        {
+            UpdateFileSelectionGesture(gesture, e.GetPosition(gesture.Viewport), Keyboard.Modifiers);
+            firstSelection = drawnItems.Keys.FirstOrDefault(selection.Contains);
+            focusedFile = drawnItems.Keys.LastOrDefault(selection.Contains);
+        }
+        CancelFileSelectionGesture();
+        e.Handled = true;
+    }
+
+    void CancelFileSelectionGesture(bool restoreSelection = false)
+    {
+        if (fileSelectionGesture is not { } gesture) return;
+        fileSelectionGesture = null;
+        selectionScrollTimer.Stop();
+        selectionRectangle.Visibility = Visibility.Collapsed;
+        if (gesture.Viewport.IsMouseCaptured) gesture.Viewport.ReleaseMouseCapture();
+        if (!restoreSelection) return;
+        firstSelection = gesture.StartingAnchor;
+        focusedFile = gesture.StartingFocus;
+        ReplaceFileSelection(gesture.StartingSelection);
+    }
+
+    void ScrollFileSelectionGesture(object? sender, EventArgs args)
+    {
+        if (fileSelectionGesture is not { } gesture) return;
+        if (Mouse.LeftButton != MouseButtonState.Pressed)
+        {
+            CancelFileSelectionGesture();
+            return;
+        }
+        var point = Mouse.GetPosition(gesture.Viewport);
+        var top = AutoScrollOffset(scroll.VerticalOffset, scroll.ScrollableHeight, point.Y, gesture.Viewport.ActualHeight);
+        if (top != scroll.VerticalOffset) scroll.ScrollToVerticalOffset(top);
+        if (gesture.ListScroll is { } list && FileViewport(list) is { } listViewport)
+        {
+            var localX = Mouse.GetPosition(listViewport).X;
+            var left = AutoScrollOffset(list.HorizontalOffset, list.ScrollableWidth, localX, listViewport.ActualWidth);
+            if (left != list.HorizontalOffset) list.ScrollToHorizontalOffset(left);
+        }
+        if ((Keyboard.Modifiers & SelectionModifiers) != gesture.Modifiers)
+            UpdateFileSelectionGesture(gesture, point, Keyboard.Modifiers);
+    }
+
+    static double AutoScrollOffset(double offset, double extent, double position, double size)
+    {
+        const double edge = 24;
+        var direction = position < edge ? position - edge : position > size - edge ? position - (size - edge) : 0;
+        return Math.Clamp(offset + Math.Clamp(direction * .55, -58, 58), 0, extent);
+    }
+
+    void UpdateFileSelectionGesture(FileSelectionGesture gesture, Point end, ModifierKeys modifiers)
+    {
+        var viewport = gesture.Viewport;
+        var origin = new Point(gesture.Origin.X - ((gesture.ListScroll?.HorizontalOffset ?? 0) - gesture.HorizontalOffset),
+            gesture.Origin.Y - (scroll.VerticalOffset - gesture.VerticalOffset));
+        Point ClampToViewport(Point point) =>
+            new(Math.Clamp(point.X, 0, viewport.ActualWidth), Math.Clamp(point.Y, 0, viewport.ActualHeight));
+        end = ClampToViewport(end);
+
+        var bounds = new Rect(origin, end);
+        var marker = new Rect(viewport.TranslatePoint(ClampToViewport(origin), selectionOverlay),
+            viewport.TranslatePoint(end, selectionOverlay));
+        Canvas.SetLeft(selectionRectangle, marker.Left);
+        Canvas.SetTop(selectionRectangle, marker.Top);
+        selectionRectangle.Width = Math.Max(1, marker.Width);
+        selectionRectangle.Height = Math.Max(1, marker.Height);
+
+        gesture.Modifiers = modifiers & SelectionModifiers;
+        var hit = new HashSet<string>(selection.Comparer);
+        foreach (var (path, tile) in drawnItems)
+        {
+            if (!viewport.IsAncestorOf(tile) || !tile.IsVisible) continue;
+            var itemBounds = tile.TransformToAncestor(viewport).TransformBounds(new Rect(tile.RenderSize));
+            for (var parent = SelectionParent(tile); parent != null && parent != viewport; parent = SelectionParent(parent))
+            {
+                if (parent is not ScrollContentPresenter { TemplatedParent: ScrollViewer owner } nested || owner == gesture.ListScroll)
+                    continue;
+                var visible = nested.TransformToAncestor(viewport).TransformBounds(new Rect(nested.RenderSize));
+                itemBounds.Intersect(new Rect(visible.X, itemBounds.Y, visible.Width, itemBounds.Height));
+                if (itemBounds.IsEmpty) break;
+            }
+            if (bounds.IntersectsWith(itemBounds)) hit.Add(path);
+        }
+        if (gesture.Modifiers.HasFlag(ModifierKeys.Control)) hit.SymmetricExceptWith(gesture.StartingSelection);
+        else if (gesture.Modifiers.HasFlag(ModifierKeys.Shift)) hit.UnionWith(gesture.StartingSelection);
+        ReplaceFileSelection(hit);
+    }
+
+    void ResetFileKeyboardFocus()
+    {
+        if (fileKeyboardLocation == Location) return;
+        fileKeyboardLocation = Location;
+        focusedFile = null;
+        keyboardRangeBase = null;
+    }
+
+    void ClearFileSelection()
+    {
+        firstSelection = null;
+        focusedFile = null;
+        keyboardRangeBase = null;
+        if (selection.Count == 0) return;
+        selection.Clear();
+        RefreshSelection();
+    }
+
+    void ReplaceFileSelection(HashSet<string> paths)
+    {
+        if (selection.SetEquals(paths)) return;
+        selection.Clear();
+        selection.UnionWith(paths);
+        RefreshSelection();
+    }
+
+    void SelectItem(string path, ModifierKeys modifiers)
+    {
+        keyboardRangeBase = null;
+        SelectFileWithModifiers(path, modifiers);
+    }
+
+    void SelectFileWithModifiers(string path, ModifierKeys modifiers)
+    {
+        bool extend = modifiers.HasFlag(ModifierKeys.Shift), add = modifiers.HasFlag(ModifierKeys.Control);
+        if (extend)
+        {
+            var paths = drawnItems.Keys.ToList();
+            var start = paths.FindIndex(item => selection.Comparer.Equals(item, firstSelection));
+            var end = paths.FindIndex(item => selection.Comparer.Equals(item, path));
+            if (start >= 0 && end >= 0)
+            {
+                var range = paths.Skip(Math.Min(start, end)).Take(Math.Abs(start - end) + 1);
+                var combined = new HashSet<string>(range, selection.Comparer);
+                if (add) combined.UnionWith(keyboardRangeBase ?? selection);
+                ReplaceFileSelection(combined);
+                return;
+            }
+        }
+        if (!add) selection.Clear();
+        if (!selection.Add(path)) selection.Remove(path);
+        firstSelection = path;
+        RefreshSelection();
+    }
+
+    void SelectAllFiles()
+    {
+        keyboardRangeBase = null;
+        var paths = Location is Home or Settings or Network || WindowsLocationPath(Location) != null
+            ? drawnItems.Keys.AsEnumerable()
+            : visible.Select(entry => entry.Path);
+        ReplaceFileSelection(new(paths, selection.Comparer));
+        firstSelection = focusedFile ?? drawnItems.Keys.FirstOrDefault();
+    }
+
+    bool HandleFileSelectionKey(Key key, ModifierKeys modifiers)
+    {
+        if (key == Key.Escape && fileSelectionGesture != null)
+        {
+            CancelFileSelectionGesture(true);
+            return true;
+        }
+        var focused = Keyboard.FocusedElement;
+        if (modifiers.HasFlag(ModifierKeys.Alt) || drawnItems.Count == 0 ||
+            !(scroll.IsKeyboardFocusWithin || focused == null || focused == this)) return false;
+        var current = focusedFile != null && drawnItems.ContainsKey(focusedFile)
+            ? focusedFile : drawnItems.Keys.FirstOrDefault(selection.Contains);
+        if (key == Key.Space && modifiers.HasFlag(ModifierKeys.Control) && current != null)
+        {
+            SelectItem(current, ModifierKeys.Control);
+            return true;
+        }
+        if (key is not (Key.Up or Key.Down or Key.Left or Key.Right or Key.Home or Key.End or Key.PageUp or Key.PageDown)) return false;
+        var next = FindNextFile(current, key);
+        if (next == null || !drawnItems.TryGetValue(next, out var tile)) return current != null;
+        var extend = modifiers.HasFlag(ModifierKeys.Shift);
+        var add = modifiers.HasFlag(ModifierKeys.Control);
+        if (extend)
+        {
+            firstSelection ??= current ?? next;
+            if (add) keyboardRangeBase ??= new(selection, selection.Comparer);
+        }
+        else keyboardRangeBase = null;
+        if (!add || extend) SelectFileWithModifiers(next, modifiers);
+        Keyboard.Focus(tile);
+        tile.BringIntoView();
+        return true;
+    }
+
+    string? FindNextFile(string? current, Key key)
+    {
+        if (key == Key.Home || current == null && key is Key.Right or Key.Down or Key.PageDown)
+            return drawnItems.Keys.FirstOrDefault();
+        if (key == Key.End || current == null) return drawnItems.Keys.LastOrDefault();
+        if (FileViewport(scroll) is not { } viewport || !viewport.IsAncestorOf(drawnItems[current])) return null;
+
+        Rect TileBounds(Border tile) => tile.TransformToAncestor(viewport).TransformBounds(new Rect(tile.RenderSize));
+        var bounds = TileBounds(drawnItems[current]);
+        var horizontal = key is Key.Left or Key.Right;
+        var advancing = key is Key.Right or Key.Down or Key.PageDown;
+        var span = key is Key.PageDown or Key.PageUp ? Math.Max(0, viewport.ActualHeight - bounds.Height) : 0;
+        var candidates = drawnItems.Where(item => item.Key != current && viewport.IsAncestorOf(item.Value)).Select(item =>
+        {
+            var target = TileBounds(item.Value);
+            var deltaX = (target.Left + target.Right - bounds.Left - bounds.Right) / 2;
+            var deltaY = (target.Top + target.Bottom - bounds.Top - bounds.Bottom) / 2;
+            var aligns = horizontal ? target.Bottom > bounds.Top + 1 && target.Top < bounds.Bottom - 1
+                : target.Right > bounds.Left + 1 && target.Left < bounds.Right - 1;
+            return (item.Key, forward: (horizontal ? deltaX : deltaY) * (advancing ? 1 : -1),
+                sideways: Math.Abs(horizontal ? deltaY : deltaX), aligns);
+        }).Where(candidate => candidate.forward > .5 && (!horizontal || candidate.aligns));
+        return candidates.OrderByDescending(candidate => candidate.aligns)
+            .ThenBy(candidate => Math.Abs(candidate.forward - span))
+            .ThenBy(candidate => candidate.sideways)
+            .Select(candidate => candidate.Key).FirstOrDefault();
+    }
+}

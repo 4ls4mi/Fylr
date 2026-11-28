@@ -35,6 +35,8 @@ sealed partial class FylrWindow
     Forms.NotifyIcon? desktopUpdateIcon;
 
     bool CanShowUpdateInApp => IsLoaded && IsVisible && WindowState != WindowState.Minimized;
+    FylrWindow? UpdateDisplayWindow => browserSession == null ? (CanShowUpdateInApp ? this : null) : browserSession.VisibleWindow;
+    FylrWindow? cornerUpdateWindow;
 
     UpdateNotificationMode NotificationMode => Enum.IsDefined(prefs.UpdateNotifications)
         ? prefs.UpdateNotifications : UpdateNotificationMode.InApp;
@@ -50,9 +52,9 @@ sealed partial class FylrWindow
 
     void QueueUpdateNotification()
     {
-        if (!CanShowUpdateInApp)
+        if (UpdateDisplayWindow == null)
         {
-            CloseCornerUpdateNotification();
+            DismissCornerUpdate();
             return;
         }
         if (availableRelease != null)
@@ -77,6 +79,7 @@ sealed partial class FylrWindow
 
     void SetUpdateNotificationMode(UpdateNotificationMode mode)
     {
+        if (UpdateHost != this) { UpdateHost.SetUpdateNotificationMode(mode); return; }
         if (mode == prefs.UpdateNotifications) return;
         prefs.UpdateNotifications = mode;
         prefs.LastNotifiedUpdate = "";
@@ -84,7 +87,7 @@ sealed partial class FylrWindow
         if (mode is not (UpdateNotificationMode.Desktop or UpdateNotificationMode.DesktopAndCorner))
             DisposeDesktopUpdateNotification();
         if (mode is not (UpdateNotificationMode.Corner or UpdateNotificationMode.DesktopAndCorner))
-            CloseCornerUpdateNotification();
+            DismissCornerUpdate();
         if (mode != UpdateNotificationMode.InApp && automaticUpdateWindow) updateWindow?.Close();
         Save();
         NotifyAvailableUpdate();
@@ -99,17 +102,18 @@ sealed partial class FylrWindow
 
         if (release.Version == prefs.LastNotifiedUpdate)
         {
-            if (deferredCornerUpdateVersion == release.Version && CanShowUpdateInApp)
+            if (deferredCornerUpdateVersion == release.Version && UpdateDisplayWindow is { } deferredWindow)
             {
                 deferredCornerUpdateVersion = null;
-                if (updateWindow?.IsVisible != true) ShowCornerUpdateNotification(release.Version);
+                if (updateWindow?.IsVisible != true) ShowCornerUpdate(release.Version, deferredWindow);
             }
             return;
         }
 
         if (updateWindow?.IsVisible != true)
         {
-            if (!CanShowUpdateInApp && mode is (UpdateNotificationMode.InApp or UpdateNotificationMode.Corner)) return;
+            var target = UpdateDisplayWindow;
+            if (target == null && mode is (UpdateNotificationMode.InApp or UpdateNotificationMode.Corner)) return;
             switch (mode)
             {
                 case UpdateNotificationMode.Desktop:
@@ -117,14 +121,14 @@ sealed partial class FylrWindow
                     break;
                 case UpdateNotificationMode.DesktopAndCorner:
                     ShowDesktopUpdateNotification(release.Version);
-                    if (CanShowUpdateInApp) ShowCornerUpdateNotification(release.Version);
+                    if (target != null) ShowCornerUpdate(release.Version, target);
                     else deferredCornerUpdateVersion = release.Version;
                     break;
                 case UpdateNotificationMode.Corner:
-                    ShowCornerUpdateNotification(release.Version);
+                    ShowCornerUpdate(release.Version, target!);
                     break;
                 case UpdateNotificationMode.InApp:
-                    ShowUpdateWindow(activate: false);
+                    ShowUpdateWindow(activate: false, target);
                     break;
             }
         }
@@ -132,16 +136,31 @@ sealed partial class FylrWindow
         Save();
     }
 
-    void OpenUpdateWindow()
+    void OpenUpdateWindow() => UpdateHost.ShowRequestedUpdate(this);
+
+    void ShowRequestedUpdate(FylrWindow requester)
     {
         DisposeDesktopUpdateNotification();
-        CloseCornerUpdateNotification();
+        DismissCornerUpdate();
         deferredCornerUpdateVersion = null;
-        if (!IsVisible) ShowFromTray();
-        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
-        ShowUpdateWindow(activate: true);
+        if (!requester.IsVisible) requester.ShowFromTray();
+        if (requester.WindowState == WindowState.Minimized) requester.WindowState = WindowState.Normal;
+        ShowUpdateWindow(activate: true, requester);
         if (availableRelease != null) NotifyAvailableUpdate();
         else _ = CheckForUpdates(true);
+    }
+
+    void ShowCornerUpdate(string version, FylrWindow target)
+    {
+        DismissCornerUpdate();
+        cornerUpdateWindow = target;
+        target.ShowCornerUpdateNotification(version);
+    }
+
+    void DismissCornerUpdate()
+    {
+        cornerUpdateWindow?.CloseCornerUpdateNotification();
+        cornerUpdateWindow = null;
     }
 
     void ShowCornerUpdateNotification(string version)
@@ -195,7 +214,7 @@ sealed partial class FylrWindow
         workspace.Children.Remove(card);
     }
 
-    void ShowUpdateWindow(bool activate)
+    void ShowUpdateWindow(bool activate, FylrWindow? display = null)
     {
         if (updateWindow != null)
         {
@@ -207,9 +226,10 @@ sealed partial class FylrWindow
             return;
         }
 
+        var owner = display ?? this;
         var dialog = new Window
         {
-            Owner = this, Title = "Fylr Updates", Icon = Icon, FontFamily = FontFamily, Foreground = Ink,
+            Owner = owner, Title = "Fylr Updates", Icon = owner.Icon, FontFamily = owner.FontFamily, Foreground = Ink,
             Background = ThemeBrush("#1F1B32"), Width = 500, Height = 370, MinWidth = 380, MinHeight = 285,
             ShowActivated = activate, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
@@ -262,7 +282,7 @@ sealed partial class FylrWindow
         });
         Put(content, notesPanel);
         dialog.Content = content;
-        dialog.Loaded += (_, _) => PositionUpdateWindow(dialog);
+        dialog.Loaded += (_, _) => owner.PositionUpdateWindow(dialog);
         dialog.PreviewKeyDown += (_, args) =>
         {
             if (args.Key != Key.Escape) return;

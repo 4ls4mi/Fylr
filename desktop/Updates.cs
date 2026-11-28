@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -30,9 +31,8 @@ sealed partial class FylrWindow
     bool updateBusy;
     bool updateCheckPending;
     bool updateInstalling;
-    bool trayExitRequested;
     bool sessionEnding;
-    Action<string, string, bool>? refreshUpdateSettings;
+    readonly HashSet<Action<string, string, bool>> refreshUpdateSettings = [];
     System.Windows.Forms.ToolStripMenuItem? trayUpdateStatus;
     System.Windows.Forms.ToolStripMenuItem? trayUpdateAction;
 
@@ -49,6 +49,7 @@ sealed partial class FylrWindow
         menu.MinWidth = 270;
         button.ContextMenu = menu;
         button.Click += (_, _) => menu.IsOpen = true;
+        menu.Items.Add(MenuAction("New window", () => OpenBrowserWindow(Home), null, "\uE8A7"));
         menu.Items.Add(MenuAction("Settings", OpenSettings, null, "\uE713"));
         menu.Items.Add(MenuAction("Updates", OpenUpdateWindow, null, "\uE895"));
         menu.Items.Add(MenuAction("Send to system tray", MoveToTray, null, "\uE73F"));
@@ -57,6 +58,7 @@ sealed partial class FylrWindow
 
     StackPanel UpdateSettingsOptions()
     {
+        var host = UpdateHost;
         var options = new StackPanel();
         var automatic = new CheckBox { Content = "Install updates in the background", Padding = new Thickness(5, 0, 0, 0) };
         automatic.Click += (_, _) =>
@@ -64,9 +66,9 @@ sealed partial class FylrWindow
             prefs.AutomaticUpdates = automatic.IsChecked == true;
             if (prefs.AutomaticUpdates) prefs.LastUpdateAttempt = "";
             Save();
-            if (readyInstaller != null) ShowReadyUpdateStatus();
-            else RefreshUpdateControls();
-            if (prefs.AutomaticUpdates) _ = CheckForUpdates(false);
+            if (host.readyInstaller != null) host.ShowReadyUpdateStatus();
+            else host.RefreshUpdateControls();
+            if (prefs.AutomaticUpdates) _ = host.CheckForUpdates(false);
         };
 
         var backgroundInstallHelp = Text("Downloads updates while Fylr is open and installs them when you close it or leave it in the tray.", 12, Muted);
@@ -82,7 +84,7 @@ sealed partial class FylrWindow
             Style = (Style)FindResource("FylrUpdateProgress")
         };
         AutomationProperties.SetName(progress, "Update download progress");
-        var action = ButtonFor("Check for updates", () => _ = RunUpdateAction());
+        var action = ButtonFor("Check for updates", () => _ = host.RunUpdateAction());
         action.HorizontalAlignment = HorizontalAlignment.Left;
         action.Margin = new Thickness(0, 11, 0, 0);
         action.Padding = Box(12, 6);
@@ -101,28 +103,25 @@ sealed partial class FylrWindow
             automatic.IsChecked = prefs.AutomaticUpdates;
             status.Text = message;
             status.Visibility = message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-            progress.Visibility = updatePercent.HasValue ? Visibility.Visible : Visibility.Collapsed;
-            progress.Value = updatePercent.GetValueOrDefault();
+            progress.Visibility = host.updatePercent.HasValue ? Visibility.Visible : Visibility.Collapsed;
+            progress.Value = host.updatePercent.GetValueOrDefault();
             action.Content = nextAction;
-            action.IsEnabled = enabled && !updateBusy && !updateInstalling;
+            action.IsEnabled = enabled && !host.updateBusy && !host.updateInstalling;
         };
         void Attach()
         {
-            refreshUpdateSettings = render;
-            RefreshUpdateControls();
+            host.refreshUpdateSettings.Add(render);
+            host.RefreshUpdateControls();
         }
         options.Loaded += (_, _) => Attach();
-        options.Unloaded += (_, _) =>
-        {
-            if (ReferenceEquals(refreshUpdateSettings, render)) refreshUpdateSettings = null;
-        };
-        Attach();
+        options.Unloaded += (_, _) => host.refreshUpdateSettings.Remove(render);
+        if (visualTest) Attach();
         return options;
     }
 
     void StartUpdates()
     {
-        if (updateChannel == null || !InstalledForUpdates) return;
+        if (updateChannel == null || !InstalledForUpdates || updateLifetime.IsCancellationRequested) return;
         try
         {
             if (Directory.Exists(UpdateCache))
@@ -148,6 +147,8 @@ sealed partial class FylrWindow
     {
         updatePoll.Stop();
         updateLifetime.Cancel();
+        updateWindow?.Close();
+        DismissCornerUpdate();
         CloseCornerUpdateNotification();
         DisposeDesktopUpdateNotification();
         if (!updateInstalling && readyInstaller != null) DeleteUpdateInstaller(readyInstaller);
@@ -155,6 +156,11 @@ sealed partial class FylrWindow
 
     void MoveToTray()
     {
+        if (browserSession?.TrayHost is { } existing && existing != this)
+        {
+            Notify("Fylr already has a window in the system tray.");
+            return;
+        }
         if (trayIcon == null) SendToTray();
         updateWindow?.Close();
         Hide();
@@ -163,29 +169,21 @@ sealed partial class FylrWindow
 
     void TryInstallUpdateFromTray()
     {
-        if (!IsVisible && prefs.AutomaticUpdates && readyInstaller != null && fileActions.CurrentCount > 0 &&
+        if (browserSession?.CanInstallInBackground == false) return;
+        if (!IsVisible && prefs.AutomaticUpdates && readyInstaller != null && !FileActionsPending &&
             !updateLifetime.IsCancellationRequested)
             BeginUpdateInstall("tray");
     }
 
     void OnUpdateWindowClosing(object? sender, CancelEventArgs e)
     {
-        if (visualTest || updateInstalling || sessionEnding) return;
-        if (prefs.KeepInTray && !trayExitRequested)
-        {
-            e.Cancel = true;
-            Dispatcher.BeginInvoke(MoveToTray);
-            return;
-        }
-        if (prefs.AutomaticUpdates && readyInstaller != null && fileActions.CurrentCount > 0)
+        if (visualTest || updateInstalling || sessionEnding || joinedIntoAnotherWindow ||
+            browserSession?.CanInstallInBackground == false) return;
+        if (prefs.AutomaticUpdates && readyInstaller != null && !FileActionsPending)
             BeginUpdateInstall("none", closeWindow: false);
     }
 
-    void ExitFromTray()
-    {
-        trayExitRequested = true;
-        Close();
-    }
+    void ExitFromTray() => Close();
 
     async Task CheckForUpdates(bool userRequested)
     {
@@ -280,6 +278,11 @@ sealed partial class FylrWindow
     {
         var installer = readyInstaller;
         if (installer == null || availableRelease == null || updateInstalling) return;
+        if (FileActionsPending)
+        {
+            SetUpdateStatus("Wait for the current file operations to finish before installing.", 100);
+            return;
+        }
         try
         {
             using (var file = File.OpenRead(installer))
@@ -301,7 +304,11 @@ sealed partial class FylrWindow
             prefs.LastUpdateAttempt = availableRelease.Version;
             Save();
             SetUpdateStatus("Installing the update…");
-            if (closeWindow) Close();
+            if (closeWindow)
+            {
+                if (browserSession != null) browserSession.CloseForUpdate(this);
+                else Close();
+            }
         }
         catch (Exception ex) when (ex is Win32Exception or IOException or InvalidDataException or UnauthorizedAccessException or CryptographicException)
         {
@@ -337,14 +344,15 @@ sealed partial class FylrWindow
         var message = updateChannel == null ? "This build has no update channel." :
             !InstalledForUpdates ? "Install Fylr to use automatic updates." : updateStatus;
         var action = readyInstaller != null ? "Install update now" : availableRelease != null ? "Download update" : "Check for updates";
-        refreshUpdateSettings?.Invoke(message, action, enabled);
+        foreach (var refresh in refreshUpdateSettings) refresh(message, action, enabled);
         refreshUpdateWindow?.Invoke(message, action, enabled);
-        if (trayUpdateStatus != null)
-            trayUpdateStatus.Text = message.Length == 0 ? $"Fylr {UpdateChannel.CurrentVersion.ToString(3)}" : message;
-        if (trayUpdateAction != null)
+        var tray = browserSession?.TrayHost ?? this;
+        if (tray.trayUpdateStatus != null)
+            tray.trayUpdateStatus.Text = message.Length == 0 ? $"Fylr {UpdateChannel.CurrentVersion.ToString(3)}" : message;
+        if (tray.trayUpdateAction != null)
         {
-            trayUpdateAction.Text = action;
-            trayUpdateAction.Enabled = enabled && !updateBusy && !updateInstalling;
+            tray.trayUpdateAction.Text = action;
+            tray.trayUpdateAction.Enabled = enabled && !updateBusy && !updateInstalling;
         }
     }
 }

@@ -93,6 +93,8 @@ sealed partial class FylrWindow
 
     void RenderContent(bool keepCount = false)
     {
+        CancelFileSelectionGesture();
+        ResetFileKeyboardFocus();
         if (!keepCount) shown = PageSize;
         drawnItems.Clear();
         header.Children.Clear();
@@ -150,7 +152,7 @@ sealed partial class FylrWindow
                 };
                 visible = paths == null ? ReadFolder(Location) : paths.Select(ReadItem).OfType<FileEntry>().ToList();
                 visible = SortEntries(visible, prefs.Sort, Location is Recent or Search).ToList();
-                if (Location == Search && indexing)
+                if (Location == Search && IndexHost.indexing)
                 {
                     var note = Text($"Indexing drives · {IndexedCount:N0} paths ready", 12, Violet);
                     note.Margin = new Thickness(0, 0, 0, 13);
@@ -165,7 +167,7 @@ sealed partial class FylrWindow
                     body.Children.Add(EmptyState(Location == Search ? "\uE721" : IconFor(Location), Location switch
                     {
                         Favorites => "Your favourites will appear here", Recent => "Your recently opened items will appear here",
-                        Search when indexing => "Waiting for more indexed files", Search => "No matching files", _ => "This folder is empty"
+                        Search when IndexHost.indexing => "Waiting for more indexed files", Search => "No matching files", _ => "This folder is empty"
                     }, Location switch
                     {
                         Favorites => "Right-click an item and choose Add to favourites.", Search => "Try another name or extension.",
@@ -184,7 +186,7 @@ sealed partial class FylrWindow
                     more.Margin = new Thickness(0, 16, 0, 5);
                     body.Children.Add(more);
                 }
-                SetStatus($"{visible.Count:N0} {(visible.Count == 1 ? "item" : "items")}" + (Location == Search && indexing ? "  •  Indexing drives" : ""));
+                SetStatus($"{visible.Count:N0} {(visible.Count == 1 ? "item" : "items")}" + (Location == Search && IndexHost.indexing ? "  •  Indexing drives" : ""));
             }
             scroll.Content = body;
         }
@@ -619,23 +621,41 @@ sealed partial class FylrWindow
         var panel = FileTileVisual(entry, layout, isDrive);
         panel.Cursor = Cursors.Hand;
         panel.Focusable = true;
+        panel.Tag = entry.Path;
         panel.ToolTip = entry.Path;
+        AutomationProperties.SetName(panel, entry.Name);
         panel.ContextMenu = ItemMenu(entry.Path);
         panel.ContextMenuOpening += (_, _) => { if (!selection.Contains(entry.Path)) SelectItem(entry.Path, ModifierKeys.None); };
+        panel.GotKeyboardFocus += (_, _) => focusedFile = entry.Path;
         panel.MouseLeftButtonDown += (_, e) =>
         {
             if (e.ClickCount == 2) OpenPath(entry.Path);
             else
             {
                 Keyboard.Focus(panel);
-                SelectItem(entry.Path, Keyboard.Modifiers);
+                itemSelectionModifiers = Keyboard.Modifiers & SelectionModifiers;
+                deferItemSelection = selection.Contains(entry.Path) &&
+                    (itemSelectionModifiers == ModifierKeys.Control ||
+                     itemSelectionModifiers == ModifierKeys.None && selection.Count > 1);
+                if (!deferItemSelection) SelectItem(entry.Path, itemSelectionModifiers);
                 dragStart = e.GetPosition(this);
                 dragItem = entry.Path;
+                panel.CaptureMouse();
             }
             e.Handled = true;
         };
         panel.MouseMove += (_, e) => BeginDrag(panel, entry.Path, e);
-        panel.MouseLeftButtonUp += (_, _) => dragItem = null;
+        panel.MouseLeftButtonUp += (_, _) =>
+        {
+            if (dragItem != entry.Path) return;
+            dragItem = null;
+            if (deferItemSelection) SelectItem(entry.Path, itemSelectionModifiers);
+            if (panel.IsMouseCaptured) panel.ReleaseMouseCapture();
+        };
+        panel.LostMouseCapture += (_, _) =>
+        {
+            if (dragItem == entry.Path) dragItem = null;
+        };
         if (entry.Folder) ConfigureDrop(panel, () => entry.Path);
         panel.KeyDown += (_, e) => { if (e.Key == Key.Enter) { OpenPath(entry.Path); e.Handled = true; } };
         panel.MouseEnter += (_, _) => PaintSelection(panel, entry.Path, true);
@@ -706,28 +726,6 @@ sealed partial class FylrWindow
     {
         panel.Background = selected ? ThemeBrush("#694F376F") : hovered ? ThemeBrush("#373E2E5C") : Clear;
         panel.BorderBrush = selected ? ThemeBrush("#A9C6AAFF") : hovered ? ThemeBrush("#698E6BBF") : Clear;
-    }
-
-    void SelectItem(string path, ModifierKeys modifiers)
-    {
-        if (modifiers.HasFlag(ModifierKeys.Shift) && firstSelection != null)
-        {
-            var names = drawnItems.Keys.ToList();
-            var a = names.IndexOf(firstSelection);
-            var b = names.IndexOf(path);
-            if (a >= 0 && b >= 0)
-            {
-                if (!modifiers.HasFlag(ModifierKeys.Control)) selection.Clear();
-                selection.UnionWith(names.Skip(Math.Min(a, b)).Take(Math.Abs(a - b) + 1));
-            }
-        }
-        else
-        {
-            if (!modifiers.HasFlag(ModifierKeys.Control)) selection.Clear();
-            if (!selection.Add(path)) selection.Remove(path);
-            firstSelection = path;
-        }
-        RefreshSelection();
     }
 
     void RefreshSelection()

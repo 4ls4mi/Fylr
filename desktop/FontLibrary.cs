@@ -149,7 +149,7 @@ sealed partial class FylrWindow
         var previousOffset = scroll.VerticalOffset;
         prefs.Font = preference;
         Save();
-        ApplyFont();
+        ApplyToBrowsers(window => window.ApplyFont());
         RenderAll();
         scroll.ScrollToVerticalOffset(previousOffset);
     }

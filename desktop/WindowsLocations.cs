@@ -14,6 +14,8 @@ namespace Fylr;
 sealed partial class FylrWindow
 {
     const string WindowsLocationPrefix = "@windows:";
+    const string ControlPanelAppletPrefix = "control:";
+    static string AppletLocation(string canonical) => WindowsLocationPrefix + ControlPanelAppletPrefix + canonical;
     static readonly (string Path, string Label, string Glyph)[] WindowsLocations =
     [
         ("shell:::{21EC2020-3AEA-1069-A2DD-08002B30309D}", "Control Panel", "\uE713"),
@@ -32,7 +34,10 @@ sealed partial class FylrWindow
     {
         if (location == null || !location.StartsWith(WindowsLocationPrefix, StringComparison.Ordinal)) return null;
         var path = location[WindowsLocationPrefix.Length..];
-        if (Path.IsPathFullyQualified(path) && path.EndsWith(".library-ms", StringComparison.OrdinalIgnoreCase)) return path;
+        if (path.StartsWith(ControlPanelAppletPrefix, StringComparison.Ordinal))
+            return ControlPanelAppletAt(location) == null ? null : path;
+        if (Path.IsPathFullyQualified(path) && (path.EndsWith(".library-ms", StringComparison.OrdinalIgnoreCase) ||
+            (IsZip(path) && File.Exists(path)))) return path;
         if (!path.StartsWith("shell:", StringComparison.OrdinalIgnoreCase)) return null;
         var target = path[6..];
         return IsShellNamespaceTarget(target) ? path : null;
@@ -42,6 +47,8 @@ sealed partial class FylrWindow
     {
         var path = WindowsLocationPath(location);
         if (path == null) return null;
+        if (ControlPanelAppletAt(location) is { } applet) return applet.Label;
+        if (OpenedArchive(location) is { } archive) return Path.GetFileName(archive);
         if (ControlPanelView.Handles(path)) return "Control Panel";
         var known = WindowsLocations.FirstOrDefault(item => item.Path.Equals(path, StringComparison.OrdinalIgnoreCase));
         if (known.Label != null) return known.Label;
@@ -52,6 +59,7 @@ sealed partial class FylrWindow
     {
         var path = WindowsLocationPath(location);
         if (path == null) return null;
+        if (OpenedArchive(location) != null) return "\uF012";
         if (ControlPanelView.Handles(path)) return "\uE713";
         return WindowsLocations.FirstOrDefault(item => item.Path.Equals(path, StringComparison.OrdinalIgnoreCase)).Glyph ?? "\uE838";
     }
@@ -61,22 +69,84 @@ sealed partial class FylrWindow
         visible = [];
         scroll.Visibility = Visibility.Collapsed;
         windowsLocationContent.Visibility = Visibility.Visible;
-        RenderHeading(LabelFor(Location), "");
+        var applet = ControlPanelAppletAt(Location);
+        if (applet == null) RenderHeading(LabelFor(Location), "");
         SetStatus(LabelFor(Location));
         RefreshSelection();
         if (shownWindowsLocation == path) return;
         ClearWindowsLocation();
         windowsLocationContent.Visibility = Visibility.Visible;
         shownWindowsLocation = path;
+        if (applet != null)
+        {
+            windowsLocationContent.Content = BuildControlPanelApplet(applet);
+            return;
+        }
         if (ControlPanelView.Handles(path))
         {
-            windowsLocationContent.Content = new ControlPanelView(Notify);
+            windowsLocationContent.Content = new ControlPanelView(canonical => OpenBrowserWindow(AppletLocation(canonical)));
+            return;
+        }
+        if (OpenedArchive(Location) is { } archive)
+        {
+            windowsLocationContent.Content = BuildArchivePage(archive);
             return;
         }
         var message = PageBody();
         message.Children.Add(Text("Loading Windows items…", 13, Muted));
         windowsLocationContent.Content = message;
         _ = LoadWindowsLocation(path, windowsLocationRequest);
+    }
+
+    static ControlPanelView.Applet? ControlPanelAppletAt(string location)
+    {
+        var prefix = WindowsLocationPrefix + ControlPanelAppletPrefix;
+        return location.StartsWith(prefix, StringComparison.Ordinal) ? ControlPanelView.FindApplet(location[prefix.Length..]) : null;
+    }
+
+    static ControlPanelView.Applet? ControlPanelAppletFromShell(string parsingName)
+    {
+        var marker = parsingName.LastIndexOf("::{", StringComparison.Ordinal);
+        if (marker < 0) return null;
+        var classId = parsingName[(marker + 2)..];
+        return Guid.TryParseExact(classId, "B", out _) ? ControlPanelView.FindApplet(classId) : null;
+    }
+
+    static string? OpenedArchive(string location)
+    {
+        if (!location.StartsWith(WindowsLocationPrefix, StringComparison.Ordinal)) return null;
+        var path = location[WindowsLocationPrefix.Length..];
+        return IsZip(path) && Path.IsPathFullyQualified(path) ? path : null;
+    }
+
+    FrameworkElement BuildArchivePage(string archive)
+    {
+        var page = PageBody();
+        var view = new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        var item = ReadItem(archive);
+        if (item == null)
+        {
+            page.Children.Add(Text("This archive is unavailable.", 13, Muted));
+            return view;
+        }
+        var extract = Capsule("\uE8B7", "Extract…", () => Extract(archive));
+        extract.HorizontalAlignment = HorizontalAlignment.Left;
+        page.Children.Add(extract);
+        var entries = new ListBox { Background = Clear, Foreground = Ink, BorderThickness = new Thickness(0), Margin = new Thickness(0, 10, 0, 0), MaxHeight = 520 };
+        System.Windows.Automation.AutomationProperties.SetName(entries, "Archive contents");
+        page.Children.Add(entries);
+        _ = PopulateArchivePage(item, page, entries);
+        return view;
+    }
+
+    async Task PopulateArchivePage(FileEntry item, StackPanel page, ListBox entries)
+    {
+        var (contents, truncated) = await Task.Run(() => ReadQuickView(item));
+        entries.ItemsSource = contents.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        if (contents.Length == 0)
+            page.Children.Add(Text("There are no readable entries in this archive.", 13, Muted));
+        else if (truncated)
+            page.Children.Add(Text("Showing the first 500 entries.", 13, Muted));
     }
 
     async Task LoadWindowsLocation(string path, int request)

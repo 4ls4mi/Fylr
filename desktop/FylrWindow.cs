@@ -45,7 +45,6 @@ sealed class Preferences
     public bool BoldActiveTab { get; set; } = true;
     public bool RestoreTabs { get; set; } = true;
     public bool StartInTray { get; set; }
-    public bool KeepInTray { get; set; }
     public bool AutomaticUpdates { get; set; }
     public UpdateNotificationMode UpdateNotifications { get; set; }
     public string LastNotifiedUpdate { get; set; } = "";
@@ -123,6 +122,7 @@ sealed partial class FylrWindow : Window
     readonly ScrollViewer scroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     readonly TextBox search = new();
     readonly TextBox address = new();
+    readonly ImageSource browserIcon;
     Button? copyAddressButton;
     readonly TextBlock status = new();
     readonly ContentControl preview = new();
@@ -135,8 +135,6 @@ sealed partial class FylrWindow : Window
     CheckBox? previewPaneSetting;
     FileSystemWatcher? watcher;
     string? firstSelection;
-    bool cut;
-    string[] clipboard = [];
     Point dragStart;
     string? dragItem;
     bool visualTest;
@@ -154,7 +152,8 @@ sealed partial class FylrWindow : Window
         {
             var folder = ResolveShellFolder(shellFolder, out var nativeFolder);
             if (folder == null && nativeFolder == null) return 2;
-            args = ["--show", folder ?? WindowsLocationPrefix + nativeFolder];
+            var applet = nativeFolder != null ? ControlPanelAppletFromShell(nativeFolder) : null;
+            args = ["--show", applet != null ? AppletLocation(applet.Canonical) : folder ?? WindowsLocationPrefix + nativeFolder];
         }
         string? archive = null;
         if (args.Length != 0 && args[0] == "--open-zip")
@@ -180,68 +179,44 @@ sealed partial class FylrWindow : Window
             Source = new Uri("pack://application:,,,/Fylr.Desktop;component/Theme.xaml")
         });
         if (savePicker) return RunSavePicker(application, args);
-        var window = new FylrWindow(output);
-        application.SessionEnding += (_, _) => window.sessionEnding = true;
-        application.MainWindow = window;
-        window.ApplyBrowserActivation(activation, existingWindow: false);
-        instance?.Listen(request =>
+        if (output != null)
         {
-            application.Dispatcher.BeginInvoke(() => window.ApplyBrowserActivation(request, existingWindow: true));
-        });
-        if (output == null && requestedLocation == null && (activation.Background || (window.prefs.StartInTray && !args.Contains("--show"))))
-            window.SendToTray();
-        else
+            var window = new FylrWindow(output);
+            window.ApplyBrowserActivation(activation);
             window.Show();
-        if (output == null)
-        {
-            application.Dispatcher.BeginInvoke(window.StartIndex, DispatcherPriority.ContextIdle);
-            application.Dispatcher.BeginInvoke(window.StartUpdates, DispatcherPriority.ContextIdle);
+            return application.Run();
         }
+
+        var session = new BrowserSession(application);
+        session.Open(activation, startInTray: requestedLocation == null && !args.Contains("--show"));
+        instance?.Listen(request => application.Dispatcher.BeginInvoke(() => session.Open(request)));
         return application.Run();
     }
 
-    void ApplyBrowserActivation(BrowserActivation activation, bool existingWindow)
+    void ApplyBrowserActivation(BrowserActivation activation)
     {
-        if (existingWindow)
+        var location = activation.Archive is { } archive && File.Exists(archive) ? WindowsLocationPrefix + archive :
+            activation.Location == "--this-pc" ? Home : activation.Location;
+        if (location != null && IsFolderOrPage(location))
         {
-            if (activation.Background || updateInstalling || sessionEnding) return;
-            if (WindowState == WindowState.Minimized) SystemCommands.RestoreWindow(this);
-            ShowFromTray();
+            tabs.Clear();
+            tabs.Add(new BrowserTab(location));
+            SwitchTab(0);
         }
-        if (activation.Location == "--this-pc") OpenThisPc();
-        else if (activation.Location == Settings && visualTest) Navigate(Settings);
-        else if (activation.Location is { } shellPage && WindowsLocationPath(shellPage) != null)
-        {
-            if (existingWindow) OpenOrSelectLocation(shellPage);
-            else Navigate(shellPage);
-        }
-        else if (activation.Location is { } path && Path.IsPathFullyQualified(path) && Directory.Exists(path))
-        {
-            if (existingWindow) OpenOrSelectLocation(path);
-            else Navigate(path);
-        }
-        if (activation.Archive is { } archive && Path.IsPathFullyQualified(archive) && IsZip(archive) && File.Exists(archive))
-            Dispatcher.BeginInvoke(() => ShowQuickView(archive, zipActivation: true), DispatcherPriority.Loaded);
-    }
-
-    void OpenOrSelectLocation(string location)
-    {
-        var destination = Path.TrimEndingDirectorySeparator(location);
-        var tab = tabs.FindIndex(item => string.Equals(Path.TrimEndingDirectorySeparator(item.Location), destination,
-            StringComparison.OrdinalIgnoreCase));
-        if (tab < 0) NewTab(location);
-        else if (tab != currentTab) SwitchTab(tab);
     }
 
     FylrWindow(string? screenshot) : this(screenshot, pickerOnly: false) { }
 
-    FylrWindow(string? screenshot, bool pickerOnly)
+    FylrWindow(string? screenshot, bool pickerOnly) : this(screenshot, pickerOnly, null, restoreTabs: true) { }
+
+    FylrWindow(string? screenshot, bool pickerOnly, BrowserSession? session, bool restoreTabs)
     {
+        browserSession = session;
         visualTest = screenshot != null;
-        prefs = visualTest ? new() : LoadPreferences();
+        prefs = visualTest ? new() : session?.Preferences ?? LoadPreferences();
         if (pickerOnly) RefreshAccentPalette();
         else InitializeThemeColors();
-        if (!pickerOnly && prefs.RestoreTabs && prefs.PreviousTabs.Count > 0)
+        if (!pickerOnly && restoreTabs && prefs.RestoreTabs && prefs.PreviousTabs.Count > 0)
         {
             var restore = prefs.PreviousTabs.Where(IsFolderOrPage).Select(path => new BrowserTab(path)).ToList();
             if (restore.Count > 0) { tabs.Clear(); tabs.AddRange(restore); currentTab = Math.Clamp(prefs.PreviousActiveTab, 0, tabs.Count - 1); }
@@ -257,7 +232,8 @@ sealed partial class FylrWindow : Window
         WindowStyle = WindowStyle.None;
         ShowActivated = !visualTest;
         var iconUri = new Uri("pack://application:,,,/Fylr.Desktop;component/Fylr.ico");
-        Icon = BitmapDecoder.Create(iconUri, BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames.OrderBy(frame => Math.Abs(frame.PixelWidth - 64)).First();
+        browserIcon = BitmapDecoder.Create(iconUri, BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames.OrderBy(frame => Math.Abs(frame.PixelWidth - 64)).First();
+        Icon = browserIcon;
         if (pickerOnly)
         {
             ApplyFont();
@@ -272,6 +248,7 @@ sealed partial class FylrWindow : Window
         RefreshDrives();
         InitializeTooltipOptions();
         BuildFrame();
+        InitializeWindowDocking();
         ApplyFont();
         ApplyBackground();
         InitializeAppearanceMedia();
@@ -284,6 +261,7 @@ sealed partial class FylrWindow : Window
             StopUpdates();
             DisposeTray();
             ShutdownServices();
+            browserSession?.Closed(this);
         };
         Closing += OnUpdateWindowClosing;
         PreviewKeyDown += HandleKeyboard;
@@ -488,7 +466,7 @@ sealed partial class FylrWindow : Window
         var page = new DockPanel { LastChildFill = true };
         Put(page, header, Dock.Top);
         var pageContent = new Grid();
-        pageContent.Children.Add(scroll);
+        pageContent.Children.Add(BuildBrowserSelectionSurface());
         pageContent.Children.Add(windowsLocationContent);
         Put(page, pageContent);
         At(contentGrid, page, 0, 0);
@@ -604,11 +582,15 @@ sealed partial class FylrWindow : Window
     {
         chrome.Children.Clear();
         tabsBar.Children.Clear();
+        var applet = ControlPanelAppletAt(Location);
+        Title = applet == null ? (OpenedArchive(Location) is { } archive ? $"{Path.GetFileName(archive)} · Fylr" : "Fylr") : $"{applet.Label} · Fylr";
+        Icon = applet == null ? browserIcon : ControlPanelIcons.Create(applet.Canonical);
         var mark = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 24, 0) };
         mark.Children.Add(new Image { Source = Icon, Width = 34, Height = 34 });
         var word = Text("Fylr", 21, Ink, FontWeights.SemiBold);
         word.Margin = new Thickness(8, 0, 0, 2);
         mark.Children.Add(word);
+        AttachWindowDockingHandle(mark);
         Put(chrome, mark);
         var windowActions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
         windowActions.Children.Add(FrameButton("\uE921", "Minimize", () => WindowState = WindowState.Minimized));
@@ -622,7 +604,16 @@ sealed partial class FylrWindow : Window
             var index = i;
             var tab = tabs[i];
             var body = Horizontal();
-            var label = Inline(IconFor(tab.Location), LabelFor(tab.Location), index == currentTab ? Violet : Muted);
+            var brush = index == currentTab ? Violet : Muted;
+            FrameworkElement label;
+            if (ControlPanelAppletAt(tab.Location) is { } tabApplet)
+            {
+                var row = new StackPanel { Orientation = Orientation.Horizontal };
+                row.Children.Add(new Image { Source = ControlPanelIcons.Create(tabApplet.Canonical), Width = 18, Height = 18, Margin = new Thickness(0, 0, 7, 0) });
+                row.Children.Add(Text(tabApplet.Label, color: brush));
+                label = row;
+            }
+            else label = Inline(IconFor(tab.Location), LabelFor(tab.Location), brush);
             if (index == currentTab && prefs.BoldActiveTab && label is StackPanel stack && stack.Children[^1] is TextBlock text)
                 text.FontWeight = FontWeights.SemiBold;
             var action = ButtonFor(label, () => SwitchTab(index), tab.Location.StartsWith('@') ? LabelFor(tab.Location) : tab.Location);
@@ -841,6 +832,8 @@ sealed partial class FylrWindow : Window
 
     void GoUp()
     {
+        if (ControlPanelAppletAt(Location) != null) { Navigate(WindowsLocationPrefix + WindowsLocations[0].Path); return; }
+        if (OpenedArchive(Location) is { } archive) { Navigate(Path.GetDirectoryName(archive) ?? Home); return; }
         if (shownWindowsLocation != null && NavigateWindowsLocation(windowsLocationParent)) return;
         if (Location.StartsWith('@')) return;
         Navigate(Directory.GetParent(Location)?.FullName ?? Home);
@@ -853,7 +846,11 @@ sealed partial class FylrWindow : Window
         {
             var target = ResolveShellFolder(path, out var native);
             if (target == "--this-pc") OpenThisPc();
-            else if (native != null) Navigate(WindowsLocationPrefix + native);
+            else if (native != null)
+            {
+                var applet = ControlPanelAppletFromShell(native);
+                Navigate(applet == null ? WindowsLocationPrefix + native : AppletLocation(applet.Canonical));
+            }
             else Notify("Windows could not find that location.");
         }
         else if (Directory.Exists(path)) Navigate(Path.GetFullPath(path));

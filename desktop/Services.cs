@@ -26,8 +26,9 @@ sealed partial class FylrWindow
     readonly List<SearchEntry[]> indexed = [];
     static readonly string CacheFile = Path.Combine(DataDirectory, "search-index.gz");
     int indexCount;
-    int IndexedCount { get { lock (indexGuard) return indexCount; } }
+    int IndexedCount { get { var host = IndexHost; lock (host.indexGuard) return host.indexCount; } }
     bool indexing;
+    bool indexStopped;
     bool refreshIndexAfterScan;
     bool shuttingDown;
     Process? indexProcess;
@@ -39,9 +40,9 @@ sealed partial class FylrWindow
 
     async void StartIndex()
     {
-        if (visualTest) return;
+        if (visualTest || indexStopped) return;
         reindexTimer.Tick += (_, _) => { reindexTimer.Stop(); BuildIndex(); };
-        indexPulse.Tick += (_, _) => { if (indexing && Location == Search) _ = Match(); };
+        indexPulse.Tick += (_, _) => { if (indexing) RefreshOpenSearches(); };
         indexPulse.Start();
         periodicIndex.Tick += (_, _) => { if (prefs.SearchAutoRefresh) ScheduleIndexRefresh(); };
         periodicIndex.Start();
@@ -49,11 +50,21 @@ sealed partial class FylrWindow
         var drivesToIndex = IndexRoots();
         var restored = await Task.Run(() => RestoreIndex(drivesToIndex));
         indexing = false;
-        if (shuttingDown) return;
+        if (indexStopped) return;
         var requested = refreshIndexAfterScan;
         refreshIndexAfterScan = false;
         if (requested || !restored || DateTime.UtcNow - File.GetLastWriteTimeUtc(CacheFile) >= periodicIndex.Interval) BuildIndex();
-        else if (Location == Search) { forceSearchStatus = true; await Match(); }
+        else RefreshOpenSearches(refreshStatus: true);
+    }
+
+    void RefreshOpenSearches(bool refreshStatus = false)
+    {
+        var searches = browserSession?.OpenSearches() ?? (Location == Search ? [this] : Enumerable.Empty<FylrWindow>());
+        foreach (var window in searches)
+        {
+            window.forceSearchStatus |= refreshStatus;
+            _ = window.Match();
+        }
     }
 
     string[] IndexRoots() => drives.Where(d => d.IsReady && d.DriveType is DriveType.Fixed or DriveType.Removable or DriveType.Ram)
@@ -120,6 +131,8 @@ sealed partial class FylrWindow
 
     void ScheduleIndexRefresh()
     {
+        if (IndexHost != this) { IndexHost.ScheduleIndexRefresh(); return; }
+        if (indexStopped) return;
         if (indexing) { refreshIndexAfterScan = true; return; }
         reindexTimer.Stop();
         reindexTimer.Start();
@@ -127,13 +140,14 @@ sealed partial class FylrWindow
 
     async void BuildIndex()
     {
-        if (indexing || visualTest || shuttingDown) return;
+        if (IndexHost != this) { IndexHost.BuildIndex(); return; }
+        if (indexing || visualTest || indexStopped) return;
         var engine = Environment.GetEnvironmentVariable("FYLR_ENGINE");
         if (!File.Exists(engine)) engine = Path.Combine(AppContext.BaseDirectory, "fylr-engine.exe");
         if (!File.Exists(engine))
         {
             engine = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "fylr.exe"));
-            if (!File.Exists(engine)) { Notify("The search engine is missing from this build."); return; }
+            if (!File.Exists(engine)) { (browserSession?.VisibleWindow ?? this).Notify("The search engine is missing from this build."); return; }
         }
         var paths = IndexRoots();
         var start = new ProcessStartInfo(engine)
@@ -179,24 +193,23 @@ sealed partial class FylrWindow
                 }
             });
             await indexProcess.WaitForExitAsync();
-            if (!shuttingDown && indexProcess.ExitCode != 0) Notify("Search could only index part of your drives.");
-            else if (!shuttingDown) _ = Task.Run(() => PersistIndex(paths));
+            if (!indexStopped && indexProcess.ExitCode != 0) (browserSession?.VisibleWindow ?? this).Notify("Search could only index part of your drives.");
+            else if (!indexStopped) _ = Task.Run(() => PersistIndex(paths));
         }
         catch (Exception error) when (error is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
-            if (!shuttingDown) Notify(error.Message);
+            if (!indexStopped) (browserSession?.VisibleWindow ?? this).Notify(error.Message);
         }
         finally
         {
             indexProcess?.Dispose();
             indexProcess = null;
             indexing = false;
-            forceSearchStatus = true;
-            if (!shuttingDown && Location == Search) _ = Match();
+            if (!indexStopped) RefreshOpenSearches(refreshStatus: true);
             if (refreshIndexAfterScan)
             {
                 refreshIndexAfterScan = false;
-                if (!shuttingDown) ScheduleIndexRefresh();
+                if (!indexStopped) ScheduleIndexRefresh();
             }
         }
     }
@@ -246,7 +259,8 @@ sealed partial class FylrWindow
         var typoTolerance = prefs.SearchTypos;
         var limit = Math.Clamp(prefs.SearchLimit, 25, 5000);
         SearchEntry[][] sets;
-        lock (indexGuard) sets = indexed.ToArray();
+        var host = IndexHost;
+        lock (host.indexGuard) sets = host.indexed.ToArray();
         try
         {
             var hits = await Task.Run(() =>
@@ -277,7 +291,7 @@ sealed partial class FylrWindow
                 return exact.Concat(partial).Concat(typos).Concat(paths).Distinct(StringComparer.OrdinalIgnoreCase).Take(limit).ToArray();
             }, token);
             if (token.IsCancellationRequested || search.Text.Trim() != query || Location != Search) return;
-            if (!searchResults.SequenceEqual(hits, StringComparer.OrdinalIgnoreCase) || indexing || searchResults.Count == 0 || forceSearchStatus)
+            if (!searchResults.SequenceEqual(hits, StringComparer.OrdinalIgnoreCase) || host.indexing || searchResults.Count == 0 || forceSearchStatus)
             {
                 forceSearchStatus = false;
                 searchResults.Clear();
@@ -372,18 +386,32 @@ sealed partial class FylrWindow
         matching?.Cancel();
         watcher?.Dispose();
         video?.Close();
+        queryTimer.Stop();
+        toastTimer.Stop();
+        refreshTimer.Stop();
+        foreach (var share in shares) share.Dispose();
+        if (browserSession == null)
+        {
+            StopIndex();
+            if (!visualTest && !joinedIntoAnotherWindow) RememberTabs();
+        }
+    }
+
+    void StopIndex()
+    {
+        indexStopped = true;
         indexPulse.Stop();
         periodicIndex.Stop();
         reindexTimer.Stop();
         try { if (indexProcess is { HasExited: false }) indexProcess.Kill(); }
         catch (InvalidOperationException) { }
-        foreach (var share in shares) share.Dispose();
-        if (!visualTest)
-        {
-            prefs.PreviousTabs = tabs.Select(tab => tab.Location == Search ? tab.SearchFrom : tab.Location).ToList();
-            prefs.PreviousActiveTab = currentTab;
-            Save();
-        }
+    }
+
+    void RememberTabs()
+    {
+        prefs.PreviousTabs = tabs.Select(tab => tab.Location == Search ? tab.SearchFrom : tab.Location).ToList();
+        prefs.PreviousActiveTab = currentTab;
+        Save();
     }
 
     FrameworkElement NetworkPanel()

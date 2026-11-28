@@ -92,7 +92,7 @@ sealed partial class FylrWindow
             {
                 prefs.Material = material;
                 Save();
-                ApplyMaterial();
+                ApplyToBrowsers(window => window.ApplyMaterial());
                 RenderContent();
             });
             button.Margin = new Thickness(0, 0, 7, 7);
@@ -112,7 +112,7 @@ sealed partial class FylrWindow
             {
                 prefs.Background = "";
                 Save();
-                ApplyBackground();
+                ApplyToBrowsers(window => window.ApplyBackground());
                 RenderContent();
             }));
         }
@@ -163,7 +163,7 @@ sealed partial class FylrWindow
         if (path == null) return;
         prefs.Background = path;
         Save();
-        ApplyBackground();
+        ApplyToBrowsers(window => window.ApplyBackground());
         RenderAll();
     }
 

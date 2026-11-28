@@ -2,18 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security;
 using System.Text;
-using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 
 namespace Fylr;
@@ -25,15 +21,14 @@ sealed class ControlPanelView : ScrollViewer
     const string ThisPc = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
     const string NamespaceKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ControlPanel\NameSpace";
     const string ClassKey = @"SOFTWARE\Classes\CLSID\";
-    readonly Action<string> failed;
+    readonly Action<string> openApplet;
     readonly WrapPanel applets = new() { ItemWidth = 246, Margin = new Thickness(16, 6, 14, 18) };
-    int refreshVersion;
+    static List<Applet>? knownApplets;
+    internal sealed record Applet(string Canonical, string Label, string ClassId);
 
-    sealed record Applet(string Canonical, string Label, string ClassId, string? IconResource);
-
-    public ControlPanelView(Action<string> failed)
+    public ControlPanelView(Action<string> openApplet)
     {
-        this.failed = failed;
+        this.openApplet = openApplet;
         Content = applets;
         HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
@@ -56,25 +51,13 @@ sealed class ControlPanelView : ScrollViewer
 
     public bool RefreshContents()
     {
-        var version = ++refreshVersion;
         try
         {
-            var installed = ReadApplets();
+            var installed = knownApplets = ReadApplets();
             applets.Children.Clear();
-            var icons = new List<(Applet Item, Border Slot)>();
             foreach (var item in installed)
-            {
-                var slot = AddButton(item.Label, () =>
-                {
-                    if (!OpenControlPanel(item.Canonical)) failed("Windows could not open " + item.Label + ".");
-                });
-                icons.Add((item, slot));
-            }
-            if (icons.Count > 0)
-            {
-                _ = LoadIcons(icons, version);
-                return true;
-            }
+                AddButton(item.Label, item.Canonical, () => openApplet(item.Canonical));
+            if (installed.Count > 0) return true;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException) { }
         if (applets.Children.Count == 0)
@@ -85,26 +68,17 @@ sealed class ControlPanelView : ScrollViewer
                 Margin = new Thickness(8),
                 TextWrapping = TextWrapping.Wrap
             });
-            AddButton("Open Control Panel in Windows", () =>
-            {
-                if (!OpenControlPanel(null)) failed("Windows could not open Control Panel.");
-            });
         }
         return false;
     }
 
-    Border AddButton(string label, Action open)
+    void AddButton(string label, string canonical, Action open)
     {
-        var fallback = new TextBlock
-        {
-            Text = "\uE713", FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 19,
-            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
-        };
-        fallback.SetResourceReference(TextBlock.ForegroundProperty, "FylrThemeMenuAccent");
-        var icon = new Border
+        var icon = new Image
         {
             Width = 32, Height = 32, Margin = new Thickness(0, 0, 10, 0),
-            VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false, Child = fallback
+            VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false,
+            Source = ControlPanelIcons.Create(canonical)
         };
         DockPanel.SetDock(icon, Dock.Left);
         var content = new DockPanel();
@@ -120,46 +94,19 @@ sealed class ControlPanelView : ScrollViewer
             ToolTip = label
         };
         AutomationProperties.SetName(button, label);
+        AutomationProperties.SetAutomationId(button, canonical);
         button.Click += (_, _) => open();
         applets.Children.Add(button);
-        return icon;
     }
 
-    async Task LoadIcons(List<(Applet Item, Border Slot)> icons, int version)
+    internal static Applet? FindApplet(string id)
     {
-        var artwork = await Task.Run(() => icons.Select(icon => ReadAppletIcon(icon.Item)).ToArray()).ConfigureAwait(false);
-        if (Dispatcher.HasShutdownStarted) return;
-        await Dispatcher.InvokeAsync(() =>
+        try
         {
-            if (refreshVersion != version) return;
-            for (var index = 0; index < artwork.Length; index++)
-            {
-                if (artwork[index] is { } image)
-                    icons[index].Slot.Child = new Image { Source = image, Stretch = Stretch.Uniform };
-            }
-        });
-    }
-
-    static BitmapSource? ReadAppletIcon(Applet item)
-    {
-        if (item.IconResource is { Length: > 0 } resource)
-        {
-            try
-            {
-                var index = 0;
-                var comma = resource.LastIndexOf(',');
-                if (comma >= 0 && int.TryParse(resource[(comma + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out var number))
-                {
-                    index = number;
-                    resource = resource[..comma];
-                }
-                var path = Environment.ExpandEnvironmentVariables(resource.Trim().TrimStart('@').Trim('"'));
-                if (Path.IsPathFullyQualified(path) && File.Exists(path) && Native.ExtractIcon(path, index) is { } icon)
-                    return icon;
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or ExternalException) { }
+            return (knownApplets ??= ReadApplets()).FirstOrDefault(item => string.Equals(item.Canonical, id, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(item.ClassId, id, StringComparison.OrdinalIgnoreCase));
         }
-        return Native.SystemIcon("shell:::" + item.ClassId, 32);
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException) { return null; }
     }
 
     static List<Applet> ReadApplets()
@@ -177,8 +124,7 @@ sealed class ControlPanelView : ScrollViewer
             var display = applet.GetValue("LocalizedString") as string;
             var label = LocalizedName(display) ?? applet.GetValue("") as string ?? canonical;
             if (string.IsNullOrWhiteSpace(label)) continue;
-            using var icon = applet.OpenSubKey("DefaultIcon");
-            items.Add(new Applet(canonical, label.Trim(), key, icon?.GetValue("") as string));
+            items.Add(new Applet(canonical, label.Trim(), key));
         }
         return items.OrderBy(item => item.Label, StringComparer.CurrentCultureIgnoreCase).ToList();
     }
@@ -195,17 +141,14 @@ sealed class ControlPanelView : ScrollViewer
             (uint)resolved.Capacity, IntPtr.Zero) >= 0 && resolved.Length != 0 ? resolved.ToString() : null;
     }
 
-    static bool OpenControlPanel(string? canonical)
+    internal static bool OpenControlPanel(string canonical)
     {
-        if (canonical != null && !IsCanonicalName(canonical)) return false;
+        if (!IsCanonicalName(canonical)) return false;
         try
         {
             var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "control.exe")) { UseShellExecute = false };
-            if (canonical != null)
-            {
-                start.ArgumentList.Add("/name");
-                start.ArgumentList.Add(canonical);
-            }
+            start.ArgumentList.Add("/name");
+            start.ArgumentList.Add(canonical);
             using var panel = Process.Start(start);
             return panel != null;
         }

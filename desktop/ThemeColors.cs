@@ -174,7 +174,7 @@ sealed partial class FylrWindow
         if (prefs.AccentColor == color) return;
         prefs.AccentColor = color;
         Save();
-        ApplyAccentAppearance();
+        ApplyToBrowsers(window => window.ApplyAccentAppearance());
     }
 
     void ApplyAccentAppearance()

@@ -79,7 +79,11 @@ sealed partial class FylrWindow
                 menu.Items.Add(new Separator());
             }
             menu.Items.Add(MenuAction("Open", () => OpenPath(path), "Enter", "\uE8E5"));
-            if (Directory.Exists(path)) menu.Items.Add(MenuAction("Open in new tab", () => NewTab(path), null, "\uE8F6"));
+            if (Directory.Exists(path))
+            {
+                menu.Items.Add(MenuAction("Open in new window", () => OpenBrowserWindow(path), null, "\uE8A7"));
+                menu.Items.Add(MenuAction("Open in new tab", () => NewTab(path), null, "\uE8F6"));
+            }
             if (!visualTest)
             {
                 shellMenu = ShellMenu.Open(new WindowInteropHelper(this).Handle, path);
@@ -135,7 +139,9 @@ sealed partial class FylrWindow
         return parent;
     }
 
-    static bool DuplicatesFylrAction(string label) => label.ToLowerInvariant() is "open" or "open in fylr" or "rename" or "copy" or "cut" or "delete" or "create shortcut" or "print" or "properties";
+    static bool DuplicatesFylrAction(string label) => label.ToLowerInvariant() is
+        "open" or "open in fylr" or "open in new tab" or "open in new window" or "rename" or "copy" or "cut" or
+        "delete" or "create shortcut" or "print" or "properties";
 
     sealed class UniformActionRow : System.Windows.Controls.Primitives.UniformGrid
     {
@@ -235,7 +241,13 @@ sealed partial class FylrWindow
 
     void OpenPath(string path)
     {
-        if (Directory.Exists(path)) { TrackRecent(path); Navigate(path); }
+        if (Directory.Exists(path))
+        {
+            var fileAreaFocused = scroll.IsKeyboardFocusWithin;
+            TrackRecent(path);
+            Navigate(path);
+            if (fileAreaFocused) Keyboard.Focus(scroll);
+        }
         else if (File.Exists(path))
         {
             if (ShellExecute(path)) TrackRecent(path);
@@ -401,8 +413,7 @@ sealed partial class FylrWindow
     void Stage(string[] items, bool moving)
     {
         if (items.Length == 0) return;
-        clipboard = items;
-        cut = moving;
+        FileClipboard = (items, moving);
         try
         {
             var data = new DataObject();
@@ -425,6 +436,7 @@ sealed partial class FylrWindow
         if (Math.Abs(point.X - dragStart.X) < SystemParameters.MinimumHorizontalDragDistance &&
             Math.Abs(point.Y - dragStart.Y) < SystemParameters.MinimumVerticalDragDistance) return;
         dragItem = null;
+        if (origin.IsMouseCaptured) origin.ReleaseMouseCapture();
         var paths = selection.Contains(path) ? selection.ToArray() : [path];
         paths = paths.Where(item => !string.Equals(item, Path.GetPathRoot(item), StringComparison.OrdinalIgnoreCase)).ToArray();
         if (paths.Length > 0) DragDrop.DoDragDrop(origin, new DataObject(DataFormats.FileDrop, paths), DragDropEffects.Copy);
@@ -452,8 +464,7 @@ sealed partial class FylrWindow
     void Paste(string target)
     {
         if (!Directory.Exists(target)) { Notify("Open a destination folder first."); return; }
-        var sources = clipboard;
-        var move = cut;
+        var (sources, move) = FileClipboard;
         try
         {
             if (Clipboard.ContainsFileDropList())
@@ -508,7 +519,7 @@ sealed partial class FylrWindow
             }
             if (clearClipboard) Dispatcher.Invoke(() =>
             {
-                if (clipboard.SequenceEqual(sources, StringComparer.OrdinalIgnoreCase)) { clipboard = []; cut = false; }
+                if (FileClipboard.Paths.SequenceEqual(sources, StringComparer.OrdinalIgnoreCase)) FileClipboard = ([], false);
                 try
                 {
                     if (Clipboard.ContainsFileDropList() && Clipboard.GetFileDropList().Cast<string>().SequenceEqual(sources, StringComparer.OrdinalIgnoreCase))
@@ -834,15 +845,17 @@ sealed partial class FylrWindow
     async void RunFileAction(string done, Action action)
     {
         Notify("Working…");
-        await fileActions.WaitAsync();
+        var operations = browserSession?.FileActions ?? fileActions;
+        browserSession?.BeginFileAction();
+        await operations.WaitAsync();
         try
         {
             await Task.Run(action);
             await Dispatcher.InvokeAsync(() =>
             {
+                if (!shuttingDown || browserSession?.IndexHost != null) ScheduleIndexRefresh();
                 if (shuttingDown) return;
                 Refresh();
-                ScheduleIndexRefresh();
                 Notify(done);
             });
         }
@@ -857,12 +870,23 @@ sealed partial class FylrWindow
         }
         finally
         {
-            fileActions.Release();
-            TryInstallUpdateFromTray();
+            operations.Release();
+            if (browserSession != null) browserSession.FinishFileAction();
+            else TryInstallUpdateFromTray();
         }
     }
 
     readonly System.Threading.SemaphoreSlim fileActions = new(1);
+    (string[] Paths, bool Move) localFileClipboard = ([], false);
+    (string[] Paths, bool Move) FileClipboard
+    {
+        get => browserSession?.Clipboard ?? localFileClipboard;
+        set
+        {
+            if (browserSession == null) localFileClipboard = value;
+            else browserSession.Clipboard = value;
+        }
+    }
 
     void HandleKeyboard(object sender, KeyEventArgs e)
     {
@@ -871,9 +895,15 @@ sealed partial class FylrWindow
         var alt = Keyboard.Modifiers.HasFlag(ModifierKeys.Alt);
         var text = Keyboard.FocusedElement is TextBox;
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (!text && HandleFileSelectionKey(key, Keyboard.Modifiers))
+        {
+            e.Handled = true;
+            return;
+        }
         if (ctrl && key is Key.K or Key.F) { search.Focus(); search.SelectAll(); }
         else if (ctrl && key == Key.L) { address.Focus(); address.SelectAll(); }
         else if (ctrl && key == Key.T) NewTab(Home);
+        else if (ctrl && !shift && key == Key.N) OpenBrowserWindow(Location == Search ? tabs[currentTab].SearchFrom : Location);
         else if (ctrl && key == Key.W) CloseTab(currentTab);
         else if (ctrl && key == Key.Tab) SwitchTab((currentTab + (shift ? tabs.Count - 1 : 1)) % tabs.Count);
         else if (alt && key == Key.Left) History(false);
@@ -881,9 +911,9 @@ sealed partial class FylrWindow
         else if (alt && key == Key.Up) GoUp();
         else if (key == Key.F5) Refresh();
         else if (key == Key.Escape && search.Text.Length > 0) search.Clear();
-        else if (key == Key.Escape && selection.Count > 0) { selection.Clear(); RefreshSelection(); }
+        else if (key == Key.Escape && selection.Count > 0) ClearFileSelection();
         else if (text) return;
-        else if (ctrl && key == Key.A) { selection.UnionWith(drawnItems.Keys); RefreshSelection(); }
+        else if (ctrl && key == Key.A) SelectAllFiles();
         else if (ctrl && key is Key.C or Key.X) Stage(selection.ToArray(), key == Key.X);
         else if (ctrl && key == Key.V) Paste(Location);
         else if (ctrl && shift && key == Key.N && Directory.Exists(Location)) CreateItem(Location, true);
