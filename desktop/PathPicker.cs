@@ -71,6 +71,7 @@ sealed partial class FylrWindow
         var loading = false;
         string? folder = null;
         string[]? result = null;
+        var useWindowsPicker = false;
         var selectedView = prefs.Layouts.TryGetValue("folders", out var savedView) && Views.Contains(savedView) ? savedView : "Details";
         FileEntry[] entries = [];
         ObservableCollection<FileEntry> displayed = [];
@@ -144,11 +145,16 @@ sealed partial class FylrWindow
             {
                 Interval = TimeSpan.FromMilliseconds(150)
             };
-            visibilityCheck.Tick += (_, _) => { if (!hiddenOwner.IsActive) dialog.Close(); };
+            visibilityCheck.Tick += (_, _) =>
+            {
+                if (hiddenOwner.IsActive) return;
+                useWindowsPicker = true;
+                dialog.Close();
+            };
             dialog.Loaded += (_, _) => visibilityCheck.Start();
             dialog.Closed += (_, _) => visibilityCheck.Stop();
         }
-        dialog.MinWidth = 430;
+        dialog.MinWidth = externalOwner.HasValue ? 520 : 430;
         dialog.MinHeight = 330;
         var confirm = PickerAction(saving ? "\uE74E" : chooseFolder ? "\uE8B7" : "\uE8E5",
             saving ? "Save" : chooseFolder ? "Choose folder" : allowMultiple ? "Open selected files" : "Open", () => { });
@@ -158,11 +164,20 @@ sealed partial class FylrWindow
         confirm.IsDefault = true;
         confirm.IsEnabled = false;
         Put(footer, confirm, Dock.Right);
-        var cancel = PickerAction(externalOwner.HasValue ? "\uE8A7" : "\uE711",
-            externalOwner.HasValue ? "Use Windows picker" : "Cancel", () => dialog.DialogResult = false);
+        var cancel = PickerAction("\uE711", "Cancel", () => dialog.DialogResult = false);
         cancel.IsCancel = true;
         cancel.Margin = new Thickness(0, 0, 7, 0);
         Put(footer, cancel, Dock.Right);
+        if (externalOwner.HasValue)
+        {
+            var windowsPicker = PickerAction("\uE8A7", "Use Windows picker", () =>
+            {
+                useWindowsPicker = true;
+                dialog.DialogResult = false;
+            });
+            windowsPicker.Margin = new Thickness(0, 0, 7, 0);
+            Put(footer, windowsPicker, Dock.Right);
+        }
         up.Click += (_, _) =>
         {
             if (folder != null) _ = Browse(Directory.GetParent(folder)?.FullName);
@@ -266,7 +281,11 @@ sealed partial class FylrWindow
             if (!dialog.IsVisible || request != initialRequest) return;
             _ = Browse(string.IsNullOrWhiteSpace(initial) ? null : initial);
         };
-        if (dialog.ShowDialog() != true || result == null) return null;
+        if (dialog.ShowDialog() != true || result == null)
+        {
+            if (!useWindowsPicker) hiddenOwner?.CancelOriginal();
+            return null;
+        }
         if (!chooseFolder && !saving) filePickerDirectory = Path.GetDirectoryName(result[0]);
         return result;
 

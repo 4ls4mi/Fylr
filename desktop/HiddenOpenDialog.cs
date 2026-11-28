@@ -16,6 +16,8 @@ sealed class HiddenOpenDialog : IDisposable
 {
     const string GuardArgument = "--restore-hidden-open-dialog";
     const int Hide = 0, ShowWithoutActivation = 8, Root = 2;
+    const uint CommandMessage = 0x0111;
+    const int CancelControlId = 2;
     const int GuardStartupTimeout = 1800, GuardArmTimeout = 350;
     const int VisibilityTimeout = 300, GuardExitTimeout = 250;
     static readonly ConcurrentDictionary<int, byte> recoveryProcesses = new();
@@ -46,6 +48,18 @@ sealed class HiddenOpenDialog : IDisposable
     }
 
     public static bool IsRecoveryProcess(int processId) => recoveryProcesses.ContainsKey(processId);
+
+    public void CancelOriginal()
+    {
+        if (!IsActive) return;
+        var cancelButton = GetDlgItem(target.Window, CancelControlId);
+        if (cancelButton == IntPtr.Zero || !IsWindowEnabled(cancelButton) ||
+            !PostMessageW(target.Window, CommandMessage, (IntPtr)CancelControlId, cancelButton)) return;
+
+        // Let the native dialog close before the recovery guard is released.
+        var elapsed = Stopwatch.StartNew();
+        while (target.IsCurrent && elapsed.ElapsedMilliseconds < VisibilityTimeout) Thread.Sleep(10);
+    }
 
     public static void SetGuardPrewarmingEnabled(bool enabled)
     {
@@ -168,7 +182,7 @@ sealed class HiddenOpenDialog : IDisposable
         {
             if (disposed) return;
             disposed = true;
-            needsRestore = hidePosted;
+            needsRestore = hidePosted && target.IsCurrent;
         }
 
         try
@@ -413,6 +427,10 @@ sealed class HiddenOpenDialog : IDisposable
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     static extern int GetClassNameW(IntPtr window, StringBuilder name, int capacity);
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] static extern bool IsWindowEnabled(IntPtr window);
+    [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr window, int id);
+    [DllImport("user32.dll", ExactSpelling = true)] [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool PostMessageW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] static extern bool ShowWindowAsync(IntPtr window, int command);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] static extern bool SetForegroundWindow(IntPtr window);
