@@ -79,7 +79,7 @@ internal static class Setup
                 if (!Version.TryParse(SetupVersion(), out update)) throw new FormatException("Invalid Fylr setup version.");
                 var marker = Path.Combine(Bin, "version.txt");
                 if (File.Exists(marker) && Version.TryParse(File.ReadAllText(marker).Trim(), out installed) && update <= installed) return;
-                Install(null, null, null);
+                Install(null, null, null, null);
             }, 10000);
             if (restart != null) Open(Launcher, restart);
             return 0;
@@ -137,13 +137,16 @@ internal static class Setup
         bool launch = false;
         bool taskbar = false;
         bool installed = File.Exists(Launcher);
+        bool defaultWasEnabled = installed && ReadsFolderIntegrationChoice();
         var language = ReadInstallLanguage();
-        using (var dialog = Dialog())
+        using (var dialog = Dialog(56))
         {
             var picker = LanguagePicker(dialog, language);
             var desktop = Option(dialog, 124, installed && OwnsShortcut(DesktopLink));
             var start = Option(dialog, 180, !installed || OwnsShortcut(StartLink));
-            var pin = Option(dialog, 236, false);
+            var folderDefault = Option(dialog, 236, defaultWasEnabled);
+            folderDefault.Name = "DefaultFileManager";
+            var pin = Option(dialog, 292, false);
             var open = Option(dialog, 124, true);
             var install = ActionButton(dialog);
             bool finished = false;
@@ -152,10 +155,12 @@ internal static class Setup
                 LocalizeDialog(dialog, language, finished ? InstallerText.Installed : InstallerText.Install);
                 desktop.Text = language[InstallerText.DesktopShortcut];
                 start.Text = language[InstallerText.StartShortcut];
+                folderDefault.Text = language[InstallerText.DefaultFileManager];
                 pin.Text = language[InstallerText.TaskbarHelp];
                 open.Text = language[InstallerText.OpenAfterSetup];
                 LocalizeButton(dialog, install, language[finished ? InstallerText.Finish : InstallerText.Install]);
-                desktop.Visible = start.Visible = pin.Visible = picker.Visible = dialog.Controls["LanguageLabel"].Visible = !finished;
+                desktop.Visible = start.Visible = folderDefault.Visible = pin.Visible =
+                    picker.Visible = dialog.Controls["LanguageLabel"].Visible = !finished;
                 open.Visible = finished;
                 ((Control)dialog.CancelButton).Enabled = !finished;
             };
@@ -176,7 +181,8 @@ internal static class Setup
                             Open(DesktopRuntimeUrl, "");
                         return;
                     }
-                    WithLock(delegate { Install(desktop.Checked, start.Checked, language); });
+                    bool? useAsDefault = folderDefault.Checked == defaultWasEnabled ? (bool?)null : folderDefault.Checked;
+                    WithLock(delegate { Install(desktop.Checked, start.Checked, useAsDefault, language); });
                     taskbar = pin.Checked;
                     finished = true;
                     localize();
@@ -201,6 +207,14 @@ internal static class Setup
             MessageBox.Show(language[InstallerText.PinInstructions], "Fylr", MessageBoxButtons.OK, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1, language.DialogDirection);
         }
         else if (launch) Open(Launcher, "--show");
+    }
+
+    static bool ReadsFolderIntegrationChoice()
+    {
+        try { return Fylr.FolderAssociation.WantsIntegration(Launcher); }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+        catch (System.Security.SecurityException) { return false; }
     }
 
     static InstallerLanguage ReadInstallLanguage()
@@ -293,7 +307,7 @@ internal static class Setup
         }
     }
 
-    static void Install(bool? desktop, bool? start, InstallerLanguage language)
+    static void Install(bool? desktop, bool? start, bool? useAsDefault, InstallerLanguage language)
     {
         CheckInstallPaths();
         RequireFylrClosed();
@@ -352,7 +366,11 @@ internal static class Setup
         TryDelete(backupUninstaller);
         LegacyBrowserBridge.Unregister(DataRoot);
         // A restricted shell registration can be retried from Fylr Settings.
-        try { Fylr.FolderAssociation.Upgrade(Launcher); }
+        try
+        {
+            if (useAsDefault.HasValue) Fylr.FolderAssociation.SetEnabled(Launcher, useAsDefault.Value);
+            else Fylr.FolderAssociation.Upgrade(Launcher);
+        }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
         catch (System.Security.SecurityException) { }
@@ -542,12 +560,12 @@ internal static class Setup
         using (var process = Process.Start(start)) { }
     }
 
-    static Form Dialog()
+    static Form Dialog(int extraHeight = 0)
     {
         var dialog = new Form
         {
             Text = "Fylr",
-            ClientSize = new Size(600, 366),
+            ClientSize = new Size(600, 366 + extraHeight),
             AutoScaleMode = AutoScaleMode.Dpi,
             FormBorderStyle = FormBorderStyle.FixedDialog,
             StartPosition = FormStartPosition.CenterScreen,
@@ -557,7 +575,7 @@ internal static class Setup
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath)
         };
         dialog.Controls.Add(new Label { Name = "Heading", Font = new Font(SystemFonts.MessageBoxFont.FontFamily, 17), Bounds = new Rectangle(24, 20, 552, 52) });
-        var cancel = new Button { DialogResult = DialogResult.Cancel, Bounds = new Rectangle(448, 308, 128, 34) };
+        var cancel = new Button { DialogResult = DialogResult.Cancel, Bounds = new Rectangle(448, 308 + extraHeight, 128, 34) };
         dialog.Controls.Add(cancel);
         dialog.CancelButton = cancel;
         return dialog;
@@ -592,7 +610,7 @@ internal static class Setup
 
     static Button ActionButton(Form dialog)
     {
-        var button = new Button { Bounds = new Rectangle(310, 308, 128, 34) };
+        var button = new Button { Bounds = new Rectangle(310, ((Control)dialog.CancelButton).Top, 128, 34) };
         dialog.Controls.Add(button);
         dialog.AcceptButton = button;
         return button;

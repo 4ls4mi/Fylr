@@ -153,8 +153,8 @@ sealed partial class FylrWindow : Window
         if (args is ["--shell-folder", var shellFolder])
         {
             var folder = ResolveShellFolder(shellFolder, out var nativeFolder);
-            if (folder == null) return OpenNativeShellFolder(nativeFolder);
-            args = ["--show", folder];
+            if (folder == null && nativeFolder == null) return 2;
+            args = ["--show", folder ?? WindowsLocationPrefix + nativeFolder];
         }
         string? archive = null;
         if (args.Length != 0 && args[0] == "--open-zip")
@@ -167,7 +167,8 @@ sealed partial class FylrWindow : Window
         var savePicker = args.Length != 0 && args[0] == "--pick-save-path";
         var requestedLocation = archive != null ? Path.GetDirectoryName(archive) :
             output == null ? args.FirstOrDefault(arg => arg is not ("--show" or "--tray")) : args.Skip(screenshot + 2).FirstOrDefault();
-        var location = requestedLocation == "--this-pc" || (output != null && requestedLocation == Settings) ? requestedLocation :
+        var location = requestedLocation == "--this-pc" || WindowsLocationPath(requestedLocation) != null ||
+            (output != null && requestedLocation == Settings) ? requestedLocation :
             Directory.Exists(requestedLocation) ? Path.GetFullPath(requestedLocation) : null;
         var activation = new BrowserActivation(location, archive, requestedLocation == null && args.Contains("--tray"));
         using var instance = output == null && !savePicker ? new BrowserInstance(DataDirectory) : null;
@@ -209,20 +210,27 @@ sealed partial class FylrWindow : Window
         }
         if (activation.Location == "--this-pc") OpenThisPc();
         else if (activation.Location == Settings && visualTest) Navigate(Settings);
+        else if (activation.Location is { } shellPage && WindowsLocationPath(shellPage) != null)
+        {
+            if (existingWindow) OpenOrSelectLocation(shellPage);
+            else Navigate(shellPage);
+        }
         else if (activation.Location is { } path && Path.IsPathFullyQualified(path) && Directory.Exists(path))
         {
-            if (existingWindow)
-            {
-                var destination = Path.TrimEndingDirectorySeparator(path);
-                var tab = tabs.FindIndex(item => string.Equals(Path.TrimEndingDirectorySeparator(item.Location), destination,
-                    StringComparison.OrdinalIgnoreCase));
-                if (tab < 0) NewTab(path);
-                else if (tab != currentTab) SwitchTab(tab);
-            }
+            if (existingWindow) OpenOrSelectLocation(path);
             else Navigate(path);
         }
         if (activation.Archive is { } archive && Path.IsPathFullyQualified(archive) && IsZip(archive) && File.Exists(archive))
             Dispatcher.BeginInvoke(() => ShowQuickView(archive, zipActivation: true), DispatcherPriority.Loaded);
+    }
+
+    void OpenOrSelectLocation(string location)
+    {
+        var destination = Path.TrimEndingDirectorySeparator(location);
+        var tab = tabs.FindIndex(item => string.Equals(Path.TrimEndingDirectorySeparator(item.Location), destination,
+            StringComparison.OrdinalIgnoreCase));
+        if (tab < 0) NewTab(location);
+        else if (tab != currentTab) SwitchTab(tab);
     }
 
     FylrWindow(string? screenshot) : this(screenshot, pickerOnly: false) { }
@@ -268,9 +276,11 @@ sealed partial class FylrWindow : Window
         ApplyBackground();
         InitializeAppearanceMedia();
         InitializeMaterial();
+        InitializeFolderDefaultStatus();
         if (screenshot != null) Loaded += (_, _) => QueueScreenshot(screenshot);
         Closed += (_, _) =>
         {
+            ClearWindowsLocation();
             StopUpdates();
             DisposeTray();
             ShutdownServices();
@@ -325,7 +335,8 @@ sealed partial class FylrWindow : Window
         return brush;
     }
 
-    static bool IsFolderOrPage(string path) => path is Home or Favorites or Recent or Tags or Network or Settings || Directory.Exists(path);
+    static bool IsFolderOrPage(string path) => path is Home or Favorites or Recent or Tags or Network or Settings ||
+        WindowsLocationPath(path) != null || Directory.Exists(path);
 
     static Thickness Box(double x, double y) => new(x, y, x, y);
     static TextBlock Text(string value, double size = 13, Brush? color = null, FontWeight? weight = null) => new()
@@ -376,7 +387,7 @@ sealed partial class FylrWindow : Window
         root.Children.Add(background);
         root.Children.Add(workspace);
         workspace.RowDefinitions.Add(new RowDefinition { Height = new GridLength(53) });
-        workspace.RowDefinitions.Add(new RowDefinition { Height = new GridLength(61) });
+        workspace.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         workspace.RowDefinitions.Add(new RowDefinition());
         workspace.RowDefinitions.Add(new RowDefinition { Height = new GridLength(32) });
         var sidebarColumn = new ColumnDefinition
@@ -458,8 +469,12 @@ sealed partial class FylrWindow : Window
         var toolSurface = FrameSurface(tools, "#19172A", "#18181229");
         toolSurface.BorderBrush = Edge;
         toolSurface.BorderThickness = new Thickness(0, 0, 0, 1);
-        Grid.SetColumnSpan(toolSurface, 2);
-        At(workspace, toolSurface, 1, 0);
+        toolSurface.Height = 61;
+        var toolbar = new StackPanel();
+        toolbar.Children.Add(toolSurface);
+        toolbar.Children.Add(BuildFolderDefaultBanner());
+        Grid.SetColumnSpan(toolbar, 2);
+        At(workspace, toolbar, 1, 0);
 
         var navScroll = new ScrollViewer { Content = sidebar, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         var navSurface = FrameSurface(navScroll, "#19172A", "#22141025", 0, new Thickness(8, 16, 9, 10));
@@ -472,7 +487,10 @@ sealed partial class FylrWindow : Window
         contentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var page = new DockPanel { LastChildFill = true };
         Put(page, header, Dock.Top);
-        Put(page, scroll);
+        var pageContent = new Grid();
+        pageContent.Children.Add(scroll);
+        pageContent.Children.Add(windowsLocationContent);
+        Put(page, pageContent);
         At(contentGrid, page, 0, 0);
         Grid.SetRowSpan(page, 2);
         previewBorder = FrameSurface(new ScrollViewer { Content = preview, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
@@ -525,7 +543,7 @@ sealed partial class FylrWindow : Window
         address.GotKeyboardFocus += (_, _) =>
         {
             address.IsReadOnly = false;
-            address.Text = Location.StartsWith('@') ? "" : Location;
+            address.Text = WindowsLocationPath(Location) ?? (Location.StartsWith('@') ? "" : Location);
             address.SelectAll();
         };
         address.LostKeyboardFocus += (_, _) => ResetAddress();
@@ -539,7 +557,7 @@ sealed partial class FylrWindow : Window
         };
         At(bar, address, 0, 0);
 
-        copyAddressButton = IconButton("\uE8C8", "Copy full path", () => CopyText(Location));
+        copyAddressButton = IconButton("\uE8C8", "Copy full path", () => CopyText(WindowsLocationPath(Location) ?? Location));
         var pasteAddressButton = IconButton("\uE77F", "Paste path", PasteAddress);
         foreach (var button in new[] { copyAddressButton, pasteAddressButton })
         {
@@ -571,6 +589,7 @@ sealed partial class FylrWindow : Window
     void ResetAddress()
     {
         var hasPath = !Location.StartsWith('@');
+        var shellPath = WindowsLocationPath(Location);
         address.IsReadOnly = true;
         address.Text = hasPath ? Location : LabelFor(Location);
         address.CaretIndex = 0;
@@ -578,7 +597,7 @@ sealed partial class FylrWindow : Window
         address.ToolTip = hasPath
             ? new TextBlock { Text = Location, TextWrapping = TextWrapping.Wrap, MaxWidth = 620 }
             : "Type a path and press Enter (Ctrl+L)";
-        if (copyAddressButton != null) copyAddressButton.IsEnabled = hasPath;
+        if (copyAddressButton != null) copyAddressButton.IsEnabled = hasPath || shellPath != null;
     }
 
     void RenderTabs()
@@ -669,6 +688,9 @@ sealed partial class FylrWindow : Window
         SideLink(Recent, "Recent", "\uE823");
         SideLink(Tags, "Tags", "\uE8EC");
         SideLink(Network, "Network", "\uE968");
+        SideLabel("WINDOWS", 22);
+        foreach (var (path, label, glyph) in WindowsLocations)
+            SideLink(WindowsLocationPrefix + path, label, glyph);
         SideLabel("THIS PC", 22);
         for (var i = 0; i < drives.Count; i++)
         {
@@ -722,18 +744,18 @@ sealed partial class FylrWindow : Window
         sidebar.Children.Add(button);
     }
 
-    string LabelFor(string location) => location switch
+    string LabelFor(string location) => WindowsLocationLabel(location) ?? (location switch
     {
         Home => "Home", Favorites => "Favourites", Recent => "Recent", Tags => "Tags", Network => "Network",
         Settings => "Settings", Search => "Search", _ => drives.Find(d => d.Name.Equals(location, StringComparison.OrdinalIgnoreCase)) is DriveInfo drive
             ? $"{DriveTitle(drive)} ({drive.Name[..2]})" : Path.GetFileName(location.TrimEnd(Path.DirectorySeparatorChar)) is { Length: > 0 } name ? name : location
-    };
+    });
 
-    static string IconFor(string location) => location switch
+    static string IconFor(string location) => WindowsLocationGlyph(location) ?? (location switch
     {
         Home => "\uE80F", Favorites => "\uE734", Recent => "\uE823", Tags => "\uE8EC", Network => "\uE968", Settings => "\uE713", Search => "\uE721",
         _ => Path.GetPathRoot(location)?.Equals(location, StringComparison.OrdinalIgnoreCase) == true ? "\uEDA2" : "\uE838"
-    };
+    });
 
     void Navigate(string destination, bool preserveSearch = false)
     {
@@ -819,6 +841,7 @@ sealed partial class FylrWindow : Window
 
     void GoUp()
     {
+        if (shownWindowsLocation != null && NavigateWindowsLocation(windowsLocationParent)) return;
         if (Location.StartsWith('@')) return;
         Navigate(Directory.GetParent(Location)?.FullName ?? Home);
     }
@@ -826,8 +849,19 @@ sealed partial class FylrWindow : Window
     void OpenAddress(string value)
     {
         var path = Environment.ExpandEnvironmentVariables(value.Trim().Trim('"'));
-        if (Directory.Exists(path)) Navigate(Path.GetFullPath(path));
-        else if (File.Exists(path)) OpenPath(path);
+        if (path.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) || path.StartsWith("::", StringComparison.Ordinal))
+        {
+            var target = ResolveShellFolder(path, out var native);
+            if (target == "--this-pc") OpenThisPc();
+            else if (native != null) Navigate(WindowsLocationPrefix + native);
+            else Notify("Windows could not find that location.");
+        }
+        else if (Directory.Exists(path)) Navigate(Path.GetFullPath(path));
+        else if (File.Exists(path))
+        {
+            if (!path.EndsWith(".library-ms", StringComparison.OrdinalIgnoreCase) || !NavigateWindowsLocation(path))
+                OpenPath(path);
+        }
         else if (path.Length != 0) Notify("Windows could not find that location.");
     }
 

@@ -11,9 +11,10 @@ namespace Fylr
     internal static class FolderAssociation
     {
         const string Classes = @"Software\Classes";
+        const string ChoiceKey = @"Software\Fylr\FolderIntegration";
         const string Clsid = "CLSID";
         const string ThisPc = Clsid + @"\{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
-        const string ExplorerShortcut = Clsid + @"\{52205FD8-5DFB-447D-801A-D0B52F2E83E1}\shell\opennewwindow\command";
+        const string LegacyExplorerShortcut = Clsid + @"\{52205FD8-5DFB-447D-801A-D0B52F2E83E1}\shell\opennewwindow\command";
         const string DelegateExecute = "DelegateExecute";
         const string DirectoryClass = "Directory", DriveClass = "Drive";
         const string Verb = "Fylr.OpenFolder";
@@ -26,74 +27,111 @@ namespace Fylr
         const uint ShellItemIdList = 0;
         const RegistryValueOptions RawValue = RegistryValueOptions.DoNotExpandEnvironmentNames;
         static readonly string[] Associations = { DirectoryClass, DriveClass, ThisPc };
-        static readonly string[] PhysicalFolderClasses = { DirectoryClass, DriveClass };
-        static readonly string[] FolderRequests = { "open", "explore" };
-        static readonly string[] ExplorerCommands = {
-            @"Folder\shell\open\command", @"Folder\shell\explore\command", ExplorerShortcut
+        static readonly string[] LegacyFolderRequests = {
+            @"Directory\shell\open", @"Directory\shell\explore", @"Drive\shell\open", @"Drive\shell\explore"
+        };
+        static readonly string[] LegacyExplorerCommands = {
+            @"Folder\shell\open\command", @"Folder\shell\explore\command", LegacyExplorerShortcut
         };
         static readonly object MissingDefault = new object();
 
         internal static bool IsEnabled(string launcher)
         {
-            using (var classes = Registry.CurrentUser.OpenSubKey(Classes))
-                return classes != null && IsEnabled(classes, launcher);
+            return IsEnabled(Registry.ClassesRoot, launcher);
+        }
+
+        internal static bool WantsIntegration(string launcher)
+        {
+            return WantsIntegration(Registry.CurrentUser, launcher);
+        }
+
+        internal static bool WantsIntegration(RegistryKey user, string launcher)
+        {
+            return ReadChoice(user, launcher) ?? HasUserRegistration(user, launcher);
+        }
+
+        static bool HasUserRegistration(RegistryKey user, string launcher)
+        {
+            using (var classes = user.OpenSubKey(Classes))
+                return classes != null && HasRegistration(classes, launcher);
+        }
+
+        static bool? ReadChoice(RegistryKey user, string launcher)
+        {
+            using (var choices = user.OpenSubKey(ChoiceKey))
+            {
+                var enabled = choices == null ? null : choices.GetValue(launcher) as int?;
+                return enabled.HasValue ? (bool?)(enabled.Value != 0) : null;
+            }
+        }
+
+        static void SaveChoice(RegistryKey user, string launcher, bool enabled)
+        {
+            using (var choices = user.CreateSubKey(ChoiceKey))
+                choices.SetValue(launcher, enabled ? 1 : 0, RegistryValueKind.DWord);
         }
 
         internal static bool IsEnabled(RegistryKey classes, string launcher)
         {
             foreach (var association in Associations)
-                if (!IsEnabled(classes, association, launcher)) return false;
+                if (!UsesDefaultVerb(classes, association, launcher)) return false;
             return true;
         }
 
-        static bool IsEnabled(RegistryKey classes, string association, string launcher)
+        static bool UsesDefaultVerb(RegistryKey classes, string association, string launcher)
         {
             using (var shell = classes.OpenSubKey(association + @"\shell"))
             {
                 if (shell == null || !IsDefault(shell)) return false;
                 using (var verb = shell.OpenSubKey(Verb))
                 using (var command = shell.OpenSubKey(Verb + @"\command"))
-                    return verb != null && Owns(verb, launcher) && command != null &&
-                        Matches(command, "", Command(association, launcher));
+                    return verb != null && command != null && Owns(verb, launcher) && !HasAlternateHandler(verb) &&
+                        !HasValue(verb, "LegacyDisable") && !HasValue(verb, ProgrammaticOnly) &&
+                        UsesCommand(command, Command(association, launcher));
             }
         }
 
         internal static void SetEnabled(string launcher, bool enabled)
         {
-            MutateClasses(enabled, classes => HasManagedVerb(classes, launcher),
-                classes => SetEnabled(classes, launcher, enabled));
+            WithRegistrationLock(() =>
+            {
+                try { SetUserIntegration(Registry.CurrentUser, launcher, enabled); }
+                finally { SHChangeNotify(ShellAssociationsChanged, ShellItemIdList, IntPtr.Zero, IntPtr.Zero); }
+            });
+        }
+
+        internal static void SetUserIntegration(RegistryKey user, string launcher, bool enabled)
+        {
+            using (var classes = enabled ? user.CreateSubKey(Classes) : user.OpenSubKey(Classes, true))
+                if (classes != null) SetEnabled(classes, launcher, enabled);
+            SaveChoice(user, launcher, enabled);
         }
 
         internal static void Upgrade(string launcher)
         {
-            MutateClasses(false, classes => UsesFylrForPhysicalFolders(classes, launcher), classes => Upgrade(classes, launcher));
-        }
-
-        internal static void Upgrade(RegistryKey classes, string launcher)
-        {
-            if (!UsesFylrForPhysicalFolders(classes, launcher)) return;
-            if (CanAddThisPc(classes, launcher)) Register(classes, ThisPc, launcher);
-            RegisterFolderRequests(classes, launcher);
-            RegisterExplorerCommands(classes, launcher);
-        }
-
-        static bool UsesFylrForPhysicalFolders(RegistryKey classes, string launcher)
-        {
-            return IsEnabled(classes, DirectoryClass, launcher) && IsEnabled(classes, DriveClass, launcher);
-        }
-
-        static bool CanAddThisPc(RegistryKey classes, string launcher)
-        {
-            using (var shell = classes.OpenSubKey(ThisPc + @"\shell"))
+            WithRegistrationLock(() =>
             {
-                if (shell == null) return true;
-                if (Array.IndexOf(shell.GetValueNames(), "") >= 0) return false;
-                using (var verb = shell.OpenSubKey(Verb))
-                    return verb == null || CanManage(verb, ThisPc, launcher);
+                try { Upgrade(Registry.CurrentUser, launcher); }
+                finally { SHChangeNotify(ShellAssociationsChanged, ShellItemIdList, IntPtr.Zero, IntPtr.Zero); }
+            });
+        }
+
+        internal static void Upgrade(RegistryKey user, string launcher)
+        {
+            using (var classes = user.OpenSubKey(Classes, true))
+            {
+                if (classes == null) return;
+                try
+                {
+                    // Remember older opt-ins before removing legacy commands. Leave selected defaults as found.
+                    if (!ReadChoice(user, launcher).HasValue && HasRegistration(classes, launcher))
+                        SaveChoice(user, launcher, true);
+                }
+                finally { RestoreLegacyCommands(classes, launcher); }
             }
         }
 
-        static void MutateClasses(bool create, Func<RegistryKey, bool> canChange, Action<RegistryKey> change)
+        static void WithRegistrationLock(Action change)
         {
             using (var gate = new Mutex(false, @"Local\FylrFolderAssociation"))
             {
@@ -101,37 +139,20 @@ namespace Fylr
                 try { entered = gate.WaitOne(TimeSpan.FromSeconds(5)); }
                 catch (AbandonedMutexException) { entered = true; }
                 if (!entered) throw new IOException("Another Fylr window is changing this setting.");
-                try
-                {
-                    if (!create)
-                    {
-                        using (var existing = Registry.CurrentUser.OpenSubKey(Classes))
-                            if (existing == null || !canChange(existing)) return;
-                    }
-                    using (var classes = create ? Registry.CurrentUser.CreateSubKey(Classes) : Registry.CurrentUser.OpenSubKey(Classes, true))
-                    {
-                        if (classes == null) return;
-                        try { change(classes); }
-                        finally { SHChangeNotify(ShellAssociationsChanged, ShellItemIdList, IntPtr.Zero, IntPtr.Zero); }
-                    }
-                }
+                try { change(); }
                 finally { gate.ReleaseMutex(); }
             }
         }
 
-        static bool HasManagedVerb(RegistryKey classes, string launcher)
+        internal static bool HasRegistration(RegistryKey classes, string launcher)
         {
             foreach (var association in Associations)
-            {
                 using (var verb = classes.OpenSubKey(association + @"\shell\" + Verb))
-                    if (verb != null && CanManage(verb, association, launcher)) return true;
-            }
-            foreach (var path in FolderRequestPaths())
-            {
+                    if (verb != null && Owns(verb, launcher)) return true;
+            foreach (var path in LegacyFolderRequests)
                 using (var verb = classes.OpenSubKey(path))
-                    if (verb != null && CanManage(verb, DirectoryClass, launcher)) return true;
-            }
-            foreach (var path in ExplorerCommands)
+                    if (verb != null && Owns(verb, launcher)) return true;
+            foreach (var path in LegacyExplorerCommands)
                 using (var command = classes.OpenSubKey(path))
                     if (command != null && Owns(command, launcher)) return true;
             return false;
@@ -139,132 +160,76 @@ namespace Fylr
 
         internal static void SetEnabled(RegistryKey classes, string launcher, bool enabled)
         {
+            RestoreLegacyCommands(classes, launcher);
             if (!enabled)
             {
-                foreach (var path in ExplorerCommands) RestoreExplorerCommand(classes, path, launcher);
-                foreach (var path in FolderRequestPaths()) RestoreFolderRequest(classes, path, launcher);
                 foreach (var association in Associations) Restore(classes, association, launcher);
                 return;
             }
 
             var changed = new List<string>();
-            IEnumerable<string> folderRequests = new string[0];
             try
             {
                 foreach (var association in Associations)
                     if (Register(classes, association, launcher)) changed.Add(association);
-                folderRequests = RegisterFolderRequests(classes, launcher);
-                RegisterExplorerCommands(classes, launcher);
             }
             catch
             {
-                foreach (var path in folderRequests) RestoreFolderRequest(classes, path, launcher);
                 foreach (var association in changed) Restore(classes, association, launcher);
                 throw;
             }
         }
 
-        static IEnumerable<string> FolderRequestPaths()
+        static void RestoreLegacyCommands(RegistryKey classes, string launcher)
         {
-            foreach (var association in PhysicalFolderClasses)
-                foreach (var request in FolderRequests)
-                    yield return association + @"\shell\" + request;
+            // Generic Folder verbs also cover virtual Windows locations such as Control Panel.
+            foreach (var path in LegacyExplorerCommands) RestoreLegacyExplorerCommand(classes, path, launcher);
+            foreach (var path in LegacyFolderRequests) RestoreLegacyFolderRequest(classes, path, launcher);
         }
 
-        static void RegisterExplorerCommands(RegistryKey classes, string launcher)
-        {
-            var added = new List<string>();
-            try
-            {
-                foreach (var path in ExplorerCommands)
-                {
-                    using (var existing = classes.OpenSubKey(path))
-                        if (existing != null && (existing.ValueCount != 0 || existing.SubKeyCount != 0)) continue;
-                    using (var command = classes.CreateSubKey(path))
-                    {
-                        if (command.ValueCount != 0 || command.SubKeyCount != 0) continue;
-                        added.Add(path);
-                        command.SetValue(Owner, launcher, RegistryValueKind.String);
-                        command.SetValue("", ExplorerCommand(path, launcher), RegistryValueKind.String);
-                        // Suppress the inherited Explorer delegate so the per-user command is used.
-                        command.SetValue(DelegateExecute, "", RegistryValueKind.String);
-                    }
-                }
-            }
-            catch
-            {
-                foreach (var path in added) RestoreExplorerCommand(classes, path, launcher);
-                throw;
-            }
-        }
-
-        static void RestoreExplorerCommand(RegistryKey classes, string path, string launcher)
+        static void RestoreLegacyExplorerCommand(RegistryKey classes, string path, string launcher)
         {
             using (var command = classes.OpenSubKey(path, true))
             {
-                if (command == null || !Owns(command, launcher)) return;
-                var target = command.GetValue("", null, RawValue);
-                var handler = command.GetValue(DelegateExecute, null, RawValue);
-                if ((target != null && !SameValue(target, ExplorerCommand(path, launcher))) ||
-                    (handler != null && !SameValue(handler, ""))) return;
-                command.DeleteValue("", false);
-                command.DeleteValue(DelegateExecute, false);
-                command.DeleteValue(Owner, false);
-            }
-            DeleteEmptyKey(classes, path);
-        }
-
-        static string ExplorerCommand(string path, string launcher)
-        {
-            return "\"" + launcher + (path == ExplorerShortcut ? "\" --show" : "\" --shell-folder \"%1\\.\"");
-        }
-
-        static List<string> RegisterFolderRequests(RegistryKey classes, string launcher)
-        {
-            var added = new List<string>();
-            try
-            {
-                foreach (var path in FolderRequestPaths())
+                if (command != null)
                 {
-                    using (var userVerb = classes.OpenSubKey(path))
-                    using (var machineVerb = Registry.LocalMachine.OpenSubKey(Classes + @"\" + path))
-                        if (userVerb != null || machineVerb != null) continue;
-
-                    using (var verb = classes.CreateSubKey(path))
-                    {
-                        if (verb.ValueCount != 0 || verb.SubKeyCount != 0) continue;
-                        added.Add(path);
-                        verb.SetValue(Owner, launcher, RegistryValueKind.String);
-                        verb.SetValue(ProgrammaticOnly, "", RegistryValueKind.String);
-                        using (var command = verb.CreateSubKey("command"))
-                            command.SetValue("", Command(DirectoryClass, launcher), RegistryValueKind.String);
-                    }
+                    var legacyCommand = "\"" + launcher +
+                        (path == LegacyExplorerShortcut ? "\" --show" : "\" --shell-folder \"%1\\.\"");
+                    if (!Owns(command, launcher) || !MissingOrMatches(command, "", legacyCommand)) return;
+                    command.DeleteValue("", false);
+                    if (Matches(command, DelegateExecute, "")) command.DeleteValue(DelegateExecute, false);
+                    command.DeleteValue(Owner, false);
                 }
             }
-            catch
-            {
-                foreach (var path in added)
-                {
-                    RestoreFolderRequest(classes, path, launcher);
-                    DeleteEmptyKey(classes, path);
-                }
-                throw;
-            }
-            return added;
+            PruneLegacyBranch(classes, path);
         }
 
-        static void RestoreFolderRequest(RegistryKey classes, string path, string launcher)
+        static void RestoreLegacyFolderRequest(RegistryKey classes, string path, string launcher)
         {
             using (var verb = classes.OpenSubKey(path, true))
             {
-                if (verb == null || !CanManage(verb, DirectoryClass, launcher)) return;
-                using (var command = verb.OpenSubKey("command", true))
-                    if (command != null) command.DeleteValue("", false);
-                verb.DeleteValue(Owner, false);
-                if (Matches(verb, ProgrammaticOnly, "")) verb.DeleteValue(ProgrammaticOnly, false);
+                if (verb != null)
+                {
+                    if (!Owns(verb, launcher)) return;
+                    using (var command = verb.OpenSubKey("command", true))
+                    {
+                        if (command != null && !MissingOrMatches(command, "", Command(DirectoryClass, launcher))) return;
+                        if (command != null) command.DeleteValue("", false);
+                    }
+                    verb.DeleteValue(Owner, false);
+                    if (Matches(verb, ProgrammaticOnly, "")) verb.DeleteValue(ProgrammaticOnly, false);
+                }
             }
-            DeleteEmptyKey(classes, path + @"\command");
-            DeleteEmptyKey(classes, path);
+            PruneLegacyBranch(classes, path + @"\command");
+        }
+
+        static void PruneLegacyBranch(RegistryKey classes, string path)
+        {
+            while (path.Length > 0 && path != Clsid && DeleteEmptyKey(classes, path))
+            {
+                var separator = path.LastIndexOf('\\');
+                path = separator < 0 ? "" : path.Substring(0, separator);
+            }
         }
 
         static bool Register(RegistryKey classes, string association, string launcher)
@@ -351,7 +316,7 @@ namespace Fylr
             using (var shell = classes.OpenSubKey(association + @"\shell", true))
             {
                 if (shell == null) return;
-                using (var verb = shell.OpenSubKey(Verb))
+                using (var verb = shell.OpenSubKey(Verb, true))
                 {
                     if (verb == null || !CanManage(verb, association, launcher)) return;
                     created = verb.GetValue(Created) as int? ?? 0;
@@ -361,8 +326,16 @@ namespace Fylr
                         if (previous == null) shell.DeleteValue("", false);
                         else shell.SetValue("", previous, verb.GetValueKind(Previous));
                     }
+                    using (var command = verb.OpenSubKey("command", true))
+                        if (command != null) command.DeleteValue("", false);
+                    verb.DeleteValue(Owner, false);
+                    verb.DeleteValue(Created, false);
+                    verb.DeleteValue(Previous, false);
+                    if (Matches(verb, "MUIVerb", "Open in Fylr")) verb.DeleteValue("MUIVerb", false);
+                    if (Matches(verb, "Icon", "\"" + launcher + "\",0")) verb.DeleteValue("Icon", false);
                 }
-                shell.DeleteSubKeyTree(Verb, false);
+                DeleteEmptyKey(shell, Verb + @"\command");
+                DeleteEmptyKey(shell, Verb);
             }
             Prune(classes, association, created);
         }
@@ -374,21 +347,46 @@ namespace Fylr
             if (association == ThisPc && (created & CreatedClsid) != 0) DeleteEmptyKey(classes, Clsid);
         }
 
-        static void DeleteEmptyKey(RegistryKey classes, string path)
+        static bool DeleteEmptyKey(RegistryKey classes, string path)
         {
             using (var key = classes.OpenSubKey(path))
-                if (key == null || key.SubKeyCount != 0 || key.ValueCount != 0) return;
+            {
+                if (key == null) return true;
+                if (key.SubKeyCount != 0 || key.ValueCount != 0) return false;
+            }
             classes.DeleteSubKey(path, false);
+            return true;
         }
 
         static bool CanManage(RegistryKey verb, string association, string launcher)
         {
-            if (!Owns(verb, launcher)) return false;
+            if (!Owns(verb, launcher) || HasAlternateHandler(verb)) return false;
             using (var command = verb.OpenSubKey("command"))
-            {
-                var value = command == null ? null : command.GetValue("", null, RawValue);
-                return value == null || string.Equals(value as string, Command(association, launcher), StringComparison.OrdinalIgnoreCase);
-            }
+                return command == null || (!HasAlternateHandler(command) && MissingOrMatches(command, "", Command(association, launcher)));
+        }
+
+        static bool UsesCommand(RegistryKey command, string target)
+        {
+            return Matches(command, "", target) && !HasAlternateHandler(command);
+        }
+
+        static bool HasAlternateHandler(RegistryKey key)
+        {
+            if (!MissingOrMatches(key, DelegateExecute, "") || !MissingOrMatches(key, "ExplorerCommandHandler", "")) return true;
+            using (var dropTarget = key.OpenSubKey("DropTarget"))
+            using (var dde = key.OpenSubKey("ddeexec"))
+                return dropTarget != null || dde != null;
+        }
+
+        static bool HasValue(RegistryKey key, string name)
+        {
+            return !ReferenceEquals(key.GetValue(name, MissingDefault, RawValue), MissingDefault);
+        }
+
+        static bool MissingOrMatches(RegistryKey key, string name, string expected)
+        {
+            var value = key.GetValue(name, MissingDefault, RawValue);
+            return ReferenceEquals(value, MissingDefault) || SameValue(value, expected);
         }
 
         static bool Owns(RegistryKey verb, string launcher)

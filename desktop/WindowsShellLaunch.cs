@@ -1,14 +1,16 @@
 using System;
-using System.ComponentModel;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 
 namespace Fylr;
 
 sealed partial class FylrWindow
 {
     static readonly Guid ThisPcShellId = new("20D04FE0-3AEA-1069-A2D8-08002B30309D");
+    const string ShellObject = @"::\{[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\}";
+    static readonly Regex ShellObjectPath = new(@"\A" + ShellObject + @"(?:\\?" + ShellObject + @"|\\[0-9]{1,4})*\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     static string? ResolveShellFolder(string argument, out string? nativeFolder)
     {
@@ -27,22 +29,21 @@ sealed partial class FylrWindow
             if (id == ThisPcShellId) return "--this-pc";
             nativeFolder = "shell:::" + id.ToString("B");
         }
-        else if (shellPath.Length is > 0 and <= 80 && shellPath.All(char.IsAsciiLetterOrDigit))
+        else if (IsShellNamespaceTarget(shellPath))
             nativeFolder = "shell:" + shellPath;
         return null;
     }
 
-    static int OpenNativeShellFolder(string? folder)
+    static bool IsShellNamespaceTarget(string target)
     {
-        if (folder == null) return 2;
-        try
-        {
-            var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-            var explorer = new ProcessStartInfo(Path.Combine(windows, "explorer.exe")) { UseShellExecute = false };
-            explorer.ArgumentList.Add(folder);
-            using var process = Process.Start(explorer);
-            return process != null ? 0 : 2;
-        }
-        catch (Exception error) when (error is Win32Exception or InvalidOperationException) { return 2; }
+        if (target.Length is 0 or > 1024) return false;
+        if (IsNamedShellFolder(target) || ShellObjectPath.IsMatch(target)) return true;
+        var parts = target.Split('\\');
+        return parts.Length > 1 && (IsNamedShellFolder(parts[0]) || ShellObjectPath.IsMatch(parts[0])) &&
+            parts.Skip(1).All(part => ShellObjectPath.IsMatch(part) ||
+                (part is not ("" or "." or "..") && part.IndexOfAny(Path.GetInvalidFileNameChars()) < 0));
     }
+
+    static bool IsNamedShellFolder(string name) => name.Length is > 0 and <= 80 && name.All(char.IsAsciiLetterOrDigit);
+
 }

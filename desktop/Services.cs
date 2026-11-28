@@ -349,6 +349,13 @@ sealed partial class FylrWindow
 
     void Refresh()
     {
+        if (WindowsLocationPath(Location) != null)
+        {
+            if (RefreshWindowsLocation()) return;
+            ClearWindowsLocation();
+            RenderContent();
+            return;
+        }
         sizes.Clear();
         thumbnails.Clear();
         glimpses.Clear();

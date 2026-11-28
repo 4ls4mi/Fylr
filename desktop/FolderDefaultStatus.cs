@@ -1,0 +1,126 @@
+using System;
+using System.IO;
+using System.Security;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
+
+namespace Fylr;
+
+sealed partial class FylrWindow
+{
+    static string FolderLauncher => Path.Combine(InstallBin, "Fylr.exe");
+    Border? folderDefaultBanner;
+    CheckBox? folderDefaultSetting;
+
+    bool CanManageFolderDefault => !visualTest && InstalledForUpdates;
+
+    Border BuildFolderDefaultBanner()
+    {
+        var row = Horizontal();
+        var action = Capsule("\uE8B7", "Make Fylr the default", () => ChangeFolderDefault(true));
+        action.Margin = new Thickness(12, 0, 0, 0);
+        action.VerticalAlignment = VerticalAlignment.Center;
+        Put(row, action, Dock.Right);
+        var icon = Glyph("\uE7BA", 16, Violet);
+        icon.Margin = new Thickness(0, 0, 10, 0);
+        Put(row, icon);
+        var message = Text("Fylr is no longer the default file manager.", 13, Ink, FontWeights.SemiBold);
+        message.TextWrapping = TextWrapping.Wrap;
+        message.VerticalAlignment = VerticalAlignment.Center;
+        Put(row, message);
+        var banner = FrameSurface(row, "#2A2338", "#B0362847", 0, Box(18, 5));
+        banner.BorderBrush = Edge;
+        banner.BorderThickness = new Thickness(0, 0, 0, 1);
+        banner.Visibility = Visibility.Collapsed;
+        return folderDefaultBanner = banner;
+    }
+
+    void InitializeFolderDefaultStatus()
+    {
+        if (!CanManageFolderDefault) return;
+        var monitor = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+        {
+            Interval = TimeSpan.FromSeconds(4)
+        };
+        monitor.Tick += (_, _) => RefreshFolderDefaultStatus();
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible)
+            {
+                RefreshFolderDefaultStatus();
+                monitor.Start();
+            }
+            else monitor.Stop();
+        };
+        Activated += (_, _) => RefreshFolderDefaultStatus();
+        Closed += (_, _) => monitor.Stop();
+        RefreshFolderDefaultStatus();
+    }
+
+    Border FolderDefaultOptions()
+    {
+        var folderDefault = new CheckBox
+        {
+            Content = "Open folders, drives, and This PC in Fylr by default",
+            IsEnabled = CanManageFolderDefault,
+            Padding = new Thickness(5, 0, 0, 0)
+        };
+        folderDefaultSetting = folderDefault;
+        folderDefault.Click += (_, _) => ChangeFolderDefault(folderDefault.IsChecked == true);
+        var windowsDefaults = Capsule("\uE713", "Open Windows Default apps", () =>
+        {
+            try
+            {
+                WindowsDefaultApps.Register(FolderLauncher);
+                ShellExecute(WindowsDefaultApps.SettingsUri);
+            }
+            catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException)
+            { Notify("Windows could not register Fylr. " + error.Message); }
+        });
+        windowsDefaults.IsEnabled = folderDefault.IsEnabled;
+        windowsDefaults.HorizontalAlignment = HorizontalAlignment.Left;
+        var options = new StackPanel();
+        options.Children.Add(folderDefault);
+        options.Children.Add(windowsDefaults);
+        RefreshFolderDefaultStatus();
+        return SettingCard("Default file manager", folderDefault.IsEnabled
+            ? "Open folders, drives, and This PC in Fylr, even when Fylr is closed. Use Windows Default apps to choose a ZIP handler."
+            : "Install Fylr to use it as your default file manager.", options);
+    }
+
+    bool? RefreshFolderDefaultStatus()
+    {
+        if (!CanManageFolderDefault) return null;
+        bool active, requested;
+        try
+        {
+            active = FolderAssociation.IsEnabled(FolderLauncher);
+            requested = FolderAssociation.WantsIntegration(FolderLauncher);
+        }
+        catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException)
+        { return null; }
+
+        if (folderDefaultSetting != null) folderDefaultSetting.IsChecked = requested;
+        if (folderDefaultBanner != null)
+            folderDefaultBanner.Visibility = requested && !active ? Visibility.Visible : Visibility.Collapsed;
+        return active;
+    }
+
+    void ChangeFolderDefault(bool enabled)
+    {
+        if (!CanManageFolderDefault) return;
+        try
+        {
+            FolderAssociation.SetEnabled(FolderLauncher, enabled);
+        }
+        catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException)
+        {
+            RefreshFolderDefaultStatus();
+            Notify("Windows could not change the default file manager. " + error.Message);
+            return;
+        }
+        if (RefreshFolderDefaultStatus() == false && enabled)
+            Notify("Windows or another app still controls one or more folder actions.");
+    }
+}

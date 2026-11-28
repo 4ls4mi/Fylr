@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using System.Linq;
-using System.Security;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -17,41 +16,7 @@ sealed partial class FylrWindow
         page.Children.Add(SettingCard("Updates", $"Version {UpdateChannel.CurrentVersion.ToString(3)}", UpdateSettingsOptions()));
         page.Children.Add(SettingCard("Startup and system tray", "", StartupAndTrayOptions()));
 
-        var folderLauncher = Path.Combine(InstallBin, "Fylr.exe");
-        var folderDefault = new CheckBox
-        {
-            Content = "Open folders, drives, and This PC in Fylr by default",
-            IsEnabled = InstalledForUpdates && !visualTest,
-            Padding = new Thickness(5, 0, 0, 0)
-        };
-        folderDefault.IsChecked = folderDefault.IsEnabled && ReadsFylrFolderDefault(folderLauncher);
-        folderDefault.Click += (_, _) =>
-        {
-            if (!folderDefault.IsEnabled) return;
-            try { FolderAssociation.SetEnabled(folderLauncher, folderDefault.IsChecked == true); }
-            catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException)
-            { Notify("Windows could not change the default file manager. " + error.Message); }
-            folderDefault.IsChecked = ReadsFylrFolderDefault(folderLauncher);
-        };
-        var windowsDefaults = Capsule("\uE713", "Open Windows Default apps", () =>
-        {
-            try
-            {
-                WindowsDefaultApps.Register(folderLauncher);
-                ShellExecute(WindowsDefaultApps.SettingsUri);
-            }
-            catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException)
-            { Notify("Windows could not register Fylr. " + error.Message); }
-        });
-        windowsDefaults.IsEnabled = folderDefault.IsEnabled;
-        windowsDefaults.HorizontalAlignment = HorizontalAlignment.Left;
-        var defaults = new StackPanel();
-        defaults.Children.Add(folderDefault);
-        defaults.Children.Add(windowsDefaults);
-        page.Children.Add(SettingCard("Default file manager",
-            folderDefault.IsEnabled
-                ? "Turn on folder handling here, including Explorer shortcuts such as Win+E. Choose the default app for ZIP files in Windows Settings."
-                : "Install Fylr to use it as your default file manager.", defaults));
+        page.Children.Add(FolderDefaultOptions());
 
         var switches = new StackPanel();
         switches.Children.Add(Toggle("Group files by type", prefs.Group, value => prefs.Group = value));
@@ -183,12 +148,6 @@ sealed partial class FylrWindow
         var card = Pill(group, Surface, 12, new Thickness(16), Edge);
         card.Margin = new Thickness(0, 0, 0, 11);
         return card;
-    }
-
-    static bool ReadsFylrFolderDefault(string launcher)
-    {
-        try { return FolderAssociation.IsEnabled(launcher); }
-        catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException) { return false; }
     }
 
     CheckBox Toggle(string label, bool on, Action<bool> change)

@@ -26,13 +26,26 @@ sealed class ShellMenu : IDisposable
 
     public static ShellMenu? Open(IntPtr owner, string path)
     {
-        IntPtr absolute = IntPtr.Zero;
+        if (SHParseDisplayName(path, IntPtr.Zero, out var absolute, 0, out _) < 0) return null;
+        try { return Open(owner, absolute); }
+        finally { Marshal.FreeCoTaskMem(absolute); }
+    }
+
+    public static ShellMenu? Open(IntPtr owner, byte[] item)
+    {
+        var absolute = WindowsNamespaceItems.AllocateIdList(item);
+        if (absolute == IntPtr.Zero) return null;
+        try { return Open(owner, absolute); }
+        finally { Marshal.FreeCoTaskMem(absolute); }
+    }
+
+    static ShellMenu? Open(IntPtr owner, IntPtr absolute)
+    {
         Folder? folder = null;
         Context? menu = null;
         IntPtr popup = IntPtr.Zero;
         try
         {
-            if (SHParseDisplayName(path, IntPtr.Zero, out absolute, 0, out _) < 0) return null;
             var folderId = typeof(Folder).GUID;
             if (SHBindToParent(absolute, ref folderId, out folder, out var relative) < 0 || folder == null) return null;
             var menuId = typeof(Context).GUID;
@@ -50,7 +63,6 @@ sealed class ShellMenu : IDisposable
             if (popup != IntPtr.Zero) DestroyMenu(popup);
             if (folder != null) Marshal.ReleaseComObject(folder);
             if (menu != null) Marshal.ReleaseComObject(menu);
-            if (absolute != IntPtr.Zero) Marshal.FreeCoTaskMem(absolute);
         }
     }
 
@@ -82,7 +94,7 @@ sealed class ShellMenu : IDisposable
     public bool Invoke(uint id, string path)
     {
         if (popup == IntPtr.Zero || id < FirstCommand || id == uint.MaxValue) return false;
-        var directory = Marshal.StringToHGlobalUni(Path.GetDirectoryName(path) ?? path);
+        var directory = Path.IsPathFullyQualified(path) ? Marshal.StringToHGlobalUni(Path.GetDirectoryName(path) ?? path) : IntPtr.Zero;
         try
         {
             var offset = new IntPtr(id - FirstCommand);

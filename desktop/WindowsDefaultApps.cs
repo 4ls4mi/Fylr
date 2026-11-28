@@ -13,6 +13,8 @@ namespace Fylr
         const string ZipClass = @"Software\Classes\Fylr.ZipArchive";
         const string ZipProgId = "Fylr.ZipArchive";
         const string ZipOpenWith = @"Software\Classes\.zip\OpenWithProgids";
+        const string ExecutableApp = @"Software\Classes\Applications\Fylr.exe";
+        const string OpenCommand = @"shell\open\command";
         const string LauncherValue = "FylrLauncher";
 
         internal static void Register(string launcher)
@@ -37,8 +39,8 @@ namespace Fylr
                     archive.SetValue("", "ZIP archive");
                     using (var icon = archive.CreateSubKey("DefaultIcon"))
                         icon.SetValue("", Quote(launcher) + ",0");
-                    using (var command = archive.CreateSubKey(@"shell\open\command"))
-                        command.SetValue("", Quote(launcher) + " --open-zip \"%1\"");
+                    using (var command = archive.CreateSubKey(OpenCommand))
+                        command.SetValue("", ZipCommand(launcher));
                 }
                 using (var openWith = user.CreateSubKey(ZipOpenWith))
                     openWith.SetValue(ZipProgId, new byte[0], RegistryValueKind.None);
@@ -52,6 +54,7 @@ namespace Fylr
                         extensions.SetValue(".zip", ZipProgId);
                 }
                 apps.SetValue("Fylr", Capabilities);
+                RegisterExecutable(user, launcher);
             }
         }
 
@@ -63,6 +66,7 @@ namespace Fylr
 
         internal static void Unregister(RegistryKey user, string launcher)
         {
+            UnregisterExecutable(user, launcher);
             if (IsOwned(user, Capabilities, launcher))
             {
                 using (var apps = user.OpenSubKey(RegisteredApps, true))
@@ -75,6 +79,53 @@ namespace Fylr
                     if (openWith != null) openWith.DeleteValue(ZipProgId, false);
                 user.DeleteSubKeyTree(ZipClass, false);
             }
+        }
+
+        static void RegisterExecutable(RegistryKey user, string launcher)
+        {
+            using (var existing = user.OpenSubKey(ExecutableApp))
+                if (existing != null && !Same(existing.GetValue(LauncherValue) ?? "", launcher)) return;
+            using (var app = user.CreateSubKey(ExecutableApp))
+            {
+                app.SetValue(LauncherValue, launcher);
+                app.SetValue("FriendlyAppName", "Fylr");
+                using (var supported = app.CreateSubKey("SupportedTypes"))
+                    supported.SetValue(".zip", "");
+                using (var command = app.CreateSubKey(OpenCommand))
+                    command.SetValue("", ZipCommand(launcher));
+            }
+        }
+
+        static void UnregisterExecutable(RegistryKey user, string launcher)
+        {
+            using (var app = user.OpenSubKey(ExecutableApp, true))
+            {
+                if (app == null || !Same(app.GetValue(LauncherValue) ?? "", launcher)) return;
+                app.DeleteValue(LauncherValue, false);
+                RemoveMatchingValue(app, "FriendlyAppName", "Fylr");
+                using (var supported = app.OpenSubKey("SupportedTypes", true))
+                    if (supported != null) RemoveMatchingValue(supported, ".zip", "");
+                using (var command = app.OpenSubKey(OpenCommand, true))
+                    if (command != null) RemoveMatchingValue(command, "", ZipCommand(launcher));
+                DeleteEmptyKey(app, "SupportedTypes");
+                DeleteEmptyKey(app, OpenCommand);
+                DeleteEmptyKey(app, @"shell\open");
+                DeleteEmptyKey(app, "shell");
+            }
+            DeleteEmptyKey(user, ExecutableApp);
+        }
+
+        static void RemoveMatchingValue(RegistryKey key, string name, string expected)
+        {
+            var value = key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+            if (value != null && Same(value, expected)) key.DeleteValue(name, false);
+        }
+
+        static void DeleteEmptyKey(RegistryKey root, string path)
+        {
+            using (var key = root.OpenSubKey(path))
+                if (key == null || key.SubKeyCount != 0 || key.ValueCount != 0) return;
+            root.DeleteSubKey(path, false);
         }
 
         static void VerifyOwnership(RegistryKey user, string path, string launcher)
@@ -91,6 +142,7 @@ namespace Fylr
         }
 
         static string Quote(string value) { return "\"" + value + "\""; }
+        static string ZipCommand(string launcher) { return Quote(launcher) + " --open-zip \"%1\""; }
 
         static bool Same(object value, string expected)
         {

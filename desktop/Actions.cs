@@ -122,12 +122,16 @@ sealed partial class FylrWindow
         return menu;
     }
 
-    MenuItem ShellAction(ShellMenu shellMenu, ShellMenu.Action action, string path)
+    MenuItem ShellAction(ShellMenu shellMenu, ShellMenu.Action action, string path, Action? completed = null)
     {
         if (action.Children.Count == 0)
-            return MenuAction(action.Label, () => { if (!shellMenu.Invoke(action.Command, path)) Notify("Windows could not run that action."); });
+            return MenuAction(action.Label, () =>
+            {
+                if (shellMenu.Invoke(action.Command, path)) completed?.Invoke();
+                else Notify("Windows could not run that action.");
+            });
         var parent = MenuEntry(action.Label);
-        foreach (var child in action.Children) parent.Items.Add(ShellAction(shellMenu, child, path));
+        foreach (var child in action.Children) parent.Items.Add(ShellAction(shellMenu, child, path, completed));
         return parent;
     }
 

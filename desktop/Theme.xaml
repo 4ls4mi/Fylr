@@ -37,6 +37,40 @@
     <SolidColorBrush x:Key="FylrFieldFill" Color="#211E35"/>
     <SolidColorBrush x:Key="FylrFieldEdge" Color="#3A344E"/>
     <SolidColorBrush x:Key="FylrScrollTrack" Color="#1426203A"/>
+    <DataTemplate x:Key="FylrWindowsLocationItem">
+        <DockPanel Margin="9,6">
+            <TextBlock Text="{Binding Glyph}" FontFamily="Segoe MDL2 Assets" FontSize="15"
+                       Foreground="{DynamicResource FylrThemeMenuAccent}" VerticalAlignment="Center" Margin="0,0,11,0" DockPanel.Dock="Left"/>
+            <TextBlock Text="{Binding Name}" Foreground="{DynamicResource FylrThemeText}"
+                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+        </DockPanel>
+    </DataTemplate>
+    <Style x:Key="FylrWindowsLocationRow" TargetType="ListBoxItem">
+        <Setter Property="AutomationProperties.Name" Value="{Binding Name}"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ListBoxItem">
+                    <Border x:Name="Row" Background="Transparent" BorderBrush="Transparent" BorderThickness="1"
+                            CornerRadius="6" Margin="0,1">
+                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Row" Property="Background" Value="{DynamicResource FylrThemeButtonHover}"/>
+                        </Trigger>
+                        <Trigger Property="IsSelected" Value="True">
+                            <Setter TargetName="Row" Property="Background" Value="{DynamicResource FylrThemeButtonPressed}"/>
+                            <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource FylrThemeButtonHoverEdge}"/>
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource FylrThemeWindowFocus}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
     <Style x:Key="FylrUpdateProgress" TargetType="ProgressBar">
         <Setter Property="Template">
             <Setter.Value>

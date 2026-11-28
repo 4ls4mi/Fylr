@@ -99,6 +99,13 @@ sealed partial class FylrWindow
         previewPaneSetting = null;
         scroll.Content = null;
         RenderFolderCommands();
+        if (WindowsLocationPath(Location) is { } shellPath)
+        {
+            RenderWindowsLocation(shellPath);
+            return;
+        }
+        if (shownWindowsLocation != null) ClearWindowsLocation();
+        scroll.Visibility = Visibility.Visible;
         if (Location == Settings)
         {
             RenderHeading("Settings", "");
@@ -189,8 +196,9 @@ sealed partial class FylrWindow
     void RenderFolderCommands()
     {
         fileCommands.Children.Clear();
-        fileCommands.Visibility = Location == Settings ? Visibility.Collapsed : Visibility.Visible;
-        if (Location == Settings) return;
+        var show = Location != Settings && WindowsLocationPath(Location) == null;
+        fileCommands.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (!show) return;
 
         if (!Location.StartsWith('@'))
         {
@@ -991,12 +999,14 @@ sealed partial class FylrWindow
     void UpdatePreview()
     {
         if (previewBorder == null || previewPaneButton == null) return;
+        var showControls = WindowsLocationPath(Location) == null;
+        previewPaneButton.Visibility = showControls ? Visibility.Visible : Visibility.Collapsed;
         var label = prefs.Preview ? "Hide preview pane" : "Show preview pane";
         previewPaneButton.ToolTip = label;
         AutomationProperties.SetName(previewPaneButton, label);
         if (previewPaneButton.Content is TextBlock icon) icon.Foreground = prefs.Preview ? Violet : Muted;
-        previewBorder.Visibility = prefs.Preview ? Visibility.Visible : Visibility.Collapsed;
-        if (!prefs.Preview) { preview.Content = null; return; }
+        previewBorder.Visibility = prefs.Preview && showControls ? Visibility.Visible : Visibility.Collapsed;
+        if (!prefs.Preview || !showControls) { preview.Content = null; return; }
 
         var pane = new StackPanel();
         pane.Children.Add(Text("Preview", 16, Violet, FontWeights.SemiBold));

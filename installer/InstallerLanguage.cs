@@ -23,7 +23,8 @@ internal enum InstallerText
     Installed,
     Uninstalled,
     DesktopRuntime,
-    OperationFailed
+    OperationFailed,
+    DefaultFileManager
 }
 
 internal sealed class InstallerLanguage
