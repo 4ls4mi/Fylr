@@ -53,7 +53,7 @@ sealed class Preferences
     public string LastNotifiedUpdate { get; set; } = "";
     public string LastUpdateAttempt { get; set; } = "";
     public bool WiderItems { get; set; }
-    public double SidebarWidth { get; set; } = 172;
+    public double SidebarWidth { get; set; } = 192;
     public List<string> PreviousTabs { get; set; } = new();
     public int PreviousActiveTab { get; set; }
     public List<string> SearchExclusions { get; set; } = new();
@@ -151,6 +151,13 @@ sealed partial class FylrWindow : Window
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Length != 0 && args[0] == "--open-associated")
+        {
+            if (args is not [_, var path] || !Path.IsPathFullyQualified(path) || !File.Exists(path)) return 2;
+            if (IsZip(path)) args = ["--open-zip", path];
+            else if (IsWindowsLibrary(path)) args = ["--show", WindowsLocationPrefix + Path.GetFullPath(path)];
+            else return 2;
+        }
         if (args is ["--shell-folder", var shellFolder])
         {
             var folder = ResolveShellFolder(shellFolder, out var nativeFolder);
@@ -243,6 +250,7 @@ sealed partial class FylrWindow : Window
             RefreshDrives();
             return;
         }
+        InitializeWindowTaskbarIdentity();
         WindowChrome.SetWindowChrome(this, new WindowChrome
         {
             CaptionHeight = 52, ResizeBorderThickness = new Thickness(6), GlassFrameThickness = new Thickness(0),
@@ -347,15 +355,18 @@ sealed partial class FylrWindow : Window
     {
         var result = new Button { Content = child, ToolTip = tooltip };
         if (tooltip != null) System.Windows.Automation.AutomationProperties.SetName(result, tooltip);
+        var artwork = child is StackPanel { Children.Count: > 0 } row ? row.Children[0] : child;
+        if (artwork is Image image) VividMotion.DecorateIcon(result, image);
+        else if (artwork is TextBlock glyph && glyph.FontFamily == IconFont) VividMotion.DecorateIcon(result, glyph);
         result.Click += (_, _) => action();
         return result;
     }
     static Button IconButton(string glyph, string label, Action action, Brush? color = null) =>
-        ButtonFor(Glyph(glyph, 15, color), action, label);
+        ButtonFor(Glyph(glyph, 15, color ?? NavigationButtonColor(glyph)), action, label);
     static FrameworkElement Inline(string icon, string label, Brush? color = null, double size = 13)
     {
         var panel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        panel.Children.Add(Glyph(icon, 15, color));
+        panel.Children.Add(Glyph(icon, 15, color ?? NavigationButtonColor(icon)));
         var text = Text(label, size, color);
         text.Margin = new Thickness(9, 0, 0, 0);
         panel.Children.Add(text);
@@ -373,7 +384,7 @@ sealed partial class FylrWindow : Window
         workspace.RowDefinitions.Add(new RowDefinition { Height = new GridLength(32) });
         var sidebarColumn = new ColumnDefinition
         {
-            Width = new GridLength(Math.Clamp(double.IsFinite(prefs.SidebarWidth) ? prefs.SidebarWidth : 172, 126, 324)),
+            Width = new GridLength(Math.Clamp(double.IsFinite(prefs.SidebarWidth) ? prefs.SidebarWidth : 192, 126, 324)),
             MinWidth = 126,
             MaxWidth = 324
         };
@@ -585,9 +596,7 @@ sealed partial class FylrWindow : Window
     {
         chrome.Children.Clear();
         tabsBar.Children.Clear();
-        var applet = ControlPanelAppletAt(Location);
-        Title = applet == null ? (OpenedArchive(Location) is { } archive ? $"{Path.GetFileName(archive)} · Fylr" : "Fylr") : $"{applet.Label} · Fylr";
-        Icon = applet == null ? browserIcon : ControlPanelIcons.Create(applet.Canonical);
+        UpdateWindowTaskbarLocation();
         var mark = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 24, 0) };
         mark.Children.Add(new Image { Source = Icon, Width = 34, Height = 34 });
         var word = Text("Fylr", 21, Ink, FontWeights.SemiBold);
@@ -705,7 +714,12 @@ sealed partial class FylrWindow : Window
 
     void SideLabel(string title, double top = 0)
     {
-        var label = Text(title, 10.5, Faint, FontWeights.SemiBold);
+        var tone = title switch
+        {
+            "LIBRARY" => "#A4C8ED", "WINDOWS" => "#C8ACE5", "THIS PC" => "#87D9C8",
+            "WORKSPACES" => "#F1BF90", _ => "#C2AFE3"
+        };
+        var label = Text(title, 10.5, ThemeColors.IconBrush("#8C89A5", tone), FontWeights.SemiBold);
         label.Margin = new Thickness(11, top, 0, 8);
         sidebar.Children.Add(label);
     }
@@ -714,10 +728,17 @@ sealed partial class FylrWindow : Window
     {
         var active = StringComparer.OrdinalIgnoreCase.Equals(Location, destination);
         var content = Horizontal();
-        var mark = IconVisual(destination, icon, 17, color ?? (active ? Violet : Muted));
+        var (iconId, textColor, selectedFill) = SidebarStyle(destination, icon);
+        var mark = prefs.Icons.ContainsKey(destination)
+            ? IconVisual(destination, icon, 20, color ?? (active ? Violet : Muted))
+            : new Image { Source = ControlPanelIcons.CreateVariant(iconId, iconId == "Fylr.Navigation.Drive" ? destination : iconId),
+                Width = 23, Height = 23, IsHitTestVisible = false,
+                VerticalAlignment = VerticalAlignment.Center };
         mark.Margin = new Thickness(2, 0, 9, 0);
         Put(content, mark);
-        var text = Text(label, 12.5, active ? Violet : Ink, active ? FontWeights.SemiBold : null);
+        var text = Text(label, 12.5, ThemeColors.IconBrush(active ? ThemeColors.DefaultAccent : "#F0EFF8", textColor),
+            active ? FontWeights.SemiBold : FontWeights.Medium);
+        if (WindowsLocationPath(destination) != null) text.TextWrapping = TextWrapping.Wrap;
         Put(content, text);
         var button = ButtonFor(content, () =>
         {
@@ -726,9 +747,14 @@ sealed partial class FylrWindow : Window
         }, label);
         button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         button.Padding = Box(7, 4);
-        button.Height = 33;
+        button.MinHeight = 36;
         button.Margin = new Thickness(0, 0, 0, 3);
-        if (active) { button.Background = SurfaceBrush("#33274D", "#61382B57"); button.BorderBrush = ThemeBrush("#78553F76"); }
+        if (active)
+        {
+            button.Background = ThemeColors.IconBrush("#61382B57", selectedFill);
+            button.BorderBrush = ThemeColors.IconBrush("#78553F76", "#8C" + textColor[1..]);
+        }
+        VividMotion.DecorateIcon(button, mark);
         if (!destination.StartsWith('@')) button.ContextMenu = ItemMenu(destination);
         if (destination.StartsWith("@work:", StringComparison.Ordinal))
         {

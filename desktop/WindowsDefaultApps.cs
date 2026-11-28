@@ -13,6 +13,9 @@ namespace Fylr
         const string ZipClass = @"Software\Classes\Fylr.ZipArchive";
         const string ZipProgId = "Fylr.ZipArchive";
         const string ZipOpenWith = @"Software\Classes\.zip\OpenWithProgids";
+        const string LibraryClass = @"Software\Classes\Fylr.WindowsLibrary";
+        const string LibraryProgId = "Fylr.WindowsLibrary";
+        const string LibraryOpenWith = @"Software\Classes\.library-ms\OpenWithProgids";
         const string ExecutableApp = @"Software\Classes\Applications\Fylr.exe";
         const string OpenCommand = @"shell\open\command";
         const string LauncherValue = "FylrLauncher";
@@ -32,30 +35,39 @@ namespace Fylr
                     throw new IOException("Another application uses the Fylr name in Windows Default apps.");
                 VerifyOwnership(user, Capabilities, launcher);
                 VerifyOwnership(user, ZipClass, launcher);
+                VerifyOwnership(user, LibraryClass, launcher);
 
-                using (var archive = user.CreateSubKey(ZipClass))
-                {
-                    archive.SetValue(LauncherValue, launcher);
-                    archive.SetValue("", "ZIP archive");
-                    using (var icon = archive.CreateSubKey("DefaultIcon"))
-                        icon.SetValue("", Quote(launcher) + ",0");
-                    using (var command = archive.CreateSubKey(OpenCommand))
-                        command.SetValue("", ZipCommand(launcher));
-                }
-                using (var openWith = user.CreateSubKey(ZipOpenWith))
-                    openWith.SetValue(ZipProgId, new byte[0], RegistryValueKind.None);
+                RegisterType(user, launcher, ZipClass, ZipOpenWith, ZipProgId, "ZIP archive", ZipCommand(launcher));
+                RegisterType(user, launcher, LibraryClass, LibraryOpenWith, LibraryProgId, "Windows library", AssociatedCommand(launcher));
                 using (var capabilities = user.CreateSubKey(Capabilities))
                 {
                     capabilities.SetValue(LauncherValue, launcher);
                     capabilities.SetValue("ApplicationName", "Fylr");
-                    capabilities.SetValue("ApplicationDescription", "Browse and extract ZIP archives with Fylr.");
+                    capabilities.SetValue("ApplicationDescription", "Browse Windows libraries and ZIP archives with Fylr.");
                     capabilities.SetValue("ApplicationIcon", Quote(launcher) + ",0");
                     using (var extensions = capabilities.CreateSubKey("FileAssociations"))
+                    {
                         extensions.SetValue(".zip", ZipProgId);
+                        extensions.SetValue(".library-ms", LibraryProgId);
+                    }
                 }
                 apps.SetValue("Fylr", Capabilities);
                 RegisterExecutable(user, launcher);
             }
+        }
+
+        static void RegisterType(RegistryKey user, string launcher, string classKey, string openWithPath,
+            string progId, string displayName, string openCommand)
+        {
+            using (var type = user.CreateSubKey(classKey))
+            {
+                type.SetValue(LauncherValue, launcher);
+                type.SetValue("", displayName);
+                using (var icon = type.CreateSubKey("DefaultIcon")) icon.SetValue("", Quote(launcher) + ",0");
+                using (var command = type.CreateSubKey(OpenCommand)) command.SetValue("", openCommand);
+            }
+            using (var openWith = user.CreateSubKey(openWithPath))
+                openWith.SetValue(progId, new byte[0], RegistryValueKind.None);
         }
 
         internal static void Unregister(string launcher)
@@ -73,12 +85,16 @@ namespace Fylr
                     if (apps != null && Same(apps.GetValue("Fylr") ?? "", Capabilities)) apps.DeleteValue("Fylr", false);
                 user.DeleteSubKeyTree(Capabilities, false);
             }
-            if (IsOwned(user, ZipClass, launcher))
-            {
-                using (var openWith = user.OpenSubKey(ZipOpenWith, true))
-                    if (openWith != null) openWith.DeleteValue(ZipProgId, false);
-                user.DeleteSubKeyTree(ZipClass, false);
-            }
+            UnregisterType(user, launcher, ZipClass, ZipOpenWith, ZipProgId);
+            UnregisterType(user, launcher, LibraryClass, LibraryOpenWith, LibraryProgId);
+        }
+
+        static void UnregisterType(RegistryKey user, string launcher, string classKey, string openWithPath, string progId)
+        {
+            if (!IsOwned(user, classKey, launcher)) return;
+            using (var openWith = user.OpenSubKey(openWithPath, true))
+                if (openWith != null) openWith.DeleteValue(progId, false);
+            user.DeleteSubKeyTree(classKey, false);
         }
 
         static void RegisterExecutable(RegistryKey user, string launcher)
@@ -90,9 +106,12 @@ namespace Fylr
                 app.SetValue(LauncherValue, launcher);
                 app.SetValue("FriendlyAppName", "Fylr");
                 using (var supported = app.CreateSubKey("SupportedTypes"))
+                {
                     supported.SetValue(".zip", "");
+                    supported.SetValue(".library-ms", "");
+                }
                 using (var command = app.CreateSubKey(OpenCommand))
-                    command.SetValue("", ZipCommand(launcher));
+                    command.SetValue("", AssociatedCommand(launcher));
             }
         }
 
@@ -104,9 +123,17 @@ namespace Fylr
                 app.DeleteValue(LauncherValue, false);
                 RemoveMatchingValue(app, "FriendlyAppName", "Fylr");
                 using (var supported = app.OpenSubKey("SupportedTypes", true))
-                    if (supported != null) RemoveMatchingValue(supported, ".zip", "");
+                    if (supported != null)
+                    {
+                        RemoveMatchingValue(supported, ".zip", "");
+                        RemoveMatchingValue(supported, ".library-ms", "");
+                    }
                 using (var command = app.OpenSubKey(OpenCommand, true))
-                    if (command != null) RemoveMatchingValue(command, "", ZipCommand(launcher));
+                    if (command != null)
+                    {
+                        RemoveMatchingValue(command, "", AssociatedCommand(launcher));
+                        RemoveMatchingValue(command, "", ZipCommand(launcher));
+                    }
                 DeleteEmptyKey(app, "SupportedTypes");
                 DeleteEmptyKey(app, OpenCommand);
                 DeleteEmptyKey(app, @"shell\open");
@@ -143,6 +170,7 @@ namespace Fylr
 
         static string Quote(string value) { return "\"" + value + "\""; }
         static string ZipCommand(string launcher) { return Quote(launcher) + " --open-zip \"%1\""; }
+        static string AssociatedCommand(string launcher) { return Quote(launcher) + " --open-associated \"%1\""; }
 
         static bool Same(object value, string expected)
         {

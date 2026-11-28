@@ -12,7 +12,7 @@ sealed record WindowsNamespaceResult(IReadOnlyList<WindowsNamespaceItem> Items, 
     public bool Success => ErrorCode >= 0;
 }
 
-static class WindowsNamespaceItems
+static partial class WindowsNamespaceItems
 {
     const int Unexpected = unchecked((int)0x8000FFFF);
     const uint ApartmentThreaded = 2;
@@ -29,7 +29,14 @@ static class WindowsNamespaceItems
     {
         var result = CoInitializeEx(IntPtr.Zero, ApartmentThreaded);
         if (result < 0) return new([], null, result);
-        try { return ReadInApartment(parsingName); }
+        try
+        {
+            var contents = ReadInApartment(parsingName);
+            if (contents.Items.Count == 0 && System.IO.Path.IsPathFullyQualified(parsingName) &&
+                parsingName.EndsWith(".library-ms", StringComparison.OrdinalIgnoreCase))
+                return ReadLibraryDefinition(parsingName, contents);
+            return contents;
+        }
         catch (COMException error) { return new([], null, error.HResult); }
         finally { CoUninitialize(); }
     }

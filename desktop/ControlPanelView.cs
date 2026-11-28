@@ -11,7 +11,6 @@ using System.Text;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using Microsoft.Win32;
 
@@ -29,15 +28,20 @@ sealed class ControlPanelView : DockPanel
     static readonly string[] ViewModes = [CategoryView, LargeView, SmallView];
     static readonly Category[] CategoryGroups =
     [
-        new(5, "System and Security", "Microsoft.SecurityAndMaintenance", ["ActionCenter", "WindowsFirewall", "BitLockerDriveEncryption"]),
-        new(3, "Network and Internet", "Microsoft.NetworkAndSharingCenter", ["NetworkAndSharingCenter", "InternetOptions"]),
-        new(2, "Hardware and Sound", "Microsoft.DevicesAndPrinters", ["DevicesAndPrinters", "Sound", "DeviceManager"]),
-        new(8, "Programs", "Microsoft.ProgramsAndFeatures", ["ProgramsAndFeatures", "DefaultPrograms"]),
-        new(9, "User Accounts", "Microsoft.UserAccounts", ["UserAccounts", "CredentialManager"]),
-        new(1, "Appearance and Personalization", "Microsoft.Personalization", ["Personalization", "FolderOptions", "Fonts"]),
-        new(6, "Clock and Region", "Microsoft.DateAndTime", ["DateAndTime", "RegionAndLanguage"]),
-        new(7, "Ease of Access", "Microsoft.EaseOfAccessCenter", ["EaseOfAccessCenter", "TextToSpeech"]),
-        new(OtherCategory, "Other Control Panel items", "ControlPanel", [])
+        new(5, "System and Security", [
+            new("Security and maintenance", "ActionCenter", "SecurityAndMaintenance"),
+            new("File History", "FileHistory"),
+            new("Backup and Restore", "BackupAndRestore")]),
+        new(3, "Network and Internet", [new("View network status", "NetworkAndSharingCenter")]),
+        new(2, "Hardware and Sound", [new("View devices and printers", "DevicesAndPrinters")]),
+        new(8, "Programs", [new("Uninstall a program", "ProgramsAndFeatures")]),
+        new(9, "User Accounts", []),
+        new(1, "Appearance and Personalization", []),
+        new(6, "Clock and Region", [
+            new("Change the time zone", "DateAndTime"),
+            new("Change regional formats", "RegionAndLanguage", "Region")]),
+        new(7, "Ease of Access", [new("Accessibility settings", "EaseOfAccessCenter")]),
+        new(OtherCategory, "Other Control Panel items", [])
     ];
 
     readonly Action<string> openApplet;
@@ -51,7 +55,8 @@ sealed class ControlPanelView : DockPanel
     IReadOnlyList<Applet> applets = [];
     string view;
     static List<Applet>? knownApplets;
-    sealed record Category(int Id, string Label, string Icon, string[] Featured);
+    sealed record CategoryTask(string Label, string Applet, string? AlternateApplet = null);
+    sealed record Category(int Id, string Label, CategoryTask[] Tasks);
     internal sealed record Applet(string Canonical, string Label, string ClassId)
     {
         public int[] CategoryIds { get; init; } = [];
@@ -79,14 +84,14 @@ sealed class ControlPanelView : DockPanel
         }
         var choices = new StackPanel { Orientation = Orientation.Horizontal };
         DockPanel.SetDock(choices, Dock.Right);
-        choices.Resources.MergedDictionaries.Add(new ResourceDictionary
+        Resources.MergedDictionaries.Add(new ResourceDictionary
         {
             Source = new Uri("pack://application:,,,/Fylr.Desktop;component/ControlPanelViewTheme.xaml")
         });
         var picker = new ComboBox
         {
             MinWidth = 142, VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(9, 4, 25, 4),
-            ItemsSource = ViewModes, SelectedItem = view, Style = (Style)choices.Resources["FylrControlPanelViewPicker"]
+            ItemsSource = ViewModes, SelectedItem = view, Style = (Style)Resources["FylrControlPanelViewPicker"]
         };
         AutomationProperties.SetName(picker, "View by");
         AutomationProperties.SetAutomationId(picker, "Fylr.ControlPanel.ViewBy");
@@ -190,46 +195,122 @@ sealed class ControlPanelView : DockPanel
 
     FrameworkElement CategoryLanding()
     {
-        var cards = new UniformGrid { Columns = 1, VerticalAlignment = VerticalAlignment.Top };
-        cards.SizeChanged += (_, args) =>
+        var layout = new Grid
         {
-            var columns = Math.Clamp((int)(args.NewSize.Width / 290), 1, 4);
-            if (cards.Columns != columns) cards.Columns = columns;
+            MaxWidth = 1050, VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(14, 9, 14, 0)
         };
+        layout.ColumnDefinitions.Add(new ColumnDefinition());
+        layout.ColumnDefinitions.Add(new ColumnDefinition());
+        var groups = new List<(int Id, FrameworkElement Element)>();
         foreach (var group in CategoryGroups)
         {
             var items = applets.Where(item => item.CategoryIds.Contains(group.Id)).ToArray();
-            if (items.Length == 0) continue;
-            var content = new StackPanel();
-            var categoryButton = TileButton(group.Label, group.Icon, 40, () =>
-                openCategory("shell:" + Categories + "\\" + group.Id.ToString(CultureInfo.InvariantCulture)));
-            categoryButton.FontSize = 15;
-            categoryButton.FontWeight = FontWeights.SemiBold;
-            AutomationProperties.SetAutomationId(categoryButton, "Fylr.ControlPanel.Category." + group.Id.ToString(CultureInfo.InvariantCulture));
-            content.Children.Add(categoryButton);
+            if (group.Id == OtherCategory && items.Length == 0) continue;
+            var element = CategorySection(group, items);
+            groups.Add((group.Id, element));
+            layout.Children.Add(element);
+        }
 
-            var links = new WrapPanel { Margin = new Thickness(0, 7, 0, 0) };
-            var featured = group.Featured
-                .Select(name => items.FirstOrDefault(item => item.Canonical.Equals("Microsoft." + name, StringComparison.OrdinalIgnoreCase)))
-                .OfType<Applet>();
-            foreach (var item in featured.Concat(items).DistinctBy(item => item.Canonical, StringComparer.OrdinalIgnoreCase).Take(3))
+        void ArrangeSections(bool twoColumns)
+        {
+            layout.ColumnDefinitions[1].Width = twoColumns ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+            layout.RowDefinitions.Clear();
+            var rowCount = twoColumns ? 4 + (groups.Count > 8 ? 1 : 0) : groups.Count;
+            for (var row = 0; row < rowCount; row++) layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            for (var index = 0; index < groups.Count; index++)
             {
-                var link = AppletButton(item, 20);
-                link.Margin = new Thickness(0, 0, 5, 5);
-                link.Padding = new Thickness(5, 3, 6, 3);
+                var (id, element) = groups[index];
+                var column = twoColumns && index is >= 4 and < 8 ? 1 : 0;
+                var row = twoColumns ? (id == OtherCategory ? 4 : index % 4) : index;
+                Grid.SetRow(element, row);
+                Grid.SetColumn(element, column);
+                Grid.SetColumnSpan(element, twoColumns && id == OtherCategory ? 2 : 1);
+                element.Margin = new Thickness(0, 0, twoColumns && column == 0 && id != OtherCategory ? 30 : 0, 27);
+            }
+        }
+
+        var wide = false;
+        ArrangeSections(wide);
+        layout.SizeChanged += (_, args) =>
+        {
+            var nextWide = args.NewSize.Width >= 680;
+            if (nextWide == wide) return;
+            wide = nextWide;
+            ArrangeSections(wide);
+        };
+        return layout;
+    }
+
+    FrameworkElement CategorySection(Category category, Applet[] items)
+    {
+        var row = new Grid { MinHeight = 65 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(78) });
+        row.ColumnDefinitions.Add(new ColumnDefinition());
+        row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        row.RowDefinitions.Add(new RowDefinition());
+        void Open() => openCategory("shell:" + Categories + "\\" + category.Id.ToString(CultureInfo.InvariantCulture));
+
+        var illustration = new Image
+        {
+            Width = 62, Height = 62, Source = ControlPanelCategoryArtwork.Create(category.Id),
+            IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top
+        };
+        Grid.SetRowSpan(illustration, 2);
+        row.Children.Add(illustration);
+
+        var title = new TextBlock
+        {
+            Text = category.Label, FontSize = 19, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap,
+            Foreground = ThemeColors.IconBrush("#F0EFF8", CategoryTitleColor(category.Id))
+        };
+        var heading = CategoryButton(title, category.Label, "FylrControlPanelCategoryHeading", Open);
+        heading.Margin = new Thickness(0, 1, 0, 0);
+        AutomationProperties.SetAutomationId(heading, "Fylr.ControlPanel.Category." + category.Id.ToString(CultureInfo.InvariantCulture));
+        Grid.SetColumn(heading, 1);
+        row.Children.Add(heading);
+        VividMotion.DecorateIcon(heading, illustration);
+
+        var links = new StackPanel { Margin = new Thickness(0, 1, 0, 1) };
+        Grid.SetColumn(links, 1);
+        Grid.SetRow(links, 1);
+        foreach (var task in category.Tasks)
+        {
+            var applet = items.FirstOrDefault(item => item.Canonical.Equals("Microsoft." + task.Applet, StringComparison.OrdinalIgnoreCase) ||
+                (task.AlternateApplet != null && item.Canonical.Equals("Microsoft." + task.AlternateApplet, StringComparison.OrdinalIgnoreCase)));
+            if (applet != null)
+            {
+                var label = new TextBlock
+                {
+                    Text = task.Label, FontSize = 14, TextWrapping = TextWrapping.Wrap,
+                    Foreground = ThemeColors.IconBrush("#B0A4C4", "#ADCFFF")
+                };
+                var link = CategoryButton(label, task.Label, "FylrControlPanelCategoryTask", () => openApplet(applet.Canonical));
+                AutomationProperties.SetAutomationId(link, applet.Canonical);
                 links.Children.Add(link);
             }
-            content.Children.Add(links);
-            var card = new Border
-            {
-                Child = content, Margin = new Thickness(0, 0, 8, 8), Padding = new Thickness(9), CornerRadius = new CornerRadius(10),
-                BorderThickness = new Thickness(1)
-            };
-            card.SetResourceReference(Border.BackgroundProperty, "FylrThemeMenuFill");
-            card.SetResourceReference(Border.BorderBrushProperty, "FylrThemeMenuEdge");
-            cards.Children.Add(card);
         }
-        return cards;
+        if (links.Children.Count != 0) row.Children.Add(links);
+        return row;
+    }
+
+    static string CategoryTitleColor(int category) => category switch
+    {
+        5 => "#98F0D5", 3 => "#9CDFFF", 2 => "#C2CCFF", 8 => "#FFD299",
+        9 => "#A2E9EA", 1 => "#F9BAE9", 6 => "#FFE1A0", 7 => "#D3C5FF",
+        _ => "#D4C8F4"
+    };
+
+    Button CategoryButton(object content, string label, string style, Action action)
+    {
+        var button = new Button
+        {
+            Content = content, Style = (Style)Resources[style],
+            HorizontalAlignment = HorizontalAlignment.Left, HorizontalContentAlignment = HorizontalAlignment.Left
+        };
+        AutomationProperties.SetName(button, label);
+        button.Click += (_, _) => action();
+        return button;
     }
 
     Button AppletButton(Applet item, double iconSize)
@@ -264,6 +345,7 @@ sealed class ControlPanelView : DockPanel
         };
         AutomationProperties.SetName(button, label);
         button.Click += (_, _) => open();
+        VividMotion.DecorateIcon(button, icon);
         return button;
     }
 

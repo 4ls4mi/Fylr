@@ -14,7 +14,7 @@ sealed partial class FylrWindow
     Border? folderDefaultBanner;
     CheckBox? folderDefaultSetting;
 
-    bool CanManageFolderDefault => !visualTest && InstalledForUpdates;
+    bool CanManageFolderDefault => !visualTest && File.Exists(FolderLauncher) && File.Exists(Path.Combine(InstallBin, "fylr-engine.exe"));
 
     Border BuildFolderDefaultBanner()
     {
@@ -69,7 +69,7 @@ sealed partial class FylrWindow
         };
         folderDefaultSetting = folderDefault;
         folderDefault.Click += (_, _) => ChangeFolderDefault(folderDefault.IsChecked == true);
-        var windowsDefaults = Capsule("\uE713", "Open Windows Default apps", () =>
+        var windowsDefaults = Capsule("\uE713", "Open Fylr’s Windows Default apps page", () =>
         {
             try
             {
@@ -96,15 +96,20 @@ sealed partial class FylrWindow
             enabled => ControlPanelStartShortcut.SetBrowserHotkey(FolderLauncher, enabled)));
         if (CanManageFolderDefault)
         {
-            var taskbar = Text("To launch Fylr from the taskbar, right-click its running icon and select Pin to taskbar. Windows uses Win+E for File Explorer.", 12, Muted);
+            var taskbar = Text("For a permanent taskbar launcher, find Fylr in Start and choose Pin to taskbar.", 12, Muted);
             taskbar.TextWrapping = TextWrapping.Wrap;
             taskbar.Margin = new Thickness(5, 1, 0, 9);
             options.Children.Add(taskbar);
         }
         options.Children.Add(windowsDefaults);
+        var associationHelp = Text("Windows Default apps can select Fylr for ZIP archives and Windows library files. Choose folder and This PC opening above.", 12, Muted);
+        associationHelp.TextWrapping = TextWrapping.Wrap;
+        associationHelp.TextTrimming = TextTrimming.None;
+        associationHelp.Margin = new Thickness(5, 6, 0, 0);
+        options.Children.Add(associationHelp);
         RefreshFolderDefaultStatus();
         return SettingCard("Default file manager", folderDefault.IsEnabled
-            ? "Open folders, drives, and This PC in Fylr, even when Fylr is closed. Use Windows Default apps to choose a ZIP handler."
+            ? "Choose how Windows opens folders, drives, and This PC through Fylr."
             : "Install Fylr to use it as your default file manager.", options);
     }
 

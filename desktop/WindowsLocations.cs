@@ -41,12 +41,14 @@ sealed partial class FylrWindow
         var path = location[WindowsLocationPrefix.Length..];
         if (path.StartsWith(ControlPanelAppletPrefix, StringComparison.Ordinal))
             return ControlPanelAppletAt(location) == null ? null : path;
-        if (Path.IsPathFullyQualified(path) && (path.EndsWith(".library-ms", StringComparison.OrdinalIgnoreCase) ||
+        if (Path.IsPathFullyQualified(path) && ((IsWindowsLibrary(path) && File.Exists(path)) ||
             (IsZip(path) && File.Exists(path)))) return path;
         if (!path.StartsWith("shell:", StringComparison.OrdinalIgnoreCase)) return null;
         var target = path[6..];
         return IsShellNamespaceTarget(target) ? path : null;
     }
+
+    static bool IsWindowsLibrary(string path) => path.EndsWith(".library-ms", StringComparison.OrdinalIgnoreCase);
 
     static string? WindowsLocationLabel(string location)
     {
@@ -199,10 +201,11 @@ sealed partial class FylrWindow
         if (result?.Success != true || result.Items.Count == 0)
         {
             open.IsEnabled = false;
-            actions.Click += (_, _) => ShowWindowsItemMenu(actions, path, null);
+            if (result?.Success != true && IsWindowsLibrary(path)) actions.IsEnabled = false;
+            else actions.Click += (_, _) => ShowWindowsItemMenu(actions, path, null);
             var message = result?.Success == true ? "This Windows location is empty." : "Windows could not load the items here.";
             Put(view, Text(message, 13, Muted));
-            if (result?.Success != true)
+            if (result?.Success != true && !IsWindowsLibrary(path))
             {
                 open.IsEnabled = true;
                 open.Content = Inline("\uE8A7", "Open in Windows");

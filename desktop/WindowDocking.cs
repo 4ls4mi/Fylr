@@ -23,6 +23,7 @@ sealed partial class FylrWindow
     DockPoint? windowDockStart;
     bool windowDockMoved;
     bool joinedIntoAnotherWindow;
+    HwndSourceHook? windowDockHook;
     FylrWindow? windowDockTarget;
     Popup? windowDockCue;
 
@@ -32,9 +33,17 @@ sealed partial class FylrWindow
         SourceInitialized += (_, _) =>
         {
             if (PresentationSource.FromVisual(this) is HwndSource source)
-                source.AddHook(WindowDockingMessage);
+            {
+                // HwndSource keeps only a weak reference to this delegate.
+                windowDockHook = WindowDockingMessage;
+                source.AddHook(windowDockHook);
+            }
         };
-        Closed += (_, _) => ShowWindowDockCue(null);
+        Closed += (_, _) =>
+        {
+            windowDockHook = null;
+            ShowWindowDockCue(null);
+        };
     }
 
     void AttachWindowDockingHandle(Panel handle)

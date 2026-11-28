@@ -182,7 +182,7 @@ internal static class Setup
                         return;
                     }
                     bool? useAsDefault = folderDefault.Checked == defaultWasEnabled ? (bool?)null : folderDefault.Checked;
-                    WithLock(delegate { Install(desktop.Checked, start.Checked, useAsDefault, language); });
+                    WithLock(delegate { Install(desktop.Checked, start.Checked || pin.Checked, useAsDefault, language); });
                     taskbar = pin.Checked;
                     finished = true;
                     localize();
@@ -202,10 +202,9 @@ internal static class Setup
         }
         if (taskbar)
         {
-            Open(Launcher, "--show");
-            MessageBox.Show(language[InstallerText.PinInstructions], "Fylr", MessageBoxButtons.OK, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1, language.DialogDirection);
+            MessageBox.Show(language[InstallerText.PinInstructions], "Fylr · Win+S", MessageBoxButtons.OK, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1, language.DialogDirection);
         }
-        else if (launch) Open(Launcher, "--show");
+        if (launch) Open(Launcher, "--show");
     }
 
     static bool ReadsFolderIntegrationChoice()

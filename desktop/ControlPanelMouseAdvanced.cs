@@ -72,6 +72,7 @@ sealed partial class FylrWindow
             apply.Content = "Apply advanced mouse settings";
             System.Windows.Automation.AutomationProperties.SetName(apply, "Apply advanced mouse settings");
         }
+        settings.Children.Add(BuildWindowsCursorAppearance());
         return settings;
 
         Slider Numeric(StackPanel owner, string label, uint min, uint max, uint? original, Func<uint, bool> save)

@@ -218,6 +218,7 @@ sealed partial class FylrWindow
     void ApplyAccentAppearance()
     {
         RefreshAccentPalette();
+        UpdateWindowTaskbarLocation();
         if (!File.Exists(prefs.Background)) ApplyBackground();
         else ApplyMaterial();
         if (Location != Settings) RenderContent();

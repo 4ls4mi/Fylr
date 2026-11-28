@@ -25,6 +25,33 @@ internal static class ControlPanelIcons
     // Each symbol is drawn specifically for Fylr on the same 32-point canvas. The second path adds identifying details.
     static readonly Dictionary<string, (string Outline, string Detail)> Symbols = new(StringComparer.OrdinalIgnoreCase)
     {
+        ["Fylr.Navigation.Home"] = (
+            "M 6,15 L 16,6 L 26,15 M 9,13 V 25 H 23 V 13",
+            "M 13,25 V 18 H 19 V 25 M 12.5,14 H 19.5"),
+        ["Fylr.Navigation.Favourites"] = (
+            "M 16,6 L 19,12 L 26,13 L 21,18 L 22.2,25 L 16,21.5 L 9.8,25 L 11,18 L 6,13 L 13,12 Z",
+            "M 14,15 L 16,17 L 19,14"),
+        ["Fylr.Navigation.Recent"] = (
+            "M 16,7 A 9,9 0 1 1 8.6,21 M 6,18 L 8,22 L 12,21",
+            "M 16,11 V 16 L 20,18.5 M 13,7 H 15"),
+        ["Fylr.Navigation.Tags"] = (
+            "M 7,17 L 16,7 H 25 V 16 L 16,25 Z",
+            "M 20,12 A 1.6,1.6 0 1 0 20,15.2 A 1.6,1.6 0 1 0 20,12 M 11,17 L 15,21"),
+        ["Fylr.Navigation.Settings"] = (
+            "M 8,10 H 24 M 8,16 H 24 M 8,22 H 24",
+            "M 12,7 V 13 M 20,13 V 19 M 15,19 V 25"),
+        ["Fylr.Navigation.Libraries"] = (
+            "M 7,8 H 11 V 24 H 7 Z M 14,8 H 18 V 24 H 14 Z M 21,9 L 24,8 L 27,23 L 23.5,24 Z",
+            "M 7,12 H 11 M 14,20 H 18 M 22,13 L 25,12"),
+        ["Fylr.Navigation.Drive"] = (
+            "M 9,8 H 23 L 26,17 V 23 H 6 V 17 Z M 6,17 H 26",
+            "M 9,20 H 16 M 21,20 H 23"),
+        ["Fylr.Navigation.Workspace"] = (
+            "M 7,8 H 25 V 24 H 7 Z M 7,13 H 25 M 13,13 V 24",
+            "M 10,10 H 11 M 14,10 H 15 M 16,17 H 21 M 16,20 H 23"),
+        ["Fylr.RecycleBin"] = (
+            "M 7,10 H 25 M 10,10 L 11.5,25 H 20.5 L 22,10 M 13,9 V 7 H 19 V 9",
+            "M 14,14 V 21 M 18,14 V 21"),
         ["ControlPanel"] = (
             "M 7,8 H 25 V 25 H 7 Z M 10,13 H 22 M 10,20 H 22",
             "M 14,11 V 15 M 19,18 V 22"),
@@ -171,11 +198,13 @@ internal static class ControlPanelIcons
             "M 11,16 H 21 V 21 H 11 Z M 14,16 V 14 H 18 V 16 M 16,18 V 19"),
     };
 
-    internal static ImageSource Create(string appletId)
+    internal static ImageSource Create(string appletId) => CreateVariant(appletId, appletId);
+
+    internal static ImageSource CreateVariant(string appletId, string paletteKey)
     {
         var highContrast = SystemParameters.HighContrast;
         uint hash = 2166136261u;
-        foreach (var character in appletId) hash = unchecked((hash ^ char.ToUpperInvariant(character)) * 16777619u);
+        foreach (var character in paletteKey) hash = unchecked((hash ^ char.ToUpperInvariant(character)) * 16777619u);
         var palette = IconColors[hash % (uint)IconColors.Length];
         var fill = highContrast ? SystemColors.WindowBrush : ThemeColors.IconBrush("#342B49", palette.Fill);
         var rim = highContrast ? SystemColors.WindowTextBrush : ThemeColors.IconBrush("#584872", palette.Rim);
