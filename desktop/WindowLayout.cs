@@ -55,6 +55,7 @@ sealed partial class FylrWindow
     GridSplitter layoutPreviewDivider = null!;
     string? windowLayoutTarget;
     WindowLayoutSnapshot? observedWindowLayout;
+    WindowLayoutSnapshot? updateRestartLayout;
     HwndSourceHook? windowLayoutHook;
     bool previewPaneEnabled;
     bool layoutPreviewDividerDragging;
@@ -74,10 +75,10 @@ sealed partial class FylrWindow
 
     void InitializeWindowLayout(string? target, int additionalWindows, bool targetAlreadyOpen)
     {
-        windowLayoutTarget = target;
+        windowLayoutTarget = updateRestartLayout?.Target ?? target;
         var locationLayout = targetAlreadyOpen ? null : WindowLayoutSnapshot.ForTarget(prefs, windowLayoutTarget);
-        var savedLayout = locationLayout ?? (prefs.LastWindowLayout is { IsUsable: true } last ? last : null);
-        if (savedLayout != null && additionalWindows > 0 && locationLayout == null)
+        var savedLayout = updateRestartLayout ?? locationLayout ?? (prefs.LastWindowLayout is { IsUsable: true } last ? last : null);
+        if (savedLayout != null && additionalWindows > 0 && locationLayout == null && updateRestartLayout == null)
         {
             // Cascade newly opened windows that don't have a placement of their own.
             var step = (1 + (additionalWindows - 1) % 6) * 30 * savedLayout.Dpi / 96;
@@ -141,22 +142,29 @@ sealed partial class FylrWindow
 
     void RecordWindowLayout(bool initial = false)
     {
-        if (browserSession == null || !windowLayoutTracking || !IsVisible || WindowState == WindowState.Minimized ||
-            windowMovingOrResizing || joinedIntoAnotherWindow) return;
-        var handle = new WindowInteropHelper(this).Handle;
-        var placement = new NativeWindowPlacement { Length = Marshal.SizeOf<NativeWindowPlacement>() };
-        if (handle == IntPtr.Zero || !GetWindowPlacement(handle, ref placement) || placement.ShowCommand == 2) return;
-        var monitor = FormsScreen.FromHandle(handle);
-        var bounds = placement.NormalPosition;
-        var layout = new WindowLayoutSnapshot(windowLayoutTarget, monitor.DeviceName,
-            bounds.Left - monitor.Bounds.Left, bounds.Top - monitor.Bounds.Top, bounds.Right - bounds.Left,
-            bounds.Bottom - bounds.Top, MonitorDpi(handle), placement.ShowCommand == 3, layoutSidebarColumn.Width.Value,
-            previewPaneEnabled, preferredPreviewWidth);
-        if (!layout.IsUsable || layout == observedWindowLayout) return;
+        if (browserSession == null || !windowLayoutTracking || windowMovingOrResizing || joinedIntoAnotherWindow ||
+            ReadWindowLayout() is not { } layout || layout == observedWindowLayout) return;
         observedWindowLayout = layout;
         if (!initial || (prefs.LastWindowLayout is not { IsUsable: true } ||
             (windowLayoutTarget != null && WindowLayoutSnapshot.ForTarget(prefs, windowLayoutTarget) == null)))
             browserSession.RecordWindowLayout(layout, initial ? 0 : pendingLayoutEdit);
+    }
+
+    WindowLayoutSnapshot? ReadWindowLayout(bool allowMinimized = false)
+    {
+        if (!IsVisible || (!allowMinimized && WindowState == WindowState.Minimized)) return null;
+        var handle = new WindowInteropHelper(this).Handle;
+        var placement = new NativeWindowPlacement { Length = Marshal.SizeOf<NativeWindowPlacement>() };
+        if (handle == IntPtr.Zero || !GetWindowPlacement(handle, ref placement) ||
+            (!allowMinimized && placement.ShowCommand == 2)) return null;
+        var monitor = FormsScreen.FromHandle(handle);
+        var bounds = placement.NormalPosition;
+        var maximized = placement.ShowCommand == 3 || (placement.ShowCommand == 2 && (placement.Flags & 0x0002) != 0);
+        var layout = new WindowLayoutSnapshot(windowLayoutTarget, monitor.DeviceName,
+            bounds.Left - monitor.Bounds.Left, bounds.Top - monitor.Bounds.Top, bounds.Right - bounds.Left,
+            bounds.Bottom - bounds.Top, MonitorDpi(handle), maximized, layoutSidebarColumn.Width.Value,
+            previewPaneEnabled, preferredPreviewWidth);
+        return layout.IsUsable ? layout : null;
     }
 
     void RestoreWindowPlacement(WindowLayoutSnapshot layout)

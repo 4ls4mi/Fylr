@@ -26,7 +26,6 @@
   "StartHidden": true,
   "StartInTray": false,
   "AutomaticUpdates": true,
-  "AutomaticallyRestartForUpdates": true,
   "UpdateNotifications": 2,
   "WiderItems": true,
   "SidebarWidth": 224,

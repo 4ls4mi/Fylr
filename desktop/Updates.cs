@@ -5,7 +5,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading;
@@ -15,6 +14,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Threading;
 
 namespace Fylr;
@@ -23,17 +23,14 @@ sealed partial class FylrWindow
 {
     static readonly string InstallBin = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Fylr", "bin");
     static readonly string UpdateCache = Path.Combine(DataDirectory, "updates");
-    const uint AutomaticUpdateIdleMilliseconds = 30_000;
-    const int AutomaticUpdateRetryMilliseconds = 30_000;
 
     readonly CancellationTokenSource updateLifetime = new();
     readonly DispatcherTimer updatePoll = new() { Interval = TimeSpan.FromMinutes(30) };
-    readonly DispatcherTimer automaticRestartTimer = new(DispatcherPriority.ApplicationIdle) { Interval = TimeSpan.FromSeconds(3) };
+    readonly DispatcherTimer automaticRestartTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(500) };
     readonly UpdateChannel? updateChannel = UpdateChannel.Open();
     sealed record PreparedUpdate(FylrRelease Release, string Installer);
     FylrRelease? availableRelease;
     PreparedUpdate? preparedUpdate;
-    long nextAutomaticUpdateCheck;
     string updateStatus = "";
     double? updatePercent;
     bool updateBusy;
@@ -47,8 +44,9 @@ sealed partial class FylrWindow
     static bool InstalledForUpdates => string.Equals(Environment.ProcessPath, Path.Combine(InstallBin, "Fylr.exe"), StringComparison.OrdinalIgnoreCase)
         && File.Exists(Path.Combine(InstallBin, "fylr-engine.exe"));
 
-    bool AutomaticRestartEnabled => prefs.AutomaticUpdates && prefs.AutomaticallyRestartForUpdates;
-    string UpdateRestartMode => IsVisible ? "show" : trayIcon != null ? "tray" : "hidden";
+    bool AutomaticUpdateReady => prefs.AutomaticUpdates && preparedUpdate != null && !visualTest && !updateInstalling &&
+        !sessionEnding && !updateLifetime.IsCancellationRequested;
+    string UpdateRestartMode => browserSession?.UpdateRestartMode ?? (IsVisible ? "show" : trayIcon != null ? "tray" : "hidden");
 
     Button BuildMainMenuButton()
     {
@@ -75,37 +73,29 @@ sealed partial class FylrWindow
     {
         var host = UpdateHost;
         var options = new StackPanel();
-        var automatic = new CheckBox { Content = "Install updates in the background", Padding = new Thickness(5, 0, 0, 0) };
-        var restart = new CheckBox
-        {
-            Content = "Restart Fylr automatically to finish updates",
-            Padding = new Thickness(5, 0, 0, 0), Margin = new Thickness(0, 8, 0, 0)
-        };
+        var automatic = new CheckBox { Content = "Install updates and restart Fylr automatically", Padding = new Thickness(5, 0, 0, 0) };
         automatic.Click += (_, _) =>
         {
             prefs.AutomaticUpdates = automatic.IsChecked == true;
-            if (prefs.AutomaticUpdates) prefs.LastUpdateAttempt = "";
-            else prefs.AutomaticallyRestartForUpdates = false;
+            if (prefs.AutomaticUpdates)
+            {
+                prefs.LastUpdateAttempt = "";
+                if (host.automaticUpdateWindow) host.updateWindow?.Close();
+            }
             Save();
-            if (host.preparedUpdate != null) host.ShowReadyUpdateStatus();
+            if (host.preparedUpdate != null)
+            {
+                host.ShowReadyUpdateStatus();
+                host.TryInstallUpdateInBackground();
+            }
             else host.RefreshUpdateControls();
-            if (prefs.AutomaticUpdates) _ = host.CheckForUpdates(false);
-        };
-        restart.Click += (_, _) =>
-        {
-            prefs.AutomaticallyRestartForUpdates = prefs.AutomaticUpdates && restart.IsChecked == true;
-            host.nextAutomaticUpdateCheck = 0;
-            Save();
-            if (host.preparedUpdate != null) host.ShowReadyUpdateStatus();
-            else host.RefreshUpdateControls();
+            if (prefs.AutomaticUpdates && host.preparedUpdate == null && !host.updateBusy)
+                _ = host.CheckForUpdates(false);
         };
 
-        var backgroundInstallHelp = Text("Downloads updates while Fylr is running and installs them when you close it or leave it running in the background.", 12, Muted);
+        var backgroundInstallHelp = Text("Downloads new releases while Fylr is running. Installation and restart wait for active file operations and dialogs to finish.", 12, Muted);
         backgroundInstallHelp.Margin = new Thickness(5, 5, 0, 0);
         backgroundInstallHelp.TextWrapping = TextWrapping.Wrap;
-        var automaticRestartHelp = Text("Waits for file operations and other Fylr dialogs to finish and for a single Fylr window to remain. A visible window restarts after 30 seconds of desktop inactivity.", 12, Muted);
-        automaticRestartHelp.Margin = new Thickness(5, 5, 0, 0);
-        automaticRestartHelp.TextWrapping = TextWrapping.Wrap;
         var status = Text("", 12, Muted);
         status.Margin = new Thickness(0, 9, 0, 0);
         status.TextWrapping = TextWrapping.Wrap;
@@ -124,8 +114,6 @@ sealed partial class FylrWindow
         action.BorderBrush = ThemeBrush("#64585078");
         options.Children.Add(automatic);
         options.Children.Add(backgroundInstallHelp);
-        options.Children.Add(restart);
-        options.Children.Add(automaticRestartHelp);
         options.Children.Add(BuildUpdateNotificationChoice());
         options.Children.Add(status);
         options.Children.Add(progress);
@@ -135,8 +123,6 @@ sealed partial class FylrWindow
         {
             automatic.IsEnabled = enabled && !host.updateInstalling;
             automatic.IsChecked = prefs.AutomaticUpdates;
-            restart.IsEnabled = automatic.IsEnabled && prefs.AutomaticUpdates;
-            restart.IsChecked = host.AutomaticRestartEnabled;
             status.Text = message;
             status.Visibility = message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             progress.Visibility = host.updatePercent.HasValue ? Visibility.Visible : Visibility.Collapsed;
@@ -168,7 +154,7 @@ sealed partial class FylrWindow
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         updatePoll.Tick += (_, _) => _ = CheckForUpdates(false);
-        automaticRestartTimer.Tick += (_, _) => CheckAutomaticRestart();
+        automaticRestartTimer.Tick += (_, _) => TryInstallUpdateInBackground();
         updatePoll.Start();
         _ = CheckForUpdates(false);
         _ = ListenForUpdates();
@@ -203,23 +189,23 @@ sealed partial class FylrWindow
         FlushPendingWindowLayout();
         updateWindow?.Close();
         Hide();
-        TryInstallUpdateInBackground();
+        UpdateHost.TryInstallUpdateInBackground();
     }
 
     void TryInstallUpdateInBackground()
     {
-        if (AutomaticRestartEnabled || browserSession?.CanInstallInBackground == false) return;
-        if (!IsVisible && prefs.AutomaticUpdates && preparedUpdate != null && !FileActionsPending &&
-            !updateBusy && !updateCheckPending && !updateLifetime.IsCancellationRequested)
-            BeginUpdateInstall(UpdateRestartMode);
-    }
-
-    void OnUpdateWindowClosing(object? sender, CancelEventArgs e)
-    {
-        if (visualTest || updateInstalling || sessionEnding || joinedIntoAnotherWindow ||
-            browserSession?.CanInstallInBackground == false) return;
-        if (prefs.AutomaticUpdates && preparedUpdate != null && !FileActionsPending && !updateBusy && !updateCheckPending)
-            BeginUpdateInstall(browserSession?.KeepsRunningForFileDialogs == true ? "hidden" : "none", closeWindow: false);
+        if (!AutomaticUpdateReady)
+        {
+            automaticRestartTimer.Stop();
+            return;
+        }
+        if (!CanRestartForAnUpdate())
+        {
+            automaticRestartTimer.Start();
+            return;
+        }
+        automaticRestartTimer.Stop();
+        BeginUpdateInstall(UpdateRestartMode);
     }
 
     void ExitFylr()
@@ -228,7 +214,7 @@ sealed partial class FylrWindow
         else Close();
     }
 
-    async Task CheckForUpdates(bool userRequested, bool restartWhenIdle = false)
+    async Task CheckForUpdates(bool userRequested)
     {
         if (updateChannel == null || !InstalledForUpdates || updateInstalling || updateLifetime.IsCancellationRequested)
             return;
@@ -240,7 +226,6 @@ sealed partial class FylrWindow
         updateBusy = true;
         if (userRequested) SetUpdateStatus("Checking for updates…");
         else RefreshUpdateControls();
-        bool releaseChecked = false;
         try
         {
             var latest = await updateChannel.Latest(updateLifetime.Token);
@@ -253,7 +238,6 @@ sealed partial class FylrWindow
                 SetUpdateStatus($"Fylr {UpdateChannel.CurrentVersion.ToString(3)} is up to date.");
                 return;
             }
-            releaseChecked = true;
             if (preparedUpdate != null)
             {
                 ShowReadyUpdateStatus();
@@ -271,19 +255,11 @@ sealed partial class FylrWindow
         catch (Exception ex) when (UpdateFailure(ex))
         {
             if (!updateLifetime.IsCancellationRequested)
-                SetUpdateStatus(restartWhenIdle && preparedUpdate != null ?
-                    "Could not recheck the update. Fylr will retry automatically." :
-                    ex is HttpRequestException or OperationCanceledException ? "Could not reach the update service." : "Could not verify the update.",
+                SetUpdateStatus(ex is HttpRequestException or OperationCanceledException ?
+                    "Could not reach the update service." : "Could not verify the update.",
                     preparedUpdate != null ? 100 : null);
         }
-        finally
-        {
-            if (FinishUpdateOperation())
-            {
-                if (restartWhenIdle && releaseChecked && CanRestartForAnUpdate()) BeginUpdateInstall(UpdateRestartMode);
-                else TryInstallUpdateInBackground();
-            }
-        }
+        finally { FinishUpdateOperation(); }
     }
 
     async Task RunUpdateAction()
@@ -291,7 +267,8 @@ sealed partial class FylrWindow
         if (updateBusy || updateInstalling) return;
         if (preparedUpdate != null)
         {
-            BeginUpdateInstall(UpdateRestartMode);
+            if (CanSafelyRestart()) BeginUpdateInstall(UpdateRestartMode);
+            else SetUpdateStatus("Finish the active file operations or dialogs before installing the update.", 100);
             return;
         }
         if (availableRelease == null)
@@ -301,17 +278,20 @@ sealed partial class FylrWindow
         }
         updateBusy = true;
         try { await DownloadUpdate(availableRelease); }
-        finally { if (FinishUpdateOperation()) TryInstallUpdateInBackground(); }
+        finally { FinishUpdateOperation(); }
     }
 
-    bool FinishUpdateOperation()
+    void FinishUpdateOperation()
     {
         updateBusy = false;
+        if (updateCheckPending)
+        {
+            updateCheckPending = false;
+            _ = CheckForUpdates(false);
+            return;
+        }
         RefreshUpdateControls();
-        if (!updateCheckPending) return true;
-        updateCheckPending = false;
-        _ = CheckForUpdates(false);
-        return false;
+        TryInstallUpdateInBackground();
     }
 
     async Task DownloadUpdate(FylrRelease release)
@@ -333,7 +313,7 @@ sealed partial class FylrWindow
         }
     }
 
-    void BeginUpdateInstall(string restart, bool closeWindow = true)
+    void BeginUpdateInstall(string restart)
     {
         if (preparedUpdate is not { } update || updateInstalling || updateLifetime.IsCancellationRequested) return;
         var installer = update.Installer;
@@ -342,6 +322,7 @@ sealed partial class FylrWindow
             SetUpdateStatus("Wait for the current file operations to finish before installing.", 100);
             return;
         }
+        var preparedRestart = false;
         try
         {
             using var file = File.Open(installer, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -355,20 +336,20 @@ sealed partial class FylrWindow
             start.ArgumentList.Add("--wait-pid");
             start.ArgumentList.Add(Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
             start.ArgumentList.Add("--restart");
-            start.ArgumentList.Add(restart);
+            var restartArgument = browserSession?.PrepareUpdateRestart(restart) ?? restart;
+            preparedRestart = restartArgument != restart;
+            start.ArgumentList.Add(restartArgument);
             using var process = Process.Start(start) ?? throw new IOException("The installer process did not start.");
             updateInstalling = true;
             prefs.LastUpdateAttempt = update.Release.Version;
             Save();
             SetUpdateStatus("Installing the update…");
-            if (closeWindow)
-            {
-                if (browserSession != null) browserSession.Exit(this);
-                else Close();
-            }
+            if (browserSession != null) browserSession.Exit(this);
+            else Close();
         }
         catch (Exception ex) when (ex is Win32Exception or IOException or InvalidDataException or UnauthorizedAccessException or CryptographicException)
         {
+            if (preparedRestart && !updateInstalling) browserSession?.DiscardUpdateRestart();
             ClearPreparedUpdate();
             SetUpdateStatus("Fylr could not start the update. Select Download to retry.");
         }
@@ -389,29 +370,17 @@ sealed partial class FylrWindow
         DeleteUpdateInstaller(update.Installer);
     }
 
-    void CheckAutomaticRestart()
-    {
-        var now = Environment.TickCount64;
-        if (now < nextAutomaticUpdateCheck || !CanRestartForAnUpdate()) return;
-        nextAutomaticUpdateCheck = now + AutomaticUpdateRetryMilliseconds;
-        _ = CheckForUpdates(false, restartWhenIdle: true);
-    }
+    bool CanRestartForAnUpdate() => AutomaticUpdateReady && !updateBusy && !updateCheckPending && CanSafelyRestart();
 
-    bool CanRestartForAnUpdate()
+    bool CanSafelyRestart()
     {
-        if (!AutomaticRestartEnabled || preparedUpdate == null || visualTest || updateBusy || updateCheckPending ||
-            updateInstalling || sessionEnding || updateLifetime.IsCancellationRequested) return false;
-        if (Application.Current == null || browserSession?.CanInstallInBackground == false || FileActionsPending) return false;
-        var otherDialogs = Application.Current.Windows.OfType<Window>().Any(window => window.IsVisible &&
-            window is not FylrWindow && (window != updateWindow || !automaticUpdateWindow));
-        return CanRestartAtIdle(IsVisible, otherDialogs,
-            Mouse.Captured != null || Mouse.LeftButton == MouseButtonState.Pressed ||
-            Mouse.RightButton == MouseButtonState.Pressed || Mouse.MiddleButton == MouseButtonState.Pressed, WindowsIdleMilliseconds()) &&
-            !AnotherInstalledFylrProcessIsOpen();
+        if (Application.Current == null || browserSession?.CanAutomaticallyRestart == false || FileActionsPending ||
+            Mouse.Captured != null) return false;
+        // ShowDialog disables the native browser window. Modeless Fylr windows such as release notes can stay open.
+        var modalOpen = Application.Current.Windows.OfType<FylrWindow>().Any(window => window.IsVisible &&
+            PresentationSource.FromVisual(window) is HwndSource { Handle: var handle } && !IsWindowEnabled(handle));
+        return !modalOpen && !AnotherInstalledFylrProcessIsOpen();
     }
-
-    static bool CanRestartAtIdle(bool visible, bool dialogOpen, bool pointerInUse, uint? idleMilliseconds) =>
-        !dialogOpen && !pointerInUse && (!visible || idleMilliseconds >= AutomaticUpdateIdleMilliseconds);
 
     static bool AnotherInstalledFylrProcessIsOpen()
     {
@@ -421,7 +390,7 @@ sealed partial class FylrWindow
         {
             foreach (var process in processes)
             {
-                if (process.Id == Environment.ProcessId) continue;
+                if (process.Id == Environment.ProcessId || HiddenOpenDialog.IsRecoveryProcess(process.Id)) continue;
                 try
                 {
                     if (string.Equals(process.MainModule?.FileName, launcher, StringComparison.OrdinalIgnoreCase)) return true;
@@ -433,22 +402,6 @@ sealed partial class FylrWindow
         }
         finally { foreach (var process in processes) process.Dispose(); }
     }
-
-    static uint? WindowsIdleMilliseconds()
-    {
-        var input = new LastWindowsInput { Size = (uint)Marshal.SizeOf<LastWindowsInput>() };
-        if (!GetLastInputInfo(ref input)) return null;
-        var delta = unchecked((uint)Environment.TickCount - input.Tick);
-        // A last-input timestamp can briefly move forward when queued input is injected.
-        return delta <= int.MaxValue ? delta : null;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    struct LastWindowsInput { public uint Size; public uint Tick; }
-
-    [DllImport("user32.dll", ExactSpelling = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    static extern bool GetLastInputInfo(ref LastWindowsInput info);
 
     static void DeleteUpdateInstaller(string file)
     {
@@ -463,9 +416,8 @@ sealed partial class FylrWindow
         RefreshUpdateControls();
     }
 
-    void ShowReadyUpdateStatus() => SetUpdateStatus(AutomaticRestartEnabled ?
+    void ShowReadyUpdateStatus() => SetUpdateStatus(prefs.AutomaticUpdates ?
         "Update ready. Fylr will restart automatically when it is safe to do so." :
-        prefs.AutomaticUpdates && IsVisible ? "Update ready. It will install when you close Fylr or send it to the tray." :
         "Update downloaded and verified.", 100);
 
     void RefreshUpdateControls()
@@ -474,9 +426,7 @@ sealed partial class FylrWindow
         var message = updateChannel == null ? "This build has no update channel." :
             !InstalledForUpdates ? "Install Fylr to use automatic updates." : updateStatus;
         var action = preparedUpdate != null ? "Install update now" : availableRelease != null ? "Download update" : "Check for updates";
-        if (enabled && AutomaticRestartEnabled && preparedUpdate != null && !updateInstalling && !updateLifetime.IsCancellationRequested)
-            automaticRestartTimer.Start();
-        else automaticRestartTimer.Stop();
+        if (!AutomaticUpdateReady) automaticRestartTimer.Stop();
         foreach (var refresh in refreshUpdateSettings) refresh(message, action, enabled);
         refreshUpdateWindow?.Invoke(message, action, enabled);
         var tray = browserSession?.TrayHost ?? this;

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -6,6 +7,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
 
 namespace Fylr;
@@ -16,20 +18,22 @@ sealed class HiddenOpenDialog : IDisposable
     const int Hide = 0, ShowWithoutActivation = 8, Root = 2;
     const int GuardStartupTimeout = 1800, GuardArmTimeout = 350;
     const int VisibilityTimeout = 300, GuardExitTimeout = 250;
+    static readonly ConcurrentDictionary<int, byte> recoveryProcesses = new();
+    static readonly object standbyGate = new();
+    static bool prewarmingEnabled, standbyStarting;
+    static GuardChannel? standby;
 
     readonly object state = new();
     readonly DialogIdentity target;
-    readonly Process guard;
-    readonly string session;
+    readonly GuardChannel guard;
     bool hidePosted;
     bool guardExited;
     bool disposed;
 
-    HiddenOpenDialog(DialogIdentity target, Process guard, string session)
+    HiddenOpenDialog(DialogIdentity target, GuardChannel guard)
     {
         this.target = target;
         this.guard = guard;
-        this.session = session;
     }
 
     public bool IsActive
@@ -41,54 +45,105 @@ sealed class HiddenOpenDialog : IDisposable
         }
     }
 
+    public static bool IsRecoveryProcess(int processId) => recoveryProcesses.ContainsKey(processId);
+
+    public static void SetGuardPrewarmingEnabled(bool enabled)
+    {
+        lock (standbyGate)
+        {
+            prewarmingEnabled = enabled;
+            if (!enabled)
+            {
+                standby?.Dispose();
+                standby = null;
+            }
+        }
+        if (enabled) QueueStandby();
+    }
+
+    static void QueueStandby()
+    {
+        lock (standbyGate)
+        {
+            if (!prewarmingEnabled || standbyStarting || standby != null) return;
+            standbyStarting = true;
+        }
+        _ = Task.Run(() =>
+        {
+            lock (standbyGate)
+            {
+                if (!prewarmingEnabled)
+                {
+                    standbyStarting = false;
+                    return;
+                }
+            }
+            var channel = GuardChannel.Start();
+            lock (standbyGate)
+            {
+                standbyStarting = false;
+                if (prewarmingEnabled) standby = channel;
+                else channel?.Dispose();
+            }
+        });
+    }
+
+    static GuardChannel? TakeStandby()
+    {
+        lock (standbyGate)
+        {
+            var channel = standby;
+            standby = null;
+            return channel;
+        }
+    }
+
     public static HiddenOpenDialog? TryHide(IntPtr hwnd)
     {
         var thread = WindowsOpenDialog.GetDialogThread(hwnd);
         if (thread == 0 || GetWindowThreadProcessId(hwnd, out var process) != thread || process == 0)
             return null;
         var identity = new DialogIdentity(hwnd, thread, process);
-        if (!identity.IsVisible || Environment.ProcessPath is not { } executable) return null;
+        if (!identity.IsVisible) return null;
 
+        var channel = TakeStandby();
         HiddenOpenDialog? pending = null;
+        bool hidden = false;
         try
         {
-            var start = new ProcessStartInfo(executable)
+            if (channel == null || channel.Process.HasExited)
             {
-                UseShellExecute = false, CreateNoWindow = true,
-                RedirectStandardInput = true, RedirectStandardOutput = true
-            };
-            if (Path.GetFileNameWithoutExtension(executable).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
-            {
-                if (Assembly.GetEntryAssembly()?.Location is not { Length: > 0 } entryAssembly) return null;
-                start.ArgumentList.Add(entryAssembly);
+                channel?.Dispose();
+                channel = GuardChannel.Start();
             }
-            var session = Guid.NewGuid().ToString("N");
-            start.ArgumentList.Add(GuardArgument);
-            start.ArgumentList.Add(session);
-            start.ArgumentList.Add(Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
-            start.ArgumentList.Add(hwnd.ToInt64().ToString(CultureInfo.InvariantCulture));
-            start.ArgumentList.Add(thread.ToString(CultureInfo.InvariantCulture));
-            start.ArgumentList.Add(process.ToString(CultureInfo.InvariantCulture));
-            if (Process.Start(start) is not { } guard) return null;
-            pending = new HiddenOpenDialog(identity, guard, session);
-            guard.Exited += pending.OnGuardExited;
-            guard.EnableRaisingEvents = true;
-            if (!pending.ReadSignal("ready", GuardStartupTimeout) || !identity.IsVisible) return null;
-            pending.WriteSignal("arm");
-            if (!pending.ReadSignal("armed", GuardArmTimeout) || !pending.HideDialog()) return null;
-            var hidden = pending;
+            if (channel == null || !channel.WaitForReady() || !identity.IsVisible) return null;
+            pending = new HiddenOpenDialog(identity, channel);
+            channel.Process.Exited += pending.OnGuardExited;
+            channel.Process.EnableRaisingEvents = true;
+            channel.WriteSignal(identity.ArmMessage);
+            if (!channel.ReadSignal("armed", GuardArmTimeout) || !pending.HideDialog()) return null;
+            var result = pending;
             pending = null;
-            return hidden;
+            hidden = true;
+            return result;
         }
         catch (Exception error) when (GuardFailure(error)) { return null; }
-        finally { pending?.Dispose(); }
+        finally
+        {
+            if (pending != null) pending.Dispose();
+            else if (!hidden)
+            {
+                channel?.Dispose();
+                QueueStandby();
+            }
+        }
     }
 
     bool HideDialog()
     {
         lock (state)
         {
-            if (guardExited || guard.HasExited || !target.IsVisible ||
+            if (guardExited || guard.Process.HasExited || !target.IsVisible ||
                 !ShowWindowAsync(target.Window, Hide)) return false;
             // The exit callback takes the same lock before queuing a restore.
             hidePosted = true;
@@ -106,15 +161,6 @@ sealed class HiddenOpenDialog : IDisposable
         }
     }
 
-    bool ReadSignal(string signal, int timeout) => guard.StandardOutput.ReadLineAsync()
-        .WaitAsync(TimeSpan.FromMilliseconds(timeout)).GetAwaiter().GetResult() == Signal(session, signal);
-
-    void WriteSignal(string signal)
-    {
-        guard.StandardInput.WriteLine(Signal(session, signal));
-        guard.StandardInput.Flush();
-    }
-
     public void Dispose()
     {
         bool needsRestore;
@@ -129,10 +175,10 @@ sealed class HiddenOpenDialog : IDisposable
         {
             if (!needsRestore)
             {
-                try { WriteSignal("cancel"); }
+                try { guard.WriteSignal("cancel"); }
                 catch (Exception error) when (GuardFailure(error)) { }
             }
-            guard.StandardInput.Dispose();
+            guard.CloseInput();
         }
         catch (Exception error) when (GuardFailure(error)) { }
 
@@ -141,7 +187,7 @@ sealed class HiddenOpenDialog : IDisposable
             if (needsRestore)
             {
                 var restored = false;
-                try { restored = guard.WaitForExit(GuardExitTimeout) && guard.ExitCode == 0; }
+                try { restored = guard.Process.WaitForExit(GuardExitTimeout) && guard.Process.ExitCode == 0; }
                 catch (Exception error) when (GuardFailure(error)) { }
                 if (!restored) target.QueueRestore();
                 target.WaitForVisibility(visible: true, VisibilityTimeout);
@@ -150,27 +196,28 @@ sealed class HiddenOpenDialog : IDisposable
         }
         finally
         {
-            guard.Exited -= OnGuardExited;
+            guard.Process.Exited -= OnGuardExited;
             guard.Dispose();
+            QueueStandby();
         }
     }
 
     public static int RunRestoreGuard(string[] args)
     {
-        if (args.Length != 6 || args[0] != GuardArgument || !Guid.TryParseExact(args[1], "N", out _) ||
-            !int.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out var parentId) || parentId <= 0 ||
-            !long.TryParse(args[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out var hwnd) || hwnd == 0 ||
-            !uint.TryParse(args[4], NumberStyles.None, CultureInfo.InvariantCulture, out var thread) || thread == 0 ||
-            !uint.TryParse(args[5], NumberStyles.None, CultureInfo.InvariantCulture, out var process) ||
-            process == 0 || process == (uint)parentId || !HasExpectedParent(parentId)) return 2;
+        if (args.Length != 3 || args[0] != GuardArgument || !Guid.TryParseExact(args[1], "N", out _) ||
+            !int.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out var parentId) ||
+            parentId <= 0 || !HasExpectedParent(parentId)) return 2;
 
-        var identity = new DialogIdentity(new IntPtr(hwnd), thread, process);
-        if (!identity.IsVisible) return 2;
         var session = args[1];
+        DialogIdentity identity;
         try
         {
             Report("ready");
-            if (Console.ReadLine() != Signal(session, "arm") || !identity.IsVisible) return 2;
+            var message = Console.ReadLine();
+            if (message == null) return 0;
+            var prefix = Signal(session, "arm ");
+            if (!message.StartsWith(prefix, StringComparison.Ordinal) ||
+                !DialogIdentity.TryParse(message[prefix.Length..], parentId, out identity) || !identity.IsVisible) return 2;
         }
         catch (Exception error) when (GuardFailure(error)) { return 2; }
 
@@ -192,6 +239,85 @@ sealed class HiddenOpenDialog : IDisposable
     }
 
     static string Signal(string session, string value) => session + ":" + value;
+
+    sealed class GuardChannel : IDisposable
+    {
+        readonly string session;
+        readonly StreamReader output;
+        readonly Task<string?> ready;
+        readonly int processId;
+        public Process Process { get; }
+
+        GuardChannel(Process process, string session)
+        {
+            Process = process;
+            this.session = session;
+            output = process.StandardOutput;
+            ready = output.ReadLineAsync();
+            processId = process.Id;
+            recoveryProcesses.TryAdd(processId, 0);
+        }
+
+        public static GuardChannel? Start()
+        {
+            if (Environment.ProcessPath is not { } executable) return null;
+            Process? process = null;
+            try
+            {
+                var start = new ProcessStartInfo(executable)
+                {
+                    UseShellExecute = false, CreateNoWindow = true,
+                    RedirectStandardInput = true, RedirectStandardOutput = true
+                };
+                if (Path.GetFileNameWithoutExtension(executable).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (Assembly.GetEntryAssembly()?.Location is not { Length: > 0 } entryAssembly) return null;
+                    start.ArgumentList.Add(entryAssembly);
+                }
+                var session = Guid.NewGuid().ToString("N");
+                start.ArgumentList.Add(GuardArgument);
+                start.ArgumentList.Add(session);
+                start.ArgumentList.Add(Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
+                process = Process.Start(start);
+                return process == null ? null : new GuardChannel(process, session);
+            }
+            catch (Exception error) when (GuardFailure(error))
+            {
+                process?.Dispose();
+                return null;
+            }
+        }
+
+        public bool WaitForReady() => WaitForSignal(ready, "ready", GuardStartupTimeout);
+
+        public bool ReadSignal(string signal, int timeout) => WaitForSignal(output.ReadLineAsync(), signal, timeout);
+
+        bool WaitForSignal(Task<string?> response, string signal, int timeout) =>
+            response.WaitAsync(TimeSpan.FromMilliseconds(timeout)).GetAwaiter().GetResult() == Signal(session, signal);
+
+        public void WriteSignal(string signal)
+        {
+            Process.StandardInput.WriteLine(Signal(session, signal));
+            Process.StandardInput.Flush();
+        }
+
+        public void CloseInput()
+        {
+            try { Process.StandardInput.Dispose(); }
+            catch (Exception error) when (GuardFailure(error)) { }
+        }
+
+        public void Dispose()
+        {
+            try
+            {
+                CloseInput();
+                output.Dispose();
+                Process.Dispose();
+            }
+            finally { recoveryProcesses.TryRemove(processId, out _); }
+        }
+    }
 
     static bool HasExpectedParent(int parentId)
     {
@@ -220,6 +346,21 @@ sealed class HiddenOpenDialog : IDisposable
 
     readonly record struct DialogIdentity(IntPtr Window, uint ThreadId, uint ProcessId)
     {
+        public string ArmMessage => string.Create(CultureInfo.InvariantCulture,
+            $"arm {Window.ToInt64()} {ThreadId} {ProcessId}");
+
+        public static bool TryParse(string text, int parentId, out DialogIdentity identity)
+        {
+            identity = default;
+            if (text.Split(' ') is not [var hwnd, var thread, var process] ||
+                !long.TryParse(hwnd, NumberStyles.Integer, CultureInfo.InvariantCulture, out var handle) || handle == 0 ||
+                !uint.TryParse(thread, NumberStyles.None, CultureInfo.InvariantCulture, out var threadId) || threadId == 0 ||
+                !uint.TryParse(process, NumberStyles.None, CultureInfo.InvariantCulture, out var processId) ||
+                processId == 0 || processId == (uint)parentId) return false;
+            identity = new DialogIdentity(new IntPtr(handle), threadId, processId);
+            return true;
+        }
+
         public bool IsCurrent
         {
             get

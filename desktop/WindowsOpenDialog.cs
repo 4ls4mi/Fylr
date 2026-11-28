@@ -15,6 +15,9 @@ sealed record WindowsOpenDialog(IntPtr Handle, uint Thread, uint Process, IntPtr
     const uint StopIfUnresponsive = 0x0002;
     const int OpenControlId = 1;
     const int FileNameControlId = 1148;
+    const int FileTypeControlId = 1136;
+    const int AddressToolbarId = 1001;
+    const int ShellViewId = 1121;
     const int AncestorRoot = 2;
 
     public bool IsAvailable => GetDialogThread(Handle) == Thread &&
@@ -22,10 +25,12 @@ sealed record WindowsOpenDialog(IntPtr Handle, uint Thread, uint Process, IntPtr
     public bool IsForeground => IsForegroundWindow(Handle) && IsAvailable;
     public static bool IsForegroundWindow(IntPtr window) => GetForegroundWindow() == window;
 
-    public static uint GetDialogThread(IntPtr window)
+    public static uint GetDialogThread(IntPtr window) =>
+        IsWindowVisible(window) && IsWindowEnabled(window) ? GetDialogCandidateThread(window) : 0;
+
+    internal static uint GetDialogCandidateThread(IntPtr window)
     {
-        if (window == IntPtr.Zero || GetAncestor(window, AncestorRoot) != window ||
-            !IsWindowVisible(window) || !IsWindowEnabled(window)) return 0;
+        if (window == IntPtr.Zero || GetAncestor(window, AncestorRoot) != window) return 0;
         var name = new StringBuilder(32);
         if (GetClassName(window, name, name.Capacity) == 0 || !string.Equals(name.ToString(), "#32770", StringComparison.Ordinal))
             return 0;
@@ -35,22 +40,30 @@ sealed record WindowsOpenDialog(IntPtr Handle, uint Thread, uint Process, IntPtr
 
     public static bool HasThread(IntPtr window, uint thread) => GetWindowThreadProcessId(window, out _) == thread;
 
+    public static void PrepareAutomation()
+    {
+        try { _ = AutomationElement.RootElement; }
+        catch (Exception error) when (AutomationFailure(error)) { }
+    }
+
     public static WindowsOpenDialog? Inspect(IntPtr window, uint thread)
     {
         try
         {
-            if (GetForegroundWindow() != window || GetDialogThread(window) != thread) return null;
+            if (GetForegroundWindow() != window || GetDialogThread(window) != thread ||
+                GetDlgItem(window, OpenControlId) == IntPtr.Zero) return null;
             var root = AutomationElement.FromHandle(window);
             if (GetControls(root, window) is not { } controls) return null;
             GetWindowThreadProcessId(window, out var process);
-            var address = Find(root, "1001", ControlType.ToolBar)?.Current.Name;
+            var (toolbar, shellView) = FindShellWindows(window);
+            var address = (FindNative(toolbar, "1001", ControlType.ToolBar) ?? Find(root, "1001", ControlType.ToolBar))?.Current.Name;
             var directory = ReadFolder(address);
-            var type = Find(root, "1136", ControlType.ComboBox);
+            var type = FindNative(GetDlgItem(window, FileTypeControlId), "1136", ControlType.ComboBox) ??
+                Find(root, "1136", ControlType.ComboBox);
             if (type == null) return null;
             var filter = type.TryGetCurrentPattern(SelectionPattern.Pattern, out var selectedType) ?
                 ((SelectionPattern)selectedType).Current.GetSelection().FirstOrDefault()?.Current.Name : null;
-            var fileList = root.FindFirst(TreeScope.Descendants,
-                new PropertyCondition(AutomationElement.ClassNameProperty, "UIItemsView"));
+            var fileList = FindFileList(shellView, root);
             if (fileList == null || !fileList.TryGetCurrentPattern(SelectionPattern.Pattern, out var selection)) return null;
             var multiple = ((SelectionPattern)selection).Current.CanSelectMultiple;
             return new WindowsOpenDialog(window, thread, process, controls.Button, root.GetRuntimeId(),
@@ -79,10 +92,14 @@ sealed record WindowsOpenDialog(IntPtr Handle, uint Thread, uint Process, IntPtr
 
     static (IntPtr Button, IntPtr Edit, ValuePattern Name)? GetControls(AutomationElement root, IntPtr window)
     {
-        var open = Find(root, "1", ControlType.Button);
-        var name = Find(root, "1148", ControlType.Edit);
         var button = GetDlgItem(window, OpenControlId);
-        if (button == IntPtr.Zero || open == null || name == null ||
+        if (button == IntPtr.Zero) return null;
+        var open = FindNative(button, "1", ControlType.Button) ?? Find(root, "1", ControlType.Button);
+        var nameHost = GetDlgItem(window, FileNameControlId);
+        var comboBox = nameHost != IntPtr.Zero ? GetDlgItem(nameHost, FileNameControlId) : IntPtr.Zero;
+        var nameEdit = comboBox != IntPtr.Zero ? GetDlgItem(comboBox, FileNameControlId) : IntPtr.Zero;
+        var name = FindNative(nameEdit, "1148", ControlType.Edit) ?? Find(root, "1148", ControlType.Edit);
+        if (open == null || name == null ||
             open.Current.NativeWindowHandle != unchecked((int)button.ToInt64()) || !open.Current.IsEnabled ||
             !string.Equals(open.Current.Name, "Open", StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(name.Current.ClassName, "Edit", StringComparison.Ordinal) ||
@@ -91,6 +108,43 @@ sealed record WindowsOpenDialog(IntPtr Handle, uint Thread, uint Process, IntPtr
         var edit = (IntPtr)name.Current.NativeWindowHandle;
         if (edit == IntPtr.Zero || !IsChild(window, edit) || GetDlgCtrlID(edit) != FileNameControlId) return null;
         return (button, edit, value);
+    }
+
+    static AutomationElement? FindNative(IntPtr handle, string id, ControlType type)
+    {
+        var element = FromNative(handle);
+        return element != null && element.Current.AutomationId == id && element.Current.ControlType == type ? element : null;
+    }
+
+    static AutomationElement? FromNative(IntPtr handle)
+    {
+        if (handle == IntPtr.Zero) return null;
+        try { return AutomationElement.FromHandle(handle); }
+        catch (Exception error) when (AutomationFailure(error)) { return null; }
+    }
+
+    static AutomationElement? FindFileList(IntPtr shellView, AutomationElement root)
+    {
+        var itemsView = new PropertyCondition(AutomationElement.ClassNameProperty, "UIItemsView");
+        return FromNative(shellView)?.FindFirst(TreeScope.Descendants, itemsView) ??
+            root.FindFirst(TreeScope.Descendants, itemsView);
+    }
+
+    static (IntPtr Toolbar, IntPtr ShellView) FindShellWindows(IntPtr window)
+    {
+        var toolbar = IntPtr.Zero;
+        var shellView = IntPtr.Zero;
+        var name = new StringBuilder(32);
+        EnumChildWindows(window, (child, _) =>
+        {
+            var id = GetDlgCtrlID(child);
+            if (id == AddressToolbarId && GetClassName(child, name, name.Capacity) != 0 && name.ToString() == "ToolbarWindow32")
+                toolbar = child;
+            if (id == ShellViewId && GetClassName(child, name, name.Capacity) != 0 && name.ToString() == "SHELLDLL_DefView")
+                shellView = child;
+            return toolbar == IntPtr.Zero || shellView == IntPtr.Zero;
+        }, IntPtr.Zero);
+        return (toolbar, shellView);
     }
 
     static AutomationElement? Find(AutomationElement root, string id, ControlType type) =>
@@ -103,7 +157,7 @@ sealed record WindowsOpenDialog(IntPtr Handle, uint Thread, uint Process, IntPtr
         if (string.IsNullOrWhiteSpace(address)) return null;
         var prefix = address.IndexOf(": ", StringComparison.Ordinal);
         var folder = prefix >= 0 ? address[(prefix + 2)..] : address;
-        return Path.IsPathFullyQualified(folder) && Directory.Exists(folder) ? folder : null;
+        return Path.IsPathFullyQualified(folder) ? folder : null;
     }
 
     static string[] FileExtensions(string? filter)
@@ -125,6 +179,9 @@ sealed record WindowsOpenDialog(IntPtr Handle, uint Thread, uint Process, IntPtr
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr window, int id);
     [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr window);
+    delegate bool ChildWindowProc(IntPtr window, IntPtr parameter);
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool EnumChildWindows(IntPtr window, ChildWindowProc callback, IntPtr parameter);
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] static extern bool IsChild(IntPtr parent, IntPtr window);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int capacity);
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] static extern bool IsWindowVisible(IntPtr window);

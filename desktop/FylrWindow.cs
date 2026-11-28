@@ -53,7 +53,6 @@ sealed class Preferences
     public bool StartInTray { get; set; }
     public bool UseFylrForOpenDialogs { get; set; }
     public bool AutomaticUpdates { get; set; }
-    public bool AutomaticallyRestartForUpdates { get; set; }
     public UpdateNotificationMode UpdateNotifications { get; set; }
     public string LastNotifiedUpdate { get; set; } = "";
     public string LastUpdateAttempt { get; set; } = "";
@@ -160,6 +159,8 @@ sealed partial class FylrWindow : Window
     [STAThread]
     public static int Main(string[] args)
     {
+        var resumeUpdate = args is ["--resume-update", "--show" or "--tray" or "--hidden"];
+        if (resumeUpdate) args = args[1..];
         if (args.Length != 0 && args[0] == "--restore-hidden-open-dialog")
             return HiddenOpenDialog.RunRestoreGuard(args);
         if (args.Length != 0 && args[0] == "--open-associated")
@@ -217,7 +218,7 @@ sealed partial class FylrWindow : Window
 
         preferenceBackupMessage = PreferencesBackup.ApplyScheduled(DataDirectory, SettingsFile);
         var session = new BrowserSession(application);
-        session.Open(activation);
+        if (!resumeUpdate || !session.TryRestoreUpdateRestart()) session.Open(activation);
         instance?.Listen(request => application.Dispatcher.BeginInvoke(() => session.Open(request)));
         return application.Run();
     }
@@ -297,7 +298,6 @@ sealed partial class FylrWindow : Window
             ShutdownServices();
             browserSession?.Closed(this);
         };
-        Closing += OnUpdateWindowClosing;
         PreviewKeyDown += HandleKeyboard;
         ConfigureDrop(scroll, () => Directory.Exists(Location) ? Location : null);
         search.TextChanged += (_, _) => { queryTimer.Stop(); queryTimer.Start(); };

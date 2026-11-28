@@ -103,6 +103,11 @@ internal static class Setup
     {
         restart = null;
         if (mode == "none") return true;
+        if (mode == "resume-show" || mode == "resume-tray" || mode == "resume-hidden")
+        {
+            restart = "--resume-update --" + mode.Substring("resume-".Length);
+            return true;
+        }
         if (mode != "show" && mode != "tray" && mode != "hidden") return false;
         restart = "--" + mode;
         return true;

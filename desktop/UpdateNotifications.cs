@@ -97,7 +97,7 @@ sealed partial class FylrWindow
     {
         var mode = NotificationMode;
         if (silentBackgroundStart || availableRelease is not { } release || updateLifetime.IsCancellationRequested ||
-            updateInstalling || mode == UpdateNotificationMode.Quiet)
+            updateInstalling || mode == UpdateNotificationMode.Quiet || (prefs.AutomaticUpdates && mode == UpdateNotificationMode.InApp))
             return;
 
         if (release.Version == prefs.LastNotifiedUpdate)

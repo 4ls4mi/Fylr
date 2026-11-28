@@ -241,19 +241,30 @@ sealed partial class FylrWindow
             request++;
             ClearPickerViewportWork(items);
         };
-        var initial = Directory.Exists(initialDirectory) ? initialDirectory :
-            !chooseFolder && Directory.Exists(filePickerDirectory) ? filePickerDirectory :
-            Directory.Exists(Location) ? Location : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        dialog.Loaded += (_, _) =>
+        var previousDirectory = filePickerDirectory;
+        var currentLocation = Location;
+        string? FindInitialFolder() => Directory.Exists(initialDirectory) ? initialDirectory :
+            !chooseFolder && Directory.Exists(previousDirectory) ? previousDirectory :
+            Directory.Exists(currentLocation) ? currentLocation : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        dialog.Loaded += async (_, _) =>
         {
-            _ = Browse(string.IsNullOrWhiteSpace(initial) ? null : initial);
             if (filename != null)
             {
                 filename.Focus();
                 var stemLength = Path.GetFileNameWithoutExtension(filename.Text).Length;
                 filename.Select(0, stemLength > 0 ? stemLength : filename.Text.Length);
             }
-            else if (externalOwner.HasValue) items.Focus();
+            var initialRequest = request;
+            string? initial;
+            if (externalOwner.HasValue)
+            {
+                items.Focus();
+                message.Text = "Loading…";
+                initial = await Task.Run(FindInitialFolder);
+            }
+            else initial = FindInitialFolder();
+            if (!dialog.IsVisible || request != initialRequest) return;
+            _ = Browse(string.IsNullOrWhiteSpace(initial) ? null : initial);
         };
         if (dialog.ShowDialog() != true || result == null) return null;
         if (!chooseFolder && !saving) filePickerDirectory = Path.GetDirectoryName(result[0]);

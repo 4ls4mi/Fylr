@@ -35,7 +35,7 @@ sealed partial class FylrWindow
         window.Show();
     }
 
-    sealed class BrowserSession
+    sealed partial class BrowserSession
     {
         readonly Application application;
         readonly List<FylrWindow> windows = [];
@@ -56,7 +56,8 @@ sealed partial class FylrWindow
         public FylrWindow? UpdateHost { get; private set; }
         public FylrWindow? TrayHost => windows.FirstOrDefault(window => window.trayIcon != null);
         public bool KeepsRunningForFileDialogs => openDialogs.IsRunning;
-        public bool CanInstallInBackground => windows.Count == 1 && !openDialogs.IsBusy;
+        public bool CanAutomaticallyRestart => !exiting && !HasFileActions && !openDialogs.IsBusy;
+        public string UpdateRestartMode => windows.Any(window => window.IsVisible) ? "show" : TrayHost != null ? "tray" : "hidden";
         public FylrWindow? VisibleWindow => windows.FirstOrDefault(window => window.CanShowUpdateInApp && window.IsActive) ??
             windows.LastOrDefault(window => window.CanShowUpdateInApp);
 
@@ -104,15 +105,7 @@ sealed partial class FylrWindow
                 return;
             }
             var first = windows.Count == 0;
-            var window = new FylrWindow(null, pickerOnly: false, this, restoreTabs: first && activation.Location == null && activation.Archive == null);
-            if (first)
-            {
-                IndexHost = window;
-                UpdateHost = window;
-                application.MainWindow = window;
-            }
-            windows.Add(window);
-            window.Activated += (_, _) => UpdateHost?.QueueUpdateNotification();
+            var window = CreateWindow(restoreTabs: first && activation.Location == null && activation.Archive == null);
             var hidden = activation.Hidden || (activation.Startup && Preferences.StartHidden);
             var inTray = activation.Background && !hidden && (!activation.Startup || Preferences.StartInTray);
             if (hidden || inTray)
@@ -127,11 +120,27 @@ sealed partial class FylrWindow
                 window.Show();
             }
             if (!first) UpdateHost?.QueueUpdateNotification();
-            else
+            else StartWindowServices(window);
+        }
+
+        FylrWindow CreateWindow(bool restoreTabs)
+        {
+            var window = new FylrWindow(null, pickerOnly: false, this, restoreTabs);
+            if (windows.Count == 0)
             {
-                application.Dispatcher.BeginInvoke(window.StartIndex, DispatcherPriority.ContextIdle);
-                application.Dispatcher.BeginInvoke(window.StartUpdates, DispatcherPriority.ContextIdle);
+                IndexHost = window;
+                UpdateHost = window;
+                application.MainWindow = window;
             }
+            windows.Add(window);
+            window.Activated += (_, _) => UpdateHost?.QueueUpdateNotification();
+            return window;
+        }
+
+        void StartWindowServices(FylrWindow window)
+        {
+            application.Dispatcher.BeginInvoke(window.StartIndex, DispatcherPriority.ContextIdle);
+            application.Dispatcher.BeginInvoke(window.StartUpdates, DispatcherPriority.ContextIdle);
         }
 
         public void PrepareParkedWindow(FylrWindow window, BrowserActivation? activation = null)
@@ -163,6 +172,9 @@ sealed partial class FylrWindow
                 IndexHost = null;
                 UpdateHost = null;
                 application.MainWindow = null;
+                if (!exiting && openDialogs.IsRunning && Preferences.AutomaticUpdates)
+                    application.Dispatcher.BeginInvoke(() => Open(new BrowserActivation(null, null, true) { Hidden = true }),
+                        DispatcherPriority.ContextIdle);
                 ShutdownWhenIdle();
                 return;
             }
@@ -176,7 +188,7 @@ sealed partial class FylrWindow
                 foreach (var item in windows.Where(item => item.Location == Settings)) item.RenderContent();
                 next.StartUpdates();
             }
-            if (CanInstallInBackground) UpdateHost?.TryInstallUpdateInBackground();
+            UpdateHost?.TryInstallUpdateInBackground();
         }
 
         public IEnumerable<FylrWindow> OpenSearches() => windows.Where(window => window.Location == Search);
@@ -230,7 +242,7 @@ sealed partial class FylrWindow
         {
             pendingFileActions--;
             if (windows.Count == 0) ShutdownWhenIdle();
-            else if (CanInstallInBackground) UpdateHost?.TryInstallUpdateInBackground();
+            else UpdateHost?.TryInstallUpdateInBackground();
         }
 
         void ShutdownWhenIdle()
