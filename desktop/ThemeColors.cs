@@ -7,6 +7,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Media;
 using Forms = System.Windows.Forms;
 
@@ -16,8 +17,16 @@ static class ThemeColors
 {
     public const string DefaultAccent = "#C6AAFF";
     static readonly Color DefaultColor = Parse(DefaultAccent);
-    static readonly Dictionary<string, (Color Source, SolidColorBrush Brush)> BrushesByColor = new(StringComparer.OrdinalIgnoreCase);
+    static readonly Dictionary<string, (Color Original, ThemeColorSource Source, SolidColorBrush Brush)> BrushesByColor = new(StringComparer.OrdinalIgnoreCase);
     static Color accent = DefaultColor;
+
+    sealed class ThemeColorSource : DependencyObject
+    {
+        public static readonly DependencyProperty ValueProperty = DependencyProperty.Register(
+            "Value", typeof(Color), typeof(ThemeColorSource));
+
+        public Color Value { set => SetValue(ValueProperty, value); }
+    }
 
     public static string Normalize(string? value) =>
         value is { Length: 7 } && value[0] == '#' &&
@@ -29,16 +38,20 @@ static class ThemeColors
     public static SolidColorBrush Brush(string value)
     {
         if (BrushesByColor.TryGetValue(value, out var entry)) return entry.Brush;
-        var source = Parse(value);
-        var brush = new SolidColorBrush(Tint(source));
-        BrushesByColor.Add(value, (source, brush));
+        var original = Parse(value);
+        var source = new ThemeColorSource { Value = Tint(original) };
+        var brush = new SolidColorBrush();
+        // A live color binding keeps shared brushes mutable when WPF seals a Style that uses them.
+        BindingOperations.SetBinding(brush, SolidColorBrush.ColorProperty,
+            new Binding { Source = source, Path = new PropertyPath(ThemeColorSource.ValueProperty), Mode = BindingMode.OneWay });
+        BrushesByColor.Add(value, (original, source, brush));
         return brush;
     }
 
     public static void Apply(string value, ResourceDictionary resources)
     {
         accent = Parse(Normalize(value));
-        foreach (var (source, brush) in BrushesByColor.Values) brush.Color = Tint(source);
+        foreach (var (original, source, _) in BrushesByColor.Values) source.Value = Tint(original);
         foreach (var defaults in resources.MergedDictionaries)
         {
             foreach (var key in defaults.Keys.OfType<string>().Where(key => key.StartsWith("FylrTheme", StringComparison.Ordinal)))

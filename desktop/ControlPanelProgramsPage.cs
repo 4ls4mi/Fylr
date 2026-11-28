@@ -316,17 +316,17 @@ sealed partial class FylrWindow
         AutomationProperties.SetName(grid, "Registered desktop programs");
         VirtualizingPanel.SetVirtualizationMode(grid, VirtualizationMode.Recycling);
         ScrollViewer.SetCanContentScroll(grid, true);
-        grid.Resources[SystemColors.HighlightBrushKey] = ThemeBrush("#4B3D66");
-        grid.Resources[SystemColors.HighlightTextBrushKey] = Ink;
-        grid.Resources[SystemColors.InactiveSelectionHighlightBrushKey] = ThemeBrush("#3D3353");
-        grid.Resources[SystemColors.InactiveSelectionHighlightTextBrushKey] = Ink;
+        grid.Resources[SystemColors.HighlightBrushKey] = ThemeBrush("#4B3D66").CloneCurrentValue();
+        grid.Resources[SystemColors.HighlightTextBrushKey] = Ink.CloneCurrentValue();
+        grid.Resources[SystemColors.InactiveSelectionHighlightBrushKey] = ThemeBrush("#3D3353").CloneCurrentValue();
+        grid.Resources[SystemColors.InactiveSelectionHighlightTextBrushKey] = Ink.CloneCurrentValue();
         grid.RowBackground = CardSurface;
         grid.AlternatingRowBackground = Surface;
         grid.AlternationCount = 2;
         var header = new Style(typeof(DataGridColumnHeader));
-        header.Setters.Add(new Setter(Control.BackgroundProperty, Surface));
-        header.Setters.Add(new Setter(Control.ForegroundProperty, Ink));
-        header.Setters.Add(new Setter(Control.BorderBrushProperty, Edge));
+        header.Setters.Add(new Setter(Control.BackgroundProperty, ProgramTableBrush(nameof(DataGrid.AlternatingRowBackground))));
+        header.Setters.Add(new Setter(Control.ForegroundProperty, ProgramTableBrush(nameof(DataGrid.Foreground))));
+        header.Setters.Add(new Setter(Control.BorderBrushProperty, ProgramTableBrush(nameof(DataGrid.BorderBrush))));
         header.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0, 0, 1, 1)));
         header.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(10, 0, 10, 0)));
         header.Setters.Add(new Setter(Control.FontWeightProperty, FontWeights.SemiBold));
@@ -338,6 +338,9 @@ sealed partial class FylrWindow
         grid.Columns.Add(ProgramColumn("Version", nameof(InstalledProgram.Version), 1, 88));
         return grid;
     }
+
+    static Binding ProgramTableBrush(string property) =>
+        new(property) { RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor, typeof(DataGrid), 1) };
 
     static DataGridTextColumn ProgramColumn(string title, string property, double width, double minimum,
         string? format = null, string? sort = null)
