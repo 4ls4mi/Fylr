@@ -85,15 +85,23 @@ sealed partial class FylrWindow
             RefreshUpdateControls();
         }
         trayMenu.Items.Add("Exit Fylr", null, (_, _) => ExitFromTray());
-        trayIcon = new Forms.NotifyIcon
-        {
-            Text = "Fylr",
-            Icon = trayImage ?? System.Drawing.SystemIcons.Application,
-            ContextMenuStrip = trayMenu,
-            Visible = true
-        };
+        trayIcon = TakeDesktopUpdateIcon() ?? CreateNotificationIcon();
+        trayIcon.Text = "Fylr";
+        trayIcon.Icon = trayImage ?? System.Drawing.SystemIcons.Application;
+        trayIcon.ContextMenuStrip = trayMenu;
         trayIcon.DoubleClick += (_, _) => ShowFromTray();
-        trayIcon.BalloonTipClicked += (_, _) => Dispatcher.BeginInvoke(OpenUpdateWindow);
+        trayIcon.Visible = true;
+    }
+
+    Forms.NotifyIcon CreateNotificationIcon()
+    {
+        var icon = new Forms.NotifyIcon();
+        icon.BalloonTipClicked += (_, _) => Dispatcher.BeginInvoke(OpenUpdateWindow);
+        icon.BalloonTipClosed += (_, _) => Dispatcher.BeginInvoke(() =>
+        {
+            if (ReferenceEquals(desktopUpdateIcon, icon)) DisposeDesktopUpdateNotification();
+        }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        return icon;
     }
 
     void ShowFromTray()

@@ -164,34 +164,65 @@ sealed partial class FylrWindow : Window
         }
         var screenshot = Array.IndexOf(args, "--screenshot");
         string? output = screenshot >= 0 && screenshot + 1 < args.Length ? args[screenshot + 1] : null;
+        var savePicker = args.Length != 0 && args[0] == "--pick-save-path";
+        var requestedLocation = archive != null ? Path.GetDirectoryName(archive) :
+            output == null ? args.FirstOrDefault(arg => arg is not ("--show" or "--tray")) : args.Skip(screenshot + 2).FirstOrDefault();
+        var location = requestedLocation == "--this-pc" || (output != null && requestedLocation == Settings) ? requestedLocation :
+            Directory.Exists(requestedLocation) ? Path.GetFullPath(requestedLocation) : null;
+        var activation = new BrowserActivation(location, archive, requestedLocation == null && args.Contains("--tray"));
+        using var instance = output == null && !savePicker ? new BrowserInstance(DataDirectory) : null;
+        if (instance?.Redirect(activation) is int exitCode) return exitCode;
+
         var application = new Application();
         application.Resources.MergedDictionaries.Add(new ResourceDictionary
         {
             Source = new Uri("pack://application:,,,/Fylr.Desktop;component/Theme.xaml")
         });
-        if (args.Length != 0 && args[0] == "--pick-save-path") return RunSavePicker(application, args);
+        if (savePicker) return RunSavePicker(application, args);
         var window = new FylrWindow(output);
         application.SessionEnding += (_, _) => window.sessionEnding = true;
-        var requestedLocation = archive != null ? Path.GetDirectoryName(archive) :
-            output == null ? args.FirstOrDefault(arg => arg is not ("--show" or "--tray")) : args.Skip(screenshot + 2).FirstOrDefault();
-        if (requestedLocation != null)
-        {
-            if (requestedLocation == "--this-pc") window.OpenThisPc();
-            else if (Directory.Exists(requestedLocation)) window.Navigate(Path.GetFullPath(requestedLocation));
-            else if (output != null && requestedLocation == "@settings") window.Navigate(Settings);
-        }
         application.MainWindow = window;
-        if (output == null && requestedLocation == null && (args.Contains("--tray") || (window.prefs.StartInTray && !args.Contains("--show"))))
+        window.ApplyBrowserActivation(activation, existingWindow: false);
+        instance?.Listen(request =>
+        {
+            application.Dispatcher.BeginInvoke(() => window.ApplyBrowserActivation(request, existingWindow: true));
+        });
+        if (output == null && requestedLocation == null && (activation.Background || (window.prefs.StartInTray && !args.Contains("--show"))))
             window.SendToTray();
         else
             window.Show();
-        if (archive != null) application.Dispatcher.BeginInvoke(() => window.ShowQuickView(archive, zipActivation: true), DispatcherPriority.Loaded);
         if (output == null)
         {
             application.Dispatcher.BeginInvoke(window.StartIndex, DispatcherPriority.ContextIdle);
             application.Dispatcher.BeginInvoke(window.StartUpdates, DispatcherPriority.ContextIdle);
         }
         return application.Run();
+    }
+
+    void ApplyBrowserActivation(BrowserActivation activation, bool existingWindow)
+    {
+        if (existingWindow)
+        {
+            if (activation.Background || updateInstalling || sessionEnding) return;
+            if (WindowState == WindowState.Minimized) SystemCommands.RestoreWindow(this);
+            ShowFromTray();
+        }
+        if (activation.Location == "--this-pc") OpenThisPc();
+        else if (activation.Location == Settings && visualTest) Navigate(Settings);
+        else if (activation.Location is { } path && Path.IsPathFullyQualified(path) && Directory.Exists(path))
+        {
+            if (existingWindow)
+            {
+                var destination = Path.TrimEndingDirectorySeparator(path);
+                var tab = tabs.FindIndex(item => string.Equals(Path.TrimEndingDirectorySeparator(item.Location), destination,
+                    StringComparison.OrdinalIgnoreCase));
+                if (tab < 0) NewTab(path);
+                else if (tab != currentTab) SwitchTab(tab);
+            }
+            else Navigate(path);
+        }
+        if (activation.Archive is { } archive && Path.IsPathFullyQualified(archive) && IsZip(archive) && File.Exists(archive))
+            Dispatcher.BeginInvoke(() => ShowQuickView(archive, zipActivation: true), DispatcherPriority.Loaded);
     }
 
     FylrWindow(string? screenshot) : this(screenshot, pickerOnly: false) { }

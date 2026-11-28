@@ -315,12 +315,10 @@ sealed partial class FylrWindow
         {
             if (desktopUpdateIcon == null)
             {
-                desktopUpdateIcon = new Forms.NotifyIcon
-                {
-                    Text = "Fylr Updates", Icon = System.Drawing.SystemIcons.Application, Visible = true
-                };
-                desktopUpdateIcon.BalloonTipClicked += (_, _) => Dispatcher.BeginInvoke(OpenUpdateWindow);
-                desktopUpdateIcon.BalloonTipClosed += (_, _) => Dispatcher.BeginInvoke(DisposeDesktopUpdateNotification, DispatcherPriority.ApplicationIdle);
+                desktopUpdateIcon = CreateNotificationIcon();
+                desktopUpdateIcon.Text = "Fylr Updates";
+                desktopUpdateIcon.Icon = System.Drawing.SystemIcons.Application;
+                desktopUpdateIcon.Visible = true;
             }
             icon = desktopUpdateIcon;
             desktopUpdateTimer.Stop();
@@ -329,10 +327,13 @@ sealed partial class FylrWindow
         icon.ShowBalloonTip(10000, $"Fylr {version} is available", "Open Fylr to read the release notes and update.", Forms.ToolTipIcon.Info);
     }
 
-    void DisposeDesktopUpdateNotification()
+    void DisposeDesktopUpdateNotification() => TakeDesktopUpdateIcon()?.Dispose();
+
+    Forms.NotifyIcon? TakeDesktopUpdateIcon()
     {
         desktopUpdateTimer.Stop();
-        desktopUpdateIcon?.Dispose();
+        var icon = desktopUpdateIcon;
         desktopUpdateIcon = null;
+        return icon;
     }
 }
