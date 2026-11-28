@@ -25,10 +25,10 @@ concurrency:
 
 jobs:
   windows:
-    name: Build installer on your PC
-    # Only run code from the owner-controlled default branch on the personal PC.
+    name: Build Windows installer
+    # Build release artifacts only from the repository default branch.
     if: github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch' && inputs.source_run == ''
-    runs-on: [self-hosted, Windows, X64, fylr]
+    runs-on: windows-2025
     timeout-minutes: 45
     outputs:
       version: ${{ steps.package.outputs.version }}
