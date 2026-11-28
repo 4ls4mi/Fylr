@@ -30,7 +30,9 @@ internal enum InstallerText
     StartFileExplorer,
     BrowserHotkey,
     IntegrationUnavailable,
-    IntegrationIncomplete
+    IntegrationIncomplete,
+    StartHiddenAfterSetupHelp,
+    InitialPreferences
 }
 
 internal sealed class InstallerLanguage

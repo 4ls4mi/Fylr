@@ -25,11 +25,14 @@ sealed partial class FylrWindow
     readonly HashSet<string> collapsedGroups = new(StringComparer.OrdinalIgnoreCase);
     readonly System.Threading.SemaphoreSlim previewWorkers = new(4);
     readonly System.Threading.SemaphoreSlim sizeWorkers = new(2);
+    readonly Dictionary<string, (long ReadAt, long Total, long Free)> driveSpace = new(StringComparer.OrdinalIgnoreCase);
     List<FileEntry> visible = [];
+    TextBlock? searchIndexProgress;
     int shown = PageSize;
 
     void RefreshDrives()
     {
+        driveSpace.Clear();
         drives.Clear();
         drives.AddRange(DriveInfo.GetDrives());
     }
@@ -53,39 +56,23 @@ sealed partial class FylrWindow
         return $"{value:0.#} {units[index]}";
     }
 
-    static (long total, long free) Space(DriveInfo? drive)
+    (long total, long free) Space(DriveInfo? drive)
     {
-        try { return drive?.IsReady == true ? (drive.TotalSize, drive.AvailableFreeSpace) : (0, 0); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return (0, 0); }
+        if (drive == null) return (0, 0);
+        var now = Environment.TickCount64;
+        if (driveSpace.TryGetValue(drive.Name, out var cached) && now - cached.ReadAt < 5_000)
+            return (cached.Total, cached.Free);
+        long total = 0, free = 0;
+        try { if (drive.IsReady) { total = drive.TotalSize; free = drive.AvailableFreeSpace; } }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { total = free = 0; }
+        driveSpace[drive.Name] = (now, total, free);
+        return (total, free);
     }
 
     FileEntry? ReadItem(string path)
     {
-        try
-        {
-            var info = new FileInfo(path);
-            var attrs = File.GetAttributes(path);
-            var dir = attrs.HasFlag(FileAttributes.Directory);
-            var name = LabelFor(path);
-            var ext = Path.GetExtension(path).TrimStart('.').ToUpperInvariant();
-            return new(path, name, dir, dir ? 0 : info.Length, info.LastWriteTime,
-                dir ? "Folder" : ext.Length == 0 ? "File" : ext + " file");
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
-    }
-
-    List<FileEntry> ReadFolder(string path)
-    {
-        try
-        {
-            var options = new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = prefs.Hidden ? 0 : FileAttributes.Hidden | FileAttributes.System };
-            return Directory.EnumerateFileSystemEntries(path, "*", options).Select(ReadItem).OfType<FileEntry>().ToList();
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            Notify(error.Message);
-            return [];
-        }
+        try { return ReadFileEntry(path, LabelFor(path)); }
+        catch (ArgumentException) { return null; }
     }
 
     string ViewKey => Location == Home ? Home : "folders";
@@ -100,6 +87,10 @@ sealed partial class FylrWindow
 
     void RenderContentView()
     {
+        ClearViewportWork();
+        searchIndexProgress = null;
+        if (requestedListing != null && !string.Equals(requestedListing.Location, Location, StringComparison.OrdinalIgnoreCase))
+            InvalidateBrowserListing();
         CancelFileSelectionGesture();
         ResetFileKeyboardFocus();
         drawnItems.Clear();
@@ -156,17 +147,20 @@ sealed partial class FylrWindow
                     Search => searchResults,
                     _ => null
                 };
-                visible = paths == null ? ReadFolder(Location) : paths.Select(ReadItem).OfType<FileEntry>().ToList();
-                visible = SortEntries(visible, prefs.Sort, Location is Recent or Search).ToList();
+                var listing = BrowserListing(paths);
+                visible = listing?.Entries ?? [];
                 if (Location == Search && IndexHost.indexing)
                 {
-                    var note = Text($"Indexing drives · {IndexedCount:N0} paths ready", 12, Violet);
+                    var note = searchIndexProgress = Text("", 12, Violet);
+                    UpdateSearchIndexProgress();
                     note.Margin = new Thickness(0, 0, 0, 13);
                     body.Children.Add(note);
                 }
-                if (Location == Tags)
+                if (listing == null)
+                    body.Children.Add(Text(Location == Search ? "Loading search results…" : "Loading items…", 13, Muted));
+                else if (Location == Tags)
                 {
-                    foreach (var group in visible.GroupBy(entry => prefs.Tags.GetValueOrDefault(entry.Path, "")))
+                    foreach (var group in visible.Take(shown).GroupBy(entry => prefs.Tags.GetValueOrDefault(entry.Path, "")))
                         AddFileGroup(body, group.Key, group.ToList());
                 }
                 else if (visible.Count == 0)
@@ -192,7 +186,8 @@ sealed partial class FylrWindow
                     more.Margin = new Thickness(0, 16, 0, 5);
                     body.Children.Add(more);
                 }
-                SetStatus($"{visible.Count:N0} {(visible.Count == 1 ? "item" : "items")}" + (Location == Search && IndexHost.indexing ? "  •  Indexing drives" : ""));
+                SetStatus(listing == null ? "Loading…" :
+                    $"{visible.Count:N0} {(visible.Count == 1 ? "item" : "items")}" + (Location == Search && IndexHost.indexing ? "  •  Indexing drives" : ""));
             }
             scroll.Content = body;
         }
@@ -200,6 +195,11 @@ sealed partial class FylrWindow
     }
 
     StackPanel PageBody() => new() { Margin = new Thickness(30, 0, 30, 14) };
+
+    void UpdateSearchIndexProgress()
+    {
+        if (searchIndexProgress != null) searchIndexProgress.Text = $"Indexing drives · {IndexedCount:N0} paths ready";
+    }
 
     void RenderFolderCommands()
     {
@@ -791,13 +791,14 @@ sealed partial class FylrWindow
         var note = Text($"Calculating…{freeText}", 9, Muted);
         section.Children.Add(track);
         section.Children.Add(note);
-        section.Loaded += async (_, _) =>
+        LoadItemInViewport(section, async () =>
         {
             var size = await FolderSize(entry.Path);
+            if (!section.IsLoaded) return;
             track.Content = CapacityBar(total == 0 ? 0 : (double)size / total, accent, 4);
             note.Text = $"{SizeText(size)}{freeText}";
             note.ToolTip = note.Text + (owner != null ? $" on {owner.Name[..2]}" : "");
-        };
+        });
         return section;
     }
 
@@ -841,11 +842,11 @@ sealed partial class FylrWindow
         if (entry.Folder)
         {
             track.Content = CapacityBar(0, Violet, 5);
-            footer.Loaded += async (_, _) =>
+            LoadItemInViewport(footer, async () =>
             {
                 var bytes = await FolderSize(entry.Path);
                 if (footer.IsLoaded) ShowSize(bytes);
-            };
+            });
         }
         else ShowSize(entry.Bytes);
         return footer;
@@ -926,9 +927,10 @@ sealed partial class FylrWindow
             Visibility = Visibility.Collapsed, BorderBrush = ThemeBrush("#5AAE9FCB"), BorderThickness = new Thickness(1),
             Clip = new RectangleGeometry(new Rect(0, 0, width, height), radius, radius)
         };
-        host.Loaded += async (_, _) =>
+        LoadItemInViewport(host, async () =>
         {
             var image = await GetThumb(entry);
+            if (!host.IsLoaded) return;
             if (image != null)
             {
                 host.Child = new Image { Source = image, Stretch = Stretch.UniformToFill };
@@ -937,7 +939,7 @@ sealed partial class FylrWindow
             }
             if (!entry.Folder && !IsText(entry.Path) && !IsZip(entry.Path)) return;
             var text = await GetGlimpse(entry);
-            if (text.Length == 0) return;
+            if (!host.IsLoaded || text.Length == 0) return;
             host.Background = ThemeBrush(overlay ? "#F0282033" : "#AB302444");
             if (overlay)
             {
@@ -964,7 +966,7 @@ sealed partial class FylrWindow
                 };
             }
             host.Visibility = Visibility.Visible;
-        };
+        });
         return host;
     }
 
@@ -1021,9 +1023,11 @@ sealed partial class FylrWindow
 
     void SetPreviewPane(bool show)
     {
+        previewPaneEnabled = show;
         prefs.Preview = show;
         if (previewPaneSetting != null) previewPaneSetting.IsChecked = show;
         UpdatePreview();
+        QueueWindowLayoutCapture();
     }
 
     void UpdatePreview()
@@ -1031,12 +1035,13 @@ sealed partial class FylrWindow
         if (previewBorder == null || previewPaneButton == null) return;
         var showControls = WindowsLocationPath(Location) == null;
         previewPaneButton.Visibility = showControls ? Visibility.Visible : Visibility.Collapsed;
-        var label = prefs.Preview ? "Hide preview pane" : "Show preview pane";
+        var enabled = IsPreviewPaneEnabled;
+        var label = enabled ? "Hide preview pane" : "Show preview pane";
         previewPaneButton.ToolTip = label;
         AutomationProperties.SetName(previewPaneButton, label);
-        if (previewPaneButton.Content is TextBlock icon) icon.Foreground = prefs.Preview ? Violet : Muted;
-        previewBorder.Visibility = prefs.Preview && showControls ? Visibility.Visible : Visibility.Collapsed;
-        if (!prefs.Preview || !showControls) { preview.Content = null; return; }
+        if (previewPaneButton.Content is TextBlock icon) icon.Foreground = enabled ? Violet : Muted;
+        ShowPreviewPaneColumn(enabled && showControls);
+        if (!enabled || !showControls) { preview.Content = null; return; }
 
         var pane = new StackPanel();
         pane.Children.Add(Text("Preview", 16, Violet, FontWeights.SemiBold));

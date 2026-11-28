@@ -167,7 +167,7 @@ sealed partial class FylrWindow
     {
         var controls = new StackPanel();
         controls.Children.Add(Toggle("Show hidden and system items in Fylr", prefs.Hidden, value => prefs.Hidden = value));
-        controls.Children.Add(Toggle("Always show the preview pane in Fylr", prefs.Preview, value => { prefs.Preview = value; RefreshSelection(); }));
+        controls.Children.Add(Toggle("Always show the preview pane in Fylr", IsPreviewPaneEnabled, SetPreviewPane));
         return controls;
     }
 

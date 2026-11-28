@@ -1,7 +1,9 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Security;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using Forms = System.Windows.Forms;
 
@@ -12,6 +14,7 @@ sealed partial class FylrWindow
     Forms.NotifyIcon? trayIcon;
     Forms.ContextMenuStrip? trayMenu;
     System.Drawing.Icon? trayImage;
+    bool silentBackgroundStart;
 
     static string LauncherPath => Environment.GetEnvironmentVariable("FYLR_ENGINE") ?? Environment.ProcessPath!;
 
@@ -21,7 +24,20 @@ sealed partial class FylrWindow
         var startWithWindows = Toggle("Start Fylr when I sign in to Windows", !visualTest && StartsWithWindows(), SetWindowsStartup);
         startWithWindows.Click += (_, _) => startWithWindows.IsChecked = !visualTest && StartsWithWindows();
         options.Children.Add(startWithWindows);
-        options.Children.Add(Toggle("Start minimized in the system tray", prefs.StartInTray, value => prefs.StartInTray = value));
+        var modes = new[] { "Hidden", "Open a window", "Show a system tray icon" };
+        var selected = prefs.StartHidden ? modes[0] : prefs.StartInTray ? modes[2] : modes[1];
+        var launch = Capsule("\uE768", $"At sign-in · {selected}", () => { });
+        launch.HorizontalAlignment = HorizontalAlignment.Left;
+        launch.Margin = new Thickness(5, 6, 0, 8);
+        AutomationProperties.SetName(launch, $"At sign-in: {selected}");
+        SetDropdown(launch, modes.Select(mode => CheckedMenu(mode, mode == selected, () =>
+        {
+            prefs.StartHidden = mode == modes[0];
+            prefs.StartInTray = mode == modes[2];
+            Save();
+            ApplyToBrowsers(window => { if (window.Location == Settings) window.RenderContent(); });
+        })));
+        options.Children.Add(launch);
         var hide = Capsule("\uE73F", "Send to system tray", MoveToTray);
         hide.HorizontalAlignment = HorizontalAlignment.Left;
         hide.Margin = new Thickness(0, 3, 0, 0);
@@ -60,10 +76,10 @@ sealed partial class FylrWindow
         try { trayImage = System.Drawing.Icon.ExtractAssociatedIcon(LauncherPath); }
         catch (ArgumentException) { trayImage = null; }
         trayMenu = new Forms.ContextMenuStrip();
-        trayMenu.Items.Add("Open Fylr", null, (_, _) => ShowFromTray());
+        trayMenu.Items.Add("Open Fylr", null, (_, _) => ShowBrowserWindow());
         trayMenu.Items.Add("Settings", null, (_, _) =>
         {
-            ShowFromTray();
+            ShowBrowserWindow();
             OpenSettings();
         });
         if (updateChannel != null && InstalledForUpdates)
@@ -81,7 +97,7 @@ sealed partial class FylrWindow
         trayIcon.Text = "Fylr";
         trayIcon.Icon = trayImage ?? System.Drawing.SystemIcons.Application;
         trayIcon.ContextMenuStrip = trayMenu;
-        trayIcon.DoubleClick += (_, _) => ShowFromTray();
+        trayIcon.DoubleClick += (_, _) => ShowBrowserWindow();
         trayIcon.Visible = true;
         UpdateHost.RefreshUpdateControls();
     }
@@ -97,8 +113,9 @@ sealed partial class FylrWindow
         return icon;
     }
 
-    void ShowFromTray()
+    void ShowBrowserWindow()
     {
+        browserSession?.PrepareParkedWindow(this);
         Show();
         Activate();
         DisposeTray();

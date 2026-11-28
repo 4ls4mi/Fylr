@@ -15,7 +15,11 @@ using System.Threading.Tasks;
 
 namespace Fylr;
 
-sealed record BrowserActivation(string? Location, string? Archive, bool Background);
+sealed record BrowserActivation(string? Location, string? Archive, bool Background)
+{
+    public bool Hidden { get; init; }
+    public bool Startup { get; init; }
+}
 
 sealed class BrowserInstance : IDisposable
 {

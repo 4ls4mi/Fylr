@@ -22,10 +22,11 @@ sealed partial class FylrWindow
     readonly DispatcherTimer reindexTimer = new() { Interval = TimeSpan.FromSeconds(3) };
     readonly DispatcherTimer indexPulse = new() { Interval = TimeSpan.FromMilliseconds(700) };
     readonly DispatcherTimer periodicIndex = new() { Interval = TimeSpan.FromHours(1) };
-    readonly record struct SearchEntry(string Path, bool Folder);
-    readonly List<SearchEntry[]> indexed = [];
+    readonly List<SearchBatch> indexed = [];
     static readonly string CacheFile = Path.Combine(DataDirectory, "search-index.gz");
     int indexCount;
+    int indexRevision;
+    int lastSearchRefreshRevision;
     int IndexedCount { get { var host = IndexHost; lock (host.indexGuard) return host.indexCount; } }
     bool indexing;
     bool indexStopped;
@@ -37,13 +38,18 @@ sealed partial class FylrWindow
     readonly List<LanShare> shares = [];
     string previousQuery = "";
     bool forceSearchStatus;
+    bool searchRefreshPending;
 
     async void StartIndex()
     {
         if (visualTest || indexStopped) return;
         reindexTimer.Tick += (_, _) => { reindexTimer.Stop(); BuildIndex(); };
-        indexPulse.Tick += (_, _) => { if (indexing) RefreshOpenSearches(); };
-        indexPulse.Start();
+        indexPulse.Tick += (_, _) =>
+        {
+            if (!indexing) return;
+            lock (indexGuard) { if (lastSearchRefreshRevision == indexRevision) return; }
+            RefreshOpenSearches();
+        };
         periodicIndex.Tick += (_, _) => { if (prefs.SearchAutoRefresh) ScheduleIndexRefresh(); };
         periodicIndex.Start();
         indexing = true;
@@ -59,11 +65,14 @@ sealed partial class FylrWindow
 
     void RefreshOpenSearches(bool refreshStatus = false)
     {
+        lock (indexGuard) lastSearchRefreshRevision = indexRevision;
         var searches = browserSession?.OpenSearches() ?? (Location == Search ? [this] : Enumerable.Empty<FylrWindow>());
         foreach (var window in searches)
         {
             window.forceSearchStatus |= refreshStatus;
-            _ = window.Match();
+            window.UpdateSearchIndexProgress();
+            if (window.matching != null) window.searchRefreshPending = true;
+            else _ = window.Match();
         }
     }
 
@@ -75,24 +84,24 @@ sealed partial class FylrWindow
         try
         {
             if (!File.Exists(CacheFile)) return false;
-            var loaded = new List<SearchEntry[]>();
+            var loaded = new List<SearchBatch>();
             var count = 0;
             using var stream = new GZipStream(File.OpenRead(CacheFile), CompressionMode.Decompress);
             using var reader = new StreamReader(stream);
             if (reader.ReadLine() != CacheHeader(paths)) return false;
-            var batch = new List<SearchEntry>(2048);
+            var batch = new List<SearchEntry>(SearchBatch.Capacity);
             while (reader.ReadLine() is string line)
             {
-                if (line.Length < 3 || line[1] != '\t') continue;
+                if (!IsIndexEntry(line)) continue;
                 batch.Add(new SearchEntry(line[2..], line[0] == 'D'));
                 count++;
-                if (batch.Count < 2048) continue;
-                loaded.Add(batch.ToArray());
+                if (batch.Count < SearchBatch.Capacity) continue;
+                loaded.Add(new SearchBatch(batch.ToArray()));
                 batch.Clear();
             }
-            if (batch.Count > 0) loaded.Add(batch.ToArray());
+            if (batch.Count > 0) loaded.Add(new SearchBatch(batch.ToArray()));
             if (count == 0) return false;
-            lock (indexGuard) { indexed.AddRange(loaded); indexCount = count; }
+            ReplaceIndex(loaded, count);
             return true;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException) { return false; }
@@ -100,11 +109,22 @@ sealed partial class FylrWindow
 
     static string CacheHeader(string[] paths) => "FYLR1|" + string.Join('|', paths);
 
-    void PersistIndex(string[] paths)
+    static bool IsIndexEntry(string line) => line.Length > 2 && line[1] == '\t' && line[0] is 'D' or 'F';
+
+    void ReplaceIndex(List<SearchBatch> batches, int count)
     {
-        SearchEntry[][] sets;
-        lock (indexGuard) sets = indexed.ToArray();
-        if (sets.Length == 0) return;
+        lock (indexGuard)
+        {
+            indexed.Clear();
+            indexed.AddRange(batches);
+            indexCount = count;
+            indexRevision++;
+        }
+    }
+
+    void PersistIndex(string[] paths, List<SearchBatch> sets)
+    {
+        if (sets.Count == 0) return;
         var pending = CacheFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
@@ -114,7 +134,7 @@ sealed partial class FylrWindow
                 writer.WriteLine(CacheHeader(paths));
                 foreach (var batch in sets)
                 {
-                    foreach (var item in batch)
+                    foreach (var item in batch.Entries)
                     {
                         writer.Write(item.Folder ? "D\t" : "F\t");
                         writer.WriteLine(item.Path);
@@ -158,43 +178,50 @@ sealed partial class FylrWindow
         foreach (var path in paths) start.ArgumentList.Add(path);
         indexing = true;
         var startedWithExisting = IndexedCount > 0;
+        if (!startedWithExisting) indexPulse.Start();
         try
         {
             indexProcess = Process.Start(start);
             if (indexProcess == null) throw new InvalidOperationException("Could not start the search engine.");
             var reader = indexProcess.StandardOutput;
-            await Task.Run(async () =>
+            var (refreshed, count) = await Task.Run(() =>
             {
-                var refreshed = new List<SearchEntry[]>();
+                var refreshed = new List<SearchBatch>();
                 var count = 0;
-                var batch = new List<SearchEntry>(2048);
+                var batch = new List<SearchEntry>(SearchBatch.Capacity);
                 void CompleteBatch()
                 {
                     if (batch.Count == 0) return;
-                    var complete = batch.ToArray();
+                    var complete = new SearchBatch(batch.ToArray());
                     refreshed.Add(complete);
-                    count += complete.Length;
+                    count += batch.Count;
                     batch.Clear();
                     if (!startedWithExisting)
                     {
-                        lock (indexGuard) { indexed.Add(complete); indexCount += complete.Length; }
+                        lock (indexGuard)
+                        {
+                            indexed.Add(complete);
+                            indexCount += complete.Entries.Length;
+                            indexRevision++;
+                        }
                     }
                 }
-                while (await reader.ReadLineAsync().ConfigureAwait(false) is string line)
+                while (reader.ReadLine() is string line)
                 {
-                    if (line.Length < 3 || line[1] != '\t') continue;
+                    if (!IsIndexEntry(line)) continue;
                     batch.Add(new SearchEntry(line[2..], line[0] == 'D'));
-                    if (batch.Count == 2048) CompleteBatch();
+                    if (batch.Count == SearchBatch.Capacity) CompleteBatch();
                 }
                 CompleteBatch();
-                if (startedWithExisting && count > 0)
-                {
-                    lock (indexGuard) { indexed.Clear(); indexed.AddRange(refreshed); indexCount = count; }
-                }
+                return (refreshed, count);
             });
             await indexProcess.WaitForExitAsync();
             if (!indexStopped && indexProcess.ExitCode != 0) (browserSession?.VisibleWindow ?? this).Notify("Search could only index part of your drives.");
-            else if (!indexStopped) _ = Task.Run(() => PersistIndex(paths));
+            else if (!indexStopped)
+            {
+                if (startedWithExisting && count > 0) ReplaceIndex(refreshed, count);
+                _ = Task.Run(() => PersistIndex(paths, refreshed));
+            }
         }
         catch (Exception error) when (error is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
@@ -204,6 +231,7 @@ sealed partial class FylrWindow
         {
             indexProcess?.Dispose();
             indexProcess = null;
+            indexPulse.Stop();
             indexing = false;
             if (!indexStopped) RefreshOpenSearches(refreshStatus: true);
             if (refreshIndexAfterScan)
@@ -255,53 +283,27 @@ sealed partial class FylrWindow
     {
         var query = search.Text.Trim();
         if (query.Length == 0) return;
+        searchRefreshPending = false;
         matching?.Cancel();
         var cancel = new CancellationTokenSource();
         matching = cancel;
         var token = cancel.Token;
-        var keywords = query.Trim('"').Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        var allKeywords = keywords.Select(x => x.StartsWith("ext:", StringComparison.OrdinalIgnoreCase) ? "." + x[4..].TrimStart('.') : x.Trim('*', '"')).Where(x => x.Length > 0).ToArray();
-        if (allKeywords.Length == 0) { cancel.Dispose(); matching = null; return; }
-        var exclusions = prefs.SearchExclusions.Select(x => x.Replace('/', '\\')).ToArray();
+        var request = SearchRequest.Parse(query);
+        var exclusions = prefs.SearchExclusions.ToArray();
         var includeFiles = prefs.SearchFiles;
         var includeFolders = prefs.SearchFolders;
         var exactMatch = prefs.SearchExact;
         var typoTolerance = prefs.SearchTypos;
         var limit = Math.Clamp(prefs.SearchLimit, 25, 5000);
-        SearchEntry[][] sets;
+        SearchBatch[] sets;
         var host = IndexHost;
         lock (host.indexGuard) sets = host.indexed.ToArray();
         try
         {
-            var hits = await Task.Run(() =>
-            {
-                var exact = new List<string>();
-                var partial = new List<string>();
-                var paths = new List<string>();
-                var typos = new List<string>();
-                foreach (var batch in sets)
-                {
-                    token.ThrowIfCancellationRequested();
-                    foreach (var item in batch)
-                    {
-                        var path = item.Path;
-                        if (item.Folder ? !includeFolders : !includeFiles) continue;
-                        if (exclusions.Any(exclusion => System.IO.Enumeration.FileSystemName.MatchesSimpleExpression(exclusion, path))) continue;
-                        var file = Path.GetFileName(path.AsSpan());
-                        var sameName = file.Equals(query, StringComparison.OrdinalIgnoreCase) ||
-                            Path.GetFileNameWithoutExtension(file).Equals(query, StringComparison.OrdinalIgnoreCase);
-                        if (sameName && exact.Count < limit)
-                            exact.Add(path);
-                        else if (!exactMatch && partial.Count < limit && Matches(file, allKeywords)) partial.Add(path);
-                        else if (!exactMatch && paths.Count < limit && Matches(path.AsSpan(), allKeywords)) paths.Add(path);
-                        else if (!exactMatch && typoTolerance && allKeywords.Length == 1 && typos.Count < limit && allKeywords[0].Length >= 4 &&
-                                 WithinOneEdit(Path.GetFileNameWithoutExtension(file), allKeywords[0])) typos.Add(path);
-                    }
-                }
-                return exact.Concat(partial).Concat(typos).Concat(paths).Distinct(StringComparer.OrdinalIgnoreCase).Take(limit).ToArray();
-            }, token);
+            var hits = await Task.Run(() => QueryIndex(sets, request, exclusions, includeFiles, includeFolders,
+                exactMatch, typoTolerance, limit, token), token);
             if (token.IsCancellationRequested || search.Text.Trim() != query || Location != Search) return;
-            if (!searchResults.SequenceEqual(hits, StringComparer.OrdinalIgnoreCase) || host.indexing || searchResults.Count == 0 || forceSearchStatus)
+            if (!searchResults.SequenceEqual(hits, StringComparer.OrdinalIgnoreCase) || forceSearchStatus)
             {
                 forceSearchStatus = false;
                 searchResults.Clear();
@@ -310,7 +312,15 @@ sealed partial class FylrWindow
             }
         }
         catch (OperationCanceledException) { }
-        finally { if (matching == cancel) matching = null; cancel.Dispose(); }
+        finally
+        {
+            cancel.Dispose();
+            if (matching == cancel)
+            {
+                matching = null;
+                if (searchRefreshPending && !shuttingDown && Location == Search) _ = Match();
+            }
+        }
     }
 
     static bool Matches(ReadOnlySpan<char> path, string[] words)
@@ -390,6 +400,7 @@ sealed partial class FylrWindow
         glimpses.Clear();
         folderIcons.Clear();
         systemIcons.Clear();
+        InvalidateBrowserListing();
         RefreshDrives();
         RenderAll();
         if (Location == Search) { _ = Match(); ScheduleIndexRefresh(); }

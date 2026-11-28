@@ -96,7 +96,7 @@ sealed partial class FylrWindow
     void NotifyAvailableUpdate()
     {
         var mode = NotificationMode;
-        if (availableRelease is not { } release || updateLifetime.IsCancellationRequested ||
+        if (silentBackgroundStart || availableRelease is not { } release || updateLifetime.IsCancellationRequested ||
             updateInstalling || mode == UpdateNotificationMode.Quiet)
             return;
 
@@ -143,7 +143,7 @@ sealed partial class FylrWindow
         DisposeDesktopUpdateNotification();
         DismissCornerUpdate();
         deferredCornerUpdateVersion = null;
-        if (!requester.IsVisible) requester.ShowFromTray();
+        if (!requester.IsVisible) requester.ShowBrowserWindow();
         if (requester.WindowState == WindowState.Minimized) requester.WindowState = WindowState.Normal;
         ShowUpdateWindow(activate: true, requester);
         if (availableRelease != null) NotifyAvailableUpdate();

@@ -21,7 +21,7 @@ sealed partial class FylrWindow
         var switches = new StackPanel();
         switches.Children.Add(Toggle("Group files by type", prefs.Group, value => prefs.Group = value));
         switches.Children.Add(Toggle("Show hidden items", prefs.Hidden, value => prefs.Hidden = value));
-        switches.Children.Add(Toggle("Show the selected item’s preview", prefs.Preview, value => prefs.Preview = value));
+        switches.Children.Add(Toggle("Show the selected item’s preview", IsPreviewPaneEnabled, SetPreviewPane));
         switches.Children.Add(Toggle("Expand user directories on Home", prefs.Directories, value => prefs.Directories = value));
         switches.Children.Add(Toggle("Give file cards more space", prefs.WiderItems, value => prefs.WiderItems = value));
         page.Children.Add(SettingCard("File display", "", switches));
@@ -68,6 +68,7 @@ sealed partial class FylrWindow
         }));
         searchSettings.Children.Add(searchButtons);
         page.Children.Add(SettingCard("Global search", prefs.SearchExclusions.Count == 0 ? "Search indexed files and folders." : $"{prefs.SearchExclusions.Count} excluded path pattern(s).", searchSettings));
+        page.Children.Add(PreferenceBackupOptions());
 
         var extensions = new WrapPanel();
         foreach (var label in new[] { "Archive tools", "Quick view", "Print", "LAN sharing", "Favourites", "Tags", "Windows shell actions" })

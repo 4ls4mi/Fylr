@@ -79,7 +79,7 @@ sealed partial class FylrWindow
     {
         var useSystem = entry.Folder ? prefs.WindowsFolderIcons : prefs.WindowsFileIcons;
         if (!entry.Folder && !useSystem) return;
-        artwork.Loaded += async (_, _) =>
+        LoadItemInViewport(artwork, async () =>
         {
             var picture = entry.Folder
                 ? await folderIcons.GetOrAdd(entry.Path, path => new Lazy<Task<ImageSource?>>(
@@ -89,7 +89,7 @@ sealed partial class FylrWindow
                 picture = await systemIcons.GetOrAdd(entry.Path, path => new Lazy<Task<ImageSource?>>(
                     () => PreviewWork(() => ReadSystemItemIcon(path, entry.Folder)))).Value;
             if (picture != null && artwork.IsLoaded) artwork.Child = IconImage(picture);
-        };
+        });
     }
 
     static ImageSource? ReadSystemItemIcon(string path, bool folder)

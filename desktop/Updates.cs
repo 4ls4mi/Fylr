@@ -48,6 +48,7 @@ sealed partial class FylrWindow
         && File.Exists(Path.Combine(InstallBin, "fylr-engine.exe"));
 
     bool AutomaticRestartEnabled => prefs.AutomaticUpdates && prefs.AutomaticallyRestartForUpdates;
+    string UpdateRestartMode => IsVisible ? "show" : trayIcon != null ? "tray" : "hidden";
 
     Button BuildMainMenuButton()
     {
@@ -95,7 +96,7 @@ sealed partial class FylrWindow
             else host.RefreshUpdateControls();
         };
 
-        var backgroundInstallHelp = Text("Downloads updates while Fylr is open and installs them when you close it or leave it in the tray.", 12, Muted);
+        var backgroundInstallHelp = Text("Downloads updates while Fylr is running and installs them when you close it or leave it running in the background.", 12, Muted);
         backgroundInstallHelp.Margin = new Thickness(5, 5, 0, 0);
         backgroundInstallHelp.TextWrapping = TextWrapping.Wrap;
         var automaticRestartHelp = Text("Waits for file operations and other Fylr dialogs to finish and for a single Fylr window to remain. A visible window restarts after 30 seconds of desktop inactivity.", 12, Muted);
@@ -195,17 +196,18 @@ sealed partial class FylrWindow
             return;
         }
         if (trayIcon == null) SendToTray();
+        FlushPendingWindowLayout();
         updateWindow?.Close();
         Hide();
-        TryInstallUpdateFromTray();
+        TryInstallUpdateInBackground();
     }
 
-    void TryInstallUpdateFromTray()
+    void TryInstallUpdateInBackground()
     {
         if (AutomaticRestartEnabled || browserSession?.CanInstallInBackground == false) return;
         if (!IsVisible && prefs.AutomaticUpdates && preparedUpdate != null && !FileActionsPending &&
             !updateBusy && !updateCheckPending && !updateLifetime.IsCancellationRequested)
-            BeginUpdateInstall("tray");
+            BeginUpdateInstall(UpdateRestartMode);
     }
 
     void OnUpdateWindowClosing(object? sender, CancelEventArgs e)
@@ -270,8 +272,8 @@ sealed partial class FylrWindow
         {
             if (FinishUpdateOperation())
             {
-                if (restartWhenIdle && releaseChecked && CanRestartForAnUpdate()) BeginUpdateInstall(IsVisible ? "show" : "tray");
-                else TryInstallUpdateFromTray();
+                if (restartWhenIdle && releaseChecked && CanRestartForAnUpdate()) BeginUpdateInstall(UpdateRestartMode);
+                else TryInstallUpdateInBackground();
             }
         }
     }
@@ -281,7 +283,7 @@ sealed partial class FylrWindow
         if (updateBusy || updateInstalling) return;
         if (preparedUpdate != null)
         {
-            BeginUpdateInstall(IsVisible ? "show" : "tray");
+            BeginUpdateInstall(UpdateRestartMode);
             return;
         }
         if (availableRelease == null)
@@ -291,7 +293,7 @@ sealed partial class FylrWindow
         }
         updateBusy = true;
         try { await DownloadUpdate(availableRelease); }
-        finally { if (FinishUpdateOperation()) TryInstallUpdateFromTray(); }
+        finally { if (FinishUpdateOperation()) TryInstallUpdateInBackground(); }
     }
 
     bool FinishUpdateOperation()

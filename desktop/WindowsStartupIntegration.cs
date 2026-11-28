@@ -49,17 +49,19 @@ namespace Fylr
                 if (current != null)
                 {
                     if (!Matches(current, launcher)) throw new IOException("A different Fylr entry already exists in the sign-in startup list.");
-                    return;
+                    if (string.Equals(current as string, Command(launcher), StringComparison.OrdinalIgnoreCase)) return;
                 }
                 key.SetValue(Entry, Command(launcher), RegistryValueKind.String);
             }
         }
 
-        static string Command(string launcher) { return "\"" + launcher + "\""; }
+        static string LegacyCommand(string launcher) { return "\"" + launcher + "\""; }
+        static string Command(string launcher) { return LegacyCommand(launcher) + " --startup"; }
 
         static bool Matches(object entry, string launcher)
         {
-            return string.Equals(entry as string, Command(launcher), StringComparison.OrdinalIgnoreCase);
+            return string.Equals(entry as string, Command(launcher), StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(entry as string, LegacyCommand(launcher), StringComparison.OrdinalIgnoreCase);
         }
     }
 }

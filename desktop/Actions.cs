@@ -66,11 +66,13 @@ sealed partial class FylrWindow
             menu.Items.Clear();
             var paths = selection.Contains(path) ? selection.ToArray() : [path];
             var rootDrive = Path.GetPathRoot(path)?.Equals(path, StringComparison.OrdinalIgnoreCase) == true;
+            var isFile = File.Exists(path);
             if (!rootDrive)
             {
                 var actions = new UniformActionRow();
                 actions.Add(ActionButton("\uE8AC", "Rename", "#C6A5FF", () => Rename(path), menu));
                 actions.Add(ActionButton("\uE8C8", "Copy", "#9BBCFF", () => Stage(paths, false), menu));
+                if (isFile) actions.Add(ActionButton("\uE8C8", "Copy path", "#9BBCFF", () => CopyText(path), menu));
                 actions.Add(ActionButton("\uE7C0", "Move", "#84DCCE", () => Stage(paths, true), menu));
                 actions.Add(ActionButton("\uE71B", "Create link", "#FFD089", () => CreateLink(path), menu));
                 menu.Items.Add(actions);
@@ -96,12 +98,12 @@ sealed partial class FylrWindow
             }
             menu.Items.Add(new Separator());
             menu.Items.Add(MenuAction("Change icon…", () => ChangeIcon(path), null, "\uE790"));
-            if (File.Exists(path) && Path.HasExtension(path))
+            if (isFile && Path.HasExtension(path))
                 menu.Items.Add(MenuAction("Change icon for this file type…", () => ChangeIcon(path, true)));
             if (prefs.Icons.ContainsKey(path))
                 menu.Items.Add(MenuAction("Reset icon", () => { prefs.Icons.Remove(path); Save(); RenderAll(); }));
             var typeIcon = "ext:" + Path.GetExtension(path).ToLowerInvariant();
-            if (File.Exists(path) && prefs.Icons.ContainsKey(typeIcon))
+            if (isFile && prefs.Icons.ContainsKey(typeIcon))
                 menu.Items.Add(MenuAction("Reset file type icon", () => { prefs.Icons.Remove(typeIcon); Save(); RenderAll(); }));
             var more = MenuEntry("More options");
             var extract = MenuAction("Extract…", () => Extract(path), null, "\uE8B5");
@@ -109,7 +111,7 @@ sealed partial class FylrWindow
             more.Items.Add(extract);
             more.Items.Add(MenuAction("Quick view", () => QuickView(path), "Space", "\uE8A7"));
             var print = MenuAction("Print…", () => Print(path), null, "\uE749");
-            print.IsEnabled = File.Exists(path);
+            print.IsEnabled = isFile;
             more.Items.Add(print);
             more.Items.Add(MenuAction("Share over LAN…", () => Share(path), null, "\uE72D"));
             var pinned = prefs.Favorites.Contains(path, StringComparer.OrdinalIgnoreCase);
@@ -117,7 +119,7 @@ sealed partial class FylrWindow
             more.Items.Add(MenuAction("Tags…", () => EditTag(path), null, "\uE8EC"));
             more.Items.Add(new Separator());
             if (!rootDrive) more.Items.Add(MenuAction("Create ZIP archive…", () => Compress(path), null, "\uE7B8"));
-            more.Items.Add(MenuAction("Copy path", () => CopyText(path), null, "\uE8C8"));
+            if (!isFile) more.Items.Add(MenuAction("Copy path", () => CopyText(path), null, "\uE8C8"));
             more.Items.Add(MenuAction("Open Windows Properties", () => ShellExecute(path, "properties"), null, "\uE946"));
             if (Directory.Exists(path)) more.Items.Add(MenuAction("Open in Terminal", () => OpenTerminal(path), null, "\uE756"));
             menu.Items.Add(more);
@@ -873,7 +875,7 @@ sealed partial class FylrWindow
         {
             operations.Release();
             if (browserSession != null) browserSession.FinishFileAction();
-            else TryInstallUpdateFromTray();
+            else TryInstallUpdateInBackground();
         }
     }
 

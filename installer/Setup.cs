@@ -65,9 +65,9 @@ internal static class Setup
     static int RunUpdate(string[] args)
     {
         int parentId;
+        string restart;
         if (args.Length != 5 || args[1] != "--wait-pid" || !int.TryParse(args[2], out parentId) || parentId <= 0 ||
-            args[3] != "--restart" || (args[4] != "tray" && args[4] != "show" && args[4] != "none")) return 2;
-        string restart = args[4] == "none" ? null : "--" + args[4];
+            args[3] != "--restart" || !TryUpdateRestartArguments(args[4], out restart)) return 2;
         bool closed = false;
         try
         {
@@ -97,6 +97,15 @@ internal static class Setup
                 catch (Exception restartError) { WriteUpdateFailure(restartError); }
             return 1;
         }
+    }
+
+    static bool TryUpdateRestartArguments(string mode, out string restart)
+    {
+        restart = null;
+        if (mode == "none") return true;
+        if (mode != "show" && mode != "tray" && mode != "hidden") return false;
+        restart = "--" + mode;
+        return true;
     }
 
     static void WaitForLauncher(int parentId)
@@ -139,8 +148,9 @@ internal static class Setup
 
     static void ShowSetup()
     {
-        bool launch = false;
+        string launchArguments = null;
         bool taskbar = false;
+        bool freshCompletion = false;
         bool installed = HasExistingInstallation();
         var language = ReadInstallLanguage();
         using (var dialog = Dialog(188))
@@ -163,10 +173,12 @@ internal static class Setup
                 Fylr.ControlPanelStartShortcut.IsBrowserHotkeyAvailable(Launcher),
                 () => Fylr.ControlPanelStartShortcut.HasBrowserHotkey(Launcher));
             var pin = Option(dialog, 432, false, 42);
-            var open = Option(dialog, 124, true);
+            var open = Option(dialog, 124, false, 42);
+            var hiddenStartupHelp = new Label { Bounds = new Rectangle(24, 169, 552, 46) };
+            dialog.Controls.Add(hiddenStartupHelp);
             var integration = new[] { startup, folderDefault, controlPanel, explorer, hotkey };
             var initial = integration.Select(option => option.Checked).ToArray();
-            var warning = new Label { Bounds = new Rectangle(24, 188, 552, 250) };
+            var warning = new Label { Bounds = new Rectangle(24, 226, 552, 220) };
             dialog.Controls.Add(warning);
             var install = ActionButton(dialog);
             bool finished = false;
@@ -188,6 +200,8 @@ internal static class Setup
                     option.Visible = !finished;
                 }
                 open.Visible = finished;
+                hiddenStartupHelp.Visible = finished && freshCompletion;
+                hiddenStartupHelp.Text = language[InstallerText.StartHiddenAfterSetupHelp];
                 warning.Visible = finished && missed.Length > 0;
                 warning.Text = warning.Visible ? language[InstallerText.IntegrationIncomplete] + Environment.NewLine + Environment.NewLine +
                     string.Join(Environment.NewLine, missed.Select(item => language[item])) : "";
@@ -222,8 +236,19 @@ internal static class Setup
                             Hotkey = IntegrationChange(existing, hotkey.Enabled, initial[4], hotkey.Checked)
                         };
                         missed = Install(desktop.Checked, start.Checked || pin.Checked, choices, language);
+                        freshCompletion = !existing;
+                        if (freshCompletion)
+                        {
+                            try { SeedPreferences(DataRoot); }
+                            catch (Exception error)
+                            {
+                                if (!IsIntegrationError(error)) throw;
+                                missed = missed.Concat(new[] { InstallerText.InitialPreferences }).ToArray();
+                            }
+                        }
                     });
                     taskbar = pin.Checked;
+                    open.Checked = !freshCompletion;
                     finished = true;
                     localize();
                     install.Focus();
@@ -233,7 +258,7 @@ internal static class Setup
             {
                 if (finished)
                 {
-                    launch = open.Checked;
+                    launchArguments = FinishLaunchArguments(open.Checked, freshCompletion);
                     dialog.DialogResult = DialogResult.OK;
                 }
             };
@@ -244,7 +269,36 @@ internal static class Setup
         {
             MessageBox.Show(language[InstallerText.PinInstructions], "Fylr · Win+S", MessageBoxButtons.OK, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1, language.DialogDirection);
         }
-        if (launch) Open(Launcher, "--show");
+        if (launchArguments != null) Open(Launcher, launchArguments);
+    }
+
+    static string FinishLaunchArguments(bool open, bool fresh)
+    {
+        return open ? "--show" : fresh ? "--hidden" : null;
+    }
+
+    static void SeedPreferences(string dataDirectory)
+    {
+        var path = Path.Combine(dataDirectory, "preferences.json");
+        if (File.Exists(path)) return;
+        RequireRealDirectory(dataDirectory);
+        Directory.CreateDirectory(dataDirectory);
+        var staging = Path.Combine(dataDirectory, "preferences-" + Guid.NewGuid().ToString("N") + ".tmp");
+        try
+        {
+            using (var defaults = typeof(Setup).Assembly.GetManifestResourceStream("default-preferences.json"))
+            {
+                if (defaults == null) throw new IOException("Fylr Setup could not find its initial preferences.");
+                using (var output = new FileStream(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    defaults.CopyTo(output);
+                    output.Flush(true);
+                }
+            }
+            try { File.Move(staging, path); }
+            catch (IOException) { if (!File.Exists(path)) throw; }
+        }
+        finally { TryDelete(staging); }
     }
 
     static bool HasExistingInstallation()
@@ -442,11 +496,14 @@ internal static class Setup
             try { Fylr.FolderAssociation.Upgrade(Launcher); }
             catch (Exception error) { if (!IsIntegrationError(error)) throw; }
         }
+        var startup = integration == null ? null : integration.Startup;
+        if (!startup.HasValue && ReadIntegration(() => Fylr.WindowsStartupIntegration.IsEnabled(Launcher)))
+            startup = true;
+        ApplyIntegration(startup, InstallerText.StartAtSignIn, missed,
+            enabled => Fylr.WindowsStartupIntegration.SetEnabled(Launcher, enabled),
+            () => Fylr.WindowsStartupIntegration.IsEnabled(Launcher));
         if (integration != null)
         {
-            ApplyIntegration(integration.Startup, InstallerText.StartAtSignIn, missed,
-                enabled => Fylr.WindowsStartupIntegration.SetEnabled(Launcher, enabled),
-                () => Fylr.WindowsStartupIntegration.IsEnabled(Launcher));
             ApplyIntegration(integration.Folders, InstallerText.DefaultFileManager, missed,
                 enabled => Fylr.FolderAssociation.SetEnabled(Launcher, enabled),
                 () => Fylr.FolderAssociation.IsEnabled(Launcher));
@@ -539,7 +596,7 @@ internal static class Setup
 
     static void RequireFylrClosed()
     {
-        if (IsFylrRunning()) throw new IOException("Exit Fylr and try again. If Fylr is in the system tray, right-click its icon and choose Exit Fylr.");
+        if (IsFylrRunning()) throw new IOException("Exit Fylr and try again. If it is running hidden, open Fylr from Windows Start and close all its windows. If you use the tray icon, right-click it and choose Exit Fylr.");
     }
 
     static bool IsFylrRunning()
@@ -617,6 +674,7 @@ internal static class Setup
             {
                 if (!save) return string.Equals((string)link.TargetPath, Launcher, StringComparison.OrdinalIgnoreCase);
                 link.TargetPath = Launcher;
+                link.Arguments = "--show";
                 link.WorkingDirectory = Bin;
                 link.IconLocation = Launcher + ",0";
                 link.Description = "Fylr file manager";

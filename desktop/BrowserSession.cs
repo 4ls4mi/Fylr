@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Windows;
@@ -38,8 +39,14 @@ sealed partial class FylrWindow
     {
         readonly Application application;
         readonly List<FylrWindow> windows = [];
+        readonly DispatcherTimer windowLayoutSave;
+        readonly Dictionary<string, long> targetLayoutEdits = new(StringComparer.OrdinalIgnoreCase);
+        bool windowLayoutDirty;
+        long currentLayoutEdit;
+        long lastRememberedLayoutEdit;
         bool exiting;
         int pendingFileActions;
+        FylrWindow? parkedWindow;
         public Preferences Preferences { get; } = LoadPreferences();
         public SemaphoreSlim FileActions { get; } = new(1);
         public bool HasFileActions => pendingFileActions > 0;
@@ -54,18 +61,31 @@ sealed partial class FylrWindow
         public BrowserSession(Application application)
         {
             this.application = application;
+            windowLayoutSave = new DispatcherTimer(DispatcherPriority.Background, application.Dispatcher)
+            {
+                Interval = TimeSpan.FromMilliseconds(350)
+            };
+            windowLayoutSave.Tick += (_, _) => FlushWindowLayouts();
             application.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             application.SessionEnding += (_, _) =>
             {
                 exiting = true;
+                foreach (var window in windows) window.FlushPendingWindowLayout();
+                FlushWindowLayouts();
                 foreach (var window in windows) window.sessionEnding = true;
                 if (windows.LastOrDefault() is { } last) last.RememberTabs();
             };
         }
 
-        public void Open(BrowserActivation activation, bool startInTray = false)
+        public void Open(BrowserActivation activation)
         {
             if (exiting || (activation.Background && windows.Count > 0)) return;
+            if (parkedWindow is { } parked)
+            {
+                PrepareParkedWindow(parked, activation);
+                parked.ShowBrowserWindow();
+                return;
+            }
             var first = windows.Count == 0;
             var window = new FylrWindow(null, pickerOnly: false, this, restoreTabs: first && activation.Location == null && activation.Archive == null);
             if (first)
@@ -76,9 +96,19 @@ sealed partial class FylrWindow
             }
             windows.Add(window);
             window.Activated += (_, _) => UpdateHost?.QueueUpdateNotification();
-            window.ApplyBrowserActivation(activation);
-            if (activation.Background || (startInTray && Preferences.StartInTray)) window.SendToTray();
-            else window.Show();
+            var hidden = activation.Hidden || (activation.Startup && Preferences.StartHidden);
+            var inTray = activation.Background && !hidden && (!activation.Startup || Preferences.StartInTray);
+            if (hidden || inTray)
+            {
+                parkedWindow = window;
+                window.silentBackgroundStart = hidden;
+                if (inTray) window.SendToTray();
+            }
+            else
+            {
+                PrepareWindow(window, activation);
+                window.Show();
+            }
             if (!first) UpdateHost?.QueueUpdateNotification();
             else
             {
@@ -87,11 +117,29 @@ sealed partial class FylrWindow
             }
         }
 
+        public void PrepareParkedWindow(FylrWindow window, BrowserActivation? activation = null)
+        {
+            if (parkedWindow != window) return;
+            parkedWindow = null;
+            window.silentBackgroundStart = false;
+            PrepareWindow(window, activation ?? new BrowserActivation(null, null, false));
+        }
+
+        void PrepareWindow(FylrWindow window, BrowserActivation activation)
+        {
+            var target = WindowLayoutTarget(activation);
+            window.InitializeWindowLayout(target, windows.Count - 1, target != null &&
+                windows.Any(open => open != window && string.Equals(open.windowLayoutTarget, target, StringComparison.OrdinalIgnoreCase)));
+            window.ApplyBrowserActivation(activation);
+        }
+
         public void Closed(FylrWindow window)
         {
+            if (parkedWindow == window) parkedWindow = null;
             windows.Remove(window);
             if (windows.Count == 0)
             {
+                FlushWindowLayouts();
                 if (!window.joinedIntoAnotherWindow && !exiting) window.RememberTabs();
                 IndexHost?.StopIndex();
                 IndexHost = null;
@@ -109,7 +157,7 @@ sealed partial class FylrWindow
                 foreach (var item in windows.Where(item => item.Location == Settings)) item.RenderContent();
                 next.StartUpdates();
             }
-            if (CanInstallInBackground) TrayHost?.TryInstallUpdateFromTray();
+            if (CanInstallInBackground) UpdateHost?.TryInstallUpdateInBackground();
         }
 
         public IEnumerable<FylrWindow> OpenSearches() => windows.Where(window => window.Location == Search);
@@ -121,11 +169,49 @@ sealed partial class FylrWindow
 
         public void BeginFileAction() => pendingFileActions++;
 
+        public long NextWindowLayoutEdit() => ++currentLayoutEdit;
+
+        public void RecordWindowLayout(WindowLayoutSnapshot layout, long edit)
+        {
+            var rememberAsLast = edit > lastRememberedLayoutEdit;
+            if (rememberAsLast) lastRememberedLayoutEdit = edit;
+            if (layout.Target != null)
+            {
+                if (targetLayoutEdits.TryGetValue(layout.Target, out var earlier) && earlier > edit)
+                    layout = layout with { Target = null };
+                else
+                    targetLayoutEdits[layout.Target] = edit;
+            }
+            if (layout.Target == null && !rememberAsLast && Preferences.LastWindowLayout is { IsUsable: true }) return;
+            WindowLayoutSnapshot.Remember(Preferences, layout, rememberAsLast);
+            if (layout.Target != null && targetLayoutEdits.Count > Preferences.WindowLayouts.Count)
+            {
+                var knownTargets = Preferences.WindowLayouts.Select(item => item.Target).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                foreach (var key in targetLayoutEdits.Keys.Where(key => !knownTargets.Contains(key)).ToArray())
+                    targetLayoutEdits.Remove(key);
+            }
+            windowLayoutDirty = true;
+            windowLayoutSave.Stop();
+            windowLayoutSave.Start();
+        }
+
+        void FlushWindowLayouts()
+        {
+            windowLayoutSave.Stop();
+            if (!windowLayoutDirty) return;
+            try
+            {
+                WritePreferences(Preferences);
+                windowLayoutDirty = false;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+
         public void FinishFileAction()
         {
             pendingFileActions--;
             if (windows.Count == 0) ShutdownWhenIdle();
-            else if (CanInstallInBackground) TrayHost?.TryInstallUpdateFromTray();
+            else if (CanInstallInBackground) UpdateHost?.TryInstallUpdateInBackground();
         }
 
         void ShutdownWhenIdle()
@@ -138,6 +224,8 @@ sealed partial class FylrWindow
         public void CloseForUpdate(FylrWindow window)
         {
             exiting = true;
+            foreach (var item in windows) item.FlushPendingWindowLayout();
+            FlushWindowLayouts();
             window.RememberTabs();
             foreach (var item in windows.ToArray())
             {

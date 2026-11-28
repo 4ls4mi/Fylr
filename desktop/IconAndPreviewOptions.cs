@@ -24,7 +24,7 @@ sealed partial class FylrWindow
         appearance.Children.Add(SettingCard("Icon theme", "Choose default icons separately for files and folders. Custom icons take precedence.", iconChoices));
 
         var previewOptions = new StackPanel();
-        previewPaneSetting = Toggle("Show preview pane", prefs.Preview, SetPreviewPane);
+        previewPaneSetting = Toggle("Show preview pane", IsPreviewPaneEnabled, SetPreviewPane);
         previewOptions.Children.Add(previewPaneSetting);
 
         var loadLabel = Text("Preview automatically", 13, Ink, FontWeights.SemiBold);

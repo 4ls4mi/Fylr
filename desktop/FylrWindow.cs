@@ -49,6 +49,7 @@ sealed class Preferences
     public string LastTab { get; set; } = "Go to Home";
     public bool BoldActiveTab { get; set; } = true;
     public bool RestoreTabs { get; set; } = true;
+    public bool StartHidden { get; set; } = true;
     public bool StartInTray { get; set; }
     public bool AutomaticUpdates { get; set; }
     public bool AutomaticallyRestartForUpdates { get; set; }
@@ -57,6 +58,8 @@ sealed class Preferences
     public string LastUpdateAttempt { get; set; } = "";
     public bool WiderItems { get; set; }
     public double SidebarWidth { get; set; } = 192;
+    public WindowLayoutSnapshot? LastWindowLayout { get; set; }
+    public List<WindowLayoutSnapshot> WindowLayouts { get; set; } = [];
     public List<string> PreviousTabs { get; set; } = new();
     public int PreviousActiveTab { get; set; }
     public List<string> SearchExclusions { get; set; } = new();
@@ -180,11 +183,18 @@ sealed partial class FylrWindow : Window
         string? output = screenshot >= 0 && screenshot + 1 < args.Length ? args[screenshot + 1] : null;
         var savePicker = args.Length != 0 && args[0] == "--pick-save-path";
         var requestedLocation = archive != null ? Path.GetDirectoryName(archive) :
-            output == null ? args.FirstOrDefault(arg => arg is not ("--show" or "--tray")) : args.Skip(screenshot + 2).FirstOrDefault();
+            output == null ? args.FirstOrDefault(arg => arg is not ("--show" or "--tray" or "--hidden" or "--startup")) : args.Skip(screenshot + 2).FirstOrDefault();
         var location = requestedLocation == "--this-pc" || WindowsLocationPath(requestedLocation) != null ||
             (output != null && requestedLocation == Settings) ? requestedLocation :
             Directory.Exists(requestedLocation) ? Path.GetFullPath(requestedLocation) : null;
-        var activation = new BrowserActivation(location, archive, requestedLocation == null && args.Contains("--tray"));
+        var withoutWindow = requestedLocation == null && !args.Contains("--show");
+        var hidden = withoutWindow && args.Contains("--hidden");
+        var startup = withoutWindow && args.Contains("--startup");
+        var activation = new BrowserActivation(location, archive, hidden || startup || (withoutWindow && args.Contains("--tray")))
+        {
+            Hidden = hidden,
+            Startup = startup
+        };
         using var instance = output == null && !savePicker ? new BrowserInstance(DataDirectory) : null;
         if (instance?.Redirect(activation) is int exitCode) return exitCode;
 
@@ -202,8 +212,9 @@ sealed partial class FylrWindow : Window
             return application.Run();
         }
 
+        preferenceBackupMessage = PreferencesBackup.ApplyScheduled(DataDirectory, SettingsFile);
         var session = new BrowserSession(application);
-        session.Open(activation, startInTray: requestedLocation == null && !args.Contains("--show"));
+        session.Open(activation);
         instance?.Listen(request => application.Dispatcher.BeginInvoke(() => session.Open(request)));
         return application.Run();
     }
@@ -265,6 +276,7 @@ sealed partial class FylrWindow : Window
         InitializeTooltipOptions();
         BuildFrame();
         InitializeBrowserScrollTracking();
+        InitializeViewportWork();
         InitializeWindowDocking();
         ApplyFont();
         ApplyBackground();
@@ -274,6 +286,8 @@ sealed partial class FylrWindow : Window
         if (screenshot != null) Loaded += (_, _) => QueueScreenshot(screenshot);
         Closed += (_, _) =>
         {
+            InvalidateBrowserListing();
+            ClearViewportWork();
             ClearWindowsLocation();
             StopUpdates();
             DisposeTray();
@@ -291,7 +305,11 @@ sealed partial class FylrWindow : Window
             refreshTimer.Stop();
             if (!fileChangePending) return;
             fileChangePending = false;
-            if (Location != Search) RenderContent();
+            if (Location != Search)
+            {
+                InvalidateBrowserListing();
+                RenderContent();
+            }
         };
         StateChanged += (_, _) => RenderTabs();
         InitializeUpdateNotifications();
@@ -313,14 +331,16 @@ sealed partial class FylrWindow : Window
     void Save()
     {
         if (visualTest) return;
-        try
-        {
-            Directory.CreateDirectory(DataDirectory);
-            var pending = SettingsFile + ".tmp";
-            File.WriteAllText(pending, JsonSerializer.Serialize(prefs, JsonOptions));
-            File.Move(pending, SettingsFile, true);
-        }
+        try { WritePreferences(prefs); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Notify(ex.Message); }
+    }
+
+    static void WritePreferences(Preferences settings)
+    {
+        Directory.CreateDirectory(DataDirectory);
+        var pending = SettingsFile + ".tmp";
+        File.WriteAllText(pending, JsonSerializer.Serialize(settings, JsonOptions));
+        File.Move(pending, SettingsFile, true);
     }
 
     static Brush BrushOf(string color)
@@ -393,7 +413,7 @@ sealed partial class FylrWindow : Window
         workspace.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         workspace.RowDefinitions.Add(new RowDefinition());
         workspace.RowDefinitions.Add(new RowDefinition { Height = new GridLength(32) });
-        var sidebarColumn = new ColumnDefinition
+        var sidebarColumn = layoutSidebarColumn = new ColumnDefinition
         {
             Width = new GridLength(Math.Clamp(double.IsFinite(prefs.SidebarWidth) ? prefs.SidebarWidth : 192, 126, 324)),
             MinWidth = 126,
@@ -461,7 +481,7 @@ sealed partial class FylrWindow : Window
         topRight.Children.Add(fileCommands);
         previewPaneButton = IconButton("\uE95F", "Show preview pane", () =>
         {
-            SetPreviewPane(!prefs.Preview);
+            SetPreviewPane(!IsPreviewPaneEnabled);
             Save();
         });
         topRight.Children.Add(previewPaneButton);
@@ -487,7 +507,8 @@ sealed partial class FylrWindow : Window
         contentGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         contentGrid.RowDefinitions.Add(new RowDefinition());
         contentGrid.ColumnDefinitions.Add(new ColumnDefinition());
-        contentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        layoutPreviewColumn = new ColumnDefinition { Width = new GridLength(0) };
+        contentGrid.ColumnDefinitions.Add(layoutPreviewColumn);
         var page = new DockPanel { LastChildFill = true };
         Put(page, header, Dock.Top);
         var pageContent = new Grid();
@@ -498,11 +519,14 @@ sealed partial class FylrWindow : Window
         Grid.SetRowSpan(page, 2);
         previewBorder = FrameSurface(new ScrollViewer { Content = preview, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
             "#211E34", "#3025213D", 12, new Thickness(15), ThemeBrush("#48AD95D2"));
-        previewBorder.Width = 266;
-        previewBorder.Margin = new Thickness(0, 22, 18, 18);
+        previewBorder.Margin = new Thickness(0, 22, PreviewMargin, 18);
         previewBorder.Visibility = Visibility.Collapsed;
         Grid.SetRowSpan(previewBorder, 2);
         At(contentGrid, previewBorder, 0, 1);
+        layoutPreviewDivider = BuildPreviewDivider();
+        Grid.SetRowSpan(layoutPreviewDivider, 2);
+        At(contentGrid, layoutPreviewDivider, 0, 1);
+        contentGrid.SizeChanged += (_, args) => { if (args.WidthChanged) RefreshPreviewWidth(); };
         main.Children.Add(contentGrid);
         At(workspace, main, 2, 1);
         var divider = new GridSplitter
@@ -576,7 +600,8 @@ sealed partial class FylrWindow : Window
 
     void SaveSidebarWidth(double width)
     {
-        prefs.SidebarWidth = width;
+        prefs.SidebarWidth = Math.Clamp(width, 126, 324);
+        QueueWindowLayoutCapture();
         Save();
     }
 
