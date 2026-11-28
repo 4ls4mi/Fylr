@@ -2,14 +2,18 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security;
 using System.Text;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 
 namespace Fylr;
@@ -23,6 +27,9 @@ sealed class ControlPanelView : ScrollViewer
     const string ClassKey = @"SOFTWARE\Classes\CLSID\";
     readonly Action<string> failed;
     readonly WrapPanel applets = new() { ItemWidth = 246, Margin = new Thickness(16, 6, 14, 18) };
+    int refreshVersion;
+
+    sealed record Applet(string Canonical, string Label, string ClassId, string? IconResource);
 
     public ControlPanelView(Action<string> failed)
     {
@@ -49,18 +56,25 @@ sealed class ControlPanelView : ScrollViewer
 
     public bool RefreshContents()
     {
+        var version = ++refreshVersion;
         try
         {
             var installed = ReadApplets();
             applets.Children.Clear();
-            foreach (var (canonical, label) in installed)
+            var icons = new List<(Applet Item, Border Slot)>();
+            foreach (var item in installed)
             {
-                AddButton(label, () =>
+                var slot = AddButton(item.Label, () =>
                 {
-                    if (!OpenControlPanel(canonical)) failed("Windows could not open " + label + ".");
+                    if (!OpenControlPanel(item.Canonical)) failed("Windows could not open " + item.Label + ".");
                 });
+                icons.Add((item, slot));
             }
-            if (installed.Count > 0) return true;
+            if (icons.Count > 0)
+            {
+                _ = LoadIcons(icons, version);
+                return true;
+            }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException) { }
         if (applets.Children.Count == 0)
@@ -79,11 +93,26 @@ sealed class ControlPanelView : ScrollViewer
         return false;
     }
 
-    void AddButton(string label, Action open)
+    Border AddButton(string label, Action open)
     {
+        var fallback = new TextBlock
+        {
+            Text = "\uE713", FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 19,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+        };
+        fallback.SetResourceReference(TextBlock.ForegroundProperty, "FylrThemeMenuAccent");
+        var icon = new Border
+        {
+            Width = 32, Height = 32, Margin = new Thickness(0, 0, 10, 0),
+            VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false, Child = fallback
+        };
+        DockPanel.SetDock(icon, Dock.Left);
+        var content = new DockPanel();
+        content.Children.Add(icon);
+        content.Children.Add(new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
         var button = new Button
         {
-            Content = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap },
+            Content = content,
             Margin = new Thickness(2, 2, 8, 4),
             Padding = new Thickness(12, 7, 8, 7),
             MinHeight = 42,
@@ -93,11 +122,49 @@ sealed class ControlPanelView : ScrollViewer
         AutomationProperties.SetName(button, label);
         button.Click += (_, _) => open();
         applets.Children.Add(button);
+        return icon;
     }
 
-    static List<(string Canonical, string Label)> ReadApplets()
+    async Task LoadIcons(List<(Applet Item, Border Slot)> icons, int version)
     {
-        var items = new List<(string, string)>();
+        var artwork = await Task.Run(() => icons.Select(icon => ReadAppletIcon(icon.Item)).ToArray()).ConfigureAwait(false);
+        if (Dispatcher.HasShutdownStarted) return;
+        await Dispatcher.InvokeAsync(() =>
+        {
+            if (refreshVersion != version) return;
+            for (var index = 0; index < artwork.Length; index++)
+            {
+                if (artwork[index] is { } image)
+                    icons[index].Slot.Child = new Image { Source = image, Stretch = Stretch.Uniform };
+            }
+        });
+    }
+
+    static BitmapSource? ReadAppletIcon(Applet item)
+    {
+        if (item.IconResource is { Length: > 0 } resource)
+        {
+            try
+            {
+                var index = 0;
+                var comma = resource.LastIndexOf(',');
+                if (comma >= 0 && int.TryParse(resource[(comma + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out var number))
+                {
+                    index = number;
+                    resource = resource[..comma];
+                }
+                var path = Environment.ExpandEnvironmentVariables(resource.Trim().TrimStart('@').Trim('"'));
+                if (Path.IsPathFullyQualified(path) && File.Exists(path) && Native.ExtractIcon(path, index) is { } icon)
+                    return icon;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or ExternalException) { }
+        }
+        return Native.SystemIcon("shell:::" + item.ClassId, 32);
+    }
+
+    static List<Applet> ReadApplets()
+    {
+        var items = new List<Applet>();
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         using var index = Registry.LocalMachine.OpenSubKey(NamespaceKey);
         if (index == null) return items;
@@ -109,9 +176,11 @@ sealed class ControlPanelView : ScrollViewer
                 !IsCanonicalName(canonical) || !names.Add(canonical)) continue;
             var display = applet.GetValue("LocalizedString") as string;
             var label = LocalizedName(display) ?? applet.GetValue("") as string ?? canonical;
-            if (!string.IsNullOrWhiteSpace(label)) items.Add((canonical, label.Trim()));
+            if (string.IsNullOrWhiteSpace(label)) continue;
+            using var icon = applet.OpenSubKey("DefaultIcon");
+            items.Add(new Applet(canonical, label.Trim(), key, icon?.GetValue("") as string));
         }
-        return items.OrderBy(item => item.Item2, StringComparer.CurrentCultureIgnoreCase).ToList();
+        return items.OrderBy(item => item.Label, StringComparer.CurrentCultureIgnoreCase).ToList();
     }
 
     static bool IsCanonicalName(string value) => value.Length is > 2 and <= 160 && char.IsAsciiLetter(value[0]) &&

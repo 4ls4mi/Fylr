@@ -264,6 +264,7 @@ internal static class Setup
             {
                 CheckInstallPaths();
                 RequireFylrClosed();
+                Fylr.ControlPanelStartShortcut.SetEnabled(Launcher, DataRoot, false);
                 Fylr.FolderAssociation.SetEnabled(Launcher, false);
                 Fylr.WindowsDefaultApps.Unregister(Launcher);
                 LegacyBrowserBridge.Unregister(DataRoot);

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Security;
 using System.Windows;
 using System.Windows.Controls;
@@ -82,11 +83,43 @@ sealed partial class FylrWindow
         windowsDefaults.HorizontalAlignment = HorizontalAlignment.Left;
         var options = new StackPanel();
         options.Children.Add(folderDefault);
+        options.Children.Add(ControlPanelStartOption());
         options.Children.Add(windowsDefaults);
         RefreshFolderDefaultStatus();
         return SettingCard("Default file manager", folderDefault.IsEnabled
             ? "Open folders, drives, and This PC in Fylr, even when Fylr is closed. Use Windows Default apps to choose a ZIP handler."
             : "Install Fylr to use it as your default file manager.", options);
+    }
+
+    CheckBox ControlPanelStartOption()
+    {
+        var option = new CheckBox
+        {
+            Content = "Open Control Panel from Windows Start in Fylr",
+            Margin = new Thickness(0, 2, 0, 8),
+            Padding = new Thickness(5, 0, 0, 0)
+        };
+        void Refresh()
+        {
+            option.IsEnabled = false;
+            option.IsChecked = false;
+            if (!CanManageFolderDefault) return;
+            try
+            {
+                option.IsEnabled = ControlPanelStartShortcut.IsAvailable(FolderLauncher, DataDirectory);
+                option.IsChecked = ControlPanelStartShortcut.IsEnabled(FolderLauncher, DataDirectory);
+            }
+            catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException or COMException) { }
+        }
+        option.Click += (_, _) =>
+        {
+            try { ControlPanelStartShortcut.SetEnabled(FolderLauncher, DataDirectory, option.IsChecked == true); }
+            catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException or COMException)
+            { Notify("Fylr could not change the Control Panel shortcut. " + error.Message); }
+            Refresh();
+        };
+        Refresh();
+        return option;
     }
 
     bool? RefreshFolderDefaultStatus()
