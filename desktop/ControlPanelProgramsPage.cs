@@ -58,6 +58,7 @@ sealed partial class FylrWindow
             ("Installed updates", "Microsoft.WindowsUpdate", BuildInstalledUpdatesApplet),
             ("Windows Features", "Fylr.WindowsFeatures", BuildWindowsFeaturesApplet)
         };
+        var visit = tabs[currentTab].Scroll;
         var pages = new FrameworkElement?[views.Length];
         var buttons = new Button[views.Length];
         for (var index = 0; index < views.Length; index++)
@@ -71,7 +72,14 @@ sealed partial class FylrWindow
                 IsHitTestVisible = false
             });
             label.Children.Add(Text(views[index].Label, 13, Ink));
-            var button = ButtonFor(label, () => OpenPage(pageIndex), views[index].Label);
+            var button = ButtonFor(label, () =>
+            {
+                if (visit.AppletSection == pageIndex) return;
+                CaptureBrowserScroll();
+                visit.AppletSection = pageIndex;
+                OpenPage(pageIndex);
+                RestoreBrowserScroll();
+            }, views[index].Label);
             AutomationProperties.SetName(button, views[index].Label);
             button.Margin = new Thickness(0, 0, 7, 4);
             buttons[index] = button;
@@ -92,7 +100,7 @@ sealed partial class FylrWindow
         DockPanel.SetDock(options, Dock.Top);
         layout.Children.Add(options);
         layout.Children.Add(content);
-        OpenPage(0);
+        OpenPage(Math.Clamp(visit.AppletSection, 0, views.Length - 1));
         return layout;
     }
 

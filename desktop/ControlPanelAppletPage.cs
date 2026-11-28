@@ -11,8 +11,6 @@ namespace Fylr;
 
 sealed partial class FylrWindow
 {
-    const uint GetPointerSpeed = 0x70, SetPointerSpeed = 0x71, SetPrimaryMouseButton = 0x21;
-    const uint GetWheelLines = 0x68, SetWheelLines = 0x69, ScrollOneScreen = uint.MaxValue;
     const uint GetKeyDelay = 0x16, SetKeyDelay = 0x17, GetKeyRate = 0x0A, SetKeyRate = 0x0B;
     const uint PersistAndBroadcastSetting = 3, EnumeratePowerSchemes = 16;
 
@@ -68,14 +66,14 @@ sealed partial class FylrWindow
         return new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     }
 
-    bool ConfirmWindowsChange(string artwork, string title, string subject, string explanation, string action)
+    bool ConfirmWindowsChange(string artwork, string title, string subject, string explanation, string action, bool requiresElevation = true)
     {
         var content = new StackPanel { Margin = new Thickness(19) };
         var heading = Text(subject, 17, Ink, FontWeights.SemiBold);
         heading.TextTrimming = TextTrimming.None;
         heading.TextWrapping = TextWrapping.Wrap;
         content.Children.Add(heading);
-        var detail = Text(explanation + " Windows may ask for administrator approval.", 13, Muted);
+        var detail = Text(requiresElevation ? explanation + " Windows may ask for administrator approval." : explanation, 13, Muted);
         detail.TextTrimming = TextTrimming.None;
         detail.TextWrapping = TextWrapping.Wrap;
         detail.Margin = new Thickness(0, 10, 0, 14);
@@ -94,43 +92,6 @@ sealed partial class FylrWindow
         content.Children.Add(buttons);
         dialog.Loaded += (_, _) => cancel.Focus();
         return dialog.ShowDialog() == true;
-    }
-
-    FrameworkElement BuildMouseApplet()
-    {
-        var controls = new StackPanel();
-        var leftHanded = new CheckBox { Content = "Use the right mouse button as primary", Margin = new Thickness(0, 0, 0, 12) };
-        leftHanded.IsChecked = MouseButtonsSwapped() != 0;
-        controls.Children.Add(leftHanded);
-        var speed = AddSystemSlider(controls, "Pointer speed", 1, 20, ReadSystemUInt(GetPointerSpeed));
-        var linesValue = ReadSystemUInt(GetWheelLines);
-        var lines = AddSystemSlider(controls, "Lines to scroll per notch", 0, 100, linesValue == ScrollOneScreen ? 3 : linesValue);
-        var initialLineSlider = (uint)lines.Value;
-        var pageAtATime = new CheckBox { IsChecked = linesValue == ScrollOneScreen, Content = "Scroll one screen at a time", Margin = new Thickness(0, 2, 0, 10) };
-        controls.Children.Add(pageAtATime);
-        lines.IsEnabled = pageAtATime.IsChecked != true;
-        pageAtATime.Checked += (_, _) => lines.IsEnabled = false;
-        pageAtATime.Unchecked += (_, _) => lines.IsEnabled = linesValue.HasValue;
-        AddApplyButton(controls, () =>
-        {
-            var swapped = leftHanded.IsChecked == true ? 1u : 0u;
-            var success = swapped == MouseButtonsSwapped() || SetSystemUInt(SetPrimaryMouseButton, swapped);
-            if (speed.IsEnabled && ReadSystemUInt(GetPointerSpeed) != (uint)speed.Value)
-                success &= WriteSystemParameter(SetPointerSpeed, 0, (IntPtr)(int)speed.Value, PersistAndBroadcastSetting);
-            if (linesValue != null && ((pageAtATime.IsChecked == true) != (linesValue == ScrollOneScreen) ||
-                (pageAtATime.IsChecked != true && (uint)lines.Value != initialLineSlider)))
-            {
-                var linesNow = ReadSystemUInt(GetWheelLines);
-                var requestedLines = pageAtATime.IsChecked == true ? ScrollOneScreen : (uint)lines.Value;
-                if (requestedLines != linesNow) success &= SetSystemUInt(SetWheelLines, requestedLines);
-            }
-            return success;
-        });
-        pageAtATime.IsEnabled = linesValue.HasValue;
-        var sections = new StackPanel();
-        sections.Children.Add(AppletSection("Primary button, pointer speed, and vertical wheel", controls));
-        sections.Children.Add(BuildAdvancedWindowsMouse());
-        return sections;
     }
 
     FrameworkElement BuildKeyboardApplet()
@@ -166,9 +127,9 @@ sealed partial class FylrWindow
         return slider;
     }
 
-    void AddApplyButton(Panel controls, Func<bool> apply)
+    void AddApplyButton(Panel controls, Func<bool> apply, string label = "Apply")
     {
-        var button = Capsule("\uE73E", "Apply", () => Notify(apply() ? "Settings applied." : "Windows could not apply every setting."));
+        var button = Capsule("\uE73E", label, () => Notify(apply() ? "Settings applied." : "Windows could not apply every setting."));
         button.Margin = new Thickness(0, 8, 0, 0);
         button.HorizontalAlignment = HorizontalAlignment.Left;
         controls.Children.Add(button);
@@ -212,14 +173,14 @@ sealed partial class FylrWindow
 
     FrameworkElement BuildPrintersApplet()
     {
-        var action = Capsule("\uE749", "Browse printers in Fylr", () => OpenBrowserWindow(WindowsLocationPrefix + "shell:PrintersFolder"));
+        var action = Capsule("\uE749", "Browse printers in Fylr", () => NavigateWindowsLocation("shell:PrintersFolder"));
         action.HorizontalAlignment = HorizontalAlignment.Left;
         return action;
     }
 
     FrameworkElement BuildFylrDefaultsApplet()
     {
-        var action = Capsule("\uE713", "Open Fylr’s default file manager settings", () => OpenBrowserWindow(Settings));
+        var action = Capsule("\uE713", "Open Fylr’s default file manager settings", OpenSettings);
         action.HorizontalAlignment = HorizontalAlignment.Left;
         return action;
     }
@@ -227,8 +188,6 @@ sealed partial class FylrWindow
     static uint? ReadSystemUInt(uint action) => ReadSystemParameter(action, 0, out var value, 0) ? value : null;
 
     static bool SetSystemUInt(uint action, uint value) => WriteSystemParameter(action, value, IntPtr.Zero, PersistAndBroadcastSetting);
-
-    static int MouseButtonsSwapped() => GetMouseSystemMetric(SwapMouseButtons);
 
     sealed record PowerPlan(Guid Id, string Name);
 

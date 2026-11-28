@@ -222,23 +222,33 @@ sealed partial class FylrWindow
             matching?.Cancel();
             if (Location == Search)
             {
-                var tab = tabs[currentTab];
-                tab.Location = tab.SearchFrom;
-                tab.Query = "";
+                RestoreSearchOrigin(tabs[currentTab]);
                 BrowserLocationChanged(true);
             }
             previousQuery = "";
             return;
         }
+        var current = tabs[currentTab];
         if (Location != Search)
         {
-            tabs[currentTab].SearchFrom = Location;
-            tabs[currentTab].Location = Search;
+            current.SearchFrom = Location;
+            current.SearchOriginScroll = current.Scroll;
+            current.Location = Search;
+            current.Scroll = new();
             BrowserLocationChanged(true);
         }
-        tabs[currentTab].Query = query;
+        else if (current.Query != query) current.Scroll = new();
+        current.Query = query;
         if (query != previousQuery) { previousQuery = query; searchResults.Clear(); RenderContent(); }
         _ = Match();
+    }
+
+    static void RestoreSearchOrigin(BrowserTab tab)
+    {
+        tab.Location = tab.SearchFrom;
+        tab.Query = "";
+        tab.Scroll = tab.SearchOriginScroll ?? new();
+        tab.SearchOriginScroll = null;
     }
 
     async Task Match()
@@ -365,7 +375,12 @@ sealed partial class FylrWindow
     {
         if (WindowsLocationPath(Location) != null)
         {
-            if (RefreshWindowsLocation()) return;
+            CaptureBrowserScroll();
+            if (RefreshWindowsLocation())
+            {
+                RestoreBrowserScroll();
+                return;
+            }
             ClearWindowsLocation();
             RenderContent();
             return;

@@ -60,7 +60,7 @@ sealed partial class FylrWindow
                     ("Device category", device.Category), ("Manufacturer", device.Manufacturer), ("Location", device.Location),
                     ("Device instance ID", device.InstanceId), ("Enumerator", details?.Enumerator), ("Device service", details?.Service),
                     ("Device class GUID", details?.ClassId.ToString("B")))),
-                1 when details != null => BuildDeviceDriverDetails(device, details),
+                1 when details != null => BuildDeviceDriverDetails(device, details, dialog.Close),
                 2 when details != null => BuildDeviceIdentifierDetails(device, details),
                 _ => Text(errorText ?? "Reading device properties…", 13, Muted)
             };
@@ -95,7 +95,7 @@ sealed partial class FylrWindow
         return dialog;
     }
 
-    FrameworkElement BuildDeviceDriverDetails(Device device, DeviceProperties details)
+    FrameworkElement BuildDeviceDriverDetails(Device device, DeviceProperties details, Action closeProperties)
     {
         var panel = new StackPanel();
         var store = details.Store;
@@ -108,7 +108,11 @@ sealed partial class FylrWindow
             ("Windows catalog signer", store?.Signature?.Signer), ("Catalog file", store?.Signature?.Catalog)));
         if (store != null && Path.GetDirectoryName(store.InfPath) is { } directory)
         {
-            var folder = Capsule("\uE838", "Open driver package folder", () => OpenBrowserWindow(directory));
+            var folder = Capsule("\uE838", "Open driver package folder", () =>
+            {
+                Navigate(directory);
+                closeProperties();
+            });
             folder.HorizontalAlignment = HorizontalAlignment.Left;
             folder.Margin = new Thickness(0, 8, 0, 6);
             package.Children.Add(folder);

@@ -78,6 +78,13 @@ namespace Fylr
             return HasBrowserHotkeyAt(launcher, BrowserShortcut());
         }
 
+        internal static bool IsBrowserHotkeyAvailable(string launcher)
+        {
+            var shortcut = BrowserShortcut();
+            return TryInspect(() => !string.IsNullOrEmpty(shortcut) && Directory.Exists(ParentDirectory(shortcut)) &&
+                (!File.Exists(shortcut) || HasBrowserHotkeyAt(launcher, shortcut)));
+        }
+
         internal static bool HasBrowserHotkeyAt(string launcher, string shortcut)
         {
             return TryInspect(() => IsPlainFile(shortcut) && OwnsBrowserShortcut(shortcut, launcher));

@@ -26,8 +26,8 @@ sealed class Preferences
     public Dictionary<string, string> Workspaces { get; set; } = new();
     public List<string> Favorites { get; set; } = new();
     public List<string> Recent { get; set; } = new();
-    public string Material { get; set; } = "Acrylic";
-    public string AccentColor { get; set; } = ThemeColors.DefaultAccent;
+    public string Material { get; set; } = "Acrylic dark";
+    public string AccentColor { get; set; } = ThemeColors.NeutralAccent;
     public bool VividHighlights { get; set; } = true;
     public bool AnimatedHighlights { get; set; } = true;
     public string ControlPanelView { get; set; } = "Category";
@@ -42,13 +42,16 @@ sealed class Preferences
     public bool ShowHomeBanner { get; set; } = true;
     public int HomeBannerHeight { get; set; } = 164;
     public string HomeBannerFit { get; set; } = "Cover";
-    public string Font { get; set; } = "";
+    public string Font { get; set; } = FylrWindow.DefaultAppFont;
+    public int FontScale { get; set; } = 100;
+    public string FontColor { get; set; } = "";
     public string Sort { get; set; } = "Name";
     public string LastTab { get; set; } = "Go to Home";
     public bool BoldActiveTab { get; set; } = true;
     public bool RestoreTabs { get; set; } = true;
     public bool StartInTray { get; set; }
     public bool AutomaticUpdates { get; set; }
+    public bool AutomaticallyRestartForUpdates { get; set; }
     public UpdateNotificationMode UpdateNotifications { get; set; }
     public string LastNotifiedUpdate { get; set; } = "";
     public string LastUpdateAttempt { get; set; } = "";
@@ -89,8 +92,10 @@ sealed class BrowserTab(string location)
     public string Location = location;
     public string SearchFrom = location;
     public string Query = "";
-    public Stack<string> Back { get; } = new();
-    public Stack<string> Forward { get; } = new();
+    public BrowserScrollState Scroll = new();
+    public BrowserScrollState? SearchOriginScroll;
+    public Stack<BrowserHistoryEntry> Back { get; } = new();
+    public Stack<BrowserHistoryEntry> Forward { get; } = new();
 }
 
 sealed partial class FylrWindow : Window
@@ -101,7 +106,7 @@ sealed partial class FylrWindow : Window
     static readonly string[] Accents = ["#B594FB", "#75D7CE", "#F6B382", "#83ABFF", "#F196BB"];
     static readonly string DataDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Fylr");
     static readonly string SettingsFile = Path.Combine(DataDirectory, "preferences.json");
-    static readonly Brush Ink = ThemeBrush("#F0EFF8"), Muted = ThemeBrush("#A6A3BE"), Faint = ThemeBrush("#8C89A5"),
+    static readonly Brush Ink = ThemeColors.TextBrush("#F0EFF8"), Muted = ThemeColors.TextBrush("#A6A3BE"), Faint = ThemeColors.TextBrush("#8C89A5"),
         Edge = ThemeBrush("#2E2B45"), Violet = ThemeBrush(ThemeColors.DefaultAccent), Hover = ThemeBrush("#32284F"), Clear = Brushes.Transparent;
     static readonly FontFamily IconFont = new("Segoe MDL2 Assets");
     static readonly FontFamily RegularFont = new("Segoe UI");
@@ -259,6 +264,7 @@ sealed partial class FylrWindow : Window
         RefreshDrives();
         InitializeTooltipOptions();
         BuildFrame();
+        InitializeBrowserScrollTracking();
         InitializeWindowDocking();
         ApplyFont();
         ApplyBackground();
@@ -328,14 +334,19 @@ sealed partial class FylrWindow : Window
         WindowsLocationPath(path) != null || Directory.Exists(path);
 
     static Thickness Box(double x, double y) => new(x, y, x, y);
-    static TextBlock Text(string value, double size = 13, Brush? color = null, FontWeight? weight = null) => new()
+    static TextBlock Text(string value, double size = 13, Brush? color = null, FontWeight? weight = null)
     {
-        Text = value, FontSize = size, Foreground = color ?? Ink, FontWeight = weight ?? FontWeights.Normal,
-        VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis
-    };
+        var text = new TextBlock
+        {
+            Text = value, Foreground = color ?? Ink, FontWeight = weight ?? FontWeights.Normal,
+            VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        AppTypography.SetBaseSize(text, size);
+        return text;
+    }
     static TextBlock Glyph(string code, double size = 16, Brush? color = null) => new()
     {
-        Text = code, FontSize = size, Foreground = color ?? Muted, FontFamily = IconFont, VerticalAlignment = VerticalAlignment.Center,
+        Text = code, FontSize = size, Effect = null, Foreground = color ?? ThemeBrush("#A6A3BE"), FontFamily = IconFont, VerticalAlignment = VerticalAlignment.Center,
         HorizontalAlignment = HorizontalAlignment.Center, IsHitTestVisible = false
     };
     static Border Pill(UIElement child, Brush fill, double radius = 8, Thickness? padding = null, Brush? outline = null) => new()
@@ -420,7 +431,7 @@ sealed partial class FylrWindow : Window
         shortcut.Margin = new Thickness(0, 0, 6, 0);
         Put(searchLine, shortcut, Dock.Right);
         var searchHost = new Grid();
-        var placeholder = Text("Search files and folders", 13, ThemeBrush("#D5D0E7"));
+        var placeholder = Text("Search files and folders", 13, ThemeColors.TextBrush("#D5D0E7"));
         placeholder.Margin = new Thickness(9, 0, 4, 0);
         placeholder.IsHitTestVisible = false;
         search.Background = Clear;
@@ -509,7 +520,7 @@ sealed partial class FylrWindow : Window
         var strip = Horizontal();
         var right = Inline("\uE8B7", "Fylr", Faint, 11);
         Put(strip, right, Dock.Right);
-        status.FontSize = 11.5;
+        AppTypography.SetBaseSize(status, 11.5);
         status.Foreground = Muted;
         status.VerticalAlignment = VerticalAlignment.Center;
         Put(strip, status);
@@ -719,7 +730,7 @@ sealed partial class FylrWindow : Window
             "LIBRARY" => "#A4C8ED", "WINDOWS" => "#C8ACE5", "THIS PC" => "#87D9C8",
             "WORKSPACES" => "#F1BF90", _ => "#C2AFE3"
         };
-        var label = Text(title, 10.5, ThemeColors.IconBrush("#8C89A5", tone), FontWeights.SemiBold);
+        var label = Text(title, 10.5, ThemeColors.TextBrush("#8C89A5", tone), FontWeights.SemiBold);
         label.Margin = new Thickness(11, top, 0, 8);
         sidebar.Children.Add(label);
     }
@@ -736,7 +747,7 @@ sealed partial class FylrWindow : Window
                 VerticalAlignment = VerticalAlignment.Center };
         mark.Margin = new Thickness(2, 0, 9, 0);
         Put(content, mark);
-        var text = Text(label, 12.5, ThemeColors.IconBrush(active ? ThemeColors.DefaultAccent : "#F0EFF8", textColor),
+        var text = Text(label, 12.5, ThemeColors.TextBrush(active ? ThemeColors.DefaultAccent : "#F0EFF8", textColor),
             active ? FontWeights.SemiBold : FontWeights.Medium);
         if (WindowsLocationPath(destination) != null) text.TextWrapping = TextWrapping.Wrap;
         Put(content, text);
@@ -781,10 +792,14 @@ sealed partial class FylrWindow : Window
     {
         if (Location == destination) return;
         var tab = tabs[currentTab];
-        tab.Back.Push(tab.Location == Search ? tab.SearchFrom : tab.Location);
+        tab.Back.Push(tab.Location == Search
+            ? new BrowserHistoryEntry(tab.SearchFrom, tab.SearchOriginScroll ?? new())
+            : new BrowserHistoryEntry(tab.Location, tab.Scroll));
         tab.Forward.Clear();
         tab.Location = destination;
         tab.Query = "";
+        tab.Scroll = new();
+        tab.SearchOriginScroll = null;
         BrowserLocationChanged(preserveSearch);
     }
 
@@ -800,7 +815,6 @@ sealed partial class FylrWindow : Window
             search.Text = "";
         }
         RenderAll();
-        scroll.ScrollToTop();
     }
 
     void History(bool forward)
@@ -808,16 +822,16 @@ sealed partial class FylrWindow : Window
         var tab = tabs[currentTab];
         if (tab.Location == Search)
         {
-            tab.Location = tab.SearchFrom;
-            tab.Query = "";
+            RestoreSearchOrigin(tab);
             BrowserLocationChanged();
             return;
         }
         var origin = forward ? tab.Forward : tab.Back;
         var destination = forward ? tab.Back : tab.Forward;
-        if (!origin.TryPop(out var path)) return;
-        destination.Push(tab.Location);
-        tab.Location = path;
+        if (!origin.TryPop(out var entry)) return;
+        destination.Push(new BrowserHistoryEntry(tab.Location, tab.Scroll));
+        tab.Location = entry.Location;
+        tab.Scroll = entry.Scroll;
         BrowserLocationChanged();
     }
 
@@ -861,7 +875,6 @@ sealed partial class FylrWindow : Window
 
     void GoUp()
     {
-        if (ControlPanelAppletAt(Location) != null) { Navigate(WindowsLocationPrefix + WindowsLocations[0].Path); return; }
         if (OpenedArchive(Location) is { } archive) { Navigate(Path.GetDirectoryName(archive) ?? Home); return; }
         if (shownWindowsLocation != null && NavigateWindowsLocation(windowsLocationParent)) return;
         if (Location.StartsWith('@')) return;

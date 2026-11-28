@@ -16,6 +16,7 @@ sealed partial class FylrWindow
     const string InstalledCursorSchemes = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Control Panel\Cursors\Schemes";
     const string CursorSchemeSource = "Scheme Source";
     const uint ReloadSystemCursors = 0x0057, BroadcastCursorChange = 2;
+    const uint ReadCursorShadow = 0x101A, SetCursorShadow = 0x101B;
     const int UserCursorScheme = 1, MachineCursorScheme = 2;
     static readonly CursorRole[] WindowsCursorRoles =
     [
@@ -46,7 +47,10 @@ sealed partial class FylrWindow
         }
     }
 
-    sealed record NativeCursorScheme(string Name, string Label, int Source, CursorSetting[] Roles);
+    sealed record NativeCursorScheme(string Name, string Label, int Source, CursorSetting[] Roles)
+    {
+        public string? StoredData { get; init; }
+    }
     sealed record WindowsCursorProfile(string Name, int Source, CursorSetting[] Roles);
 
     readonly record struct CursorRegistryValue(object? Data, RegistryValueKind Kind)
@@ -65,6 +69,7 @@ sealed partial class FylrWindow
     }
 
     sealed record CursorRegistryEdit(string Name, CursorRegistryValue Previous, CursorRegistryValue Applied);
+    sealed record CursorAppearanceEdit(IReadOnlyList<CursorRegistryEdit> Roles, bool? PreviousShadow, bool? AppliedShadow);
 
     static bool CanChangeWindowsCursors()
     {
@@ -120,7 +125,7 @@ sealed partial class FylrWindow
                     if (name.Length == 0 || key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames) is not string value ||
                         ParseCursorScheme(value) is not { } roles) continue;
                     var label = source == UserCursorScheme ? name + " (user scheme)" : name;
-                    choices.Add(new(name, label, source, roles));
+                    choices.Add(new(name, label, source, roles) { StoredData = value });
                 }
             }
             catch (Exception error) when (CursorSettingsFailure(error)) { }
@@ -163,6 +168,52 @@ sealed partial class FylrWindow
 
     static bool IsCursorImagePath(string path) => Path.GetExtension(path).ToLowerInvariant() is ".cur" or ".ani";
 
+    static string? FormatUserCursorScheme(CursorSetting[] roles)
+    {
+        var fields = new string[WindowsCursorRoles.Length];
+        for (var index = 0; index < fields.Length; index++)
+        {
+            var role = roles[index];
+            var path = role.Path ?? "";
+            // A Windows registry cursor scheme uses commas as separators. An ambiguous path can
+            // still be applied to an individual role without storing it in a named scheme.
+            if (path.Contains(',') || path.Contains('"') || path.Any(char.IsControl) || !role.IsDefault && !IsCursorImagePath(path) ||
+                !role.Expand && Environment.ExpandEnvironmentVariables(path) != path) return null;
+            fields[index] = path;
+        }
+        return string.Join(',', fields);
+    }
+
+    static bool SaveUserCursorScheme(string name, string value)
+    {
+        return WithWindowsCursorSettings(cursorKey =>
+        {
+            using var machine = Registry.LocalMachine.OpenSubKey(InstalledCursorSchemes);
+            if (machine?.GetValueNames().Contains(name, StringComparer.OrdinalIgnoreCase) == true) return false;
+            using var schemes = cursorKey.CreateSubKey("Schemes");
+            if (schemes.GetValueNames().Contains(name, StringComparer.OrdinalIgnoreCase)) return false;
+            schemes.SetValue(name, value, RegistryValueKind.ExpandString);
+            return true;
+        });
+    }
+
+    static bool CanDeleteCursorScheme(NativeCursorScheme? selected, string? current) =>
+        selected is { Source: UserCursorScheme, StoredData: not null } &&
+        string.Equals(selected.StoredData, current, StringComparison.Ordinal);
+
+    static bool DeleteUserCursorScheme(NativeCursorScheme selected)
+    {
+        if (selected.Source != UserCursorScheme) return false;
+        return WithWindowsCursorSettings(cursorKey =>
+        {
+            using var schemes = cursorKey.OpenSubKey("Schemes", writable: true);
+            var current = schemes?.GetValue(selected.Name, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+            if (schemes == null || !CanDeleteCursorScheme(selected, current)) return false;
+            schemes.DeleteValue(selected.Name);
+            return true;
+        });
+    }
+
     static bool SameCursorSetting(CursorSetting left, CursorSetting right) => left.IsDefault && right.IsDefault ||
         left.Expand == right.Expand && string.Equals(left.Path, right.Path, StringComparison.OrdinalIgnoreCase);
 
@@ -193,6 +244,27 @@ sealed partial class FylrWindow
     {
         return ChangeCursorValues(changes, undo, reload,
             name => CursorRegistryValue.Read(key, name), (name, value) => value.Write(key, name));
+    }
+
+    static bool? ReadWindowsCursorShadow() => ReadSystemUInt(ReadCursorShadow) is uint value ? value != 0 : null;
+
+    static bool UpdateWindowsCursorShadow(bool enabled) =>
+        WriteSystemParameter(SetCursorShadow, 0, enabled ? (IntPtr)1 : IntPtr.Zero, PersistAndBroadcastSetting);
+
+    static bool ChangeCursorAppearance(RegistryKey key, CursorAppearanceEdit change, bool undo) =>
+        ChangeCursorAppearance(change, undo, ReadWindowsCursorShadow, UpdateWindowsCursorShadow,
+            reverse => ChangeCursorRegistry(key, change.Roles, reverse, RefreshSystemCursorImages));
+
+    static bool ChangeCursorAppearance(CursorAppearanceEdit change, bool undo, Func<bool?> readShadow,
+        Func<bool, bool> writeShadow, Func<bool, bool> writeRoles)
+    {
+        var before = undo ? change.AppliedShadow : change.PreviousShadow;
+        var next = undo ? change.PreviousShadow : change.AppliedShadow;
+        if (next.HasValue && readShadow() != before) return false;
+        if (!writeRoles(undo)) return false;
+        if (!next.HasValue || writeShadow(next.Value)) return true;
+        writeRoles(!undo);
+        return false;
     }
 
     static bool ChangeCursorValues(IReadOnlyList<CursorRegistryEdit> changes, bool undo, Func<bool> reload,
@@ -245,5 +317,5 @@ sealed partial class FylrWindow
 
     static bool RefreshSystemCursorImages() => WriteSystemParameter(ReloadSystemCursors, 0, IntPtr.Zero, BroadcastCursorChange);
 
-    static bool CursorSettingsFailure(Exception error) => error is IOException or UnauthorizedAccessException or SecurityException;
+    static bool CursorSettingsFailure(Exception error) => error is IOException or UnauthorizedAccessException or SecurityException or ArgumentException;
 }

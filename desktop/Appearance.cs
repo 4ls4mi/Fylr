@@ -129,7 +129,6 @@ sealed partial class FylrWindow
     void OpenSettings()
     {
         Navigate(Settings);
-        scroll.ScrollToTop();
     }
 
     Border SettingCard(string title, string subtitle, FrameworkElement control)

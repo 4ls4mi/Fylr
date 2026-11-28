@@ -330,6 +330,7 @@ sealed partial class FylrWindow
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ShowInTaskbar = false, Icon = Icon, ResizeMode = ResizeMode.CanResize
         };
+        AppTypography.SetBaseSize(dialog, 13);
         if (DesktopEffectsEnabled && prefs.Material != "Solid")
         {
             dialog.SourceInitialized += (_, _) =>

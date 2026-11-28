@@ -30,7 +30,12 @@ sealed partial class FylrWindow
             Margin = new Thickness(0, 7, 0, 11), HorizontalAlignment = HorizontalAlignment.Left
         };
         AutomationProperties.SetName(schemes, "Windows cursor scheme");
-        body.Children.Add(schemes);
+        var schemeControls = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+        schemes.Margin = new Thickness(0, 7, 7, 7);
+        schemeControls.Children.Add(schemes);
+        var saveScheme = CursorAction(schemeControls, "\uE74E", "Save scheme as");
+        var deleteScheme = CursorAction(schemeControls, "\uE74D", "Delete scheme");
+        body.Children.Add(schemeControls);
 
         var layout = new Grid();
         layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -67,6 +72,8 @@ sealed partial class FylrWindow
         details.Children.Add(roleActions);
         body.Children.Add(layout);
 
+        var shadow = new CheckBox { Content = "Enable pointer shadow", Margin = new Thickness(0, 13, 0, 0) };
+        body.Children.Add(shadow);
         var actions = new WrapPanel { Margin = new Thickness(0, 13, 0, 0) };
         var apply = CursorAction(actions, "\uE73E", "Apply cursors");
         var refresh = CursorAction(actions, "\uE72C", "Reload from Windows");
@@ -76,7 +83,8 @@ sealed partial class FylrWindow
         WindowsCursorProfile? baseline = null;
         CursorSetting[] draft = new CursorSetting[WindowsCursorRoles.Length];
         NativeCursorScheme? saved = null, chosen = null;
-        IReadOnlyList<CursorRegistryEdit>? recent = null;
+        CursorAppearanceEdit? recent = null;
+        bool? savedShadow = null;
         bool editable = false, changingScheme = false;
         Cursor? hover = null;
         string? previewPath = null;
@@ -88,6 +96,10 @@ sealed partial class FylrWindow
             draft = (CursorSetting[])selected.Roles.Clone();
             Update();
         };
+        saveScheme.Click += (_, _) => SaveScheme();
+        deleteScheme.Click += (_, _) => DeleteScheme();
+        shadow.Checked += (_, _) => Update();
+        shadow.Unchecked += (_, _) => Update();
         browse.Click += (_, _) => Browse();
         defaultRole.Click += (_, _) =>
         {
@@ -114,14 +126,11 @@ sealed partial class FylrWindow
         {
             baseline = ReadWindowsCursorProfile();
             editable = baseline != null && CanChangeWindowsCursors();
-            var installed = ReadNativeCursorSchemes();
             draft = baseline != null ? (CursorSetting[])baseline.Roles.Clone() : new CursorSetting[WindowsCursorRoles.Length];
             saved = new(baseline?.Name ?? "", "Current Windows pointers", -1, (CursorSetting[])draft.Clone());
-            chosen = saved;
-            changingScheme = true;
-            schemes.ItemsSource = installed.Prepend(saved).ToArray();
-            schemes.SelectedItem = saved;
-            changingScheme = false;
+            savedShadow = ReadWindowsCursorShadow();
+            shadow.IsChecked = savedShadow == true;
+            RefreshSchemes();
             var configuration = baseline == null ? "Windows did not provide its cursor settings." :
                 baseline.Name.Length > 0 ? "Current scheme · " + baseline.Name :
                 baseline.Roles.Any(role => !role.IsDefault) ? "Current scheme · Custom pointers" : "Current scheme · Windows defaults";
@@ -129,20 +138,39 @@ sealed partial class FylrWindow
             Update();
         }
 
+        void RefreshSchemes(string? selectUserScheme = null)
+        {
+            if (saved == null) return;
+            var installed = ReadNativeCursorSchemes();
+            var selected = selectUserScheme == null ? null : installed.FirstOrDefault(item =>
+                item.Source == UserCursorScheme && string.Equals(item.Name, selectUserScheme, StringComparison.OrdinalIgnoreCase));
+            chosen = selected ?? saved;
+            if (selected != null) draft = (CursorSetting[])selected.Roles.Clone();
+            changingScheme = true;
+            schemes.ItemsSource = installed.Prepend(saved).ToArray();
+            schemes.SelectedItem = chosen;
+            changingScheme = false;
+        }
+
         bool SelectingWholeScheme() => chosen != null && chosen != saved;
 
-        bool HasDraft() => baseline != null && (draft.Zip(baseline.Roles, SameCursorSetting).Any(same => !same) ||
+        bool HasCursorDraft() => baseline != null && (draft.Zip(baseline.Roles, SameCursorSetting).Any(same => !same) ||
             SelectingWholeScheme() && (chosen!.Name != baseline.Name || chosen.Source != baseline.Source));
+
+        bool HasShadowDraft() => savedShadow is bool original && (shadow.IsChecked == true) != original;
 
         void Update()
         {
             var index = roles.SelectedIndex;
             var selected = index >= 0;
             schemes.IsEnabled = editable;
+            saveScheme.IsEnabled = editable;
+            deleteScheme.IsEnabled = editable && chosen?.Source == UserCursorScheme;
+            shadow.IsEnabled = editable && savedShadow.HasValue;
             browse.IsEnabled = editable && selected;
             defaultRole.IsEnabled = browse.IsEnabled && !draft[index].IsDefault;
             restoreRole.IsEnabled = browse.IsEnabled && chosen != null && !SameCursorSetting(chosen.Roles[index], draft[index]);
-            apply.IsEnabled = editable && HasDraft();
+            apply.IsEnabled = editable && (HasCursorDraft() || HasShadowDraft());
             undo.IsEnabled = editable && recent != null;
             ClearHover();
             previewPath = null;
@@ -184,11 +212,56 @@ sealed partial class FylrWindow
             Update();
         }
 
+        void SaveScheme()
+        {
+            if (!editable) return;
+            var encoded = FormatUserCursorScheme(draft);
+            if (encoded == null)
+            {
+                Notify("Windows could not encode one of these cursor paths in a named scheme.");
+                return;
+            }
+            var name = Prompt("Save cursor scheme", "Enter a name for this cursor scheme.", "")?.Trim();
+            if (string.IsNullOrEmpty(name)) return;
+            if (name.Any(char.IsControl))
+            {
+                Notify("Use a scheme name without control characters.");
+                return;
+            }
+            if (!SaveUserCursorScheme(name, encoded))
+            {
+                Notify("Windows could not save this scheme under that name.");
+                return;
+            }
+            RefreshSchemes(name);
+            Update();
+            Notify("Cursor scheme saved.");
+        }
+
+        void DeleteScheme()
+        {
+            if (!editable || chosen is not { Source: UserCursorScheme } userScheme ||
+                !ConfirmWindowsChange("Microsoft.Mouse", "Delete cursor scheme", userScheme.Name,
+                    "Remove this saved cursor scheme from your Windows account?", "Delete", requiresElevation: false))
+                return;
+            if (!DeleteUserCursorScheme(userScheme))
+            {
+                Notify("Windows could not delete this scheme. It may have changed separately.");
+                return;
+            }
+            RefreshSchemes();
+            Update();
+            Notify("Cursor scheme deleted.");
+        }
+
         void Apply()
         {
-            if (!editable || !HasDraft() || baseline == null) return;
+            if (!editable || baseline == null) return;
+            var savePointers = HasCursorDraft();
+            var saveShadow = HasShadowDraft();
+            if (!savePointers && !saveShadow) return;
             var whole = SelectingWholeScheme();
-            for (var i = 0; i < draft.Length; i++)
+            for (var i = 0; savePointers && i < draft.Length; i++)
             {
                 if (draft[i].IsDefault || !whole && SameCursorSetting(baseline.Roles[i], draft[i])) continue;
                 if (draft[i].FullPath() is { } filename && CursorPreviewImage(filename, 0) != null) continue;
@@ -196,21 +269,29 @@ sealed partial class FylrWindow
                 Notify("Choose an available cursor for " + WindowsCursorRoles[i].Label + " or use its Windows default.");
                 return;
             }
-            List<CursorRegistryEdit>? written = null;
+            CursorAppearanceEdit? written = null;
             var applied = WithWindowsCursorSettings(key =>
             {
-                written = ComposeCursorRegistryEdits(key, baseline, draft, whole ? chosen : null, whole);
-                return ChangeCursorRegistry(key, written, undo: false, RefreshSystemCursorImages);
+                bool? beforeShadow = null, afterShadow = null;
+                if (saveShadow)
+                {
+                    var desired = shadow.IsChecked == true;
+                    if (ReadWindowsCursorShadow() is not bool current) return false;
+                    if (current != desired) { beforeShadow = current; afterShadow = desired; }
+                }
+                var pointerEdits = savePointers ? ComposeCursorRegistryEdits(key, baseline, draft, whole ? chosen : null, whole) : [];
+                written = new(pointerEdits, beforeShadow, afterShadow);
+                return ChangeCursorAppearance(key, written, undo: false);
             });
             if (!applied) { Notify("Windows could not apply the cursor changes."); return; }
-            if (written is { Count: > 0 }) recent = written;
+            if (written != null && (written.Roles.Count > 0 || written.AppliedShadow.HasValue)) recent = written;
             LoadCurrent("Windows cursors updated.");
         }
 
         void Undo()
         {
             if (!editable || recent == null) return;
-            if (!WithWindowsCursorSettings(key => ChangeCursorRegistry(key, recent, undo: true, RefreshSystemCursorImages)))
+            if (!WithWindowsCursorSettings(key => ChangeCursorAppearance(key, recent, undo: true)))
             {
                 Notify("Windows could not undo the cursor changes. Some settings may have changed separately.");
                 return;

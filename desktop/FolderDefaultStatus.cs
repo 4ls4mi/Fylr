@@ -13,6 +13,7 @@ sealed partial class FylrWindow
     static string FolderLauncher => Path.Combine(InstallBin, "Fylr.exe");
     Border? folderDefaultBanner;
     CheckBox? folderDefaultSetting;
+    TextBlock? folderDefaultStatus;
 
     bool CanManageFolderDefault => !visualTest && File.Exists(FolderLauncher) && File.Exists(Path.Combine(InstallBin, "fylr-engine.exe"));
 
@@ -69,7 +70,7 @@ sealed partial class FylrWindow
         };
         folderDefaultSetting = folderDefault;
         folderDefault.Click += (_, _) => ChangeFolderDefault(folderDefault.IsChecked == true);
-        var windowsDefaults = Capsule("\uE713", "Open Fylr’s Windows Default apps page", () =>
+        var windowsDefaults = Capsule("\uE713", "Choose ZIP and Windows library defaults", () =>
         {
             try
             {
@@ -83,6 +84,14 @@ sealed partial class FylrWindow
         windowsDefaults.HorizontalAlignment = HorizontalAlignment.Left;
         var options = new StackPanel();
         options.Children.Add(folderDefault);
+        if (CanManageFolderDefault)
+        {
+            folderDefaultStatus = Text("", 12, Muted);
+            folderDefaultStatus.TextWrapping = TextWrapping.Wrap;
+            folderDefaultStatus.TextTrimming = TextTrimming.None;
+            folderDefaultStatus.Margin = new Thickness(5, 4, 0, 9);
+            options.Children.Add(folderDefaultStatus);
+        }
         options.Children.Add(ShellShortcutOption("Open Control Panel from Windows Start in Fylr", "Control Panel Start",
             () => ControlPanelStartShortcut.IsAvailable(FolderLauncher, DataDirectory),
             () => ControlPanelStartShortcut.IsEnabled(FolderLauncher, DataDirectory),
@@ -102,7 +111,7 @@ sealed partial class FylrWindow
             options.Children.Add(taskbar);
         }
         options.Children.Add(windowsDefaults);
-        var associationHelp = Text("Windows Default apps can select Fylr for ZIP archives and Windows library files. Choose folder and This PC opening above.", 12, Muted);
+        var associationHelp = Text("Windows Default Apps lists file and link types. To change how folders and This PC open, use the switch above.", 12, Muted);
         associationHelp.TextWrapping = TextWrapping.Wrap;
         associationHelp.TextTrimming = TextTrimming.None;
         associationHelp.Margin = new Thickness(5, 6, 0, 0);
@@ -154,9 +163,16 @@ sealed partial class FylrWindow
             requested = FolderAssociation.WantsIntegration(FolderLauncher);
         }
         catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException)
-        { return null; }
+        {
+            if (folderDefaultStatus != null) folderDefaultStatus.Text = "Windows did not report the current folder associations.";
+            return null;
+        }
 
         if (folderDefaultSetting != null) folderDefaultSetting.IsChecked = requested;
+        if (folderDefaultStatus != null)
+            folderDefaultStatus.Text = active ? "Fylr is selected for folders, drives, and This PC."
+                : requested ? "One or more folder actions still open in another app. Use Make Fylr the default above to retry."
+                : "Fylr folder integration is off.";
         if (folderDefaultBanner != null)
             folderDefaultBanner.Visibility = requested && !active ? Visibility.Visible : Visibility.Collapsed;
         return active;

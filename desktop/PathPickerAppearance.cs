@@ -29,6 +29,7 @@ sealed partial class FylrWindow
             ShowInTaskbar = owner == null,
             WindowStartupLocation = owner == null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner
         };
+        AppTypography.SetBaseSize(dialog, 13);
         var windowChrome = new WindowChrome
         {
             CaptionHeight = 42, ResizeBorderThickness = new Thickness(resizable ? 6 : 0),

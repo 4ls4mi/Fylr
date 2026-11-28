@@ -24,7 +24,13 @@ internal enum InstallerText
     Uninstalled,
     DesktopRuntime,
     OperationFailed,
-    DefaultFileManager
+    DefaultFileManager,
+    StartAtSignIn,
+    StartControlPanel,
+    StartFileExplorer,
+    BrowserHotkey,
+    IntegrationUnavailable,
+    IntegrationIncomplete
 }
 
 internal sealed class InstallerLanguage
@@ -43,7 +49,10 @@ internal sealed class InstallerLanguage
         text = fields.Skip(3).ToArray();
     }
 
-    internal string this[InstallerText key] { get { return text[(int)key]; } }
+    internal string this[InstallerText key]
+    {
+        get { return (int)key < text.Length ? text[(int)key] : All[0].text[(int)key]; }
+    }
     internal MessageBoxOptions DialogDirection
     {
         get { return IsRightToLeft ? MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign : 0; }
@@ -79,6 +88,7 @@ internal sealed class InstallerLanguage
         var result = new List<InstallerLanguage>();
         var cultures = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         int columns = Enum.GetValues(typeof(InstallerText)).Length + 3;
+        int existingColumns = (int)InstallerText.DefaultFileManager + 4;
         using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("installer-languages.psv"))
         using (var reader = new StreamReader(resource, new UTF8Encoding(false, true)))
         {
@@ -87,7 +97,8 @@ internal sealed class InstallerLanguage
             {
                 if (line.Length == 0 || line.StartsWith("#", StringComparison.Ordinal)) continue;
                 var fields = line.Split('|');
-                if (fields.Length != columns || fields.Any(string.IsNullOrWhiteSpace) || !cultures.Add(fields[0]) ||
+                if ((fields.Length != columns && (fields.Length != existingColumns || fields[0] == "en-US")) ||
+                    fields.Any(string.IsNullOrWhiteSpace) || !cultures.Add(fields[0]) ||
                     (fields[2] != "ltr" && fields[2] != "rtl")) throw new FormatException("Invalid Fylr installer locale: " + fields[0]);
                 result.Add(new InstallerLanguage(fields));
             }

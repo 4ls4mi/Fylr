@@ -182,6 +182,7 @@ sealed partial class FylrWindow
     {
         if (target == this || !target.IsVisible || target.WindowState == WindowState.Minimized || !IsVisible ||
             joinedIntoAnotherWindow) return;
+        CaptureBrowserScroll();
         var active = target.tabs.Count + currentTab;
         target.tabs.AddRange(tabs);
         target.SwitchTab(active);

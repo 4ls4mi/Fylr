@@ -16,10 +16,12 @@ namespace Fylr;
 static class ThemeColors
 {
     public const string DefaultAccent = "#C6AAFF";
+    public const string NeutralAccent = "#B3B3B3";
     static readonly Color DefaultColor = Parse(DefaultAccent);
-    static readonly Dictionary<string, (Color Original, Color? Vivid, ThemeColorSource Source, SolidColorBrush Brush)> BrushesByColor = new(StringComparer.OrdinalIgnoreCase);
+    static readonly Dictionary<(string Baseline, string? Vivid, bool IsText), (Color Original, Color? Vivid, ThemeColorSource Source, SolidColorBrush Brush)> BrushesByColor = new();
     static Color accent = DefaultColor;
     internal static bool Vivid { get; set; } = true;
+    internal static Color? CustomText { get; set; }
 
     static readonly Dictionary<string, Color> VividHighlightColors = new()
     {
@@ -41,22 +43,28 @@ static class ThemeColors
         public Color Value { set => SetValue(ValueProperty, value); }
     }
 
-    public static string Normalize(string? value) =>
+    public static string Normalize(string? value) => NormalizeHex(value) ?? NeutralAccent;
+
+    internal static string? NormalizeHex(string? value) =>
         value is { Length: 7 } && value[0] == '#' &&
         uint.TryParse(value.AsSpan(1), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var rgb)
-            ? "#" + rgb.ToString("X6", CultureInfo.InvariantCulture) : DefaultAccent;
+            ? "#" + rgb.ToString("X6", CultureInfo.InvariantCulture) : null;
 
     public static Color Parse(string value) => (Color)ColorConverter.ConvertFromString(value);
 
     public static SolidColorBrush Brush(string value) => IconBrush(value, null);
 
-    internal static SolidColorBrush IconBrush(string baseline, string? vivid)
+    internal static SolidColorBrush IconBrush(string baseline, string? vivid) => TrackedBrush(baseline, vivid, false);
+
+    internal static SolidColorBrush TextBrush(string baseline, string? vivid = null) => TrackedBrush(baseline, vivid, true);
+
+    static SolidColorBrush TrackedBrush(string baseline, string? vivid, bool isText)
     {
-        var key = vivid == null ? baseline : baseline + "|" + vivid;
+        var key = (baseline, vivid, isText);
         if (BrushesByColor.TryGetValue(key, out var entry)) return entry.Brush;
         var original = Parse(baseline);
         Color? vibrant = vivid == null ? null : Parse(vivid);
-        var source = new ThemeColorSource { Value = BrushColor(original, vibrant) };
+        var source = new ThemeColorSource { Value = BrushColor(original, vibrant, isText) };
         var brush = new SolidColorBrush();
         // A live color binding keeps shared brushes mutable when WPF seals a Style that uses them.
         BindingOperations.SetBinding(brush, SolidColorBrush.ColorProperty,
@@ -65,22 +73,26 @@ static class ThemeColors
         return brush;
     }
 
-    static Color BrushColor(Color original, Color? vivid) =>
-        Vivid && !SystemParameters.HighContrast && vivid is Color color ? color : Tint(original);
+    static Color BrushColor(Color original, Color? vivid, bool isText)
+    {
+        if (SystemParameters.HighContrast) return original;
+        if (isText && CustomText is Color custom) return custom;
+        return Vivid && vivid is Color color ? color : Tint(original);
+    }
 
     public static void Apply(string value, ResourceDictionary resources)
     {
         accent = Parse(Normalize(value));
-        foreach (var (original, vivid, source, _) in BrushesByColor.Values) source.Value = BrushColor(original, vivid);
+        foreach (var (key, (original, vivid, source, _)) in BrushesByColor) source.Value = BrushColor(original, vivid, key.IsText);
         foreach (var defaults in resources.MergedDictionaries)
         {
             foreach (var key in defaults.Keys.OfType<string>().Where(key => key.StartsWith("FylrTheme", StringComparison.Ordinal)))
             {
                 if (defaults[key] is SolidColorBrush brush)
                 {
-                    var color = Vivid && !SystemParameters.HighContrast && VividHighlightColors.TryGetValue(key, out var highlight)
-                        ? highlight : brush.Color;
-                    resources[key] = new SolidColorBrush(Tint(color));
+                    Color? vivid = VividHighlightColors.TryGetValue(key, out var highlight) ? highlight : null;
+                    var isText = key is "FylrThemeText" or "FylrThemeButtonTextHighlight" or "FylrThemeMenuShortcut";
+                    resources[key] = new SolidColorBrush(BrushColor(brush.Color, vivid, isText));
                 }
                 else if (defaults[key] is Color color) resources[key] = Tint(color);
             }
@@ -124,7 +136,7 @@ sealed partial class FylrWindow
     static readonly (string Name, string Hex)[] AccentPresets =
     [
         ("Lavender", ThemeColors.DefaultAccent), ("Teal", "#73DACA"), ("Blue", "#8BAEFF"),
-        ("Rose", "#F497BD"), ("Gold", "#F5BC74"), ("Neutral", "#B3B3B3")
+        ("Rose", "#F497BD"), ("Gold", "#F5BC74"), ("Neutral", ThemeColors.NeutralAccent)
     ];
 
     static SolidColorBrush ThemeBrush(string value) => ThemeColors.Brush(value);
@@ -227,8 +239,17 @@ sealed partial class FylrWindow
     void RefreshAccentPalette()
     {
         ThemeColors.Vivid = prefs.VividHighlights;
-        Application.Current.Resources["FylrAnimateHighlights"] = prefs.AnimatedHighlights;
-        ThemeColors.Apply(prefs.AccentColor, Application.Current.Resources);
+        var resources = Application.Current.Resources;
+        resources["FylrAnimateHighlights"] = prefs.AnimatedHighlights;
+        RefreshTypography();
         backdropShade = MakeBackdropShade();
+    }
+
+    void RefreshTypography()
+    {
+        var resources = Application.Current.Resources;
+        ThemeColors.CustomText = ThemeColors.NormalizeHex(prefs.FontColor) is { } color ? ThemeColors.Parse(color) : null;
+        AppTypography.Apply(prefs.FontScale, resources);
+        ThemeColors.Apply(prefs.AccentColor, resources);
     }
 }

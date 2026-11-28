@@ -6,26 +6,41 @@
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="BorderBrush" Value="Transparent"/>
         <Setter Property="Foreground" Value="{DynamicResource FylrThemeText}"/>
-        <Setter Property="Padding" Value="5,2"/>
+        <Setter Property="Padding" Value="7,4"/>
         <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        <Setter Property="HorizontalContentAlignment" Value="Left"/>
+        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+        <Setter Property="ContentTemplate">
+            <Setter.Value>
+                <DataTemplate>
+                    <TextBlock Text="{Binding}" fylr:AppTypography.BaseSize="19" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                </DataTemplate>
+            </Setter.Value>
+        </Setter>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
                     <Border x:Name="FocusArea" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="1" Padding="{TemplateBinding Padding}" CornerRadius="5">
-                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                        <ContentPresenter x:Name="Label" TextElement.Foreground="{TemplateBinding Foreground}"
+                                          HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                           VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter Property="Foreground" Value="{DynamicResource FylrThemeMenuAccent}"/>
+                            <Setter TargetName="FocusArea" Property="Background" Value="{DynamicResource FylrThemeButtonHover}"/>
+                            <Setter TargetName="FocusArea" Property="BorderBrush" Value="{DynamicResource FylrThemeButtonHoverEdge}"/>
+                            <Setter TargetName="Label" Property="TextElement.Foreground" Value="{DynamicResource FylrThemeButtonTextHighlight}"/>
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="FocusArea" Property="Background" Value="{DynamicResource FylrThemeButtonHover}"/>
                             <Setter TargetName="FocusArea" Property="BorderBrush" Value="{DynamicResource FylrThemeWindowFocus}"/>
-                            <Setter Property="Foreground" Value="{DynamicResource FylrThemeMenuAccent}"/>
+                            <Setter TargetName="Label" Property="TextElement.Foreground" Value="{DynamicResource FylrThemeButtonTextHighlight}"/>
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
-                            <Setter Property="Foreground" Value="{DynamicResource FylrThemeButtonTextHighlight}"/>
+                            <Setter TargetName="FocusArea" Property="Background" Value="{DynamicResource FylrThemeButtonPressed}"/>
+                            <Setter TargetName="Label" Property="TextElement.Foreground" Value="{DynamicResource FylrThemeButtonTextHighlight}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -34,8 +49,15 @@
     </Style>
 
     <Style x:Key="FylrControlPanelCategoryTask" TargetType="Button" BasedOn="{StaticResource FylrControlPanelCategoryHeading}">
-        <Setter Property="Foreground" Value="{DynamicResource FylrThemeMenuShortcut}"/>
-        <Setter Property="Padding" Value="5,1"/>
+        <Setter Property="HorizontalAlignment" Value="Left"/>
+        <Setter Property="Padding" Value="7,3"/>
+        <Setter Property="ContentTemplate">
+            <Setter.Value>
+                <DataTemplate>
+                    <TextBlock Text="{Binding}" fylr:AppTypography.BaseSize="14" TextWrapping="Wrap" TextDecorations="Underline"/>
+                </DataTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
 
     <Style x:Key="FylrControlPanelViewPicker" TargetType="ComboBox">

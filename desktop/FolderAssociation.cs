@@ -19,6 +19,7 @@ namespace Fylr
         const string DirectoryClass = "Directory", DriveClass = "Drive";
         const string Verb = "Fylr.OpenFolder";
         const string Owner = "FylrLauncher";
+        const string ExplicitOwner = "FylrExplicitFolderLauncher";
         const string Previous = "FylrPreviousDefault";
         const string Created = "FylrCreatedKeys";
         const string ProgrammaticOnly = "ProgrammaticAccessOnly";
@@ -27,6 +28,7 @@ namespace Fylr
         const uint ShellItemIdList = 0;
         const RegistryValueOptions RawValue = RegistryValueOptions.DoNotExpandEnvironmentNames;
         static readonly string[] Associations = { DirectoryClass, DriveClass, ThisPc };
+        static readonly string[] ExplicitVerbs = { "open", "explore" };
         static readonly string[] LegacyFolderRequests = {
             @"Directory\shell\open", @"Directory\shell\explore", @"Drive\shell\open", @"Drive\shell\explore"
         };
@@ -95,15 +97,20 @@ namespace Fylr
         {
             WithRegistrationLock(() =>
             {
-                try { SetUserIntegration(Registry.CurrentUser, launcher, enabled); }
+                try { SetUserIntegration(Registry.CurrentUser, launcher, enabled, useMergedClasses: true); }
                 finally { SHChangeNotify(ShellAssociationsChanged, ShellItemIdList, IntPtr.Zero, IntPtr.Zero); }
             });
         }
 
         internal static void SetUserIntegration(RegistryKey user, string launcher, bool enabled)
         {
+            SetUserIntegration(user, launcher, enabled, useMergedClasses: false);
+        }
+
+        static void SetUserIntegration(RegistryKey user, string launcher, bool enabled, bool useMergedClasses)
+        {
             using (var classes = enabled ? user.CreateSubKey(Classes) : user.OpenSubKey(Classes, true))
-                if (classes != null) SetEnabled(classes, launcher, enabled);
+                if (classes != null) SetEnabled(classes, useMergedClasses ? Registry.ClassesRoot : classes, launcher, enabled);
             SaveChoice(user, launcher, enabled);
         }
 
@@ -111,12 +118,17 @@ namespace Fylr
         {
             WithRegistrationLock(() =>
             {
-                try { Upgrade(Registry.CurrentUser, launcher); }
+                try { Upgrade(Registry.CurrentUser, launcher, useMergedClasses: true); }
                 finally { SHChangeNotify(ShellAssociationsChanged, ShellItemIdList, IntPtr.Zero, IntPtr.Zero); }
             });
         }
 
         internal static void Upgrade(RegistryKey user, string launcher)
+        {
+            Upgrade(user, launcher, useMergedClasses: false);
+        }
+
+        static void Upgrade(RegistryKey user, string launcher, bool useMergedClasses)
         {
             using (var classes = user.OpenSubKey(Classes, true))
             {
@@ -128,6 +140,13 @@ namespace Fylr
                         SaveChoice(user, launcher, true);
                 }
                 finally { RestoreLegacyCommands(classes, launcher); }
+                // A repair or update may extend an active opt-in, but never overrides a change
+                // the user or another application already made to a default.
+                var effectiveClasses = useMergedClasses ? Registry.ClassesRoot : classes;
+                if (ReadChoice(user, launcher) == true && IsEnabled(effectiveClasses, launcher))
+                    RegisterExplicitVerbs(classes, effectiveClasses, launcher);
+                else
+                    RestoreExplicitVerbs(classes, launcher);
             }
         }
 
@@ -160,9 +179,15 @@ namespace Fylr
 
         internal static void SetEnabled(RegistryKey classes, string launcher, bool enabled)
         {
+            SetEnabled(classes, classes, launcher, enabled);
+        }
+
+        static void SetEnabled(RegistryKey classes, RegistryKey effectiveClasses, string launcher, bool enabled)
+        {
             RestoreLegacyCommands(classes, launcher);
             if (!enabled)
             {
+                RestoreExplicitVerbs(classes, launcher);
                 foreach (var association in Associations) Restore(classes, association, launcher);
                 return;
             }
@@ -172,12 +197,76 @@ namespace Fylr
             {
                 foreach (var association in Associations)
                     if (Register(classes, association, launcher)) changed.Add(association);
+                RegisterExplicitVerbs(classes, effectiveClasses, launcher);
             }
             catch
             {
                 foreach (var association in changed) Restore(classes, association, launcher);
                 throw;
             }
+        }
+
+        static void RegisterExplicitVerbs(RegistryKey classes, RegistryKey effectiveClasses, string launcher)
+        {
+            var added = new List<KeyValuePair<string, string>>();
+            try
+            {
+                foreach (var association in Associations)
+                foreach (var verbName in ExplicitVerbs)
+                {
+                    var path = association + @"\shell\" + verbName;
+                    using (var own = classes.OpenSubKey(path))
+                    using (var existing = ReferenceEquals(effectiveClasses, classes) ? null : effectiveClasses.OpenSubKey(path))
+                        if (own != null || existing != null) continue;
+
+                    using (var verb = classes.CreateSubKey(path))
+                    {
+                        if (verb.ValueCount != 0 || verb.SubKeyCount != 0) continue;
+                        verb.SetValue(ExplicitOwner, launcher, RegistryValueKind.String);
+                        added.Add(new KeyValuePair<string, string>(association, path));
+                        verb.SetValue(ProgrammaticOnly, "", RegistryValueKind.String);
+                        using (var command = verb.CreateSubKey("command"))
+                        {
+                            command.SetValue("", Command(association, launcher), RegistryValueKind.String);
+                            // Stop a per-value lookup from inheriting Folder's Explorer delegate.
+                            command.SetValue(DelegateExecute, "", RegistryValueKind.String);
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                foreach (var verb in added) RestoreExplicitVerb(classes, verb.Key, verb.Value, launcher);
+                throw;
+            }
+        }
+
+        static void RestoreExplicitVerbs(RegistryKey classes, string launcher)
+        {
+            foreach (var association in Associations)
+            foreach (var verbName in ExplicitVerbs)
+                RestoreExplicitVerb(classes, association, association + @"\shell\" + verbName, launcher);
+        }
+
+        static void RestoreExplicitVerb(RegistryKey classes, string association, string path, string launcher)
+        {
+            using (var verb = classes.OpenSubKey(path, true))
+            {
+                if (verb == null || !Matches(verb, ExplicitOwner, launcher) || HasAlternateHandler(verb)) return;
+                using (var command = verb.OpenSubKey("command", true))
+                {
+                    if (command != null)
+                    {
+                        if (HasAlternateHandler(command) || !MissingOrMatches(command, "", Command(association, launcher))) return;
+                        command.DeleteValue("", false);
+                        if (Matches(command, DelegateExecute, "")) command.DeleteValue(DelegateExecute, false);
+                    }
+                }
+                verb.DeleteValue(ExplicitOwner, false);
+                if (Matches(verb, ProgrammaticOnly, "")) verb.DeleteValue(ProgrammaticOnly, false);
+                DeleteEmptyKey(verb, "command");
+            }
+            DeleteEmptyKey(classes, path);
         }
 
         static void RestoreLegacyCommands(RegistryKey classes, string launcher)

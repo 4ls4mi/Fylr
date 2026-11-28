@@ -93,9 +93,15 @@ sealed partial class FylrWindow
 
     void RenderContent(bool keepCount = false)
     {
+        BeginBrowserScrollRender(keepCount);
+        RenderContentView();
+        RestoreBrowserScroll();
+    }
+
+    void RenderContentView()
+    {
         CancelFileSelectionGesture();
         ResetFileKeyboardFocus();
-        if (!keepCount) shown = PageSize;
         drawnItems.Clear();
         header.Children.Clear();
         previewPaneSetting = null;
@@ -802,7 +808,7 @@ sealed partial class FylrWindow
             VerticalAlignment = VerticalAlignment.Bottom,
             Margin = new Thickness(size * .08, 0, size * .08, size * .09)
         };
-        var title = Text(entry.Name, 13, ThemeBrush("#FFF8FF"), FontWeights.SemiBold);
+        var title = Text(entry.Name, 13, ThemeColors.TextBrush("#FFF8FF"), FontWeights.SemiBold);
         title.TextWrapping = TextWrapping.Wrap;
         title.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
         title.LineHeight = 16;
@@ -820,7 +826,7 @@ sealed partial class FylrWindow
             VerticalAlignment = VerticalAlignment.Center, HorizontalContentAlignment = HorizontalAlignment.Stretch,
             Margin = new Thickness(0, 0, 8, 0)
         };
-        var note = Text("Calculating…", 11, ThemeBrush("#E6DBF0"));
+        var note = Text("Calculating…", 11, ThemeColors.TextBrush("#E6DBF0"));
         At(line, track, 0, 0);
         At(line, note, 0, 1);
         footer.Children.Add(line);
@@ -943,7 +949,7 @@ sealed partial class FylrWindow
                 var lineCount = compact ? 1 : Math.Clamp((int)(availableHeight / Math.Ceiling(font.LineSpacing * fontSize)), 1, 3);
                 foreach (var part in text.Split('\n', 4).Take(lineCount))
                 {
-                    var caption = Text(part.TrimEnd('\r'), fontSize, ThemeBrush("#F2E9FF"));
+                    var caption = Text(part.TrimEnd('\r'), fontSize, ThemeColors.TextBrush("#F2E9FF"));
                     caption.FontFamily = font;
                     lines.Children.Add(caption);
                 }

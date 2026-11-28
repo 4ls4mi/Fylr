@@ -44,8 +44,8 @@ sealed class ControlPanelView : DockPanel
         new(OtherCategory, "Other Control Panel items", [])
     ];
 
-    readonly Action<string> openApplet;
-    readonly Action<string> openCategory;
+    readonly Action<string, bool> openApplet;
+    readonly Action<string, bool> openCategory;
     readonly Category? category;
     readonly ScrollViewer scroller = new()
     {
@@ -62,7 +62,7 @@ sealed class ControlPanelView : DockPanel
         public int[] CategoryIds { get; init; } = [];
     }
 
-    public ControlPanelView(Action<string> openApplet, string shellPath, string preferredView, Action<string> saveView, Action<string> openCategory)
+    public ControlPanelView(Action<string, bool> openApplet, string shellPath, string preferredView, Action<string> saveView, Action<string, bool> openCategory)
     {
         this.openApplet = openApplet;
         this.openCategory = openCategory;
@@ -78,7 +78,7 @@ sealed class ControlPanelView : DockPanel
             all.Click += (_, _) =>
             {
                 saveView(CategoryView);
-                openCategory(RootPath);
+                openCategory(RootPath, false);
             };
             commands.Children.Add(all);
         }
@@ -111,7 +111,7 @@ sealed class ControlPanelView : DockPanel
             if (picker.SelectedItem is not string selected || selected == view) return;
             view = selected;
             saveView(view);
-            if (category != null) openCategory(RootPath);
+            if (category != null) openCategory(RootPath, false);
             else RenderView();
         };
     }
@@ -249,7 +249,7 @@ sealed class ControlPanelView : DockPanel
         row.ColumnDefinitions.Add(new ColumnDefinition());
         row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         row.RowDefinitions.Add(new RowDefinition());
-        void Open() => openCategory("shell:" + Categories + "\\" + category.Id.ToString(CultureInfo.InvariantCulture));
+        var categoryPath = "shell:" + Categories + "\\" + category.Id.ToString(CultureInfo.InvariantCulture);
 
         var illustration = new Image
         {
@@ -259,12 +259,8 @@ sealed class ControlPanelView : DockPanel
         Grid.SetRowSpan(illustration, 2);
         row.Children.Add(illustration);
 
-        var title = new TextBlock
-        {
-            Text = category.Label, FontSize = 19, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap,
-            Foreground = ThemeColors.IconBrush("#F0EFF8", CategoryTitleColor(category.Id))
-        };
-        var heading = CategoryButton(title, category.Label, "FylrControlPanelCategoryHeading", Open);
+        var heading = CategoryButton(category.Label, "FylrControlPanelCategoryHeading",
+            ThemeColors.TextBrush("#F0EFF8", CategoryTitleColor(category.Id)), newWindow => openCategory(categoryPath, newWindow));
         heading.Margin = new Thickness(0, 1, 0, 0);
         AutomationProperties.SetAutomationId(heading, "Fylr.ControlPanel.Category." + category.Id.ToString(CultureInfo.InvariantCulture));
         Grid.SetColumn(heading, 1);
@@ -280,12 +276,8 @@ sealed class ControlPanelView : DockPanel
                 (task.AlternateApplet != null && item.Canonical.Equals("Microsoft." + task.AlternateApplet, StringComparison.OrdinalIgnoreCase)));
             if (applet != null)
             {
-                var label = new TextBlock
-                {
-                    Text = task.Label, FontSize = 14, TextWrapping = TextWrapping.Wrap,
-                    Foreground = ThemeColors.IconBrush("#B0A4C4", "#ADCFFF")
-                };
-                var link = CategoryButton(label, task.Label, "FylrControlPanelCategoryTask", () => openApplet(applet.Canonical));
+                var link = CategoryButton(task.Label, "FylrControlPanelCategoryTask",
+                    ThemeColors.TextBrush("#C0CEF0", "#ADCFFF"), newWindow => openApplet(applet.Canonical, newWindow));
                 AutomationProperties.SetAutomationId(link, applet.Canonical);
                 links.Children.Add(link);
             }
@@ -301,26 +293,22 @@ sealed class ControlPanelView : DockPanel
         _ => "#D4C8F4"
     };
 
-    Button CategoryButton(object content, string label, string style, Action action)
+    Button CategoryButton(string label, string style, Brush color, Action<bool> open)
     {
-        var button = new Button
-        {
-            Content = content, Style = (Style)Resources[style],
-            HorizontalAlignment = HorizontalAlignment.Left, HorizontalContentAlignment = HorizontalAlignment.Left
-        };
+        var button = new Button { Content = label, Style = (Style)Resources[style], Foreground = color };
         AutomationProperties.SetName(button, label);
-        button.Click += (_, _) => action();
+        BindNavigation(button, open);
         return button;
     }
 
     Button AppletButton(Applet item, double iconSize)
     {
-        var button = TileButton(item.Label, item.Canonical, iconSize, () => openApplet(item.Canonical));
+        var button = TileButton(item.Label, item.Canonical, iconSize, newWindow => openApplet(item.Canonical, newWindow));
         AutomationProperties.SetAutomationId(button, item.Canonical);
         return button;
     }
 
-    static Button TileButton(string label, string artwork, double iconSize, Action open)
+    static Button TileButton(string label, string artwork, double iconSize, Action<bool> open)
     {
         var icon = new Image
         {
@@ -344,9 +332,17 @@ sealed class ControlPanelView : DockPanel
             ToolTip = label
         };
         AutomationProperties.SetName(button, label);
-        button.Click += (_, _) => open();
+        BindNavigation(button, open);
         VividMotion.DecorateIcon(button, icon);
         return button;
+    }
+
+    static void BindNavigation(Button button, Action<bool> open)
+    {
+        button.Click += (_, _) => open(false);
+        var newWindow = new MenuItem { Header = "Open in new window" };
+        newWindow.Click += (_, _) => open(true);
+        button.ContextMenu = new ContextMenu { Items = { newWindow } };
     }
 
     internal static Applet? FindApplet(string id)

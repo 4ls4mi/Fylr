@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
@@ -22,8 +23,12 @@ internal static class Setup
     static readonly string DesktopLink = ShortcutPath(Environment.SpecialFolder.DesktopDirectory);
     static readonly string StartLink = ShortcutPath(Environment.SpecialFolder.Programs);
     const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Fylr";
-    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     const string DesktopRuntimeUrl = "https://dotnet.microsoft.com/en-us/download/dotnet/10.0";
+
+    sealed class IntegrationChoices
+    {
+        internal bool? Startup, Folders, ControlPanel, Explorer, Hotkey;
+    }
 
     [STAThread]
     static int Main(string[] args)
@@ -136,32 +141,56 @@ internal static class Setup
     {
         bool launch = false;
         bool taskbar = false;
-        bool installed = File.Exists(Launcher);
-        bool defaultWasEnabled = installed && ReadsFolderIntegrationChoice();
+        bool installed = HasExistingInstallation();
         var language = ReadInstallLanguage();
-        using (var dialog = Dialog(56))
+        using (var dialog = Dialog(188))
         {
             var picker = LanguagePicker(dialog, language);
-            var desktop = Option(dialog, 124, installed && OwnsShortcut(DesktopLink));
-            var start = Option(dialog, 180, !installed || OwnsShortcut(StartLink));
-            var folderDefault = Option(dialog, 236, defaultWasEnabled);
-            folderDefault.Name = "DefaultFileManager";
-            var pin = Option(dialog, 292, false);
+            var desktop = Option(dialog, 124, installed && OwnsShortcut(DesktopLink), 42);
+            var start = Option(dialog, 168, !installed || OwnsShortcut(StartLink), 42);
+            var startup = IntegrationOption(dialog, 212, InstallerText.StartAtSignIn, installed,
+                ReadIntegration(() => Fylr.WindowsStartupIntegration.IsAvailable(Launcher)),
+                () => Fylr.WindowsStartupIntegration.IsEnabled(Launcher));
+            var folderDefault = IntegrationOption(dialog, 256, InstallerText.DefaultFileManager, installed, true,
+                () => Fylr.FolderAssociation.WantsIntegration(Launcher));
+            var controlPanel = IntegrationOption(dialog, 300, InstallerText.StartControlPanel, installed,
+                Fylr.ControlPanelStartShortcut.IsAvailable(Launcher, DataRoot),
+                () => Fylr.ControlPanelStartShortcut.IsEnabled(Launcher, DataRoot));
+            var explorer = IntegrationOption(dialog, 344, InstallerText.StartFileExplorer, installed,
+                Fylr.ControlPanelStartShortcut.IsExplorerAvailable(Launcher, DataRoot),
+                () => Fylr.ControlPanelStartShortcut.IsExplorerEnabled(Launcher, DataRoot));
+            var hotkey = IntegrationOption(dialog, 388, InstallerText.BrowserHotkey, installed,
+                Fylr.ControlPanelStartShortcut.IsBrowserHotkeyAvailable(Launcher),
+                () => Fylr.ControlPanelStartShortcut.HasBrowserHotkey(Launcher));
+            var pin = Option(dialog, 432, false, 42);
             var open = Option(dialog, 124, true);
+            var integration = new[] { startup, folderDefault, controlPanel, explorer, hotkey };
+            var initial = integration.Select(option => option.Checked).ToArray();
+            var warning = new Label { Bounds = new Rectangle(24, 188, 552, 250) };
+            dialog.Controls.Add(warning);
             var install = ActionButton(dialog);
             bool finished = false;
+            InstallerText[] missed = new InstallerText[0];
             Action localize = delegate
             {
                 LocalizeDialog(dialog, language, finished ? InstallerText.Installed : InstallerText.Install);
                 desktop.Text = language[InstallerText.DesktopShortcut];
                 start.Text = language[InstallerText.StartShortcut];
-                folderDefault.Text = language[InstallerText.DefaultFileManager];
                 pin.Text = language[InstallerText.TaskbarHelp];
                 open.Text = language[InstallerText.OpenAfterSetup];
                 LocalizeButton(dialog, install, language[finished ? InstallerText.Finish : InstallerText.Install]);
-                desktop.Visible = start.Visible = folderDefault.Visible = pin.Visible =
+                desktop.Visible = start.Visible = pin.Visible =
                     picker.Visible = dialog.Controls["LanguageLabel"].Visible = !finished;
+                foreach (var option in integration)
+                {
+                    option.Text = language[(InstallerText)option.Tag] +
+                        (option.Enabled ? "" : " (" + language[InstallerText.IntegrationUnavailable] + ")");
+                    option.Visible = !finished;
+                }
                 open.Visible = finished;
+                warning.Visible = finished && missed.Length > 0;
+                warning.Text = warning.Visible ? language[InstallerText.IntegrationIncomplete] + Environment.NewLine + Environment.NewLine +
+                    string.Join(Environment.NewLine, missed.Select(item => language[item])) : "";
                 ((Control)dialog.CancelButton).Enabled = !finished;
             };
             localize();
@@ -181,8 +210,19 @@ internal static class Setup
                             Open(DesktopRuntimeUrl, "");
                         return;
                     }
-                    bool? useAsDefault = folderDefault.Checked == defaultWasEnabled ? (bool?)null : folderDefault.Checked;
-                    WithLock(delegate { Install(desktop.Checked, start.Checked || pin.Checked, useAsDefault, language); });
+                    WithLock(delegate
+                    {
+                        var existing = HasExistingInstallation();
+                        var choices = new IntegrationChoices
+                        {
+                            Startup = IntegrationChange(existing, startup.Enabled, initial[0], startup.Checked),
+                            Folders = IntegrationChange(existing, folderDefault.Enabled, initial[1], folderDefault.Checked),
+                            ControlPanel = IntegrationChange(existing, controlPanel.Enabled, initial[2], controlPanel.Checked),
+                            Explorer = IntegrationChange(existing, explorer.Enabled, initial[3], explorer.Checked),
+                            Hotkey = IntegrationChange(existing, hotkey.Enabled, initial[4], hotkey.Checked)
+                        };
+                        missed = Install(desktop.Checked, start.Checked || pin.Checked, choices, language);
+                    });
                     taskbar = pin.Checked;
                     finished = true;
                     localize();
@@ -207,12 +247,44 @@ internal static class Setup
         if (launch) Open(Launcher, "--show");
     }
 
-    static bool ReadsFolderIntegrationChoice()
+    static bool HasExistingInstallation()
     {
-        try { return Fylr.FolderAssociation.WantsIntegration(Launcher); }
-        catch (IOException) { return false; }
-        catch (UnauthorizedAccessException) { return false; }
-        catch (System.Security.SecurityException) { return false; }
+        if (File.Exists(Launcher) || File.Exists(Uninstaller) || File.Exists(Path.Combine(Bin, "version.txt"))) return true;
+        return ReadIntegration(delegate
+        {
+            using (var key = Registry.CurrentUser.OpenSubKey(UninstallKey))
+                return key != null && string.Equals(key.GetValue("InstallLocation") as string, InstallRoot, StringComparison.OrdinalIgnoreCase);
+        });
+    }
+
+    static bool ReadIntegration(Func<bool> read)
+    {
+        try { return read(); }
+        catch (Exception error)
+        {
+            if (!IsIntegrationError(error)) throw;
+            return false;
+        }
+    }
+
+    static bool IsIntegrationError(Exception error)
+    {
+        return error is IOException || error is UnauthorizedAccessException || error is System.Security.SecurityException ||
+            error is COMException || error is System.ComponentModel.Win32Exception;
+    }
+
+    static bool? IntegrationChange(bool existing, bool available, bool initial, bool selected)
+    {
+        return available && (!existing || selected != initial) ? (bool?)selected : null;
+    }
+
+    static CheckBox IntegrationOption(Form dialog, int y, InstallerText text, bool installed, bool available, Func<bool> isEnabled)
+    {
+        var option = Option(dialog, y, available && (!installed || ReadIntegration(isEnabled)), 42);
+        option.Name = text.ToString();
+        option.Tag = text;
+        option.Enabled = available;
+        return option;
     }
 
     static InstallerLanguage ReadInstallLanguage()
@@ -266,14 +338,12 @@ internal static class Setup
                 Fylr.ControlPanelStartShortcut.SetExplorerEnabled(Launcher, DataRoot, false);
                 Fylr.ControlPanelStartShortcut.SetBrowserHotkey(Launcher, false);
                 Fylr.FolderAssociation.SetEnabled(Launcher, false);
+                Fylr.WindowsStartupIntegration.SetEnabled(Launcher, false);
                 Fylr.WindowsDefaultApps.Unregister(Launcher);
                 LegacyBrowserBridge.Unregister(DataRoot);
                 RemoveDirectory(Bin);
                 UpdateShortcut(DesktopLink, false);
                 UpdateShortcut(StartLink, false);
-                using (var key = Registry.CurrentUser.OpenSubKey(RunKey, true))
-                    if (key != null && string.Equals(key.GetValue("Fylr") as string, Quote(Launcher), StringComparison.OrdinalIgnoreCase))
-                        key.DeleteValue("Fylr", false);
                 if (removeData)
                 {
                     RemoveDirectory(DataRoot);
@@ -308,7 +378,7 @@ internal static class Setup
         }
     }
 
-    static void Install(bool? desktop, bool? start, bool? useAsDefault, InstallerLanguage language)
+    static InstallerText[] Install(bool? desktop, bool? start, IntegrationChoices integration, InstallerLanguage language)
     {
         CheckInstallPaths();
         RequireFylrClosed();
@@ -366,19 +436,50 @@ internal static class Setup
         TryDelete(backup);
         TryDelete(backupUninstaller);
         LegacyBrowserBridge.Unregister(DataRoot);
-        // A restricted shell registration can be retried from Fylr Settings.
-        try
+        var missed = new List<InstallerText>();
+        if (integration == null || !integration.Folders.HasValue)
         {
-            if (useAsDefault.HasValue) Fylr.FolderAssociation.SetEnabled(Launcher, useAsDefault.Value);
-            else Fylr.FolderAssociation.Upgrade(Launcher);
+            try { Fylr.FolderAssociation.Upgrade(Launcher); }
+            catch (Exception error) { if (!IsIntegrationError(error)) throw; }
         }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
-        catch (System.Security.SecurityException) { }
+        if (integration != null)
+        {
+            ApplyIntegration(integration.Startup, InstallerText.StartAtSignIn, missed,
+                enabled => Fylr.WindowsStartupIntegration.SetEnabled(Launcher, enabled),
+                () => Fylr.WindowsStartupIntegration.IsEnabled(Launcher));
+            ApplyIntegration(integration.Folders, InstallerText.DefaultFileManager, missed,
+                enabled => Fylr.FolderAssociation.SetEnabled(Launcher, enabled),
+                () => Fylr.FolderAssociation.IsEnabled(Launcher));
+            ApplyIntegration(integration.ControlPanel, InstallerText.StartControlPanel, missed,
+                enabled => Fylr.ControlPanelStartShortcut.SetEnabled(Launcher, DataRoot, enabled),
+                () => Fylr.ControlPanelStartShortcut.IsEnabled(Launcher, DataRoot));
+            ApplyIntegration(integration.Explorer, InstallerText.StartFileExplorer, missed,
+                enabled => Fylr.ControlPanelStartShortcut.SetExplorerEnabled(Launcher, DataRoot, enabled),
+                () => Fylr.ControlPanelStartShortcut.IsExplorerEnabled(Launcher, DataRoot));
+            ApplyIntegration(integration.Hotkey, InstallerText.BrowserHotkey, missed,
+                enabled => Fylr.ControlPanelStartShortcut.SetBrowserHotkey(Launcher, enabled),
+                () => Fylr.ControlPanelStartShortcut.HasBrowserHotkey(Launcher));
+        }
         try { Fylr.WindowsDefaultApps.Register(Launcher); }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
         catch (System.Security.SecurityException) { }
+        return missed.ToArray();
+    }
+
+    static void ApplyIntegration(bool? choice, InstallerText name, List<InstallerText> missed, Action<bool> change, Func<bool> read)
+    {
+        if (!choice.HasValue) return;
+        try
+        {
+            change(choice.Value);
+            if (read() != choice.Value) missed.Add(name);
+        }
+        catch (Exception error)
+        {
+            if (!IsIntegrationError(error)) throw;
+            missed.Add(name);
+        }
     }
 
     static void TryDelete(string path)
@@ -602,9 +703,9 @@ internal static class Setup
         ((Button)dialog.CancelButton).Text = language[InstallerText.Cancel];
     }
 
-    static CheckBox Option(Form dialog, int top, bool selected)
+    static CheckBox Option(Form dialog, int top, bool selected, int height = 54)
     {
-        var check = new CheckBox { Checked = selected, Bounds = new Rectangle(24, top, 552, 54) };
+        var check = new CheckBox { Checked = selected, Bounds = new Rectangle(24, top, 552, height) };
         dialog.Controls.Add(check);
         return check;
     }

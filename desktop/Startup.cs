@@ -1,4 +1,3 @@
-using Microsoft.Win32;
 using System;
 using System.IO;
 using System.Security;
@@ -10,7 +9,6 @@ namespace Fylr;
 
 sealed partial class FylrWindow
 {
-    const string StartupKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     Forms.NotifyIcon? trayIcon;
     Forms.ContextMenuStrip? trayMenu;
     System.Drawing.Icon? trayImage;
@@ -35,8 +33,7 @@ sealed partial class FylrWindow
     {
         try
         {
-            using var key = Registry.CurrentUser.OpenSubKey(StartupKey);
-            return string.Equals(key?.GetValue("Fylr") as string, $"\"{LauncherPath}\"", StringComparison.OrdinalIgnoreCase);
+            return WindowsStartupIntegration.IsEnabled(LauncherPath);
         }
         catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException)
         {
@@ -49,10 +46,7 @@ sealed partial class FylrWindow
         if (visualTest) return;
         try
         {
-            using var key = enabled ? Registry.CurrentUser.CreateSubKey(StartupKey) : Registry.CurrentUser.OpenSubKey(StartupKey, true);
-            if (enabled) key!.SetValue("Fylr", $"\"{LauncherPath}\"");
-            else if (key?.GetValue("Fylr") is string command && string.Equals(command, $"\"{LauncherPath}\"", StringComparison.OrdinalIgnoreCase))
-                key.DeleteValue("Fylr", false);
+            WindowsStartupIntegration.SetEnabled(LauncherPath, enabled);
         }
         catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException)
         {

@@ -15,10 +15,11 @@ sealed partial class FylrWindow
 {
     const string WindowsLocationPrefix = "@windows:";
     const string ControlPanelAppletPrefix = "control:";
+    const string ControlPanelRoot = "shell:::{21EC2020-3AEA-1069-A2DD-08002B30309D}";
     static string AppletLocation(string canonical) => WindowsLocationPrefix + ControlPanelAppletPrefix + canonical;
     static readonly (string Path, string Label, string Glyph)[] WindowsLocations =
     [
-        ("shell:::{21EC2020-3AEA-1069-A2DD-08002B30309D}", "Control Panel", "\uE713"),
+        (ControlPanelRoot, "Control Panel", "\uE713"),
         ("shell:RecycleBinFolder", "Recycle Bin", "\uE74D"),
         ("shell:PrintersFolder", "Printers", "\uE749"),
         ("shell:NetworkPlacesFolder", "Windows Network", "\uE968"),
@@ -32,6 +33,7 @@ sealed partial class FylrWindow
     };
     readonly Dictionary<string, Task<WindowsNamespaceResult>> windowsLocationLoads = new(StringComparer.OrdinalIgnoreCase);
     string? shownWindowsLocation;
+    BrowserScrollState? shownWindowsScroll;
     string? windowsLocationParent;
     int windowsLocationRequest;
 
@@ -80,21 +82,29 @@ sealed partial class FylrWindow
         if (applet == null) RenderHeading(LabelFor(Location), "");
         SetStatus(LabelFor(Location));
         RefreshSelection();
-        if (shownWindowsLocation == path) return;
-        ClearWindowsLocation();
-        windowsLocationContent.Visibility = Visibility.Visible;
-        shownWindowsLocation = path;
+        var visit = tabs[currentTab].Scroll;
+        var alreadyShown = shownWindowsLocation == path && shownWindowsScroll == visit;
+        if (!alreadyShown)
+        {
+            ClearWindowsLocation();
+            windowsLocationContent.Visibility = Visibility.Visible;
+            shownWindowsLocation = path;
+            shownWindowsScroll = visit;
+        }
         if (applet != null)
         {
-            windowsLocationContent.Content = BuildControlPanelApplet(applet);
+            windowsLocationParent = tabs[currentTab].Back.TryPeek(out var previous) &&
+                WindowsLocationPath(previous.Location) is { } parent && ControlPanelView.Handles(parent) ? parent : ControlPanelRoot;
+            if (!alreadyShown) windowsLocationContent.Content = BuildControlPanelApplet(applet);
             return;
         }
+        if (alreadyShown) return;
         if (ControlPanelView.Handles(path))
         {
             windowsLocationParent = ControlPanelView.ParentPath(path);
-            windowsLocationContent.Content = new ControlPanelView(canonical => OpenBrowserWindow(AppletLocation(canonical)),
+            windowsLocationContent.Content = new ControlPanelView((canonical, newWindow) => OpenControlPanelLocation(AppletLocation(canonical), newWindow),
                 path, prefs.ControlPanelView, mode => { prefs.ControlPanelView = mode; Save(); },
-                category => Navigate(WindowsLocationPrefix + category));
+                (category, newWindow) => OpenControlPanelLocation(WindowsLocationPrefix + category, newWindow));
             return;
         }
         if (OpenedArchive(Location) is { } archive)
@@ -106,6 +116,12 @@ sealed partial class FylrWindow
         message.Children.Add(Text("Loading Windows items…", 13, Muted));
         windowsLocationContent.Content = message;
         _ = LoadWindowsLocation(path, windowsLocationRequest);
+    }
+
+    void OpenControlPanelLocation(string location, bool newWindow)
+    {
+        if (newWindow) OpenBrowserWindow(location);
+        else Navigate(location);
     }
 
     static ControlPanelView.Applet? ControlPanelAppletAt(string location)
@@ -184,6 +200,7 @@ sealed partial class FylrWindow
             if (windowsLocationRequest != request) return;
             windowsLocationParent = result?.ParentParsingName;
             windowsLocationContent.Content = WindowsItemList(path, result);
+            QueueBrowserScrollRestore();
         });
     }
 
@@ -310,6 +327,7 @@ sealed partial class FylrWindow
     void ClearWindowsLocation()
     {
         shownWindowsLocation = null;
+        shownWindowsScroll = null;
         windowsLocationParent = null;
         windowsLocationRequest++;
         windowsLocationContent.Visibility = Visibility.Collapsed;

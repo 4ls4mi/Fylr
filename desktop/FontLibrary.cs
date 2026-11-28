@@ -5,34 +5,92 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
+using Forms = System.Windows.Forms;
 
 namespace Fylr;
 
 sealed partial class FylrWindow
 {
     const string SystemFontPrefix = "system|";
+    const string DefaultFontName = "Janna LT";
+    internal const string DefaultAppFont = SystemFontPrefix + DefaultFontName;
     sealed record FontChoice(string Name, string Preference, FontFamily Family);
 
+    TextBlock? fontSummary;
     string AppFontName => FontFamily.Source.Split('#').Last();
 
     Border AppFontSetting()
     {
-        var actions = new WrapPanel();
+        var content = new StackPanel();
+        fontSummary = Text(FontSummary(), 12, Muted);
+        fontSummary.Margin = new Thickness(0, 0, 0, 8);
+        content.Children.Add(fontSummary);
+        var actions = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
         actions.Children.Add(Capsule("\uE8D2", "Browse fonts", OpenFontLibrary));
-        actions.Children.Add(Capsule("\uE8B5", "Import TTF font", ChooseFont));
-        if (!string.IsNullOrEmpty(prefs.Font))
-            actions.Children.Add(Capsule("\uE711", "Restore Windows font", () => SetAppFont("")));
-        return SettingCard("App font", AppFontName, actions);
+        actions.Children.Add(Capsule("\uE8B5", "Import font", ChooseFont));
+        actions.Children.Add(Capsule("\uE711", "Restore default font", () => SetAppFont(DefaultAppFont)));
+        content.Children.Add(actions);
+
+        var sizeLabel = Text($"Font size · {AppTypography.NormalizeScale(prefs.FontScale)}%", 13);
+        content.Children.Add(sizeLabel);
+        var size = new Slider
+        {
+            Minimum = 85, Maximum = 125, TickFrequency = 5, IsSnapToTickEnabled = true,
+            Value = AppTypography.NormalizeScale(prefs.FontScale), Width = 236,
+            HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 12)
+        };
+        AutomationProperties.SetName(size, "App font size percentage");
+        size.ValueChanged += (_, _) =>
+        {
+            var value = (int)size.Value;
+            if (value == prefs.FontScale) return;
+            prefs.FontScale = value;
+            sizeLabel.Text = $"Font size · {value}%";
+            Save();
+            AppTypography.Apply(value, Application.Current.Resources);
+        };
+        content.Children.Add(size);
+
+        var colorLabel = Text(FontColorLabel(), 13);
+        content.Children.Add(colorLabel);
+        var colors = new WrapPanel { Margin = new Thickness(0, 5, 0, 0) };
+        colors.Children.Add(Capsule("\uE790", "Choose font color", () =>
+        {
+            var ink = ThemeColors.Parse(ThemeColors.NormalizeHex(prefs.FontColor) ?? "#F0EFF8");
+            using var picker = new Forms.ColorDialog
+            {
+                Color = System.Drawing.Color.FromArgb(ink.R, ink.G, ink.B),
+                FullOpen = true
+            };
+            if (picker.ShowDialog() != Forms.DialogResult.OK) return;
+            SetFontColor($"#{picker.Color.R:X2}{picker.Color.G:X2}{picker.Color.B:X2}");
+        }));
+        colors.Children.Add(Capsule("\uE711", "Use theme text color", () => SetFontColor("")));
+        content.Children.Add(colors);
+        return SettingCard("App font", "", content);
+
+        string FontColorLabel() => "Font color · " + (ThemeColors.NormalizeHex(prefs.FontColor) ?? "Theme");
+
+        void SetFontColor(string color)
+        {
+            if (prefs.FontColor == color) return;
+            prefs.FontColor = color;
+            colorLabel.Text = FontColorLabel();
+            Save();
+            RefreshTypography();
+        }
     }
 
     void OpenFontLibrary()
     {
+        var standard = FindInstalledFont(DefaultFontName);
         var choices = Fonts.SystemFontFamilies
-            .Where(font => !string.Equals(font.Source, RegularFont.Source, StringComparison.OrdinalIgnoreCase))
+            .Where(font => !SameFontName(font.Source, RegularFont.Source) && !SameFontName(font.Source, standard?.Source))
             .DistinctBy(font => font.Source, StringComparer.OrdinalIgnoreCase)
             .OrderBy(font => font.Source, StringComparer.CurrentCultureIgnoreCase)
             .Select(font => new FontChoice(font.Source, SystemFontPrefix + font.Source, font))
-            .Prepend(new FontChoice(RegularFont.Source + " (default)", "", RegularFont))
+            .Prepend(new FontChoice(RegularFont.Source + " (Windows font)", "", RegularFont))
+            .Prepend(new FontChoice(standard == null ? DefaultFontName + " (uses Segoe UI)" : DefaultFontName + " (default)", DefaultAppFont, standard ?? RegularFont))
             .ToList();
         if (prefs.Font is { Length: > 0 } saved && !saved.StartsWith(SystemFontPrefix, StringComparison.Ordinal) && FontFamily != RegularFont)
             choices.Insert(0, new FontChoice(AppFontName + " (imported)", saved, FontFamily));
@@ -47,9 +105,10 @@ sealed partial class FylrWindow
         var list = new ListBox
         {
             DisplayMemberPath = nameof(FontChoice.Name), Background = CardSurface, BorderBrush = Edge,
-            Foreground = Ink, FontFamily = RegularFont, FontSize = 14, Padding = new Thickness(5),
+            Foreground = Ink, FontFamily = RegularFont, Padding = new Thickness(5),
             ItemContainerStyle = FontChoiceStyle()
         };
+        AppTypography.SetBaseSize(list, 14);
         AutomationProperties.SetName(list, "Installed font families");
         var sample = Text("", 21, Ink);
         sample.TextWrapping = TextWrapping.Wrap;
@@ -129,7 +188,7 @@ sealed partial class FylrWindow
 
     void ChooseFont()
     {
-        var file = ChoosePath("Import a TrueType font", null, ("TrueType fonts", [".ttf"]));
+        var file = ChoosePath("Import a font", null, ("OpenType and TrueType fonts", [".otf", ".ttf"]));
         if (file == null) return;
         try
         {
@@ -139,38 +198,45 @@ sealed partial class FylrWindow
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or FormatException or ArgumentException)
         {
-            Notify("Fylr could not import that TrueType font.");
+            Notify("Fylr could not import that font.");
         }
     }
 
     void SetAppFont(string preference)
     {
         if (prefs.Font == preference) return;
-        var previousOffset = scroll.VerticalOffset;
         prefs.Font = preference;
         Save();
         ApplyToBrowsers(window => window.ApplyFont());
-        RenderAll();
-        scroll.ScrollToVerticalOffset(previousOffset);
     }
 
     void ApplyFont()
     {
-        var preference = prefs.Font ?? "";
+        AppTypography.SetBaseSize(this, 13);
+        FontFamily = ResolveAppFont(prefs.Font);
+        if (Application.Current is { } application) application.Resources["FylrAppFontFamily"] = FontFamily;
+        if (fontSummary != null) fontSummary.Text = FontSummary();
+    }
+
+    string FontSummary() => prefs.Font == DefaultAppFont && SameFontName(AppFontName, RegularFont.Source)
+        ? DefaultFontName + " unavailable · using " + RegularFont.Source : AppFontName;
+
+    static FontFamily? FindInstalledFont(string name) => Fonts.SystemFontFamilies.FirstOrDefault(font =>
+        SameFontName(font.Source, name) || font.FamilyNames.Values.Any(alias => SameFontName(alias, name)));
+
+    static bool SameFontName(string? first, string? second) => string.Equals(first, second, StringComparison.OrdinalIgnoreCase);
+
+    static FontFamily ResolveAppFont(string? preference)
+    {
+        preference ??= DefaultAppFont;
         if (preference.StartsWith(SystemFontPrefix, StringComparison.Ordinal))
-        {
-            var source = preference[SystemFontPrefix.Length..];
-            FontFamily = Fonts.SystemFontFamilies.FirstOrDefault(font =>
-                string.Equals(font.Source, source, StringComparison.OrdinalIgnoreCase)) ?? RegularFont;
-            return;
-        }
+            return FindInstalledFont(preference[SystemFontPrefix.Length..]) ?? RegularFont;
         var parts = preference.Split('|', 2);
         if (parts.Length == 2 && File.Exists(parts[0]) && !string.IsNullOrWhiteSpace(parts[1]))
         {
             var parent = Path.GetDirectoryName(Path.GetFullPath(parts[0]))! + Path.DirectorySeparatorChar;
-            FontFamily = new FontFamily(new Uri(parent), "./#" + parts[1]);
-            return;
+            return new FontFamily(new Uri(parent), "./#" + parts[1]);
         }
-        FontFamily = RegularFont;
+        return RegularFont;
     }
 }
