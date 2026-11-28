@@ -71,10 +71,9 @@ sealed partial class FylrWindow
     async Task SchedulePreferenceBackupAsync(string source)
     {
         if (preferenceBackupBusy) return;
-        var confirm = MessageBox.Show(this,
-            "Fylr will replace its preferences the next time it starts and save a backup of your current preferences. Continue?",
-            "Import Fylr preferences", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
-        if (confirm != MessageBoxResult.Yes) return;
+        if (!ConfirmAction("Import Fylr preferences", $"Import “{Path.GetFileName(source)}”?",
+            "Fylr will save a recovery copy of your current preferences and apply the imported preferences when it next opens.",
+            "Import preferences", "\uE8B5")) return;
         await RunPreferenceBackupAsync(() => Task.Run(() =>
         {
             PreferencesBackup.Schedule(source, DataDirectory);

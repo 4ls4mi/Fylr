@@ -179,7 +179,7 @@ sealed partial class FylrWindow
         return item;
     }
 
-    static void AddShellVerbs(ContextMenu menu, string path)
+    void AddShellVerbs(ContextMenu menu, string path)
     {
         object? shell = null, folder = null, entry = null, verbs = null;
         var nativeItems = new List<(string name, int index)>();
@@ -219,7 +219,7 @@ sealed partial class FylrWindow
             menu.Items.Add(MenuAction(item.name, () => InvokeShellVerb(path, item.index)));
     }
 
-    static void InvokeShellVerb(string path, int index)
+    void InvokeShellVerb(string path, int index)
     {
         object? shell = null, folder = null, entry = null, verbs = null, verb = null;
         try
@@ -234,7 +234,7 @@ sealed partial class FylrWindow
         }
         catch (Exception ex) when (ex is COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException or ArgumentException)
         {
-            MessageBox.Show("Windows could not run this action for the selected item.", "Fylr", MessageBoxButton.OK, MessageBoxImage.Information);
+            ShowActionMessage("Action unavailable", "Windows could not run this action for the selected item.");
         }
         finally { Release(verb); Release(verbs); Release(entry); Release(folder); Release(shell); }
     }
@@ -347,31 +347,14 @@ sealed partial class FylrWindow
 
     string? Prompt(string title, string message, string initial, string confirm = "Save")
     {
-        var content = new DockPanel { Margin = new Thickness(19) };
+        var content = new StackPanel();
         var question = Text(message, 14);
         question.TextWrapping = TextWrapping.Wrap;
         question.Margin = new Thickness(0, 0, 0, 12);
-        Put(content, question, Dock.Top);
+        content.Children.Add(question);
         var box = PickerField(message, initial);
-        box.VerticalAlignment = VerticalAlignment.Top;
-        var footer = new StackPanel
-        {
-            Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(0, 8, 0, 0)
-        };
-        var dialog = Dialog(title, content, 484, 190);
-        dialog.MinHeight = 190;
-        dialog.SizeToContent = SizeToContent.Height;
-        var cancel = ButtonFor("Cancel", () => dialog.DialogResult = false);
-        cancel.IsCancel = true;
-        footer.Children.Add(cancel);
-        var save = ButtonFor(confirm, () => dialog.DialogResult = true);
-        save.IsDefault = true;
-        save.Background = ThemeBrush("#493467");
-        save.Margin = new Thickness(7, 0, 0, 0);
-        footer.Children.Add(save);
-        Put(content, footer, Dock.Bottom);
-        Put(content, box);
+        content.Children.Add(box);
+        var dialog = ActionDialog(title, content, confirm, "\uE73E", primaryIsDefault: true);
         dialog.Loaded += (_, _) => { box.Focus(); box.SelectAll(); };
         return dialog.ShowDialog() == true ? box.Text : null;
     }
@@ -589,7 +572,8 @@ sealed partial class FylrWindow
         paths = paths.Where(p => !string.Equals(Path.GetPathRoot(p), p, StringComparison.OrdinalIgnoreCase)).ToArray();
         if (paths.Length == 0) return;
         var phrase = paths.Length == 1 ? $"“{LabelFor(paths[0])}”" : $"{paths.Length} items";
-        if (!recycle && MessageBox.Show(this, $"Permanently delete {phrase} from the drive?", "Delete permanently", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        if (!recycle && !ConfirmAction("Delete permanently", $"Delete {phrase} permanently?",
+            "Permanent deletion bypasses the Recycle Bin.", "Delete permanently", "\uEA39", destructive: true)) return;
         RunFileAction(recycle ? "Moved to Trash." : "Deleted permanently.", () =>
         {
             if (recycle)

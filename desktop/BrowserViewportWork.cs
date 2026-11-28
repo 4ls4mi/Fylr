@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
 
@@ -11,7 +12,7 @@ namespace Fylr;
 sealed partial class FylrWindow
 {
     const int ViewportWorkLimit = 6;
-    readonly List<(FrameworkElement Element, Func<Task> Load)> viewportWork = [];
+    readonly List<(FrameworkElement Element, ScrollViewer Viewport, PickerListBox? Picker, Func<Task> Load)> viewportWork = [];
     DispatcherOperation? viewportWorkDispatch;
     int viewportWorkActive;
 
@@ -28,7 +29,8 @@ sealed partial class FylrWindow
         firstLoad = (_, _) =>
         {
             element.Loaded -= firstLoad;
-            viewportWork.Add((element, load));
+            var (picker, viewport) = FindPickerViewport(element);
+            viewportWork.Add((element, viewport ?? scroll, picker, load));
             ScheduleViewportWork();
         };
         element.Loaded += firstLoad;
@@ -38,7 +40,27 @@ sealed partial class FylrWindow
     {
         viewportWorkDispatch?.Abort();
         viewportWorkDispatch = null;
-        viewportWork.Clear();
+        viewportWork.RemoveAll(work => work.Picker == null);
+        ScheduleViewportWork();
+    }
+
+    void ClearPickerViewportWork(PickerListBox picker)
+    {
+        viewportWork.RemoveAll(work => work.Picker == picker);
+        if (viewportWork.Count != 0) return;
+        viewportWorkDispatch?.Abort();
+        viewportWorkDispatch = null;
+    }
+
+    static (PickerListBox? Picker, ScrollViewer? Viewport) FindPickerViewport(FrameworkElement element)
+    {
+        ScrollViewer? viewport = null;
+        for (DependencyObject? candidate = element; candidate != null; candidate = VisualTreeHelper.GetParent(candidate))
+        {
+            if (candidate is PickerListBox picker && viewport != null) return (picker, viewport);
+            if (candidate is ScrollViewer scrolling) viewport = scrolling;
+        }
+        return (null, null);
     }
 
     void ScheduleViewportWork()
@@ -50,11 +72,10 @@ sealed partial class FylrWindow
     void DrainViewportWork()
     {
         viewportWorkDispatch = null;
-        if (shuttingDown || scroll.ActualWidth <= 0 || scroll.ActualHeight <= 0) return;
-        var viewport = new Rect(-36, -84, scroll.ActualWidth + 72, scroll.ActualHeight + 168);
+        if (shuttingDown) return;
         for (var index = 0; index < viewportWork.Count && viewportWorkActive < ViewportWorkLimit;)
         {
-            var (element, load) = viewportWork[index];
+            var (element, viewport, _, load) = viewportWork[index];
             if (!element.IsLoaded)
             {
                 viewportWork.RemoveAt(index);
@@ -67,13 +88,15 @@ sealed partial class FylrWindow
         }
     }
 
-    bool ItemIntersectsViewport(FrameworkElement element, Rect viewport)
+    static bool ItemIntersectsViewport(FrameworkElement element, ScrollViewer viewport)
     {
-        for (DependencyObject? candidate = element; candidate != null && candidate != scroll;)
+        if (!viewport.IsVisible || viewport.ActualWidth <= 0 || viewport.ActualHeight <= 0) return false;
+        var bounds = new Rect(-36, -84, viewport.ActualWidth + 72, viewport.ActualHeight + 168);
+        for (DependencyObject? candidate = element; candidate != null && candidate != viewport;)
         {
             if (candidate is FrameworkElement anchor && anchor.IsVisible && anchor.ActualWidth > 0 && anchor.ActualHeight > 0)
-                return scroll.IsAncestorOf(anchor) &&
-                    anchor.TransformToAncestor(scroll).TransformBounds(new Rect(anchor.RenderSize)).IntersectsWith(viewport);
+                return viewport.IsAncestorOf(anchor) &&
+                    anchor.TransformToAncestor(viewport).TransformBounds(new Rect(anchor.RenderSize)).IntersectsWith(bounds);
             candidate = VisualTreeHelper.GetParent(candidate);
         }
         return false;

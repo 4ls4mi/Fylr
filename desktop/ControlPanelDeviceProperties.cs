@@ -156,7 +156,7 @@ sealed partial class FylrWindow
 
     bool? ConfirmDriverPackageImport(string path)
     {
-        var body = new StackPanel { Margin = new Thickness(19) };
+        var body = new StackPanel();
         var package = Text(Path.GetFileName(path), 17, Ink, FontWeights.SemiBold);
         package.TextWrapping = TextWrapping.Wrap;
         body.Children.Add(package);
@@ -174,21 +174,10 @@ sealed partial class FylrWindow
         explanation.Margin = new Thickness(0, 0, 0, 14);
         body.Children.Add(explanation);
 
-        var dialog = Dialog("Add driver package", body, 510, 265);
-        dialog.SizeToContent = SizeToContent.Height;
-        dialog.Icon = ControlPanelIcons.Create("Microsoft.DeviceManager");
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        var cancel = ButtonFor("Cancel", () => dialog.DialogResult = false);
-        cancel.IsCancel = true;
-        cancel.IsDefault = true;
-        actions.Children.Add(cancel);
-        var add = ButtonFor("Add package", () => dialog.DialogResult = true);
-        add.Margin = new Thickness(7, 0, 0, 0);
-        actions.Children.Add(add);
-        body.Children.Add(actions);
+        var dialog = ActionDialog("Add driver package", body, "Add package", "\uE710",
+            artwork: ControlPanelIcons.Create("Microsoft.DeviceManager"));
         dialog.Loaded += async (_, _) =>
         {
-            cancel.Focus();
             var result = await Task.Run(() => NativeDeviceManager.ReadDriverSignature(path));
             if (!dialog.IsVisible) return;
             signature.Text = string.IsNullOrWhiteSpace(result?.Signer)

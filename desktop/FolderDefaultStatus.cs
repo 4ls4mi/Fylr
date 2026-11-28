@@ -116,6 +116,32 @@ sealed partial class FylrWindow
         associationHelp.TextTrimming = TextTrimming.None;
         associationHelp.Margin = new Thickness(5, 6, 0, 0);
         options.Children.Add(associationHelp);
+        var openDialogs = new CheckBox
+        {
+            Content = "Use Fylr for supported Windows Open dialogs",
+            IsEnabled = browserSession != null,
+            IsChecked = prefs.UseFylrForOpenDialogs,
+            Padding = new Thickness(5, 0, 0, 0),
+            Margin = new Thickness(0, 10, 0, 0)
+        };
+        openDialogs.Click += (_, _) =>
+        {
+            var enabled = openDialogs.IsChecked == true;
+            if (browserSession?.SetOpenDialogsEnabled(enabled) != true)
+            {
+                openDialogs.IsChecked = prefs.UseFylrForOpenDialogs;
+                Notify("Fylr could not watch for Windows Open dialogs.");
+                return;
+            }
+            prefs.UseFylrForOpenDialogs = enabled;
+            Save();
+            ApplyToBrowsers(window => { if (window != this && window.Location == Settings) window.RenderContent(); });
+        };
+        options.Children.Add(openDialogs);
+        var openDialogsHelp = Text("Shows Fylr when a supported Open dialog appears. Choose files in Fylr or return to the Windows picker. Fylr stays in the background until you choose Exit Fylr in the main menu.", 12, Muted);
+        openDialogsHelp.TextWrapping = TextWrapping.Wrap;
+        openDialogsHelp.Margin = new Thickness(5, 4, 0, 0);
+        options.Children.Add(openDialogsHelp);
         RefreshFolderDefaultStatus();
         return SettingCard("Default file manager", folderDefault.IsEnabled
             ? "Choose how Windows opens folders, drives, and This PC through Fylr."

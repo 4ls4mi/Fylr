@@ -68,30 +68,8 @@ sealed partial class FylrWindow
 
     bool ConfirmWindowsChange(string artwork, string title, string subject, string explanation, string action, bool requiresElevation = true)
     {
-        var content = new StackPanel { Margin = new Thickness(19) };
-        var heading = Text(subject, 17, Ink, FontWeights.SemiBold);
-        heading.TextTrimming = TextTrimming.None;
-        heading.TextWrapping = TextWrapping.Wrap;
-        content.Children.Add(heading);
-        var detail = Text(requiresElevation ? explanation + " Windows may ask for administrator approval." : explanation, 13, Muted);
-        detail.TextTrimming = TextTrimming.None;
-        detail.TextWrapping = TextWrapping.Wrap;
-        detail.Margin = new Thickness(0, 10, 0, 14);
-        content.Children.Add(detail);
-        var dialog = Dialog(title, content, 484, 195);
-        dialog.SizeToContent = SizeToContent.Height;
-        dialog.Icon = ControlPanelIcons.Create(artwork);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        var cancel = ButtonFor("Cancel", () => dialog.DialogResult = false);
-        cancel.IsCancel = true;
-        cancel.IsDefault = true;
-        buttons.Children.Add(cancel);
-        var apply = ButtonFor(action, () => dialog.DialogResult = true);
-        apply.Margin = new Thickness(7, 0, 0, 0);
-        buttons.Children.Add(apply);
-        content.Children.Add(buttons);
-        dialog.Loaded += (_, _) => cancel.Focus();
-        return dialog.ShowDialog() == true;
+        var detail = requiresElevation ? explanation + " Windows may ask for administrator approval." : explanation;
+        return ConfirmAction(title, subject, detail, action, "\uE7BA", artwork: ControlPanelIcons.Create(artwork));
     }
 
     FrameworkElement BuildKeyboardApplet()

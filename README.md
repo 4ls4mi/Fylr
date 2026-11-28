@@ -50,7 +50,9 @@ On a Windows test with one million synthetic paths in an already loaded index, m
 
 Fylr can open folders and This PC from supported Windows launch points. Setup and the **Default file manager** settings let you manage the Start menu shortcuts for Control Panel and File Explorer and the **Ctrl+Alt+E** shortcut. On a fresh install, Fylr starts in the background at Windows sign-in. Set the sign-in behavior, including whether to show a tray icon, in **Settings → Startup and system tray**. Opening Fylr from Start opens a visible window.
 
-The sidebar includes the Recycle Bin, Printers, Windows Network, and Windows Libraries. Use **Choose ZIP and Windows library defaults** to manage those two file types in Windows Settings. Apps with explicit Fylr integration can open its themed save picker. Apps that use the Windows common file dialog control that dialog themselves.
+The sidebar includes the Recycle Bin, Printers, Windows Network, and Windows Libraries. Use **Choose ZIP and Windows library defaults** to manage those two file types in Windows Settings. Apps with explicit Fylr integration can open its themed save picker.
+
+Enable **Use Fylr for supported Windows Open dialogs** under **Settings → Default file manager**. Fylr stays in the background and shows its picker over a compatible standard Windows Open dialog. Select files and choose **Open** to send your selection to the original app. Choose **Use Windows picker** or press Esc to return to the original dialog. This covers compatible English-language dialogs with the standard **Open** button. Apps with custom pickers or other dialog types continue to handle them directly. Choose **Exit Fylr** in the main menu to stop the background watcher.
 
 ![The Fylr Control Panel with its own applet icons and view selector](docs/media/control-panel.png)
 

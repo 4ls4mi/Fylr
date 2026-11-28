@@ -40,6 +40,7 @@ sealed partial class FylrWindow
         readonly Application application;
         readonly List<FylrWindow> windows = [];
         readonly DispatcherTimer windowLayoutSave;
+        readonly ExternalFileDialogs openDialogs;
         readonly Dictionary<string, long> targetLayoutEdits = new(StringComparer.OrdinalIgnoreCase);
         bool windowLayoutDirty;
         long currentLayoutEdit;
@@ -54,13 +55,21 @@ sealed partial class FylrWindow
         public FylrWindow? IndexHost { get; private set; }
         public FylrWindow? UpdateHost { get; private set; }
         public FylrWindow? TrayHost => windows.FirstOrDefault(window => window.trayIcon != null);
-        public bool CanInstallInBackground => windows.Count == 1;
+        public bool KeepsRunningForFileDialogs => openDialogs.IsRunning;
+        public bool CanInstallInBackground => windows.Count == 1 && !openDialogs.IsBusy;
         public FylrWindow? VisibleWindow => windows.FirstOrDefault(window => window.CanShowUpdateInApp && window.IsActive) ??
             windows.LastOrDefault(window => window.CanShowUpdateInApp);
 
         public BrowserSession(Application application)
         {
             this.application = application;
+            openDialogs = new ExternalFileDialogs(application.Dispatcher, dialog =>
+            {
+                var picker = new FylrWindow(null, pickerOnly: true, this, restoreTabs: false);
+                try { return picker.ChooseFilesForExternalDialog(dialog.InitialDirectory, dialog.Extensions, dialog.AllowMultiple, dialog.Handle); }
+                finally { picker.Close(); }
+            });
+            if (Preferences.UseFylrForOpenDialogs) openDialogs.Start();
             windowLayoutSave = new DispatcherTimer(DispatcherPriority.Background, application.Dispatcher)
             {
                 Interval = TimeSpan.FromMilliseconds(350)
@@ -70,11 +79,19 @@ sealed partial class FylrWindow
             application.SessionEnding += (_, _) =>
             {
                 exiting = true;
+                openDialogs.Stop();
                 foreach (var window in windows) window.FlushPendingWindowLayout();
                 FlushWindowLayouts();
                 foreach (var window in windows) window.sessionEnding = true;
                 if (windows.LastOrDefault() is { } last) last.RememberTabs();
             };
+        }
+
+        public bool SetOpenDialogsEnabled(bool enabled)
+        {
+            if (enabled) return openDialogs.Start();
+            openDialogs.Stop();
+            return true;
         }
 
         public void Open(BrowserActivation activation)
@@ -141,9 +158,11 @@ sealed partial class FylrWindow
             {
                 FlushWindowLayouts();
                 if (!window.joinedIntoAnotherWindow && !exiting) window.RememberTabs();
+                if (window.updateInstalling) exiting = true;
                 IndexHost?.StopIndex();
                 IndexHost = null;
                 UpdateHost = null;
+                application.MainWindow = null;
                 ShutdownWhenIdle();
                 return;
             }
@@ -216,14 +235,16 @@ sealed partial class FylrWindow
 
         void ShutdownWhenIdle()
         {
-            if (HasFileActions) return;
+            if (HasFileActions || (!exiting && openDialogs.IsRunning)) return;
             exiting = true;
+            openDialogs.Stop();
             application.Shutdown();
         }
 
-        public void CloseForUpdate(FylrWindow window)
+        public void Exit(FylrWindow window)
         {
             exiting = true;
+            openDialogs.Stop();
             foreach (var item in windows) item.FlushPendingWindowLayout();
             FlushWindowLayouts();
             window.RememberTabs();

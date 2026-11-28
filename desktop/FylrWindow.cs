@@ -51,6 +51,7 @@ sealed class Preferences
     public bool RestoreTabs { get; set; } = true;
     public bool StartHidden { get; set; } = true;
     public bool StartInTray { get; set; }
+    public bool UseFylrForOpenDialogs { get; set; }
     public bool AutomaticUpdates { get; set; }
     public bool AutomaticallyRestartForUpdates { get; set; }
     public UpdateNotificationMode UpdateNotifications { get; set; }

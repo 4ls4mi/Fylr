@@ -468,8 +468,8 @@ sealed partial class FylrWindow
     {
         if (!File.Exists(path) && !Directory.Exists(path)) return;
         var name = LabelFor(path);
-        if (MessageBox.Show(this, $"Share “{name}” for 15 minutes? Anyone on your network with the private link can download it.",
-                "Share over LAN", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        if (!ConfirmAction("Share over LAN", $"Share “{name}” for 15 minutes?",
+            "Anyone on your network with the private link can download it.", "Share", "\uE72D")) return;
         string? package = null;
         try
         {

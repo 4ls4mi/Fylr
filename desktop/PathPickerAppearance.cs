@@ -13,33 +13,58 @@ sealed partial class FylrWindow
 {
     static TextBox PickerField(string name, string text = "")
     {
-        var field = new TextBox { Text = text, MinHeight = 36, Padding = Box(10, 7) };
+        var field = new TextBox
+        {
+            Text = text, MinHeight = 39, Padding = Box(11, 4),
+            VerticalContentAlignment = VerticalAlignment.Center, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden
+        };
         AutomationProperties.SetName(field, name);
         return field;
     }
 
-    Window PickerWindow(string title, FrameworkElement content, double width, double height, Window? owner,
-        bool resizable = true)
+    static Border PickerBand(UIElement content, string background, Thickness border, Thickness padding)
     {
+        var band = new Border { Child = content, BorderBrush = Edge, BorderThickness = border, Padding = padding };
+        band.SetResourceReference(Border.BackgroundProperty, background);
+        return band;
+    }
+
+    Button PickerAction(string icon, string name, Action action)
+    {
+        var button = Capsule(icon, name, action);
+        button.Margin = new Thickness(0);
+        button.SetResourceReference(BackgroundProperty, "FylrPickerActionFill");
+        return button;
+    }
+
+    Window PickerWindow(string title, FrameworkElement content, double width, double height, Window? owner,
+        bool resizable = true, IntPtr nativeOwner = default)
+    {
+        const double titleHeight = 53;
+        var owned = owner != null || nativeOwner != IntPtr.Zero;
         var dialog = new Window
         {
             Title = title, Owner = owner, Width = width, Height = height, Background = Clear,
             Foreground = Ink, FontFamily = FontFamily, Icon = Icon, WindowStyle = WindowStyle.None,
             ResizeMode = resizable ? ResizeMode.CanResize : ResizeMode.NoResize,
-            ShowInTaskbar = owner == null,
-            WindowStartupLocation = owner == null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner
+            ShowInTaskbar = !owned,
+            WindowStartupLocation = owned ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen
         };
+        if (nativeOwner != IntPtr.Zero) new WindowInteropHelper(dialog).Owner = nativeOwner;
         AppTypography.SetBaseSize(dialog, 13);
         var windowChrome = new WindowChrome
         {
-            CaptionHeight = 42, ResizeBorderThickness = new Thickness(resizable ? 6 : 0),
+            CaptionHeight = titleHeight - 1, ResizeBorderThickness = new Thickness(resizable ? 6 : 0),
             GlassFrameThickness = new Thickness(0), UseAeroCaptionButtons = false
         };
         WindowChrome.SetWindowChrome(dialog, windowChrome);
 
         var titleBar = Horizontal();
-        titleBar.Height = 42;
-        Put(titleBar, FrameButton("\uE8BB", "Close window", () => SystemCommands.CloseWindow(dialog)), Dock.Right);
+        titleBar.Height = titleHeight - 1;
+        var close = FrameButton("\uE8BB", "Close window", () => SystemCommands.CloseWindow(dialog));
+        close.Style = (Style)FindResource("CloseButton");
+        close.VerticalAlignment = VerticalAlignment.Top;
+        Put(titleBar, close, Dock.Right);
         if (resizable)
         {
             var maximize = FrameButton("\uE922", "Maximize window", () =>
@@ -47,9 +72,14 @@ sealed partial class FylrWindow
                 if (dialog.WindowState == WindowState.Maximized) SystemCommands.RestoreWindow(dialog);
                 else SystemCommands.MaximizeWindow(dialog);
             });
+            maximize.VerticalAlignment = VerticalAlignment.Top;
             Put(titleBar, maximize, Dock.Right);
-            if (owner == null)
-                Put(titleBar, FrameButton("\uE921", "Minimize window", () => SystemCommands.MinimizeWindow(dialog)), Dock.Right);
+            if (!owned)
+            {
+                var minimize = FrameButton("\uE921", "Minimize window", () => SystemCommands.MinimizeWindow(dialog));
+                minimize.VerticalAlignment = VerticalAlignment.Top;
+                Put(titleBar, minimize, Dock.Right);
+            }
             dialog.StateChanged += (_, _) =>
             {
                 var maximized = dialog.WindowState == WindowState.Maximized;
@@ -60,10 +90,10 @@ sealed partial class FylrWindow
         }
         Put(titleBar, new Image
         {
-            Source = Icon, Width = 17, Height = 17, Margin = new Thickness(14, 0, 9, 0),
+            Source = Icon, Width = 34, Height = 34, Margin = new Thickness(16, 0, 11, 0),
             VerticalAlignment = VerticalAlignment.Center
         });
-        Put(titleBar, Text(title, 13, Ink, FontWeights.SemiBold));
+        Put(titleBar, Text(title, 17, Ink, FontWeights.SemiBold));
         var header = Pill(titleBar, Clear, 0);
         header.BorderThickness = new Thickness(0, 0, 0, 1);
         header.BorderBrush = Edge;
@@ -77,6 +107,7 @@ sealed partial class FylrWindow
         frame.Children.Add(foreground);
         dialog.Content = frame;
 
+        DispatcherOperation? pendingBackdrop = null;
         var media = BuildAppearanceMedia(prefs.Background, "background", ParseMediaFit(prefs.BackgroundFit), RefreshVideo);
         Border? shade = null;
         if (media != null)
@@ -108,8 +139,12 @@ sealed partial class FylrWindow
                 source.AddHook(HandlePickerMaterialChange);
             }
             RefreshBackdrop();
+            QueueBackdrop();
         };
-        dialog.Activated += (_, _) => RefreshBackdrop();
+        dialog.Activated += (_, _) => QueueBackdrop();
+        dialog.IsVisibleChanged += (_, _) => QueueBackdrop();
+        dialog.StateChanged += (_, _) => QueueBackdrop();
+        dialog.Closed += (_, _) => pendingBackdrop?.Abort();
         Paint(nativeBackdrop: false);
         return dialog;
 
@@ -119,12 +154,17 @@ sealed partial class FylrWindow
 
         IntPtr HandlePickerMaterialChange(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
-            if (IsBackdropChange(message))
-                dialog.Dispatcher.BeginInvoke(() =>
-                {
-                    if (dialog.IsVisible && dialog.WindowState != WindowState.Minimized) RefreshBackdrop();
-                }, DispatcherPriority.Loaded);
+            if (IsBackdropChange(message)) QueueBackdrop();
             return IntPtr.Zero;
+        }
+
+        void QueueBackdrop()
+        {
+            if (pendingBackdrop?.Status == DispatcherOperationStatus.Pending) return;
+            pendingBackdrop = dialog.Dispatcher.InvokeAsync(() =>
+            {
+                if (dialog.IsVisible && dialog.WindowState != WindowState.Minimized) RefreshBackdrop();
+            }, DispatcherPriority.Loaded);
         }
 
         void RefreshBackdrop() => Paint(ApplyWindowBackdrop(dialog, prefs.Material));
@@ -135,7 +175,10 @@ sealed partial class FylrWindow
             backdrop.Background = AppearanceBackgroundFill(nativeBackdrop, media != null);
             if (media != null && shade != null) ApplyAppearanceEffects(media, shade, nativeBackdrop);
             header.Background = SurfaceBrush("#171526", "#2618152B", blend);
-            dialog.Resources["FylrPickerCardFill"] = SurfaceBrush("#242139", "#262B2443", blend).Clone();
+            dialog.Resources["FylrPickerToolFill"] = SurfaceBrush("#19172A", "#18181229", blend).Clone();
+            dialog.Resources["FylrPickerFooterFill"] = SurfaceBrush("#181626", "#2318132D", blend).Clone();
+            dialog.Resources["FylrPickerActionFill"] = SurfaceBrush("#27233B", "#32282042", blend).Clone();
+            dialog.Resources["FylrPickerPrimaryFill"] = SurfaceBrush("#493467", "#AD493467", blend).Clone();
             ApplyFieldTheme(dialog.Resources, blend);
         }
     }

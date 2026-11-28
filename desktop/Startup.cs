@@ -92,7 +92,7 @@ sealed partial class FylrWindow
             trayMenu.Items.Add(trayUpdateAction);
             trayMenu.Items.Add(new Forms.ToolStripSeparator());
         }
-        trayMenu.Items.Add("Exit Fylr", null, (_, _) => ExitFromTray());
+        trayMenu.Items.Add("Exit Fylr", null, (_, _) => ExitFylr());
         trayIcon = TakeDesktopUpdateIcon() ?? CreateNotificationIcon();
         trayIcon.Text = "Fylr";
         trayIcon.Icon = trayImage ?? System.Drawing.SystemIcons.Application;

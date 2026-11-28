@@ -64,6 +64,10 @@ sealed partial class FylrWindow
         menu.Items.Add(MenuAction("Settings", OpenSettings, null, "\uE713"));
         menu.Items.Add(MenuAction("Updates", OpenUpdateWindow, null, "\uE895"));
         menu.Items.Add(MenuAction("Send to system tray", MoveToTray, null, "\uE73F"));
+        var exit = MenuAction("Exit Fylr", ExitFylr, null, "\uE8BB");
+        menu.Items.Add(exit);
+        menu.Opened += (_, _) => exit.Visibility = browserSession?.KeepsRunningForFileDialogs == true ?
+            Visibility.Visible : Visibility.Collapsed;
         return button;
     }
 
@@ -215,10 +219,14 @@ sealed partial class FylrWindow
         if (visualTest || updateInstalling || sessionEnding || joinedIntoAnotherWindow ||
             browserSession?.CanInstallInBackground == false) return;
         if (prefs.AutomaticUpdates && preparedUpdate != null && !FileActionsPending && !updateBusy && !updateCheckPending)
-            BeginUpdateInstall("none", closeWindow: false);
+            BeginUpdateInstall(browserSession?.KeepsRunningForFileDialogs == true ? "hidden" : "none", closeWindow: false);
     }
 
-    void ExitFromTray() => Close();
+    void ExitFylr()
+    {
+        if (browserSession?.KeepsRunningForFileDialogs == true) browserSession.Exit(this);
+        else Close();
+    }
 
     async Task CheckForUpdates(bool userRequested, bool restartWhenIdle = false)
     {
@@ -355,7 +363,7 @@ sealed partial class FylrWindow
             SetUpdateStatus("Installing the update…");
             if (closeWindow)
             {
-                if (browserSession != null) browserSession.CloseForUpdate(this);
+                if (browserSession != null) browserSession.Exit(this);
                 else Close();
             }
         }

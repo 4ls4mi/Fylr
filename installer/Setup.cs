@@ -596,7 +596,7 @@ internal static class Setup
 
     static void RequireFylrClosed()
     {
-        if (IsFylrRunning()) throw new IOException("Exit Fylr and try again. If it is running hidden, open Fylr from Windows Start and close all its windows. If you use the tray icon, right-click it and choose Exit Fylr.");
+        if (IsFylrRunning()) throw new IOException("Open Fylr from Windows Start. Choose Exit Fylr in its main menu if available, or close all Fylr windows, then try again. If you use the tray icon, right-click it and choose Exit Fylr.");
     }
 
     static bool IsFylrRunning()
