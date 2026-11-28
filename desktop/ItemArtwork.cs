@@ -113,7 +113,7 @@ sealed partial class FylrWindow
 
     Border BackdropArtwork(FileEntry entry, string glyph, double size, Brush accent, int imageWidth)
     {
-        var archive = IsZip(entry.Path) && !entry.Folder;
+        var archive = !ThemeColors.Vivid && IsZip(entry.Path) && !entry.Folder;
         var tone = ((SolidColorBrush)(archive ? Violet : accent)).Color;
         var custom = FileArtwork(entry, imageWidth);
         var extension = custom == null && !entry.Folder ? FileExtensionLabel(entry.Path) : "";

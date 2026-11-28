@@ -28,6 +28,9 @@ sealed class Preferences
     public List<string> Recent { get; set; } = new();
     public string Material { get; set; } = "Acrylic";
     public string AccentColor { get; set; } = ThemeColors.DefaultAccent;
+    public bool VividHighlights { get; set; } = true;
+    public bool AnimatedHighlights { get; set; } = true;
+    public string ControlPanelView { get; set; } = "Category";
     public string Background { get; set; } = "";
     public string BackgroundFit { get; set; } = "Cover";
     public int BackgroundOpacity { get; set; } = 100;

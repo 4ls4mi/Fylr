@@ -83,7 +83,24 @@ sealed partial class FylrWindow
         windowsDefaults.HorizontalAlignment = HorizontalAlignment.Left;
         var options = new StackPanel();
         options.Children.Add(folderDefault);
-        options.Children.Add(ControlPanelStartOption());
+        options.Children.Add(ShellShortcutOption("Open Control Panel from Windows Start in Fylr", "Control Panel Start",
+            () => ControlPanelStartShortcut.IsAvailable(FolderLauncher, DataDirectory),
+            () => ControlPanelStartShortcut.IsEnabled(FolderLauncher, DataDirectory),
+            enabled => ControlPanelStartShortcut.SetEnabled(FolderLauncher, DataDirectory, enabled)));
+        options.Children.Add(ShellShortcutOption("Open File Explorer from Windows Start in Fylr", "File Explorer Start",
+            () => ControlPanelStartShortcut.IsExplorerAvailable(FolderLauncher, DataDirectory),
+            () => ControlPanelStartShortcut.IsExplorerEnabled(FolderLauncher, DataDirectory),
+            enabled => ControlPanelStartShortcut.SetExplorerEnabled(FolderLauncher, DataDirectory, enabled)));
+        options.Children.Add(ShellShortcutOption("Open Fylr with Ctrl+Alt+E", "Fylr keyboard",
+            () => true, () => ControlPanelStartShortcut.HasBrowserHotkey(FolderLauncher),
+            enabled => ControlPanelStartShortcut.SetBrowserHotkey(FolderLauncher, enabled)));
+        if (CanManageFolderDefault)
+        {
+            var taskbar = Text("To launch Fylr from the taskbar, right-click its running icon and select Pin to taskbar. Windows uses Win+E for File Explorer.", 12, Muted);
+            taskbar.TextWrapping = TextWrapping.Wrap;
+            taskbar.Margin = new Thickness(5, 1, 0, 9);
+            options.Children.Add(taskbar);
+        }
         options.Children.Add(windowsDefaults);
         RefreshFolderDefaultStatus();
         return SettingCard("Default file manager", folderDefault.IsEnabled
@@ -91,11 +108,11 @@ sealed partial class FylrWindow
             : "Install Fylr to use it as your default file manager.", options);
     }
 
-    CheckBox ControlPanelStartOption()
+    CheckBox ShellShortcutOption(string label, string name, Func<bool> available, Func<bool> enabled, Action<bool> change)
     {
         var option = new CheckBox
         {
-            Content = "Open Control Panel from Windows Start in Fylr",
+            Content = label,
             Margin = new Thickness(0, 2, 0, 8),
             Padding = new Thickness(5, 0, 0, 0)
         };
@@ -106,16 +123,16 @@ sealed partial class FylrWindow
             if (!CanManageFolderDefault) return;
             try
             {
-                option.IsEnabled = ControlPanelStartShortcut.IsAvailable(FolderLauncher, DataDirectory);
-                option.IsChecked = ControlPanelStartShortcut.IsEnabled(FolderLauncher, DataDirectory);
+                option.IsEnabled = available();
+                option.IsChecked = enabled();
             }
             catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException or COMException) { }
         }
         option.Click += (_, _) =>
         {
-            try { ControlPanelStartShortcut.SetEnabled(FolderLauncher, DataDirectory, option.IsChecked == true); }
+            try { change(option.IsChecked == true); }
             catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException or COMException)
-            { Notify("Fylr could not change the Control Panel shortcut. " + error.Message); }
+            { Notify("Fylr could not change the " + name + " shortcut. " + error.Message); }
             Refresh();
         };
         Refresh();

@@ -202,8 +202,7 @@ internal static class Setup
         }
         if (taskbar)
         {
-            if (!launch) Open("explorer.exe", "/select,\"" + Launcher + "\"");
-            if (launch) Open(Launcher, "--show");
+            Open(Launcher, "--show");
             MessageBox.Show(language[InstallerText.PinInstructions], "Fylr", MessageBoxButtons.OK, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1, language.DialogDirection);
         }
         else if (launch) Open(Launcher, "--show");
@@ -265,6 +264,8 @@ internal static class Setup
                 CheckInstallPaths();
                 RequireFylrClosed();
                 Fylr.ControlPanelStartShortcut.SetEnabled(Launcher, DataRoot, false);
+                Fylr.ControlPanelStartShortcut.SetExplorerEnabled(Launcher, DataRoot, false);
+                Fylr.ControlPanelStartShortcut.SetBrowserHotkey(Launcher, false);
                 Fylr.FolderAssociation.SetEnabled(Launcher, false);
                 Fylr.WindowsDefaultApps.Unregister(Launcher);
                 LegacyBrowserBridge.Unregister(DataRoot);

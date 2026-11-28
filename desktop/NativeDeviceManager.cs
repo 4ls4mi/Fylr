@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.Diagnostics;
-using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -10,7 +8,7 @@ using System.Threading.Tasks;
 
 namespace Fylr;
 
-internal static class NativeDeviceManager
+internal static partial class NativeDeviceManager
 {
     const uint Present = 0x02, AllClasses = 0x04;
     const uint DeviceDescription = 0, ClassName = 7, Manufacturer = 11, FriendlyName = 12, Location = 13;
@@ -92,7 +90,9 @@ internal static class NativeDeviceManager
         finally { SetupDiDestroyDeviceInfoList(devices); }
     }
 
-    static string? ReadRegistryString(IntPtr devices, ref DeviceInfo device, uint property)
+    readonly record struct DeviceValue(uint Kind, byte[] Buffer, uint Size);
+
+    static DeviceValue? ReadRegistryValue(IntPtr devices, ref DeviceInfo device, uint property)
     {
         var buffer = new byte[512];
         if (!SetupDiGetDeviceRegistryPropertyW(devices, ref device, property, out var kind,
@@ -103,10 +103,14 @@ internal static class NativeDeviceManager
             if (!SetupDiGetDeviceRegistryPropertyW(devices, ref device, property, out kind,
                 buffer, (uint)buffer.Length, out size)) return null;
         }
-        return kind == 1 ? DecodeString(buffer, size) : null;
+        return size <= buffer.Length ? new DeviceValue(kind, buffer, size) : null;
     }
 
-    static string? ReadDriverString(IntPtr devices, ref DeviceInfo device, uint property)
+    static string? ReadRegistryString(IntPtr devices, ref DeviceInfo device, uint property) =>
+        ReadRegistryValue(devices, ref device, property) is { Kind: 1 } value
+            ? DecodeString(value.Buffer, value.Size) : null;
+
+    static DeviceValue? ReadDriverValue(IntPtr devices, ref DeviceInfo device, uint property)
     {
         var key = new DevicePropertyKey(DriverPropertySet, property);
         var buffer = new byte[512];
@@ -117,8 +121,12 @@ internal static class NativeDeviceManager
             if (!SetupDiGetDevicePropertyW(devices, ref device, in key, out kind, buffer,
                 (uint)buffer.Length, out size, 0)) return null;
         }
-        return kind == StringProperty ? DecodeString(buffer, size) : null;
+        return size <= buffer.Length ? new DeviceValue(kind, buffer, size) : null;
     }
+
+    static string? ReadDriverString(IntPtr devices, ref DeviceInfo device, uint property) =>
+        ReadDriverValue(devices, ref device, property) is { Kind: StringProperty } value
+            ? DecodeString(value.Buffer, value.Size) : null;
 
     static string? DecodeString(byte[] buffer, uint size)
     {
@@ -127,44 +135,36 @@ internal static class NativeDeviceManager
         return string.IsNullOrWhiteSpace(value) ? null : value;
     }
 
-    internal static async Task<string> ApplyAsync(Operation operation, Device? device)
+    internal static Task<string> ApplyAsync(Operation operation, Device? device)
     {
-        if (!CanManage) return "This action requires Windows 10 version 2004 or later.";
-        if (!DeviceOperations.Wait(0)) return "Another device action is in progress.";
-        try
+        if (!CanManage) return Task.FromResult("This action requires Windows 10 version 2004 or later.");
+        var command = operation switch
         {
-            var startInfo = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "pnputil.exe"))
-            {
-                UseShellExecute = true,
-                Verb = "runas",
-                WindowStyle = ProcessWindowStyle.Hidden
-            };
-            startInfo.ArgumentList.Add(operation switch
-            {
-                Operation.Scan => "/scan-devices",
-                Operation.Enable => "/enable-device",
-                Operation.Disable => "/disable-device",
-                Operation.Restart => "/restart-device",
-                _ => throw new ArgumentOutOfRangeException(nameof(operation))
-            });
-            if (operation != Operation.Scan)
-            {
-                if (device == null || !device.InstanceId.Contains('\\') ||
-                    device.InstanceId.StartsWith('/') || device.InstanceId.StartsWith('-'))
-                    return "Windows did not report a valid device instance ID.";
-                startInfo.ArgumentList.Add(device.InstanceId);
-            }
-
-            // Launch the trusted tool directly. No console shell, forced disable, or reboot flags.
-            using var process = Process.Start(startInfo);
-            if (process == null) return "Windows could not start the device operation.";
-            await process.WaitForExitAsync();
-            return process.ExitCode switch
+            Operation.Scan => "/scan-devices",
+            Operation.Enable => "/enable-device",
+            Operation.Disable => "/disable-device",
+            Operation.Restart => "/restart-device",
+            _ => throw new ArgumentOutOfRangeException(nameof(operation))
+        };
+        if (operation != Operation.Scan && (device == null || !device.InstanceId.Contains('\\') ||
+            device.InstanceId.StartsWith('/') || device.InstanceId.StartsWith('-')))
+            return Task.FromResult("Windows did not report a valid device instance ID.");
+        return RunDeviceCommand(operation == Operation.Scan ? [command] : [command, device!.InstanceId],
+            exit => exit switch
             {
                 0 => operation == Operation.Scan ? "Hardware scan completed." : "Device action completed.",
                 RestartRequired => "Restart Windows to finish this change.",
-                _ => $"Windows could not complete the device action (code {process.ExitCode})."
-            };
+                _ => $"Windows could not complete the device action (code {exit})."
+            });
+    }
+
+    static async Task<string> RunDeviceCommand(string[] arguments, Func<int, string> result)
+    {
+        if (!DeviceOperations.Wait(0)) return "Another device action is in progress.";
+        try
+        {
+            // Launch the trusted tool directly. No console shell, forced disable, or reboot flags.
+            return result(await WindowsManagementQuery.RunApprovedTool("pnputil.exe", arguments).ConfigureAwait(false));
         }
         catch (Win32Exception error) when (error.NativeErrorCode == UserCancelled)
         {
@@ -173,6 +173,10 @@ internal static class NativeDeviceManager
         catch (Win32Exception error)
         {
             return $"Windows could not start the device operation (code {error.NativeErrorCode}).";
+        }
+        catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error))
+        {
+            return "Windows could not start the device operation.";
         }
         finally { DeviceOperations.Release(); }
     }

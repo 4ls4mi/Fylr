@@ -10,6 +10,17 @@ internal static class ControlPanelIcons
 {
     const string MicrosoftPrefix = "Microsoft.";
     static readonly RectangleGeometry Tile = new(new Rect(.75, .75, 30.5, 30.5), 8, 8);
+    static readonly (string Fill, string Rim, string Main, string Detail)[] IconColors =
+    [
+        ("#322056", "#8B5DE6", "#CAAAFF", "#FAE6FF"),
+        ("#123947", "#258990", "#60E7DB", "#E0FFFD"),
+        ("#422445", "#BB5E96", "#FF9BCA", "#FFE3EF"),
+        ("#44302B", "#BA7250", "#FFB579", "#FFEFD3"),
+        ("#24355C", "#527ED8", "#90C8FF", "#DAEDFF"),
+        ("#263B2B", "#579D69", "#A0EAA9", "#E9FFE7"),
+        ("#432637", "#C15D73", "#FF97A8", "#FFDFE7"),
+        ("#433825", "#B5974D", "#F8D982", "#FFF8E0")
+    ];
 
     // Each symbol is drawn specifically for Fylr on the same 32-point canvas. The second path adds identifying details.
     static readonly Dictionary<string, (string Outline, string Detail)> Symbols = new(StringComparer.OrdinalIgnoreCase)
@@ -163,15 +174,18 @@ internal static class ControlPanelIcons
     internal static ImageSource Create(string appletId)
     {
         var highContrast = SystemParameters.HighContrast;
-        var fill = highContrast ? SystemColors.WindowBrush : ThemeColors.Brush("#342B49");
-        var rim = highContrast ? SystemColors.WindowTextBrush : ThemeColors.Brush("#584872");
-        var outline = highContrast ? SystemColors.WindowTextBrush : ThemeColors.Brush("#CDADFF");
-        var detail = highContrast ? SystemColors.WindowTextBrush : ThemeColors.Brush("#F0E9FB");
+        uint hash = 2166136261u;
+        foreach (var character in appletId) hash = unchecked((hash ^ char.ToUpperInvariant(character)) * 16777619u);
+        var palette = IconColors[hash % (uint)IconColors.Length];
+        var fill = highContrast ? SystemColors.WindowBrush : ThemeColors.IconBrush("#342B49", palette.Fill);
+        var rim = highContrast ? SystemColors.WindowTextBrush : ThemeColors.IconBrush("#584872", palette.Rim);
+        var outline = highContrast ? SystemColors.WindowTextBrush : ThemeColors.IconBrush("#CDADFF", palette.Main);
+        var detail = highContrast ? SystemColors.WindowTextBrush : ThemeColors.IconBrush("#F0E9FB", palette.Detail);
 
         var drawing = new DrawingGroup();
         drawing.Children.Add(new GeometryDrawing(fill, Stroke(rim, 1), Tile));
-        if (appletId.StartsWith(MicrosoftPrefix, StringComparison.OrdinalIgnoreCase) &&
-            Symbols.TryGetValue(appletId[MicrosoftPrefix.Length..], out var symbol))
+        var artwork = appletId.StartsWith(MicrosoftPrefix, StringComparison.OrdinalIgnoreCase) ? appletId[MicrosoftPrefix.Length..] : appletId;
+        if (Symbols.TryGetValue(artwork, out var symbol))
         {
             drawing.Children.Add(new GeometryDrawing(null, Stroke(outline, 1.7), Geometry.Parse(symbol.Outline)));
             drawing.Children.Add(new GeometryDrawing(null, Stroke(detail, 1.55), Geometry.Parse(symbol.Detail)));

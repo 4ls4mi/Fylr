@@ -601,8 +601,7 @@ sealed partial class FylrWindow
 
     Border FileTileVisual(FileEntry entry, string layout, bool isDrive)
     {
-        var accent = isDrive ? DriveAccent(Math.Max(0, drives.FindIndex(d => d.Name == entry.Path))) :
-            entry.Folder ? ThemeBrush("#D3A3FF") : entry.Kind == "ZIP file" ? BrushOf("#F4B877") : ThemeBrush("#A6B9FF");
+        var accent = isDrive ? DriveAccent(Math.Max(0, drives.FindIndex(d => d.Name == entry.Path))) : FileAccent(entry);
         var (width, height, iconSize) = FileTileDimensions(layout, entry.Folder);
         var glyph = isDrive ? "\uEDA2" : entry.Folder ? "\uE8B7" : entry.Kind == "ZIP file" ? "\uF012" : "\uE7C3";
         var useBackdrop = UsesArtworkTiles(layout, isDrive);
@@ -658,10 +657,34 @@ sealed partial class FylrWindow
         };
         if (entry.Folder) ConfigureDrop(panel, () => entry.Path);
         panel.KeyDown += (_, e) => { if (e.Key == Key.Enter) { OpenPath(entry.Path); e.Handled = true; } };
-        panel.MouseEnter += (_, _) => PaintSelection(panel, entry.Path, true);
-        panel.MouseLeave += (_, _) => PaintSelection(panel, entry.Path, false);
+        panel.MouseEnter += (_, _) => Hover(true);
+        panel.MouseLeave += (_, _) => Hover(false);
         drawnItems[entry.Path] = panel;
         return panel;
+
+        void Hover(bool active)
+        {
+            PaintSelection(panel, entry.Path, active);
+            if (prefs.AnimatedHighlights && panel.Child is FrameworkElement artwork)
+                VividMotion.AnimateArtwork(artwork, active);
+        }
+    }
+
+    static Brush FileAccent(FileEntry entry)
+    {
+        if (entry.Folder) return ThemeColors.IconBrush("#D3A3FF", "#F7C47C");
+        return Path.GetExtension(entry.Path).ToLowerInvariant() switch
+        {
+            ".zip" or ".rar" or ".7z" or ".tar" or ".gz" => ThemeColors.IconBrush("#F4B877", "#FFB477"),
+            ".jpg" or ".jpeg" or ".png" or ".gif" or ".webp" or ".svg" or ".ico" => ThemeColors.IconBrush("#A6B9FF", "#89E9B5"),
+            ".mp4" or ".mov" or ".mkv" or ".webm" or ".avi" => ThemeColors.IconBrush("#A6B9FF", "#FF9ED1"),
+            ".mp3" or ".m4a" or ".wav" or ".flac" or ".ogg" => ThemeColors.IconBrush("#A6B9FF", "#C7AEFF"),
+            ".pdf" => ThemeColors.IconBrush("#A6B9FF", "#FF9EAA"),
+            ".exe" or ".msi" or ".msix" => ThemeColors.IconBrush("#A6B9FF", "#89DFFF"),
+            ".txt" or ".md" or ".docx" or ".odt" => ThemeColors.IconBrush("#A6B9FF", "#91CCFF"),
+            ".csv" or ".xlsx" or ".ods" => ThemeColors.IconBrush("#A6B9FF", "#89E4C5"),
+            _ => ThemeBrush("#A6B9FF")
+        };
     }
 
     FrameworkElement FileTileContent(FileEntry entry, string layout, bool isDrive, string glyph, double iconSize, Brush accent)
@@ -724,8 +747,11 @@ sealed partial class FylrWindow
 
     static void PaintSelectionState(Border panel, bool selected, bool hovered)
     {
-        panel.Background = selected ? ThemeBrush("#694F376F") : hovered ? ThemeBrush("#373E2E5C") : Clear;
-        panel.BorderBrush = selected ? ThemeBrush("#A9C6AAFF") : hovered ? ThemeBrush("#698E6BBF") : Clear;
+        var vivid = ThemeColors.Vivid && !SystemParameters.HighContrast;
+        panel.Background = selected ? ThemeBrush(vivid ? "#83523B9A" : "#694F376F") :
+            hovered ? ThemeBrush(vivid ? "#484D3A86" : "#373E2E5C") : Clear;
+        panel.BorderBrush = selected ? ThemeBrush(vivid ? "#E2D6AFFF" : "#A9C6AAFF") :
+            hovered ? ThemeBrush(vivid ? "#A8AD83F9" : "#698E6BBF") : Clear;
     }
 
     void RefreshSelection()

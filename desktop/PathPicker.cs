@@ -47,7 +47,8 @@ sealed partial class FylrWindow
         }
     }
 
-    string? ChoosePickerPath(string title, string? initialDirectory, (string Label, string[] Extensions)[] filters, string? saveName = null)
+    string? ChoosePickerPath(string title, string? initialDirectory, (string Label, string[] Extensions)[] filters,
+        string? saveName = null, Window? owner = null)
     {
         var saving = saveName != null;
         var chooseFolder = !saving && filters.Length == 0;
@@ -113,7 +114,7 @@ sealed partial class FylrWindow
         Put(list, items);
         Put(content, list);
 
-        var dialog = PickerWindow(title, content, 780, 550, saving ? null : this);
+        var dialog = PickerWindow(title, content, 780, 550, owner ?? (saving ? null : this));
         dialog.MinWidth = 430;
         dialog.MinHeight = 330;
         var confirm = ButtonFor(saving ? "Save" : chooseFolder ? "Choose folder" : "Open", () => { });

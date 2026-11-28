@@ -54,11 +54,17 @@ sealed partial class FylrWindow
         var resume = AddAction("Resume conversion");
         var autoUnlock = AddAction("Change auto-unlock");
         var decrypt = AddAction("Turn off BitLocker");
+        var setup = AddAction("Set up BitLocker…");
+        var recovery = AddAction("Recovery keys…");
+        var addPassword = AddAction("Add recovery password…");
         var busy = false;
         var loaded = false;
         var request = new CancellationTokenSource();
         refresh.Click += (_, _) => _ = Reload(false);
         loadElevated.Click += (_, _) => _ = Reload(true);
+        setup.Click += (_, _) => _ = OpenRecovery(setupMode: true, create: true);
+        recovery.Click += (_, _) => _ = OpenRecovery(setupMode: false, create: false);
+        addPassword.Click += (_, _) => _ = OpenRecovery(setupMode: false, create: true);
         suspend.Click += (_, _) => _ = Run(row => ["-protectors", "-disable", row.MountPoint, "-rebootcount", "1"], "Suspend protection",
             row => $"Suspend protection for {row.MountPoint} until the next restart? Windows will temporarily make the encryption key accessible.");
         protect.Click += (_, _) => _ = Run(row => ["-protectors", "-enable", row.MountPoint]);
@@ -97,8 +103,46 @@ sealed partial class FylrWindow
             resume.IsEnabled = available && drive!.Paused;
             decrypt.IsEnabled = available && (drive!.Encrypted || drive.VolumeStatus is "EncryptionInProgress" or "EncryptionPaused");
             autoUnlock.IsEnabled = available && drive!.Encrypted && drive.VolumeType is "Data" or "FixedData";
+            setup.IsEnabled = available && CanSetUpBitLocker(drive!);
+            recovery.IsEnabled = addPassword.IsEnabled = available && drive!.VolumeStatus != "FullyDecrypted";
             autoUnlock.Content = drive?.AutoUnlockEnabled == true ? "Disable auto-unlock" : "Enable auto-unlock";
             details.Text = drive == null || string.IsNullOrWhiteSpace(drive.Method) ? "" : $"Encryption method · {drive.Method}";
+        }
+
+        async Task OpenRecovery(bool setupMode, bool create)
+        {
+            if (busy || table.SelectedItem is not BitLockerDrive drive || !drive.Accessible ||
+                (setupMode ? !CanSetUpBitLocker(drive) : drive.VolumeStatus == "FullyDecrypted")) return;
+            if (create)
+            {
+                var title = setupMode ? "Prepare BitLocker setup" : "Prepare a recovery password";
+                var message = setupMode
+                    ? "Fylr will prepare a recovery password first. You can start encryption after saving the backup to a different drive."
+                    : "Windows will create a recovery password if the selected drive does not already have one.";
+                if (!ConfirmWindowsChange("Microsoft.BitLockerDriveEncryption", title, drive.MountPoint, message, "Prepare recovery password")) return;
+            }
+            busy = true;
+            UpdateActions();
+            var lifecycle = request;
+            using var token = CancellationTokenSource.CreateLinkedTokenSource(lifecycle.Token);
+            token.CancelAfter(TimeSpan.FromMinutes(2));
+            try
+            {
+                status.Text = $"Waiting for approved access to {drive.MountPoint}…";
+                var keys = (await BitLockerRecovery.ReadPasswords(drive.MountPoint, create, token.Token))
+                    .Where(key => key.VolumeId != Guid.Empty && key.ProtectorId != Guid.Empty &&
+                        !string.IsNullOrEmpty(key.RecoveryPassword) && BitLockerRecovery.ValidPassword(key.RecoveryPassword)).ToArray();
+                if (lifecycle.IsCancellationRequested) return;
+                status.Text = keys.Length == 0 ? "Windows returned no numerical recovery passwords for this drive." : "";
+                if (keys.Length == 0) return;
+                var result = ShowBitLockerPasswordWindow(drive, keys, setupMode);
+                if (result != null) status.Text = result;
+            }
+            catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error))
+            {
+                if (!lifecycle.IsCancellationRequested) status.Text = ManagementOperationFailure(error);
+            }
+            finally { busy = false; UpdateActions(); }
         }
 
         async Task Reload(bool elevated, string? result = null)
@@ -153,6 +197,144 @@ sealed partial class FylrWindow
             }
             finally { busy = false; UpdateActions(); }
             if (result != null && !request.IsCancellationRequested) await Reload(false, result);
+        }
+    }
+
+    static bool CanSetUpBitLocker(BitLockerDrive drive)
+    {
+        if (!drive.Accessible || drive.VolumeStatus != "FullyDecrypted") return false;
+        if (drive.VolumeType == "OperatingSystem") return true;
+        if (drive.VolumeType is not ("Data" or "FixedData")) return false;
+        try { return new System.IO.DriveInfo(drive.MountPoint).DriveType == System.IO.DriveType.Fixed; }
+        catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    string? ShowBitLockerPasswordWindow(BitLockerDrive drive, BitLockerRecovery.Password[] keys, bool setupMode)
+    {
+        var page = new StackPanel { Margin = new Thickness(20) };
+        var heading = Text(drive.MountPoint + " · " + (setupMode ? "BitLocker setup" : "Recovery keys"), 20, Ink, FontWeights.SemiBold);
+        heading.Margin = new Thickness(0, 0, 0, 10);
+        page.Children.Add(heading);
+        var instructions = ManagementStatus();
+        instructions.Text = setupMode
+            ? (drive.VolumeType == "OperatingSystem"
+                ? "Save the recovery password to a different local drive. Windows will check your TPM on the next restart before encryption begins."
+                : "Save the recovery password to a different local drive. Keep it available to unlock this data drive.")
+            : "The password unlocks this drive. Save the text backup to a different local drive and keep it where only you can access it.";
+        page.Children.Add(instructions);
+        var choices = new ComboBox
+        {
+            ItemsSource = keys, DisplayMemberPath = nameof(BitLockerRecovery.Password.ProtectorId), SelectedIndex = 0,
+            Margin = new Thickness(0, 10, 0, 8)
+        };
+        System.Windows.Automation.AutomationProperties.SetName(choices, "Recovery key identifier");
+        page.Children.Add(choices);
+        var password = new TextBox
+        {
+            IsReadOnly = true, FontFamily = new System.Windows.Media.FontFamily("Cascadia Mono"),
+            Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 8), MinHeight = 36
+        };
+        System.Windows.Automation.AutomationProperties.SetName(password, "BitLocker recovery password");
+        page.Children.Add(password);
+        var status = ManagementStatus();
+        page.Children.Add(status);
+        var actions = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
+        page.Children.Add(actions);
+        var reveal = ManagementButton("Show password");
+        var save = ManagementButton("Save backup…");
+        var encrypt = ManagementButton("Start encryption");
+        var close = ManagementButton("Close");
+        actions.Children.Add(reveal);
+        actions.Children.Add(save);
+        actions.Children.Add(encrypt);
+        actions.Children.Add(close);
+        encrypt.Visibility = setupMode ? Visibility.Visible : Visibility.Collapsed;
+        encrypt.IsEnabled = false;
+        close.IsCancel = true;
+        var dialog = Dialog(setupMode ? "Set up BitLocker" : "BitLocker recovery keys", page, 610, 310);
+        dialog.SizeToContent = SizeToContent.Height;
+        dialog.Icon = ControlPanelIcons.Create("Microsoft.BitLockerDriveEncryption");
+        string? backup = null;
+        string? outcome = null;
+        var working = false;
+        close.Click += (_, _) => dialog.Close();
+        dialog.Closing += (_, args) => args.Cancel = working;
+        dialog.Closed += (_, _) => { password.Clear(); choices.ItemsSource = null; };
+        choices.SelectionChanged += (_, _) =>
+        {
+            backup = null;
+            encrypt.IsEnabled = false;
+            status.Text = "";
+            HidePassword();
+        };
+        reveal.Click += (_, _) =>
+        {
+            if (password.Visibility == Visibility.Visible) { HidePassword(); return; }
+            if (choices.SelectedItem is not BitLockerRecovery.Password key) return;
+            password.Text = key.RecoveryPassword;
+            password.Visibility = Visibility.Visible;
+            reveal.Content = "Hide password";
+        };
+        save.Click += (_, _) =>
+        {
+            if (choices.SelectedItem is not BitLockerRecovery.Password key) return;
+            var folder = ChoosePickerPath("Choose a BitLocker recovery backup folder", null, [], owner: dialog);
+            if (folder == null) return;
+            try
+            {
+                backup = BitLockerRecovery.SavePassword(key, drive.MountPoint, folder);
+                status.Text = "Backup saved to " + backup;
+                encrypt.IsEnabled = setupMode;
+            }
+            catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error) || error is ArgumentException)
+            {
+                status.Text = "The backup could not be saved. Choose a writable folder on another local drive and a location without an existing backup of this key.";
+            }
+        };
+        encrypt.Click += async (_, _) =>
+        {
+            if (!setupMode || working || backup == null || choices.SelectedItem is not BitLockerRecovery.Password key) return;
+            working = true;
+            choices.IsEnabled = reveal.IsEnabled = save.IsEnabled = close.IsEnabled = encrypt.IsEnabled = false;
+            HidePassword();
+            using var token = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            try
+            {
+                if (!BitLockerRecovery.BackupMatches(key, backup))
+                {
+                    status.Text = "The saved backup is missing or has changed. Save it again before starting encryption.";
+                    backup = null;
+                    return;
+                }
+                status.Text = "Waiting for Windows administrator approval…";
+                var result = await BitLockerRecovery.Encrypt(drive.MountPoint, key, drive.VolumeType == "OperatingSystem", token.Token);
+                if (result.Code == 0)
+                {
+                    outcome = result.RestartRequired ? "BitLocker setup is ready. Restart Windows when you are ready to run the hardware test."
+                        : "Windows accepted the BitLocker encryption request.";
+                }
+                else status.Text = $"Windows rejected BitLocker setup (0x{result.Code:X8}). The saved recovery backup is still available.";
+            }
+            catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error))
+            {
+                status.Text = ManagementOperationFailure(error);
+            }
+            finally
+            {
+                working = false;
+                choices.IsEnabled = reveal.IsEnabled = save.IsEnabled = close.IsEnabled = true;
+                encrypt.IsEnabled = backup != null;
+            }
+            if (outcome != null) dialog.Close();
+        };
+        dialog.ShowDialog();
+        return outcome;
+
+        void HidePassword()
+        {
+            password.Clear();
+            password.Visibility = Visibility.Collapsed;
+            reveal.Content = "Show password";
         }
     }
 

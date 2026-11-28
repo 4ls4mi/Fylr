@@ -91,6 +91,13 @@ static class WindowsManagementQuery
         return JsonSerializer.Deserialize<T[]>(json) ?? throw new InvalidDataException("Windows did not return an inventory.");
     }
 
+    internal static async Task<T[]> RunBitLockerScript<T>(string script, CancellationToken token)
+    {
+        var command = Setup + "\n" + script + "\n" + "$result = ConvertTo-Json -InputObject @($rows) -Depth 4 -Compress";
+        var json = await ReadWithApproval(command, token, authenticateServer: true).ConfigureAwait(false);
+        return JsonSerializer.Deserialize<T[]>(json) ?? throw new InvalidDataException("Windows did not return the approved BitLocker result.");
+    }
+
     static ProcessStartInfo PowerShell(string script)
     {
         var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"))
@@ -126,7 +133,7 @@ static class WindowsManagementQuery
         }
     }
 
-    static async Task<string> ReadWithApproval(string command, CancellationToken token)
+    static async Task<string> ReadWithApproval(string command, CancellationToken token, bool authenticateServer = false)
     {
         using var user = WindowsIdentity.GetCurrent();
         var sid = user.User ?? throw new UnauthorizedAccessException("The current Windows account could not be identified.");
@@ -138,17 +145,27 @@ static class WindowsManagementQuery
         var pipeName = "Fylr.Management." + Guid.NewGuid().ToString("N");
         using var pipe = NamedPipeServerStreamAcl.Create(pipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte,
             PipeOptions.Asynchronous, 0, 0, security);
+        var serverCheck = authenticateServer ? """
+            $parameters = @'
+            [DllImport("kernel32.dll", ExactSpelling=true)]
+            [return: MarshalAs(UnmanagedType.Bool)]
+            public static extern bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint id);
+            '@
+            Add-Type -Namespace Fylr -Name ApprovedPipe -MemberDefinition $parameters -UsingNamespace System.Runtime.InteropServices -ErrorAction Stop
+            [uint32]$server = 0
+            if (![Fylr.ApprovedPipe]::GetNamedPipeServerProcessId($pipe.SafePipeHandle, [ref]$server) -or $server -ne __PID__) { exit 24 }
+            """ .Replace("__PID__", Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal) : "";
         var script = """
-            try {
-            __COMMAND__
-            } catch { exit 23 }
             $pipe = New-Object System.IO.Pipes.NamedPipeClientStream('.', '__PIPE__', [System.IO.Pipes.PipeDirection]::Out)
             try {
                 $pipe.Connect(15000)
+                __CHECK__
+                __COMMAND__
                 $bytes = [System.Text.Encoding]::UTF8.GetBytes($result)
                 $pipe.Write($bytes, 0, $bytes.Length)
-            } finally { $pipe.Dispose() }
-            """.Replace("__PIPE__", pipeName, StringComparison.Ordinal).Replace("__COMMAND__", command, StringComparison.Ordinal);
+            } catch { exit 23 } finally { $pipe.Dispose() }
+            """.Replace("__PIPE__", pipeName, StringComparison.Ordinal).Replace("__CHECK__", serverCheck, StringComparison.Ordinal)
+                .Replace("__COMMAND__", command, StringComparison.Ordinal);
         var start = PowerShell(script);
         start.UseShellExecute = true;
         start.Verb = "runas";
@@ -167,7 +184,9 @@ static class WindowsManagementQuery
             }
             if (!GetNamedPipeClientProcessId(pipe.SafePipeHandle, out var clientId) || clientId != (uint)process.Id)
                 throw new UnauthorizedAccessException("Windows returned an unexpected inventory connection.");
-            return await ReadBounded(pipe, running.Token).ConfigureAwait(false);
+            var response = await ReadBounded(pipe, running.Token).ConfigureAwait(false);
+            if (response.Length == 0) throw new UnauthorizedAccessException("Windows did not complete the approved request.");
+            return response;
         }
         finally { await running.CancelAsync().ConfigureAwait(false); }
     }

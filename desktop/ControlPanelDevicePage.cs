@@ -38,15 +38,33 @@ sealed partial class FylrWindow
             Content = Inline("\uE963", "Scan for hardware changes", Ink),
             ToolTip = "Scan for hardware changes with administrator approval"
         };
+        var addDriver = new Button
+        {
+            Content = Inline("\uE710", "Add driver package", Ink),
+            ToolTip = "Choose an INF file to stage or install its driver package", IsEnabled = NativeDeviceManager.CanImportDriver
+        };
         AutomationProperties.SetName(refresh, "Refresh device status");
         AutomationProperties.SetName(scan, "Scan for hardware changes");
+        AutomationProperties.SetName(addDriver, "Add driver package");
         refresh.Margin = new Thickness(0, 0, 6, 0);
+        scan.Margin = new Thickness(0, 0, 6, 0);
         scan.IsEnabled = NativeDeviceManager.CanManage;
         actions.Children.Add(refresh);
         actions.Children.Add(scan);
+        actions.Children.Add(addDriver);
         Put(tools, actions, Dock.Right);
         Put(tools, filterField);
         page.Children.Add(tools);
+        var compactTools = false;
+        tools.SizeChanged += (_, args) =>
+        {
+            var compact = args.NewSize.Width < 670;
+            if (compact == compactTools) return;
+            compactTools = compact;
+            refresh.Content = compact ? Glyph("\uE72C", 15, Ink) : Inline("\uE72C", "Refresh", Ink);
+            scan.Content = compact ? Glyph("\uE963", 15, Ink) : Inline("\uE963", "Scan for hardware changes", Ink);
+            addDriver.Content = compact ? Glyph("\uE710", 15, Ink) : Inline("\uE710", "Add driver package", Ink);
+        };
 
         var feedback = Text("Reading devices…", 13, Muted);
         feedback.Margin = new Thickness(0, 8, 0, 8);
@@ -123,6 +141,9 @@ sealed partial class FylrWindow
                 ("Manufacturer", device.Manufacturer), ("Location", device.Location), ("Driver provider", device.DriverProvider),
                 ("Driver version", device.DriverVersion), ("Device instance ID", device.InstanceId)));
             var deviceActions = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+            var properties = Capsule("\uE946", "Device properties", () => OpenDeviceProperties(device));
+            properties.IsEnabled = !busy;
+            deviceActions.Children.Add(properties);
             deviceActions.Children.Add(Capsule("\uE8C8", "Copy device instance ID", () => CopyText(device.InstanceId)));
             if (device.Disabled || device.CanDisable)
             {
@@ -163,6 +184,12 @@ sealed partial class FylrWindow
                     var row = new TreeViewItem { Header = DeviceRow(device, false), Tag = device, ToolTip = device.Status };
                     AutomationProperties.SetName(row, device.Name);
                     AutomationProperties.SetHelpText(row, device.Status);
+                    row.MouseDoubleClick += (_, args) =>
+                    {
+                        if (busy || args.ChangedButton != System.Windows.Input.MouseButton.Left) return;
+                        args.Handled = true;
+                        OpenDeviceProperties(device);
+                    };
                     group.Items.Add(row);
                     if (device.InstanceId.Equals(keepSelected, StringComparison.OrdinalIgnoreCase))
                     {
@@ -180,6 +207,7 @@ sealed partial class FylrWindow
             filter.IsEnabled = !value;
             refresh.IsEnabled = !value;
             scan.IsEnabled = !value && NativeDeviceManager.CanManage;
+            addDriver.IsEnabled = !value && NativeDeviceManager.CanImportDriver;
             RenderDetails();
         }
 
@@ -231,6 +259,28 @@ sealed partial class FylrWindow
         };
         refresh.Click += async (_, _) => await RefreshDevices();
         scan.Click += async (_, _) => await RunOperation(Operation.Scan);
+        addDriver.Click += async (_, _) =>
+        {
+            if (busy) return;
+            var path = ChoosePath("Choose a driver package with Fylr", null, ("Driver setup information", [".inf"]));
+            if (path == null) return;
+            if (NativeDeviceManager.DriverPackageArguments(path, install: false) == null)
+            {
+                feedback.Text = "Choose an existing driver setup information (.inf) file.";
+                return;
+            }
+            var install = ConfirmDriverPackageImport(path);
+            if (install == null) return;
+            SetBusy(true);
+            feedback.Text = "Waiting for Windows to add the driver package…";
+            try
+            {
+                var result = await NativeDeviceManager.ImportDriverPackage(path, install.Value);
+                await UpdateInventory();
+                feedback.Text = $"{result} {feedback.Text}";
+            }
+            finally { SetBusy(false); }
+        };
         page.Loaded += async (_, _) =>
         {
             if (loaded) return;

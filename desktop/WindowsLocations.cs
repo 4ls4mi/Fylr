@@ -54,7 +54,7 @@ sealed partial class FylrWindow
         if (path == null) return null;
         if (ControlPanelAppletAt(location) is { } applet) return applet.Label;
         if (OpenedArchive(location) is { } archive) return Path.GetFileName(archive);
-        if (ControlPanelView.Handles(path)) return "Control Panel";
+        if (ControlPanelView.Handles(path)) return ControlPanelView.CategoryLabel(path) ?? "Control Panel";
         var known = WindowsLocations.FirstOrDefault(item => item.Path.Equals(path, StringComparison.OrdinalIgnoreCase));
         if (known.Label != null) return known.Label;
         return path.EndsWith(".library-ms", StringComparison.OrdinalIgnoreCase) ? Path.GetFileNameWithoutExtension(path) : path;
@@ -89,7 +89,10 @@ sealed partial class FylrWindow
         }
         if (ControlPanelView.Handles(path))
         {
-            windowsLocationContent.Content = new ControlPanelView(canonical => OpenBrowserWindow(AppletLocation(canonical)));
+            windowsLocationParent = ControlPanelView.ParentPath(path);
+            windowsLocationContent.Content = new ControlPanelView(canonical => OpenBrowserWindow(AppletLocation(canonical)),
+                path, prefs.ControlPanelView, mode => { prefs.ControlPanelView = mode; Save(); },
+                category => Navigate(WindowsLocationPrefix + category));
             return;
         }
         if (OpenedArchive(Location) is { } archive)

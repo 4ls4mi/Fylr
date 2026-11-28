@@ -1,9 +1,10 @@
-<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:fylr="clr-namespace:Fylr">
     <SolidColorBrush x:Key="FylrThemeText" Color="#F0EFF8"/>
     <SolidColorBrush x:Key="FylrThemeWindowFocus" Color="#B795FB"/>
     <SolidColorBrush x:Key="FylrThemeButtonHover" Color="#503972"/>
     <SolidColorBrush x:Key="FylrThemeButtonHoverEdge" Color="#9B75D5"/>
     <SolidColorBrush x:Key="FylrThemeButtonPressed" Color="#634491"/>
+    <SolidColorBrush x:Key="FylrThemeButtonTextHighlight" Color="#F7EAFB"/>
     <SolidColorBrush x:Key="FylrThemeFieldCaret" Color="#DBBFFF"/>
     <SolidColorBrush x:Key="FylrThemeFieldSelection" Color="#644590"/>
     <SolidColorBrush x:Key="FylrThemeMenuFill" Color="#241D35"/>
@@ -114,6 +115,7 @@
         </ControlTemplate.Triggers>
     </ControlTemplate>
     <Style TargetType="Button">
+        <Setter Property="fylr:VividMotion.Enabled" Value="{DynamicResource FylrAnimateHighlights}"/>
         <Setter Property="Foreground" Value="{DynamicResource FylrThemeText}"/>
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="BorderBrush" Value="Transparent"/>
@@ -127,19 +129,36 @@
                 <ControlTemplate TargetType="Button">
                     <Border x:Name="Shape" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7" SnapsToDevicePixels="True">
-                        <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}" RecognizesAccessKey="True"/>
+                        <Grid>
+                            <Border x:Name="VividWash" IsHitTestVisible="False" CornerRadius="7" Opacity="0">
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                        <GradientStop Color="#32F6A8F6" Offset="0"/>
+                                        <GradientStop Color="#00897BFE" Offset=".55"/>
+                                        <GradientStop Color="#2394FBD9" Offset="1"/>
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                            </Border>
+                            <ContentPresenter x:Name="VividContent" Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}" RecognizesAccessKey="True"
+                                              RenderTransformOrigin=".5,.5">
+                                <ContentPresenter.RenderTransform><ScaleTransform ScaleX="1" ScaleY="1"/></ContentPresenter.RenderTransform>
+                            </ContentPresenter>
+                        </Grid>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Shape" Property="Background" Value="{DynamicResource FylrThemeButtonHover}"/>
                             <Setter TargetName="Shape" Property="BorderBrush" Value="{DynamicResource FylrThemeButtonHoverEdge}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource FylrThemeButtonTextHighlight}"/>
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="Shape" Property="Background" Value="{DynamicResource FylrThemeButtonPressed}"/>
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
                             <Setter TargetName="Shape" Property="BorderBrush" Value="{DynamicResource FylrThemeWindowFocus}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource FylrThemeButtonTextHighlight}"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="Shape" Property="Opacity" Value=".45"/>

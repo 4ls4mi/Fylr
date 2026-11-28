@@ -22,6 +22,18 @@ sealed partial class FylrWindow
 
     partial void FillAppearanceOptions(StackPanel appearance)
     {
+        var highlights = new StackPanel();
+        highlights.Children.Add(Toggle("Vivid icons and highlights", prefs.VividHighlights, value =>
+        {
+            prefs.VividHighlights = value;
+            ApplyToBrowsers(window => window.ApplyAccentAppearance());
+        }));
+        highlights.Children.Add(Toggle("Animate highlights", prefs.AnimatedHighlights, value =>
+        {
+            prefs.AnimatedHighlights = value;
+            Application.Current.Resources["FylrAnimateHighlights"] = value;
+        }));
+        appearance.Children.Add(SettingCard("Highlights and motion", "", highlights));
         appearance.Children.Add(BackgroundEffectsOptions());
         appearance.Children.Add(HomeBannerOptions());
         FillIconAndPreviewOptions(appearance);

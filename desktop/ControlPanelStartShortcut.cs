@@ -14,75 +14,184 @@ namespace Fylr
         const string AllControlPanelItems = "::{21EC2020-3AEA-1069-A2DD-08002B30309D}";
         const string ControlPanelCategories = "::{26EE0668-A00A-44D7-9371-BEB064C98683}";
         const string DefaultControlPanel = "::{5399E694-6CE5-4D6C-8FCE-1D8870FDCBA0}";
-        const string Arguments = "--shell-folder \"shell:" + AllControlPanelItems + "\"";
-        const string OwnedDescription = "Control Panel in Fylr";
+        const string ExplorerHome = "::{52205FD8-5DFB-447D-801A-D0B52F2E83E1}";
+        const string BrowseArguments = "--show --this-pc";
+        const string BrowserDescription = "Fylr file browser shortcut";
+        const ushort BrowserHotkey = 0x0645; // Ctrl+Alt+E.
         const uint DesktopAbsoluteParsing = 0x80028000;
+        const uint CreateItem = 0x00000002;
+        const uint DeleteItem = 0x00000004;
         const uint UpdateItem = 0x00002000;
         const uint UnicodePath = 0x0005;
         const int MaximumLinkBytes = 1024 * 1024;
         static readonly Guid ShellLinkClass = new Guid("00021401-0000-0000-C000-000000000046");
+        enum Entry { ControlPanel, FileExplorer }
 
         internal static bool IsAvailable(string launcher, string dataDirectory)
         {
-            return IsAvailable(launcher, WindowsShortcut(), BackupPath(dataDirectory));
+            return IsAvailable(launcher, WindowsShortcut(Entry.ControlPanel), BackupPath(dataDirectory, Entry.ControlPanel));
         }
 
         internal static bool IsEnabled(string launcher, string dataDirectory)
         {
-            return IsEnabled(launcher, WindowsShortcut(), BackupPath(dataDirectory));
+            return IsEnabled(launcher, WindowsShortcut(Entry.ControlPanel), BackupPath(dataDirectory, Entry.ControlPanel));
         }
 
         internal static void SetEnabled(string launcher, string dataDirectory, bool enabled)
         {
-            var shortcut = WindowsShortcut();
+            SetBuiltIn(launcher, dataDirectory, enabled, Entry.ControlPanel);
+        }
+
+        internal static bool IsExplorerAvailable(string launcher, string dataDirectory)
+        {
+            return IsExplorerAvailableAt(launcher, WindowsShortcut(Entry.FileExplorer), BackupPath(dataDirectory, Entry.FileExplorer));
+        }
+
+        internal static bool IsExplorerEnabled(string launcher, string dataDirectory)
+        {
+            return IsExplorerEnabledAt(launcher, WindowsShortcut(Entry.FileExplorer));
+        }
+
+        internal static void SetExplorerEnabled(string launcher, string dataDirectory, bool enabled)
+        {
+            SetBuiltIn(launcher, dataDirectory, enabled, Entry.FileExplorer);
+        }
+
+        // Explicit paths also allow verification without touching the user's Start menu.
+        internal static bool IsExplorerAvailableAt(string launcher, string shortcut, string backup)
+        {
+            return IsAvailable(launcher, shortcut, backup, Entry.FileExplorer);
+        }
+
+        internal static bool IsExplorerEnabledAt(string launcher, string shortcut)
+        {
+            return TryInspect(() => IsPlainFile(shortcut) && IsOwned(shortcut, launcher, Entry.FileExplorer));
+        }
+
+        internal static void SetExplorerEnabledAt(string launcher, string shortcut, string backup, bool enabled)
+        {
+            SetEnabled(launcher, shortcut, backup, enabled, Entry.FileExplorer);
+        }
+
+        internal static bool HasBrowserHotkey(string launcher)
+        {
+            return HasBrowserHotkeyAt(launcher, BrowserShortcut());
+        }
+
+        internal static bool HasBrowserHotkeyAt(string launcher, string shortcut)
+        {
+            return TryInspect(() => IsPlainFile(shortcut) && OwnsBrowserShortcut(shortcut, launcher));
+        }
+
+        internal static void SetBrowserHotkey(string launcher, bool enabled)
+        {
+            SetBrowserHotkeyAt(launcher, BrowserShortcut(), enabled);
+        }
+
+        internal static void SetBrowserHotkeyAt(string launcher, string shortcut, bool enabled)
+        {
+            ChangeShortcuts(() =>
+            {
+                if (string.IsNullOrEmpty(shortcut))
+                {
+                    if (enabled) throw new IOException("Windows could not find your Start menu.");
+                    return;
+                }
+                if (!enabled)
+                {
+                    if (HasBrowserHotkeyAt(launcher, shortcut))
+                    {
+                        File.Delete(shortcut);
+                        SHChangeNotify(DeleteItem, UnicodePath, shortcut, IntPtr.Zero);
+                    }
+                    return;
+                }
+                if (!File.Exists(launcher)) throw new IOException("Windows could not find the installed Fylr launcher.");
+                if (File.Exists(shortcut))
+                {
+                    if (!IsPlainFile(shortcut) || !OwnsBrowserShortcut(shortcut, launcher))
+                        throw new IOException("A different shortcut named Fylr File Browser already exists in Start.");
+                    return;
+                }
+
+                var pending = NewNearbyPath(shortcut);
+                try
+                {
+                    EditLink(pending, launcher, BrowseArguments, BrowserDescription, true, BrowserHotkey);
+                    if (!OwnsBrowserShortcut(pending, launcher)) throw new IOException("Windows could not create the Fylr keyboard shortcut.");
+                    File.Move(pending, shortcut);
+                    SHChangeNotify(CreateItem, UnicodePath, shortcut, IntPtr.Zero);
+                }
+                finally { TryDelete(pending); }
+            });
+        }
+
+        static void SetBuiltIn(string launcher, string dataDirectory, bool enabled, Entry entry)
+        {
+            var shortcut = WindowsShortcut(entry);
             if (string.IsNullOrEmpty(shortcut))
             {
                 if (enabled) throw new IOException("Windows could not find your Start menu.");
                 return;
             }
-            SetEnabled(launcher, shortcut, BackupPath(dataDirectory), enabled);
+            SetEnabled(launcher, shortcut, BackupPath(dataDirectory, entry), enabled, entry);
         }
 
         internal static bool IsAvailable(string launcher, string shortcut, string backup)
         {
+            return IsAvailable(launcher, shortcut, backup, Entry.ControlPanel);
+        }
+
+        static bool IsAvailable(string launcher, string shortcut, string backup, Entry entry)
+        {
             return TryInspect(() =>
             {
                 if (!IsPlainFile(shortcut)) return false;
-                if (IsOwned(shortcut, launcher)) return IsPlainFile(backup) && IsWindowsControlPanel(backup);
-                return IsWindowsControlPanel(shortcut) &&
+                if (IsOwned(shortcut, launcher, entry)) return IsPlainFile(backup) && IsWindowsShortcut(backup, entry);
+                return IsWindowsShortcut(shortcut, entry) &&
                     (!File.Exists(backup) || (IsPlainFile(backup) && SameFile(backup, ReadLink(shortcut))));
             });
         }
 
         internal static bool IsEnabled(string launcher, string shortcut, string backup)
         {
-            return TryInspect(() => IsPlainFile(shortcut) && IsOwned(shortcut, launcher));
+            return TryInspect(() => IsPlainFile(shortcut) && IsOwned(shortcut, launcher, Entry.ControlPanel));
         }
 
         internal static void SetEnabled(string launcher, string shortcut, string backup, bool enabled)
+        {
+            SetEnabled(launcher, shortcut, backup, enabled, Entry.ControlPanel);
+        }
+
+        static void SetEnabled(string launcher, string shortcut, string backup, bool enabled, Entry entry)
+        {
+            ChangeShortcuts(() =>
+            {
+                if (enabled) Redirect(launcher, shortcut, backup, entry);
+                else Restore(launcher, shortcut, backup, entry);
+            });
+        }
+
+        static void ChangeShortcuts(Action change)
         {
             using (var mutex = new Mutex(false, @"Local\FylrControlPanelStartShortcut"))
             {
                 bool locked;
                 try { locked = mutex.WaitOne(TimeSpan.FromSeconds(5)); }
                 catch (AbandonedMutexException) { locked = true; }
-                if (!locked) throw new IOException("Another application is updating the Control Panel shortcut.");
-                try
-                {
-                    if (enabled) Redirect(launcher, shortcut, backup);
-                    else Restore(launcher, shortcut, backup);
-                }
+                if (!locked) throw new IOException("Another Fylr window is updating a Windows shortcut.");
+                try { change(); }
                 finally { mutex.ReleaseMutex(); }
             }
         }
 
-        static void Redirect(string launcher, string shortcut, string backup)
+        static void Redirect(string launcher, string shortcut, string backup, Entry entry)
         {
             if (!File.Exists(launcher)) throw new IOException("Windows could not find the installed Fylr launcher.");
-            if (!IsPlainFile(shortcut)) throw new IOException("Windows could not find the original Control Panel shortcut in Start.");
-            if (IsOwned(shortcut, launcher))
+            if (!IsPlainFile(shortcut)) throw new IOException("Windows could not find the original " + EntryName(entry) + " shortcut in Start.");
+            if (IsOwned(shortcut, launcher, entry))
             {
-                if (!IsPlainFile(backup) || !IsWindowsControlPanel(backup)) throw MissingBackup();
+                if (!IsPlainFile(backup) || !IsWindowsShortcut(backup, entry)) throw MissingBackup(entry);
                 return;
             }
 
@@ -91,40 +200,40 @@ namespace Fylr
             try
             {
                 WriteNew(pending, original);
-                if (!IsWindowsControlPanel(pending))
-                    throw new IOException("The Control Panel shortcut in Start already points to a different destination.");
-                SaveBackup(backup, original);
-                EditLink(pending, launcher);
-                if (!IsOwned(pending, launcher)) throw new IOException("Windows could not create the Fylr Control Panel shortcut.");
+                if (!IsWindowsShortcut(pending, entry))
+                    throw new IOException("The " + EntryName(entry) + " shortcut in Start already points to a different destination.");
+                SaveBackup(backup, original, entry);
+                EditLink(pending, launcher, EntryArguments(entry), EntryDescription(entry), false, null);
+                if (!IsOwned(pending, launcher, entry)) throw new IOException("Windows could not create the Fylr " + EntryName(entry) + " shortcut.");
                 ReplaceShortcut(pending, shortcut, original);
             }
             finally { TryDelete(pending); }
         }
 
-        static void Restore(string launcher, string shortcut, string backup)
+        static void Restore(string launcher, string shortcut, string backup, Entry entry)
         {
-            if (!IsPlainFile(shortcut) || !IsOwned(shortcut, launcher)) return;
-            if (!IsPlainFile(backup)) throw MissingBackup();
+            if (!IsPlainFile(shortcut) || !IsOwned(shortcut, launcher, entry)) return;
+            if (!IsPlainFile(backup)) throw MissingBackup(entry);
             var redirected = ReadLink(shortcut);
             var pending = NewNearbyPath(shortcut);
             try
             {
                 WriteNew(pending, ReadLink(backup));
-                if (!IsWindowsControlPanel(pending)) throw MissingBackup();
-                if (!IsOwned(shortcut, launcher))
-                    throw new IOException("The Control Panel shortcut changed while Fylr was restoring it.");
+                if (!IsWindowsShortcut(pending, entry)) throw MissingBackup(entry);
+                if (!IsOwned(shortcut, launcher, entry))
+                    throw new IOException("The " + EntryName(entry) + " shortcut changed while Fylr was restoring it.");
                 ReplaceShortcut(pending, shortcut, redirected);
                 TryDelete(backup);
             }
             finally { TryDelete(pending); }
         }
 
-        static void SaveBackup(string backup, byte[] original)
+        static void SaveBackup(string backup, byte[] original, Entry entry)
         {
             if (File.Exists(backup))
             {
                 if (!SameFile(backup, original))
-                    throw new IOException("Fylr has a different saved Control Panel shortcut. The current shortcut was preserved.");
+                    throw new IOException("Fylr has a different saved " + EntryName(entry) + " shortcut. The current shortcut was preserved.");
                 return;
             }
             Directory.CreateDirectory(ParentDirectory(backup));
@@ -139,7 +248,7 @@ namespace Fylr
 
         static void ReplaceShortcut(string pending, string shortcut, byte[] expected)
         {
-            if (!SameFile(shortcut, expected)) throw new IOException("The Control Panel shortcut changed while Fylr was updating it.");
+            if (!SameFile(shortcut, expected)) throw new IOException("The Start shortcut changed while Fylr was updating it.");
             File.Replace(pending, shortcut, null);
             SHChangeNotify(UpdateItem, UnicodePath, shortcut, IntPtr.Zero);
         }
@@ -184,7 +293,7 @@ namespace Fylr
 
         static string NewNearbyPath(string filename)
         {
-            return Path.Combine(ParentDirectory(filename), ".fylr-control-panel-" + Guid.NewGuid().ToString("N") + ".lnk");
+            return Path.Combine(ParentDirectory(filename), ".fylr-shortcut-" + Guid.NewGuid().ToString("N") + ".lnk");
         }
 
         static string ParentDirectory(string filename)
@@ -194,20 +303,43 @@ namespace Fylr
             return directory;
         }
 
-        static string WindowsShortcut()
+        static string WindowsShortcut(Entry entry)
         {
             var programs = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
-            return string.IsNullOrEmpty(programs) ? "" : Path.Combine(programs, "System Tools", "Control Panel.lnk");
+            return string.IsNullOrEmpty(programs) ? "" : entry == Entry.ControlPanel
+                ? Path.Combine(programs, "System Tools", "Control Panel.lnk")
+                : Path.Combine(programs, "File Explorer.lnk");
         }
 
-        static string BackupPath(string dataDirectory)
+        static string BrowserShortcut()
         {
-            return Path.Combine(dataDirectory, "Shortcuts", "Control Panel (Windows original).lnk");
+            var programs = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
+            return string.IsNullOrEmpty(programs) ? "" : Path.Combine(programs, "Fylr File Browser.lnk");
         }
 
-        static IOException MissingBackup()
+        static string BackupPath(string dataDirectory, Entry entry)
         {
-            return new IOException("Fylr could not verify its saved copy of the Windows Control Panel shortcut.");
+            return Path.Combine(dataDirectory, "Shortcuts", EntryName(entry) + " (Windows original).lnk");
+        }
+
+        static string EntryName(Entry entry)
+        {
+            return entry == Entry.ControlPanel ? "Control Panel" : "File Explorer";
+        }
+
+        static string EntryDescription(Entry entry)
+        {
+            return EntryName(entry) + " in Fylr";
+        }
+
+        static string EntryArguments(Entry entry)
+        {
+            return entry == Entry.ControlPanel ? "--shell-folder \"shell:" + AllControlPanelItems + "\"" : BrowseArguments;
+        }
+
+        static IOException MissingBackup(Entry entry)
+        {
+            return new IOException("Fylr could not verify its saved copy of the Windows " + EntryName(entry) + " shortcut.");
         }
 
         static void TryDelete(string filename)
@@ -227,15 +359,29 @@ namespace Fylr
             catch (COMException) { return false; }
         }
 
-        static bool IsOwned(string filename, string launcher)
+        static bool IsOwned(string filename, string launcher, Entry entry)
         {
-            return ReadShellLink(filename, link =>
-                string.Equals(ReadText((path, length) => link.GetPath(path, length, IntPtr.Zero, 0)), launcher, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(ReadText(link.GetArguments), Arguments, StringComparison.Ordinal) &&
-                string.Equals(ReadText(link.GetDescription), OwnedDescription, StringComparison.Ordinal));
+            return ReadShellLink(filename, link => MatchesTarget(link, launcher, EntryArguments(entry), EntryDescription(entry)));
         }
 
-        static bool IsWindowsControlPanel(string filename)
+        static bool OwnsBrowserShortcut(string filename, string launcher)
+        {
+            return ReadShellLink(filename, link =>
+            {
+                ushort hotkey;
+                return MatchesTarget(link, launcher, BrowseArguments, BrowserDescription) &&
+                    link.GetHotkey(out hotkey) == 0 && hotkey == BrowserHotkey;
+            });
+        }
+
+        static bool MatchesTarget(IShellLink link, string launcher, string arguments, string description)
+        {
+            return string.Equals(ReadText((path, length) => link.GetPath(path, length, IntPtr.Zero, 0)), launcher, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(ReadText(link.GetArguments), arguments, StringComparison.Ordinal) &&
+                string.Equals(ReadText(link.GetDescription), description, StringComparison.Ordinal);
+        }
+
+        static bool IsWindowsShortcut(string filename, Entry entry)
         {
             return ReadShellLink(filename, link =>
             {
@@ -247,6 +393,7 @@ namespace Fylr
                     if (link.GetIdList(out idList) != 0 || idList == IntPtr.Zero ||
                         SHGetNameFromIDList(idList, DesktopAbsoluteParsing, out name) < 0 || name == IntPtr.Zero) return false;
                     var target = Marshal.PtrToStringUni(name);
+                    if (entry == Entry.FileExplorer) return string.Equals(target, ExplorerHome, StringComparison.OrdinalIgnoreCase);
                     return string.Equals(target, DefaultControlPanel, StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(target, AllControlPanelItems, StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(target, ControlPanelCategories, StringComparison.OrdinalIgnoreCase) ||
@@ -271,17 +418,18 @@ namespace Fylr
             finally { Marshal.FinalReleaseComObject(link); }
         }
 
-        static void EditLink(string filename, string launcher)
+        static void EditLink(string filename, string launcher, string arguments, string description, bool create, ushort? hotkey)
         {
             var link = NewShellLink();
             try
             {
                 var file = (IPersistFile)link;
-                file.Load(filename, 2);
+                if (!create) file.Load(filename, 2);
                 Marshal.ThrowExceptionForHR(link.SetPath(launcher));
-                Marshal.ThrowExceptionForHR(link.SetArguments(Arguments));
-                Marshal.ThrowExceptionForHR(link.SetDescription(OwnedDescription));
+                Marshal.ThrowExceptionForHR(link.SetArguments(arguments));
+                Marshal.ThrowExceptionForHR(link.SetDescription(description));
                 Marshal.ThrowExceptionForHR(link.SetWorkingDirectory(ParentDirectory(launcher)));
+                if (hotkey.HasValue) Marshal.ThrowExceptionForHR(link.SetHotkey(hotkey.Value));
                 file.Save(filename, true);
             }
             finally { Marshal.FinalReleaseComObject(link); }
@@ -315,8 +463,8 @@ namespace Fylr
             [PreserveSig] int SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string directory);
             [PreserveSig] int GetArguments([MarshalAs(UnmanagedType.LPWStr)] StringBuilder value, int length);
             [PreserveSig] int SetArguments([MarshalAs(UnmanagedType.LPWStr)] string arguments);
-            void GetHotkey();
-            void SetHotkey();
+            [PreserveSig] int GetHotkey(out ushort hotkey);
+            [PreserveSig] int SetHotkey(ushort hotkey);
             void GetShowCommand();
             void SetShowCommand();
             void GetIconLocation();

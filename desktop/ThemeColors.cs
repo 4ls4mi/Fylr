@@ -17,8 +17,21 @@ static class ThemeColors
 {
     public const string DefaultAccent = "#C6AAFF";
     static readonly Color DefaultColor = Parse(DefaultAccent);
-    static readonly Dictionary<string, (Color Original, ThemeColorSource Source, SolidColorBrush Brush)> BrushesByColor = new(StringComparer.OrdinalIgnoreCase);
+    static readonly Dictionary<string, (Color Original, Color? Vivid, ThemeColorSource Source, SolidColorBrush Brush)> BrushesByColor = new(StringComparer.OrdinalIgnoreCase);
     static Color accent = DefaultColor;
+    internal static bool Vivid { get; set; } = true;
+
+    static readonly Dictionary<string, Color> VividHighlightColors = new()
+    {
+        ["FylrThemeWindowFocus"] = Parse("#E9C2FF"),
+        ["FylrThemeButtonHover"] = Parse("#583C87"),
+        ["FylrThemeButtonHoverEdge"] = Parse("#BA8BFA"),
+        ["FylrThemeButtonPressed"] = Parse("#703DA2"),
+        ["FylrThemeButtonTextHighlight"] = Parse("#FFF1FB"),
+        ["FylrThemeFieldSelection"] = Parse("#7650AB"),
+        ["FylrThemeToggleEnabled"] = Parse("#7C4CAF"),
+        ["FylrThemeToggleEnabledEdge"] = Parse("#BF8BF5"),
+    };
 
     sealed class ThemeColorSource : DependencyObject
     {
@@ -35,28 +48,40 @@ static class ThemeColors
 
     public static Color Parse(string value) => (Color)ColorConverter.ConvertFromString(value);
 
-    public static SolidColorBrush Brush(string value)
+    public static SolidColorBrush Brush(string value) => IconBrush(value, null);
+
+    internal static SolidColorBrush IconBrush(string baseline, string? vivid)
     {
-        if (BrushesByColor.TryGetValue(value, out var entry)) return entry.Brush;
-        var original = Parse(value);
-        var source = new ThemeColorSource { Value = Tint(original) };
+        var key = vivid == null ? baseline : baseline + "|" + vivid;
+        if (BrushesByColor.TryGetValue(key, out var entry)) return entry.Brush;
+        var original = Parse(baseline);
+        Color? vibrant = vivid == null ? null : Parse(vivid);
+        var source = new ThemeColorSource { Value = BrushColor(original, vibrant) };
         var brush = new SolidColorBrush();
         // A live color binding keeps shared brushes mutable when WPF seals a Style that uses them.
         BindingOperations.SetBinding(brush, SolidColorBrush.ColorProperty,
             new Binding { Source = source, Path = new PropertyPath(ThemeColorSource.ValueProperty), Mode = BindingMode.OneWay });
-        BrushesByColor.Add(value, (original, source, brush));
+        BrushesByColor.Add(key, (original, vibrant, source, brush));
         return brush;
     }
+
+    static Color BrushColor(Color original, Color? vivid) =>
+        Vivid && !SystemParameters.HighContrast && vivid is Color color ? color : Tint(original);
 
     public static void Apply(string value, ResourceDictionary resources)
     {
         accent = Parse(Normalize(value));
-        foreach (var (original, source, _) in BrushesByColor.Values) source.Value = Tint(original);
+        foreach (var (original, vivid, source, _) in BrushesByColor.Values) source.Value = BrushColor(original, vivid);
         foreach (var defaults in resources.MergedDictionaries)
         {
             foreach (var key in defaults.Keys.OfType<string>().Where(key => key.StartsWith("FylrTheme", StringComparison.Ordinal)))
             {
-                if (defaults[key] is SolidColorBrush brush) resources[key] = new SolidColorBrush(Tint(brush.Color));
+                if (defaults[key] is SolidColorBrush brush)
+                {
+                    var color = Vivid && !SystemParameters.HighContrast && VividHighlightColors.TryGetValue(key, out var highlight)
+                        ? highlight : brush.Color;
+                    resources[key] = new SolidColorBrush(Tint(color));
+                }
                 else if (defaults[key] is Color color) resources[key] = Tint(color);
             }
         }
@@ -200,6 +225,8 @@ sealed partial class FylrWindow
 
     void RefreshAccentPalette()
     {
+        ThemeColors.Vivid = prefs.VividHighlights;
+        Application.Current.Resources["FylrAnimateHighlights"] = prefs.AnimatedHighlights;
         ThemeColors.Apply(prefs.AccentColor, Application.Current.Resources);
         backdropShade = MakeBackdropShade();
     }

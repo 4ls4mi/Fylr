@@ -42,6 +42,7 @@ sealed partial class FylrWindow
             "MICROSOFT.DEVICEMANAGER" => BuildDeviceManagerApplet(),
             "MICROSOFT.BITLOCKERDRIVEENCRYPTION" => BuildBitLockerApplet(),
             "MICROSOFT.WINDOWSFIREWALL" or "MICROSOFT.WINDOWSDEFENDERFIREWALL" => BuildFirewallApplet(),
+            "MICROSOFT.INTERNETOPTIONS" => BuildInternetOptionsApplet(),
             _ => BuildAdditionalControlPanelApplet(applet.Canonical) ?? BuildSystemApplet(applet.Canonical)
         };
 
@@ -63,7 +64,7 @@ sealed partial class FylrWindow
         var page = PageBody();
         page.Children.Add(identity);
         if (controls != null) page.Children.Add(controls);
-        page.Children.Add(windows);
+        if (canonical != "MICROSOFT.MOUSE") page.Children.Add(windows);
         return new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     }
 
@@ -126,7 +127,10 @@ sealed partial class FylrWindow
             return success;
         });
         pageAtATime.IsEnabled = linesValue.HasValue;
-        return controls;
+        var sections = new StackPanel();
+        sections.Children.Add(AppletSection("Primary button, pointer speed, and vertical wheel", controls));
+        sections.Children.Add(BuildAdvancedWindowsMouse());
+        return sections;
     }
 
     FrameworkElement BuildKeyboardApplet()
