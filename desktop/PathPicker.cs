@@ -3,11 +3,12 @@ using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Threading.Tasks;
+using System.Windows.Threading;
 
 namespace Fylr;
 
@@ -51,12 +52,17 @@ sealed partial class FylrWindow
         string? saveName = null, Window? owner = null) =>
         ChoosePickerPaths(title, initialDirectory, filters, saveName, owner)?[0];
 
-    string[]? ChooseFilesForExternalDialog(string? initialDirectory, string[] extensions, bool allowMultiple, IntPtr owner) =>
-        ChoosePickerPaths(allowMultiple ? "Select files with Fylr" : "Select a file with Fylr", initialDirectory,
-            [("Files", extensions)], allowMultiple: allowMultiple, externalOwner: owner);
+    string[]? ChooseFilesForExternalDialog(string? initialDirectory, string[] extensions, bool allowMultiple, IntPtr owner)
+    {
+        using var hidden = HiddenOpenDialog.TryHide(owner);
+        if (hidden == null) return null;
+        return ChoosePickerPaths(allowMultiple ? "Select files with Fylr" : "Select a file with Fylr", initialDirectory,
+            [("Files", extensions)], allowMultiple: allowMultiple, externalOwner: owner, hiddenOwner: hidden);
+    }
 
     string[]? ChoosePickerPaths(string title, string? initialDirectory, (string Label, string[] Extensions)[] filters,
-        string? saveName = null, Window? owner = null, bool allowMultiple = false, IntPtr? externalOwner = null)
+        string? saveName = null, Window? owner = null, bool allowMultiple = false, IntPtr? externalOwner = null,
+        HiddenOpenDialog? hiddenOwner = null)
     {
         var saving = saveName != null;
         var chooseFolder = !saving && filters.Length == 0;
@@ -132,6 +138,16 @@ sealed partial class FylrWindow
 
         var dialog = PickerWindow(title, content, 780, 550, owner ?? (saving || externalOwner.HasValue ? null : this),
             nativeOwner: externalOwner.GetValueOrDefault());
+        if (hiddenOwner != null)
+        {
+            var visibilityCheck = new DispatcherTimer(DispatcherPriority.Background, dialog.Dispatcher)
+            {
+                Interval = TimeSpan.FromMilliseconds(150)
+            };
+            visibilityCheck.Tick += (_, _) => { if (!hiddenOwner.IsActive) dialog.Close(); };
+            dialog.Loaded += (_, _) => visibilityCheck.Start();
+            dialog.Closed += (_, _) => visibilityCheck.Stop();
+        }
         dialog.MinWidth = 430;
         dialog.MinHeight = 330;
         var confirm = PickerAction(saving ? "\uE74E" : chooseFolder ? "\uE8B7" : "\uE8E5",

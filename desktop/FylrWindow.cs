@@ -160,6 +160,8 @@ sealed partial class FylrWindow : Window
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Length != 0 && args[0] == "--restore-hidden-open-dialog")
+            return HiddenOpenDialog.RunRestoreGuard(args);
         if (args.Length != 0 && args[0] == "--open-associated")
         {
             if (args is not [_, var path] || !Path.IsPathFullyQualified(path) || !File.Exists(path)) return 2;

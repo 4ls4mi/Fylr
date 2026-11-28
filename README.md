@@ -52,7 +52,7 @@ Fylr can open folders and This PC from supported Windows launch points. Setup an
 
 The sidebar includes the Recycle Bin, Printers, Windows Network, and Windows Libraries. Use **Choose ZIP and Windows library defaults** to manage those two file types in Windows Settings. Apps with explicit Fylr integration can open its themed save picker.
 
-Enable **Use Fylr for supported Windows Open dialogs** under **Settings → Default file manager**. Fylr stays in the background and shows its picker over a compatible standard Windows Open dialog. Select files and choose **Open** to send your selection to the original app. Choose **Use Windows picker** or press Esc to return to the original dialog. This covers compatible English-language dialogs with the standard **Open** button. Apps with custom pickers or other dialog types continue to handle them directly. Choose **Exit Fylr** in the main menu to stop the background watcher.
+Enable **Use Fylr for supported Windows Open dialogs** under **Settings → Default file manager**. Fylr stays in the background and hides compatible Windows Open dialogs while you browse in its picker. Select files and choose **Open** to send your selection to the original app. Choose **Use Windows picker** or press Esc to reveal the original dialog. This covers compatible English-language dialogs with the standard **Open** button. Apps with custom pickers or other dialog types continue to handle them directly. Choose **Exit Fylr** in the main menu to stop the background watcher.
 
 ![The Fylr Control Panel with its own applet icons and view selector](docs/media/control-panel.png)
 
