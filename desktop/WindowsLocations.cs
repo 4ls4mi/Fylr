@@ -24,7 +24,12 @@ sealed partial class FylrWindow
         ("shell:NetworkPlacesFolder", "Windows Network", "\uE968"),
         ("shell:Libraries", "Windows Libraries", "\uE8F1")
     ];
-    readonly ContentControl windowsLocationContent = new() { Visibility = Visibility.Collapsed };
+    readonly ContentControl windowsLocationContent = new()
+    {
+        Visibility = Visibility.Collapsed,
+        HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        VerticalContentAlignment = VerticalAlignment.Stretch
+    };
     readonly Dictionary<string, Task<WindowsNamespaceResult>> windowsLocationLoads = new(StringComparer.OrdinalIgnoreCase);
     string? shownWindowsLocation;
     string? windowsLocationParent;
