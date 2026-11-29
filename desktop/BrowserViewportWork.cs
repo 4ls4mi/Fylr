@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -17,6 +18,7 @@ sealed partial class FylrWindow
     readonly List<ViewportRequest> outsideViewport = [];
     DispatcherOperation? viewportWorkDispatch;
     int viewportWorkActive;
+    string? captureWorkFailure;
 
     void InitializeViewportWork()
     {
@@ -140,6 +142,14 @@ sealed partial class FylrWindow
     async Task CompleteViewportWork(Func<Task> load)
     {
         try { await load(); }
+        catch (Exception error) when (visualTest)
+        {
+            // Only method/type names are included; exception messages may contain filesystem paths.
+            var cause = error.GetBaseException();
+            var method = new System.Diagnostics.StackTrace(cause, false).GetFrames()?
+                .Select(frame => frame.GetMethod()).FirstOrDefault(frame => frame?.DeclaringType?.Namespace == "Fylr");
+            captureWorkFailure ??= $"{cause.GetType().Name} at {method?.DeclaringType?.Name}.{method?.Name}";
+        }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or OperationCanceledException) { }
         finally
         {

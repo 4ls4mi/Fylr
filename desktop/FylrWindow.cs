@@ -1095,16 +1095,16 @@ sealed partial class FylrWindow : Window
             drawnItems.Count == expected.Length && expected.All(name => drawnItems.ContainsKey(Path.Combine(Location, name)));
         info.WriteLine($"View={CurrentView}; fixture={fixture}; listed={visible.Count}; drawn={drawnItems.Count}");
         info.WriteLine($"Root={root.RenderSize}; viewport={scroll.RenderSize}; visible={scroll.IsVisible}; queued={viewportWork.Count}; active={viewportWorkActive}; deferred={outsideViewport.Count}");
+        if (captureWorkFailure != null) info.WriteLine($"Artwork callback failure: {captureWorkFailure}");
         if (!fixture) return;
         foreach (var name in expected)
         {
             var entryPath = Path.Combine(Location, name);
             var panel = drawnItems[entryPath];
             var bounds = panel.TransformToAncestor(root).TransformBounds(new Rect(panel.RenderSize));
-            var source = panel is MaterialTile { Artwork: Grid art }
-                ? art.Children.OfType<Image>().FirstOrDefault()?.Source as DrawingImage : null;
-            var image = (source?.Drawing as DrawingGroup)?.Children.OfType<GeometryDrawing>()
-                .Select(layer => layer.Brush).OfType<ImageBrush>().FirstOrDefault()?.ImageSource as BitmapSource;
+            var image = panel is MaterialTile { Artwork: Grid art }
+                ? art.Children.OfType<System.Windows.Shapes.Path>().Select(layer => layer.Fill)
+                    .OfType<ImageBrush>().FirstOrDefault()?.ImageSource as BitmapSource : null;
             var task = folderIcons.Peek(entryPath);
             var resolution = task == null ? "not requested" : task.IsCompletedSuccessfully
                 ? task.Result is BitmapSource bitmap ? Describe(bitmap) : "no custom image"

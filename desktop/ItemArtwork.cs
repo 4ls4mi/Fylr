@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -28,7 +27,6 @@ sealed partial class FylrWindow
     static readonly Geometry VioletFacet = ArtworkGeometry("M 73,96 L 98,71 V 96 Z");
 
     static readonly Dictionary<(string Style, bool Folder, bool Alternate), DrawingImage> MaterialFaces = new();
-    static readonly ConditionalWeakTable<ImageSource, Dictionary<(string Style, bool Folder, bool Alternate), DrawingImage>> CustomMaterialFaces = new();
     static readonly EnumerationOptions VisiblePreviewFiles = new()
     {
         AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint,
@@ -91,11 +89,10 @@ sealed partial class FylrWindow
         return (hash & 1) == 0;
     }
 
-    static DrawingImage MaterialFace(string style, bool folder, ImageSource? custom = null, bool alternate = false)
+    static DrawingImage MaterialFace(string style, bool folder, bool alternate = false)
     {
-        var faces = custom == null ? MaterialFaces : CustomMaterialFaces.GetOrCreateValue(custom);
         var key = (style, folder, alternate);
-        if (faces.TryGetValue(key, out var cached)) return cached;
+        if (MaterialFaces.TryGetValue(key, out var cached)) return cached;
         var palette = TileStyles.Palette(style);
         var accent = ThemeColors.Parse(palette.Accent);
         var face = ThemeColors.Parse(palette.Face);
@@ -140,12 +137,6 @@ sealed partial class FylrWindow
                 pen.DrawGeometry(fill, new Pen(new SolidColorBrush(trim), ink ? 1.45 : .8), pocket);
                 pen.DrawGeometry(new SolidColorBrush(Blend(light, accent, .5, ink ? (byte)16 : (byte)44)), null, GlassReflection);
                 if (violet) pen.DrawGeometry(new SolidColorBrush(Blend(accent, light, .4, 66)), null, VioletFacet);
-                if (custom != null)
-                {
-                    // The image fills the same complete outline, including the tab. Its alpha reveals the material beneath it.
-                    pen.DrawGeometry(new ImageBrush(custom) { Stretch = Stretch.UniformToFill }, null, silhouette);
-                    pen.DrawGeometry(new LinearGradientBrush(Colors.Transparent, Color.FromArgb(150, 9, 11, 17), 90), null, silhouette);
-                }
             }
             else
             {
@@ -157,8 +148,26 @@ sealed partial class FylrWindow
         }
         var drawing = new DrawingImage(surface);
         drawing.Freeze();
-        faces[key] = drawing;
+        MaterialFaces[key] = drawing;
         return drawing;
+    }
+
+    static void ShowFolderCover(Grid art, string style, ImageSource picture, Stretch stretch)
+    {
+        var silhouette = style == TileStyles.InkAndEnamel ? InkFolder : SoftFolder;
+        // Paint the decoded artwork directly onto the live folder shape. Transparent ICO pixels
+        // reveal the shared material beneath it, including the folder tab.
+        art.Children.Add(new System.Windows.Shapes.Path
+        {
+            Data = silhouette, Stretch = stretch, IsHitTestVisible = false,
+            Fill = new ImageBrush(picture) { Stretch = Stretch.UniformToFill }
+        });
+        if (stretch == Stretch.Fill)
+            art.Children.Add(new System.Windows.Shapes.Path
+            {
+                Data = silhouette, Stretch = stretch, IsHitTestVisible = false,
+                Fill = new LinearGradientBrush(Colors.Transparent, Color.FromArgb(145, 9, 11, 17), 90)
+            });
     }
 
     static Viewbox FolderStylePreview(string style, double width, double height) => new()
@@ -191,7 +200,6 @@ sealed partial class FylrWindow
                 picture = await cache.Get(entry.Path, () => PreviewWork(() => entry.Folder
                     ? ReadWindowsFolderIcon(entry.Path) : ReadNativeFileLogo(entry.Path)));
             }
-            if (!host.IsLoaded) return;
             bool stock = false;
             if (picture == null && stockFallback)
             {
@@ -199,7 +207,19 @@ sealed partial class FylrWindow
                 picture = await systemIcons.Get(entry.Folder ? "stock:folder" : "default:" + entry.Path, () =>
                     PreviewWork<ImageSource?>(() => entry.Folder ? Native.StockFolderIcon() : Native.SystemIcon(entry.Path, 64)));
             }
-            if (host.IsLoaded && picture != null) display(picture, stock);
+            if (picture == null) return;
+            void Apply()
+            {
+                if (host.IsLoaded) display(picture, stock);
+                else host.Loaded += ShowAfterLoad;
+            }
+            void ShowAfterLoad(object sender, RoutedEventArgs args)
+            {
+                host.Loaded -= ShowAfterLoad;
+                display(picture, stock);
+            }
+            if (host.Dispatcher.CheckAccess()) Apply();
+            else await host.Dispatcher.InvokeAsync(Apply);
         });
     }
 
@@ -220,7 +240,8 @@ sealed partial class FylrWindow
         ResolveArtwork(entry, host, true, (picture, stock) =>
         {
             if (host.Children.Count > 1) host.Children.RemoveAt(1);
-            graphic.Source = entry.Folder && !stock ? MaterialFace(style, true, picture, AlternateFace(entry)) : picture;
+            if (entry.Folder && !stock) ShowFolderCover(host, style, picture, Stretch.Uniform);
+            else graphic.Source = picture;
         });
         return host;
     }
@@ -318,7 +339,7 @@ sealed partial class FylrWindow
         };
         ResolveArtwork(entry, frame, false, (source, _) =>
         {
-            if (entry.Folder) { picture.Source = MaterialFace(style, true, source, AlternateFace(entry)); return; }
+            if (entry.Folder) { ShowFolderCover(art, style, source, Stretch.Fill); return; }
             // Keep the embedded logo's alpha silhouette and natural proportions; reserve its own caption area.
             if (art.Children.Count > 1) art.Children.RemoveAt(1);
             picture.Source = source;
