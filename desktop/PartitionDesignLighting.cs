@@ -183,7 +183,7 @@ internal sealed partial class PartitionLighting
         switch (style)
         {
             case PartitionStyles.Beacon:
-                Trace(dc, Polyline(new(9, 1.8), new(Math.Max(10, w * .41), 1.8)), reflection, 1.25);
+                Trace(dc, Polyline(new(9, 2.15), new(12, 1.65), new(Math.Max(13, w * .41), 1.65)), reflection, 1.25);
                 dc.DrawGeometry(null, Stroke(hot, .9), Polyline(new(9, 5.3), new(13, 5.3)));
                 dc.DrawGeometry(null, Stroke(color, .85), Polyline(new(9, 10), new(12, 10)));
                 return true;
