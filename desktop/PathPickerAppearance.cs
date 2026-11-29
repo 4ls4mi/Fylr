@@ -146,6 +146,7 @@ sealed partial class FylrWindow
         dialog.StateChanged += (_, _) => QueueBackdrop();
         dialog.Closed += (_, _) => pendingBackdrop?.Abort();
         Paint(nativeBackdrop: false);
+        AttachInteractionFeedback(dialog);
         return dialog;
 
         void RefreshVideo(MediaElement video) =>

@@ -76,16 +76,11 @@ sealed partial class FylrWindow
         };
         return new BrowserListItem
         {
-            Child = line, Background = Brushes.Transparent, MinHeight = 35,
+            Child = line, Background = Brushes.Transparent, BorderBrush = Brushes.Transparent,
+            BorderThickness = new Thickness(2, 0, 0, 0), MinHeight = 35,
             SnapsToDevicePixels = true
         };
     }
 
     sealed class BrowserListItem : Border { }
-
-    static void PaintBrowserListItem(Border row, bool selected, bool hovered)
-    {
-        row.Background = SystemParameters.HighContrast && selected ? SystemColors.HighlightBrush :
-            selected ? BrushOf("#53616D77") : hovered ? BrushOf("#263F4E58") : Brushes.Transparent;
-    }
 }

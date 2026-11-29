@@ -133,8 +133,8 @@ sealed partial class FylrWindow
 
     void ApplySurfaceTheme()
     {
+        RefreshInteractionBrushes();
         Resources["HomeDriveFill"] = SurfaceBrush("#28282D", "#5137363E");
-        Resources["HomeDriveHoverFill"] = SurfaceBrush("#34343A", "#823F4049");
         foreach (var (panel, solid, tint) in frameSurfaces) panel.Background = SurfaceBrush(solid, tint);
         ApplyFieldTheme(Application.Current.Resources, CanBlend);
     }

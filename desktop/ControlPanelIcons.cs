@@ -216,6 +216,28 @@ internal static class ControlPanelIcons
             "M 11,16 H 21 V 21 H 11 Z M 14,16 V 14 H 18 V 16 M 16,18 V 19"),
     };
 
+    internal static ImageSource SidebarMark(string id, Color main, Color secondary)
+    {
+        var symbol = Symbols[id];
+        var outline = Geometry.Parse(symbol.Outline);
+        var detail = Geometry.Parse(symbol.Detail);
+        var neon = new SolidColorBrush(main);
+        var reflected = new LinearGradientBrush(Colors.White, secondary, 80);
+        var halo = new SolidColorBrush(Color.FromArgb(52, main.R, main.G, main.B));
+        var drawing = new DrawingGroup();
+        using (var dc = drawing.Open())
+        {
+            dc.DrawRectangle(Brushes.Transparent, null, new Rect(3, 3, 26, 26));
+            dc.DrawGeometry(null, Stroke(halo, 5.8), outline);
+            dc.DrawGeometry(null, Stroke(neon, 2), outline);
+            dc.DrawGeometry(null, Stroke(reflected, 1.7), detail);
+        }
+        drawing.Freeze();
+        var image = new DrawingImage(drawing);
+        image.Freeze();
+        return image;
+    }
+
     internal static ImageSource Create(string appletId) => CreateVariant(appletId, appletId);
 
     internal static ImageSource CreateVariant(string appletId, string paletteKey)

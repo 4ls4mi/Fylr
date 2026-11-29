@@ -1,6 +1,7 @@
 using System;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 
 namespace Fylr;
@@ -8,14 +9,18 @@ namespace Fylr;
 sealed partial class FylrWindow
 {
     bool ConfirmAction(string title, string subject, string detail, string action, string glyph,
-        bool destructive = false, ImageSource? artwork = null)
+        bool destructive = false, ImageSource? artwork = null, bool primaryIsDefault = false)
     {
         var body = ConfirmationText(subject, detail, glyph, destructive, artwork);
-        return ActionDialog(title, body, action, glyph, destructive, artwork: artwork).ShowDialog() == true;
+        PlayFeedback(FeedbackCue.Question);
+        var accepted = ActionDialog(title, body, action, glyph, destructive, artwork: artwork, primaryIsDefault: primaryIsDefault).ShowDialog() == true;
+        if (!accepted) PlayFeedback(FeedbackCue.Cancel);
+        return accepted;
     }
 
     void ShowActionMessage(string title, string message)
     {
+        PlayFeedback(FeedbackCue.Question);
         var body = ConfirmationText(message, "", "\uE946");
         ActionDialog(title, body, "OK", "\uE73E", acknowledgeOnly: true).ShowDialog();
     }
@@ -88,7 +93,17 @@ sealed partial class FylrWindow
         }
         accept.IsDefault = acknowledgeOnly || primaryIsDefault;
         accept.IsCancel = acknowledgeOnly;
-        actions.Children.Add(accept);
+        if (destructive && primaryIsDefault)
+        {
+            var accent = ThemeColors.TextBrush(TileStyles.Palette(prefs.TileStyle).Highlight);
+            var ring = new Border { CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1.5),
+                BorderBrush = accent, Padding = new Thickness(2), Child = accept };
+            actions.Children.Add(ring);
+            accept.IsKeyboardFocusWithinChanged += (_, _) => ring.BorderBrush =
+                accept.IsKeyboardFocusWithin ? accent : Brushes.Transparent;
+            FocusManager.SetFocusedElement(dialog, accept);
+        }
+        else actions.Children.Add(accept);
         dialog.Loaded += (_, _) => focused.Focus();
         return dialog;
     }

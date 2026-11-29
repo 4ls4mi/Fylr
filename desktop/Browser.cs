@@ -310,7 +310,7 @@ sealed partial class FylrWindow
         if (BuildHomeBanner() is { } banner) body.Children.Add(banner);
         body.Children.Add(Section("Drives & storage", $"{drives.Count} {(drives.Count == 1 ? "drive" : "drives")}"));
         if (drives.Count == 0) body.Children.Add(EmptyState("\uEDA2", "No drives are available", ""));
-        else if (CurrentView == "Tiles")
+        else
         {
             const double preferredSlot = 310;
             const double minimumSlot = 235;
@@ -324,11 +324,6 @@ sealed partial class FylrWindow
             foreach (var drive in drives) cards.Children.Add(DriveCard(drive));
             body.Children.Add(cards);
         }
-        else
-        {
-            body.Children.Add(FileLayout(drives.Select(d => ReadItem(d.Name) ?? new FileEntry(d.Name, LabelFor(d.Name), true, 0, DateTime.MinValue, "Drive")), CurrentView, true));
-        }
-
         var favoritesSection = Section("Favourites");
         favoritesSection.Margin = new Thickness(0, 17, 0, 8);
         body.Children.Add(favoritesSection);
@@ -414,33 +409,39 @@ sealed partial class FylrWindow
         At(details, caption, 1, 1);
 
         var panel = new Grid { ClipToBounds = true };
-        panel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(4) });
+        panel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
         panel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         if (total > 0)
         {
             var accent = PartitionAccent(drives.IndexOf(drive), ratio);
-            if (Math.Round(ratio * 100) > 0 && !SystemParameters.HighContrast)
-            {
-                var light = PartitionLight(accent, 148, 36);
-                light.Margin = new Thickness(0, 0, 0, 14);
-                At(panel, light, 0, 1);
-            }
-            var meter = PartitionLed(ratio, accent);
-            meter.Margin = new Thickness(0, 3, 0, 3);
+            var meter = PartitionLed(ratio, accent, 8);
             At(panel, meter, 0, 0);
         }
         At(panel, details, 0, 1);
         var frame = Pill(panel, Clear, 9);
         frame.SetResourceReference(Border.BackgroundProperty, "HomeDriveFill");
         frame.MinHeight = 64;
+        frame.SizeChanged += (_, e) =>
+            frame.Clip = new RectangleGeometry(new Rect(e.NewSize), frame.CornerRadius.TopLeft, frame.CornerRadius.TopLeft);
         frame.Margin = new Thickness(0, 0, 12, 9);
         frame.Cursor = Cursors.Hand;
         frame.ToolTip = "Open " + drive.Name;
+        frame.Focusable = true;
+        AutomationProperties.SetName(frame, title.Text);
+        frame.KeyDown += (_, e) =>
+        {
+            if (e.Key is not (Key.Enter or Key.Space)) return;
+            e.Handled = true;
+            Navigate(drive.Name);
+        };
         frame.ContextMenu = ItemMenu(drive.Name);
         ConfigureDrop(frame, () => drive.IsReady ? drive.Name : null);
         frame.MouseLeftButtonDown += (_, e) => { if (e.OriginalSource is not FrameworkElement f || FindButton(f) == null) Navigate(drive.Name); };
-        frame.MouseEnter += (_, _) => frame.SetResourceReference(Border.BackgroundProperty, "HomeDriveHoverFill");
-        frame.MouseLeave += (_, _) => frame.SetResourceReference(Border.BackgroundProperty, "HomeDriveFill");
+        void PaintCard() => frame.SetResourceReference(Border.BackgroundProperty,
+            frame.IsMouseOver || frame.IsKeyboardFocusWithin ? "FylrItemHover" : "HomeDriveFill");
+        frame.MouseEnter += (_, _) => PaintCard();
+        frame.MouseLeave += (_, _) => PaintCard();
+        frame.IsKeyboardFocusWithinChanged += (_, _) => PaintCard();
         return frame;
     }
 
@@ -467,12 +468,6 @@ sealed partial class FylrWindow
         {
             var ratio = Math.Clamp((double)(total - free) / total, 0, 1);
             var accent = PartitionAccent(drives.IndexOf(drive), ratio);
-            if (Math.Round(ratio * 100) > 0 && !SystemParameters.HighContrast)
-            {
-                var wash = PartitionLight(accent, 98, 23);
-                Grid.SetColumnSpan(wash, 2);
-                At(readout, wash, 0, 0);
-            }
             var led = PartitionLed(ratio, accent);
             led.Height = 24;
             At(readout, led, 0, 0);
@@ -837,21 +832,19 @@ sealed partial class FylrWindow
 
     static void PaintSelectionState(Border panel, bool selected, bool hovered)
     {
-        if (panel is BrowserListItem)
-        {
-            PaintBrowserListItem(panel, selected, hovered);
-            return;
-        }
         if (panel is MaterialTile tile)
         {
             tile.Highlight(selected, hovered);
+            if (!SystemParameters.HighContrast) return; // The artwork paints its own contour.
+        }
+        if (!selected && !hovered)
+        {
+            panel.Background = Clear;
+            panel.BorderBrush = Clear;
             return;
         }
-        var vivid = ThemeColors.Vivid && !SystemParameters.HighContrast;
-        panel.Background = selected ? ThemeBrush(vivid ? "#83523B9A" : "#694F376F") :
-            hovered ? ThemeBrush(vivid ? "#484D3A86" : "#373E2E5C") : Clear;
-        panel.BorderBrush = selected ? ThemeBrush(vivid ? "#E2D6AFFF" : "#A9C6AAFF") :
-            hovered ? ThemeBrush(vivid ? "#A8AD83F9" : "#698E6BBF") : Clear;
+        panel.SetResourceReference(Border.BackgroundProperty, selected ? "FylrItemSelected" : "FylrItemHover");
+        panel.SetResourceReference(Border.BorderBrushProperty, selected ? "FylrItemSelectedEdge" : "FylrItemHoverEdge");
     }
 
     void RefreshSelection()

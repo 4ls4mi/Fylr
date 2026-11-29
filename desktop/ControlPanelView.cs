@@ -100,7 +100,7 @@ sealed class ControlPanelView : DockPanel
         AutomationProperties.SetName(picker, "View by");
         AutomationProperties.SetAutomationId(picker, "Fylr.ControlPanel.ViewBy");
         var viewLabel = new Label { Content = "View by", Target = picker, VerticalAlignment = VerticalAlignment.Center };
-        viewLabel.SetResourceReference(Control.ForegroundProperty, "FylrThemeText");
+        viewLabel.SetResourceReference(Control.ForegroundProperty, "FylrPaletteLabel");
         choices.Children.Add(viewLabel);
         choices.Children.Add(picker);
         commands.Children.Add(choices);
@@ -257,14 +257,16 @@ sealed class ControlPanelView : DockPanel
 
         var illustration = new Image
         {
-            Width = 62, Height = 62, Source = ControlPanelCategoryArtwork.Create(category.Id),
+            Width = 62, Height = 62,
             IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top
         };
+        if (category.Id == OtherCategory) illustration.Source = ControlPanelIcons.Create("ControlPanel");
+        else illustration.SetResourceReference(Image.SourceProperty, $"FylrCategory{category.Id}Icon");
         Grid.SetRowSpan(illustration, 2);
         row.Children.Add(illustration);
 
         var heading = CategoryButton(category.Label, "FylrControlPanelCategoryHeading",
-            ThemeColors.TextBrush("#F0EFF8", CategoryTitleColor(category.Id)), newWindow => openCategory(categoryPath, newWindow));
+            category.Id == OtherCategory ? "FylrPaletteTitle" : $"FylrCategory{category.Id}Title", newWindow => openCategory(categoryPath, newWindow));
         heading.Margin = new Thickness(0, 1, 0, 0);
         AutomationProperties.SetAutomationId(heading, "Fylr.ControlPanel.Category." + category.Id.ToString(CultureInfo.InvariantCulture));
         Grid.SetColumn(heading, 1);
@@ -282,7 +284,7 @@ sealed class ControlPanelView : DockPanel
             if (applet != null)
             {
                 var link = CategoryButton(task.Label, "FylrControlPanelCategoryTask",
-                    ThemeColors.TextBrush("#C0CEF0", "#ADCFFF"), newWindow => openApplet(applet.Canonical, newWindow));
+                    $"FylrCategory{category.Id}Link", newWindow => openApplet(applet.Canonical, newWindow));
                 AutomationProperties.SetAutomationId(link, applet.Canonical);
                 links.Children.Add(link);
             }
@@ -291,16 +293,10 @@ sealed class ControlPanelView : DockPanel
         return row;
     }
 
-    static string CategoryTitleColor(int category) => category switch
+    Button CategoryButton(string label, string style, string foreground, Action<bool> open)
     {
-        5 => "#98F0D5", 3 => "#9CDFFF", 2 => "#C2CCFF", 8 => "#FFD299",
-        9 => "#A2E9EA", 1 => "#F9BAE9", 6 => "#FFE1A0", 7 => "#D3C5FF",
-        _ => "#D4C8F4"
-    };
-
-    Button CategoryButton(string label, string style, Brush color, Action<bool> open)
-    {
-        var button = new Button { Content = label, Style = (Style)Resources[style], Foreground = color };
+        var button = new Button { Content = label, Style = (Style)Resources[style] };
+        button.SetResourceReference(Control.ForegroundProperty, foreground);
         AutomationProperties.SetName(button, label);
         BindNavigation(button, open);
         return button;
@@ -309,6 +305,7 @@ sealed class ControlPanelView : DockPanel
     Button AppletButton(Applet item, double iconSize)
     {
         var button = TileButton(item.Label, item.Canonical, iconSize, newWindow => openApplet(item.Canonical, newWindow));
+        button.Style = (Style)Resources["FylrControlPanelApplet"];
         AutomationProperties.SetAutomationId(button, item.Canonical);
         return button;
     }

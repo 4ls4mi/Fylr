@@ -44,8 +44,6 @@ public static class VividMotion
     {
         var active = !reset && button.IsEnabled && (button.IsMouseOver || button.IsKeyboardFocused);
         var animate = !reset && SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
-        if (button.Template?.FindName("VividWash", button) is Border wash)
-            Transition(wash, UIElement.OpacityProperty, active && animate ? .75 : 0, animate);
         var graphic = button.GetValue(IconProperty) as FrameworkElement ??
             button.Template?.FindName("VividContent", button) as FrameworkElement;
         if (graphic != null) ScaleArtwork(graphic, active && animate ? 1.035 : 1, animate);

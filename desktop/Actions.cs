@@ -251,13 +251,14 @@ sealed partial class FylrWindow
             var fileAreaFocused = scroll.IsKeyboardFocusWithin;
             TrackRecent(path, refreshView: false);
             Navigate(path);
+            PlayFeedback(FeedbackCue.Open);
             if (fileAreaFocused) Keyboard.Focus(scroll);
         }
         else if (entry != null || File.Exists(path))
         {
-            if (ShellExecute(path)) TrackRecent(path);
+            if (ShellExecute(path)) { PlayFeedback(FeedbackCue.Open); TrackRecent(path); }
         }
-        else Notify("This item is no longer available.");
+        else { PlayFeedback(FeedbackCue.Error); Notify("This item is no longer available."); }
     }
 
     bool ShellExecute(string path, string? verb = null)
@@ -415,6 +416,7 @@ sealed partial class FylrWindow
         }
         catch (ExternalException) { }
         RenderContent(true);
+        PlayFeedback(FeedbackCue.Copy);
         Notify($"{items.Length} item(s) ready to {(moving ? "move" : "copy")}. Open a folder and choose Paste.");
     }
 
@@ -453,7 +455,7 @@ sealed partial class FylrWindow
 
     void Paste(string target)
     {
-        if (!Directory.Exists(target)) { Notify("Open a destination folder first."); return; }
+        if (!Directory.Exists(target)) { PlayFeedback(FeedbackCue.Error); Notify("Open a destination folder first."); return; }
         var (sources, move) = FileClipboard;
         try
         {
@@ -470,7 +472,7 @@ sealed partial class FylrWindow
             }
         }
         catch (ExternalException) { }
-        if (sources.Length == 0) { Notify("There are no files on the clipboard."); return; }
+        if (sources.Length == 0) { PlayFeedback(FeedbackCue.Error); Notify("There are no files on the clipboard."); return; }
         Transfer(sources, target, move, clearClipboard: move);
     }
 
@@ -517,7 +519,7 @@ sealed partial class FylrWindow
                 }
                 catch (ExternalException) { }
             });
-        });
+        }, FeedbackCue.Paste);
     }
 
     static void CopyThenCommit(string source, string target)
@@ -577,7 +579,7 @@ sealed partial class FylrWindow
         if (paths.Length == 0) return;
         var phrase = paths.Length == 1 ? $"“{LabelFor(paths[0])}”" : $"{paths.Length} items";
         if (!recycle && !ConfirmAction("Delete permanently", $"Delete {phrase} permanently?",
-            "Permanent deletion bypasses the Recycle Bin.", "Delete permanently", "\uEA39", destructive: true)) return;
+            "Permanent deletion bypasses the Recycle Bin.", "Delete", "\uEA39", destructive: true, primaryIsDefault: true)) return;
         RunFileAction(recycle ? "Moved to Trash." : "Deleted permanently.", () =>
         {
             if (recycle)
@@ -588,7 +590,7 @@ sealed partial class FylrWindow
                     throw new IOException("Windows could not move the selected items to Trash.");
             }
             else foreach (var path in paths) DeleteItem(path);
-        });
+        }, recycle ? FeedbackCue.Trash : FeedbackCue.Delete);
     }
 
     void CreateLink(string path)
@@ -722,7 +724,7 @@ sealed partial class FylrWindow
 
     void CopyText(string value)
     {
-        try { Clipboard.SetText(value); Notify("Copied to the clipboard."); }
+        try { Clipboard.SetText(value); PlayFeedback(FeedbackCue.Copy); Notify("Copied to the clipboard."); }
         catch (Exception error) when (error is ExternalException or UnauthorizedAccessException)
         { Notify("Windows could not access the clipboard."); }
     }
@@ -833,7 +835,7 @@ sealed partial class FylrWindow
         ShellExecute(path, "print");
     }
 
-    async void RunFileAction(string done, Action action)
+    async void RunFileAction(string done, Action action, FeedbackCue cue = FeedbackCue.Done)
     {
         Notify("Working…");
         var operations = browserSession?.FileActions ?? fileActions;
@@ -847,6 +849,7 @@ sealed partial class FylrWindow
                 if (!shuttingDown || browserSession?.IndexHost != null) ScheduleIndexRefresh();
                 if (shuttingDown) return;
                 Refresh();
+                PlayFeedback(cue);
                 Notify(done);
             });
         }
@@ -856,6 +859,7 @@ sealed partial class FylrWindow
             {
                 if (shuttingDown) return;
                 Refresh();
+                PlayFeedback(FeedbackCue.Error);
                 Notify(error.Message);
             });
         }

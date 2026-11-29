@@ -21,6 +21,7 @@ static class ThemeColors
     static readonly Dictionary<(string Baseline, string? Vivid, bool IsText), (Color Original, Color? Vivid, ThemeColorSource Source, SolidColorBrush Brush)> BrushesByColor = new();
     static Color accent = DefaultColor;
     internal static bool Vivid { get; set; } = true;
+    internal static string FileStyle { get; set; } = TileStyles.MintGlass;
     internal static Color? CustomText { get; set; }
 
     static readonly Dictionary<string, Color> VividHighlightColors = new()
@@ -250,5 +251,6 @@ sealed partial class FylrWindow
         ThemeColors.CustomText = ThemeColors.NormalizeHex(prefs.FontColor) is { } color ? ThemeColors.Parse(color) : null;
         AppTypography.Apply(prefs.FontScale, resources);
         ThemeColors.Apply(prefs.AccentColor, resources);
+        RefreshInteractionBrushes(force: true);
     }
 }

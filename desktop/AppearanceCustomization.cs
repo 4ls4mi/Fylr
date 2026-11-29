@@ -25,9 +25,9 @@ sealed partial class FylrWindow
         var options = new WrapPanel();
         foreach (var (style, label) in new[]
         {
-            (TileStyles.MintGlass, "Mint Glass"),
-            (TileStyles.InkAndEnamel, "Ink and Enamel"),
-            (TileStyles.SmokedViolet, "Smoked Violet"),
+            (TileStyles.MintGlass, "Edge Light"),
+            (TileStyles.InkAndEnamel, "Corner Light"),
+            (TileStyles.SmokedViolet, "Prism Light"),
         })
         {
             var sample = new StackPanel { Orientation = Orientation.Horizontal };
@@ -46,7 +46,7 @@ sealed partial class FylrWindow
             option.Checked += (_, _) => SetTileStyle(style);
             options.Children.Add(option);
         }
-        return SettingCard("File and folder style", "Choose a style for your tiles and drive lighting.", options);
+        return SettingCard("Interface lighting", "Choose the lighting for tiles, drives, buttons, the sidebar, and Control Panel.", options);
     }
 
     void SetTileStyle(string style)
@@ -76,7 +76,12 @@ sealed partial class FylrWindow
             prefs.AnimatedHighlights = value;
             Application.Current.Resources["FylrAnimateHighlights"] = value;
         }));
-        appearance.Children.Add(SettingCard("Highlights and motion", "", highlights));
+        highlights.Children.Add(Toggle("Interface sounds", prefs.InterfaceSounds, value =>
+        {
+            prefs.InterfaceSounds = value;
+            if (value) PlayFeedback(FeedbackCue.Click);
+        }));
+        appearance.Children.Add(SettingCard("Highlights, motion and sound", "", highlights));
         appearance.Children.Add(BackgroundEffectsOptions());
         appearance.Children.Add(HomeBannerOptions());
         FillIconAndPreviewOptions(appearance);

@@ -136,7 +136,9 @@ sealed partial class FylrWindow
     Border SettingCard(string title, string subtitle, FrameworkElement control)
     {
         var group = new StackPanel();
-        group.Children.Add(Text(title, 17, Ink, FontWeights.SemiBold));
+        var heading = Text(title, 17, Ink, FontWeights.SemiBold);
+        heading.SetResourceReference(TextBlock.ForegroundProperty, "FylrPaletteTitle");
+        group.Children.Add(heading);
         if (subtitle.Length > 0)
         {
             var note = Text(subtitle, 12, Muted);
@@ -147,6 +149,7 @@ sealed partial class FylrWindow
         control.Margin = new Thickness(0, 12, 0, 0);
         group.Children.Add(control);
         var card = Pill(group, Surface, 12, new Thickness(16), Edge);
+        card.SetResourceReference(Border.BorderBrushProperty, "FylrPanelEdge");
         card.Margin = new Thickness(0, 0, 0, 11);
         return card;
     }

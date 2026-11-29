@@ -37,6 +37,7 @@ sealed class Preferences
     public string AccentColor { get; set; } = ThemeColors.NeutralAccent;
     public bool VividHighlights { get; set; } = true;
     public bool AnimatedHighlights { get; set; } = true;
+    public bool InterfaceSounds { get; set; } = true;
     public string ControlPanelView { get; set; } = "Category";
     public string Background { get; set; } = "";
     public string BackgroundFit { get; set; } = "Cover";
@@ -311,6 +312,7 @@ sealed partial class FylrWindow : Window
         RefreshDrives();
         InitializeTooltipOptions();
         BuildFrame();
+        AttachInteractionFeedback(this);
         InitializeBrowserScrollTracking();
         InitializeViewportWork();
         InitializeWindowDocking();
@@ -428,18 +430,27 @@ sealed partial class FylrWindow : Window
         var result = new Button { Content = child, ToolTip = tooltip };
         if (tooltip != null) System.Windows.Automation.AutomationProperties.SetName(result, tooltip);
         var artwork = child is StackPanel { Children.Count: > 0 } row ? row.Children[0] : child;
+        if (artwork is Image || artwork is TextBlock icon && icon.FontFamily == IconFont) NeonChrome.SetSigned(result, true);
         if (artwork is Image image) VividMotion.DecorateIcon(result, image);
         else if (artwork is TextBlock glyph && glyph.FontFamily == IconFont) VividMotion.DecorateIcon(result, glyph);
         result.Click += (_, _) => action();
         return result;
     }
     static Button IconButton(string glyph, string label, Action action, Brush? color = null) =>
-        ButtonFor(Glyph(glyph, 15, color ?? NavigationButtonColor(glyph)), action, label);
+        ButtonFor(NavigationGlyph(glyph, color), action, label);
+
+    static TextBlock NavigationGlyph(string glyph, Brush? color)
+    {
+        var mark = Glyph(glyph, 15, color);
+        if (color == null) mark.SetResourceReference(TextBlock.ForegroundProperty, "FylrNavigationGlyph");
+        return mark;
+    }
     static FrameworkElement Inline(string icon, string label, Brush? color = null, double size = 13)
     {
         var panel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        panel.Children.Add(Glyph(icon, 15, color ?? NavigationButtonColor(icon)));
+        panel.Children.Add(NavigationGlyph(icon, color == Ink ? null : color));
         var text = Text(label, size, color);
+        if (color == null || color == Ink) text.SetResourceReference(TextBlock.ForegroundProperty, "FylrPaletteLabel");
         text.Margin = new Thickness(9, 0, 0, 0);
         panel.Children.Add(text);
         return panel;
@@ -845,12 +856,8 @@ sealed partial class FylrWindow : Window
 
     void SideLabel(string title, double top = 0)
     {
-        var tone = title switch
-        {
-            "LIBRARY" => "#A4C8ED", "WINDOWS" => "#C8ACE5", "THIS PC" => "#87D9C8",
-            "WORKSPACES" => "#F1BF90", _ => "#C2AFE3"
-        };
-        var label = Text(title, 10.5, ThemeColors.TextBrush("#8C89A5", tone), FontWeights.SemiBold);
+        var label = Text(title, 10.5, Muted, FontWeights.SemiBold);
+        label.SetResourceReference(TextBlock.ForegroundProperty, "FylrSideHeading");
         label.Margin = new Thickness(11, top, 0, 8);
         sidebar.Children.Add(label);
     }
@@ -858,7 +865,7 @@ sealed partial class FylrWindow : Window
     void SideLink(string destination, string label, string icon, Brush? color = null)
     {
         var content = Horizontal();
-        var (textColor, selectedFill) = SidebarStyle(destination, icon);
+        var (textColor, _) = SidebarStyle(destination, icon);
         var text = Text(label, 12.5);
         if (WindowsLocationPath(destination) != null) text.TextWrapping = TextWrapping.Wrap;
         var button = ButtonFor(content, () =>
@@ -875,22 +882,16 @@ sealed partial class FylrWindow : Window
             content.Children.Clear();
             var mark = prefs.Icons.ContainsKey(destination)
                 ? IconVisual(destination, icon, 20, color ?? (active ? Violet : Muted))
-                : SidebarSymbol(icon, textColor, active);
+                : SidebarSymbol(icon, destination, textColor, active);
             mark.Margin = new Thickness(2, 0, 9, 0);
             Put(content, mark);
-            text.Foreground = ThemeColors.TextBrush(active ? ThemeColors.DefaultAccent : "#E0DFE4", active ? textColor : null);
+            text.Foreground = SystemParameters.HighContrast ? SystemColors.WindowTextBrush :
+                ThemeColors.TextBrush(active ? ThemeColors.DefaultAccent : "#E0DFE4",
+                    Blend(SidebarTone(textColor, active), Colors.White, active ? .65 : .40, 255).ToString());
+            text.SetResourceReference(EffectProperty, "FylrSidebarLetterLight");
             text.FontWeight = active ? FontWeights.SemiBold : FontWeights.Medium;
             Put(content, text);
-            if (active)
-            {
-                button.Background = ThemeColors.IconBrush("#61382B57", selectedFill);
-                button.BorderBrush = ThemeColors.IconBrush("#78553F76", "#8C" + textColor[1..]);
-            }
-            else
-            {
-                button.ClearValue(Control.BackgroundProperty);
-                button.ClearValue(Control.BorderBrushProperty);
-            }
+            NeonChrome.SetSelected(button, active);
             VividMotion.DecorateIcon(button, mark);
         }
         sidebarSelection[destination] = SetActive;

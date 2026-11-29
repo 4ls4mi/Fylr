@@ -93,55 +93,35 @@ sealed partial class FylrWindow
     {
         var key = (style, folder, alternate);
         if (MaterialFaces.TryGetValue(key, out var cached)) return cached;
-        var palette = TileStyles.Palette(style);
-        var accent = ThemeColors.Parse(palette.Accent);
-        var face = ThemeColors.Parse(palette.Face);
-        var shadow = ThemeColors.Parse(palette.Shadow);
-        var light = ThemeColors.Parse(palette.Highlight);
-        var trim = ThemeColors.Parse(palette.Trim);
         var ink = style == TileStyles.InkAndEnamel;
         var violet = style == TileStyles.SmokedViolet;
-        if (!folder && style == TileStyles.MintGlass)
-        {
-            face = ThemeColors.Parse(alternate ? "#506F97" : "#745795");
-            light = ThemeColors.Parse(alternate ? "#B5DBFF" : "#E6D4FF");
-            trim = Blend(face, light, .62, 255);
-            accent = Blend(face, light, .35, 255);
-            shadow = Blend(face, Colors.Black, .57, 255);
-        }
-        else if (alternate && ink)
-        {
-            face = ThemeColors.Parse("#466258");
-            shadow = ThemeColors.Parse("#263B35");
-        }
-        else if (alternate && violet && folder)
-        {
-            face = ThemeColors.Parse("#397E7B");
-            shadow = ThemeColors.Parse("#193C44");
-            light = ThemeColors.Parse("#BDFFF3");
-            accent = ThemeColors.Parse("#76DCD1");
-            trim = Blend(face, light, .6, 255);
-        }
+        var accent = ThemeColors.Parse(ink ? "#C48043" : violet ? "#926DBF" : "#35B8AB");
+        var face = ThemeColors.Parse(ink ? alternate ? "#2D2624" : "#38302A" :
+            violet ? alternate ? "#3B436A" : "#3E345A" :
+            alternate ? "#1D4C52" : "#1C5958");
+        var shadow = ThemeColors.Parse(ink ? "#151519" : violet ? "#1E1C31" : "#102B33");
+        var light = ThemeColors.Parse(ink ? "#FFC28C" : violet ? "#C2B4FF" : "#86FDEE");
+        var trim = ThemeColors.Parse(ink ? "#C58458" : violet ? "#9CA8F0" : "#58D9D0");
         var silhouette = folder ? ink ? InkFolder : SoftFolder : PaperShape;
         var surface = new DrawingGroup { ClipGeometry = silhouette };
         using (var pen = surface.Open())
         {
-            pen.DrawGeometry(new LinearGradientBrush(accent, shadow, 55), null, silhouette);
+            pen.DrawGeometry(new LinearGradientBrush(Blend(accent, face, .40, 255), shadow, 55), null, silhouette);
             if (folder)
             {
                 var pocket = ink ? InkPocket : violet ? VioletPocket : GlassPocket;
                 var fill = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(.74, 1) };
-                fill.GradientStops.Add(new GradientStop(Blend(face, light, ink ? .15 : .34, 255), 0));
+                fill.GradientStops.Add(new GradientStop(Blend(face, light, ink ? .09 : .20, 255), 0));
                 fill.GradientStops.Add(new GradientStop(face, .46));
                 fill.GradientStops.Add(new GradientStop(shadow, 1));
                 pen.DrawGeometry(fill, new Pen(new SolidColorBrush(trim), ink ? 1.45 : .8), pocket);
-                pen.DrawGeometry(new SolidColorBrush(Blend(light, accent, .5, ink ? (byte)16 : (byte)44)), null, GlassReflection);
+                pen.DrawGeometry(new SolidColorBrush(Blend(light, accent, .5, ink ? (byte)8 : (byte)18)), null, GlassReflection);
                 if (violet) pen.DrawGeometry(new SolidColorBrush(Blend(accent, light, .4, 66)), null, VioletFacet);
             }
             else
             {
-                pen.DrawGeometry(new LinearGradientBrush(Blend(face, light, .34, 255), shadow, 60), null, PaperShape);
-                pen.DrawGeometry(new SolidColorBrush(Blend(light, accent, .6, 30)), null, GlassReflection);
+                pen.DrawGeometry(new LinearGradientBrush(Blend(face, light, .20, 255), shadow, 60), null, PaperShape);
+                pen.DrawGeometry(new SolidColorBrush(Blend(light, accent, .6, 15)), null, GlassReflection);
                 pen.DrawGeometry(new LinearGradientBrush(light, face, 60), new Pen(new SolidColorBrush(trim), .8), PaperFold);
             }
             pen.DrawGeometry(null, new Pen(new SolidColorBrush(trim), ink ? 1.8 : 1.05), silhouette);
@@ -166,7 +146,7 @@ sealed partial class FylrWindow
             art.Children.Add(new System.Windows.Shapes.Path
             {
                 Data = silhouette, Stretch = stretch, IsHitTestVisible = false,
-                Fill = new LinearGradientBrush(Colors.Transparent, Color.FromArgb(145, 9, 11, 17), 90)
+                Fill = new LinearGradientBrush(Colors.Transparent, Color.FromArgb(202, 8, 12, 18), 90)
             });
     }
 
@@ -249,6 +229,8 @@ sealed partial class FylrWindow
     sealed class MaterialTile : Border
     {
         internal required FrameworkElement Artwork { get; init; }
+        internal required Image Picture { get; init; }
+        internal required NeonTileLighting Lighting { get; init; }
         internal required TextBlock NameLabel { get; init; }
         internal required Brush IdleText { get; init; }
         internal required Brush LitText { get; init; }
@@ -261,9 +243,18 @@ sealed partial class FylrWindow
                 NameLabel.TextDecorations = isSelected ? TextDecorations.Underline : null;
             selected = isSelected;
             hovered = isHovered;
-            NameLabel.Foreground = selected || hovered ? LitText : IdleText;
+            NameLabel.Foreground = selected && SystemParameters.HighContrast
+                ? SystemColors.HighlightTextBrush : selected || hovered ? LitText : IdleText;
+            Lighting.SetLevel((selected ? 2 : 0) + (hovered ? 1 : 0));
+            RefreshLight();
             if (!hovered) pressed = false;
             UpdateScale();
+        }
+
+        internal void RefreshLight()
+        {
+            Picture.Effect = Lighting.HoverShadow(label: false);
+            NameLabel.Effect = Lighting.HoverShadow(label: true);
         }
 
         protected override void OnPreviewMouseLeftButtonDown(MouseButtonEventArgs e)
@@ -305,10 +296,14 @@ sealed partial class FylrWindow
         var style = prefs.TileStyle;
         var palette = TileStyles.Palette(style);
         var layers = new Grid { Background = Brushes.Transparent };
-        var art = new Grid { Margin = new Thickness(2, 6, 2, 4), IsHitTestVisible = false };
+        var art = new Grid { Margin = new Thickness(5, 7, 5, 6), IsHitTestVisible = false };
         var picture = new Image { Source = MaterialFace(style, entry.Folder, alternate: AlternateFace(entry)), Stretch = Stretch.Fill };
         art.Children.Add(picture);
-        if (!entry.Folder) art.Children.Add(ExtensionMark(entry.Path, size, false));
+        var extension = entry.Folder ? null : ExtensionMark(entry.Path, size, false);
+        if (extension != null) art.Children.Add(extension);
+        var lighting = new NeonTileLighting(style, entry.Folder);
+        Panel.SetZIndex(lighting, 1);
+        art.Children.Add(lighting);
         layers.Children.Add(art);
 
         var footer = new StackPanel
@@ -317,9 +312,11 @@ sealed partial class FylrWindow
             Margin = new Thickness(size * .08, 0, size * .08, Math.Max(8, size * .08)),
             IsHitTestVisible = false
         };
-        var labelColor = Blend(Colors.White, ThemeColors.Parse(palette.Highlight), .4, 255);
-        Brush idleText = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : ThemeColors.TextBrush(labelColor.ToString());
-        Brush litText = SystemParameters.HighContrast ? SystemColors.HotTrackBrush : ThemeColors.TextBrush(palette.Highlight);
+        var labelColor = Blend(Colors.White, ThemeColors.Parse(palette.Highlight), .60, 255).ToString();
+        var hoverColor = style == TileStyles.InkAndEnamel ? "#FFF0D9" :
+            style == TileStyles.SmokedViolet ? "#F1E9FF" : "#E2FFF9";
+        Brush idleText = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : ThemeColors.TextBrush(labelColor, labelColor);
+        Brush litText = SystemParameters.HighContrast ? SystemColors.HotTrackBrush : ThemeColors.TextBrush(palette.Highlight, hoverColor);
         var title = Text(entry.Name, 13, idleText, FontWeights.SemiBold);
         title.TextWrapping = TextWrapping.Wrap;
         title.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
@@ -334,15 +331,18 @@ sealed partial class FylrWindow
 
         var frame = new MaterialTile
         {
-            Child = layers, Artwork = art, NameLabel = title,
-            IdleText = idleText, LitText = litText, Background = Brushes.Transparent
+            Child = layers, Artwork = art, Picture = picture, Lighting = lighting, NameLabel = title,
+            IdleText = idleText, LitText = litText, Background = Brushes.Transparent,
+            BorderBrush = Brushes.Transparent, BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(9)
         };
         ResolveArtwork(entry, frame, false, (source, _) =>
         {
             if (entry.Folder) { ShowFolderCover(art, style, source, Stretch.Fill); return; }
             // Keep the embedded logo's alpha silhouette and natural proportions; reserve its own caption area.
-            if (art.Children.Count > 1) art.Children.RemoveAt(1);
+            if (extension != null) art.Children.Remove(extension);
+            lighting.UseLogo();
             picture.Source = source;
+            frame.RefreshLight();
             picture.Stretch = Stretch.Uniform;
             art.Margin = new Thickness(4, 2, 4, Math.Min(size * .46, footer.ActualHeight + 8));
             footer.HorizontalAlignment = HorizontalAlignment.Center;
