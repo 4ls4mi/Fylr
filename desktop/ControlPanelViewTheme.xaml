@@ -1,7 +1,10 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:fylr="clr-namespace:Fylr">
-    <Style x:Key="FylrControlPanelCategoryHeading" TargetType="Button">
+    <Style x:Key="FylrControlPanelCategoryHeading" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="MinHeight" Value="0"/>
+        <Setter Property="MinWidth" Value="0"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
         <Setter Property="fylr:VividMotion.Enabled" Value="{DynamicResource FylrAnimateHighlights}"/>
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="BorderBrush" Value="Transparent"/>
@@ -18,34 +21,6 @@
                 </DataTemplate>
             </Setter.Value>
         </Setter>
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="Button">
-                    <Border x:Name="FocusArea" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                            BorderThickness="1" Padding="{TemplateBinding Padding}" CornerRadius="5">
-                        <ContentPresenter x:Name="Label" TextElement.Foreground="{TemplateBinding Foreground}"
-                                          HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
-                    </Border>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="FocusArea" Property="Background" Value="{DynamicResource FylrItemHover}"/>
-                            <Setter TargetName="FocusArea" Property="BorderBrush" Value="{DynamicResource FylrItemHoverEdge}"/>
-                            <Setter TargetName="Label" Property="TextElement.Foreground" Value="{DynamicResource FylrPaletteActiveText}"/>
-                        </Trigger>
-                        <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="FocusArea" Property="Background" Value="{DynamicResource FylrItemHover}"/>
-                            <Setter TargetName="FocusArea" Property="BorderBrush" Value="{DynamicResource FylrItemSelectedEdge}"/>
-                            <Setter TargetName="Label" Property="TextElement.Foreground" Value="{DynamicResource FylrPaletteActiveText}"/>
-                        </Trigger>
-                        <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="FocusArea" Property="Background" Value="{DynamicResource FylrItemSelected}"/>
-                            <Setter TargetName="Label" Property="TextElement.Foreground" Value="{DynamicResource FylrPaletteActiveText}"/>
-                        </Trigger>
-                    </ControlTemplate.Triggers>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
     </Style>
 
     <Style x:Key="FylrControlPanelCategoryTask" TargetType="Button" BasedOn="{StaticResource FylrControlPanelCategoryHeading}">
@@ -54,7 +29,7 @@
         <Setter Property="ContentTemplate">
             <Setter.Value>
                 <DataTemplate>
-                    <TextBlock Text="{Binding}" fylr:AppTypography.BaseSize="14" TextWrapping="Wrap" TextDecorations="Underline"/>
+                    <TextBlock Text="{Binding}" fylr:AppTypography.BaseSize="14" TextWrapping="Wrap"/>
                 </DataTemplate>
             </Setter.Value>
         </Setter>

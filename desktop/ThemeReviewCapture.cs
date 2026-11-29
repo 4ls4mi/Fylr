@@ -1,7 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -17,6 +21,7 @@ sealed partial class FylrWindow
     string? reviewHover;
     bool reviewDeleteDialog;
     bool reviewContextMenu;
+    bool reviewInteractions;
 
     void ConfigureReviewCapture()
     {
@@ -30,6 +35,7 @@ sealed partial class FylrWindow
             throw new ArgumentException("Expected an existing review fixture directory.");
         reviewFixture = Path.GetFullPath(fixture);
         reviewHover = Option("--review-hover=");
+        reviewInteractions = args.Contains("--review-interactions");
 #if !FYLR_REVIEW_BASELINE
         if (Option("--review-sounds=") is { } soundDirectory) ExportFeedbackWaves(soundDirectory);
 #endif
@@ -119,6 +125,87 @@ sealed partial class FylrWindow
         }
         return false;
     }
+
+#if !FYLR_REVIEW_BASELINE
+    void CaptureReviewInteractions(string output)
+    {
+        const string suffix = "-grid-rest.png";
+        if (!output.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) || reviewFixture == null ||
+            !StringComparer.OrdinalIgnoreCase.Equals(reviewFixture, Location))
+            throw new InvalidOperationException("Interactive captures require the isolated grid fixture.");
+        var prefix = output[..^suffix.Length];
+        var games = drawnItems[Path.Combine(reviewFixture, "Games")];
+        var file = drawnItems[Path.Combine(reviewFixture, "session.rig")];
+        var refresh = ReviewButton(root, "Refresh (F5)");
+        var favourites = ReviewButton(sidebar, "Favourites");
+        var targets = new Dictionary<string, object>();
+        (string Key, string Scene, FrameworkElement Owner, Action<bool> Hover)[] states =
+        [
+            ("games", "grid-hover", games, active => PaintSelection(games, Path.Combine(reviewFixture, "Games"), active)),
+            ("file", "file-hover", file, active => PaintSelection(file, Path.Combine(reviewFixture, "session.rig"), active)),
+            ("button", "button-hover", refresh, active => NeonChrome.SetPreviewHover(refresh, active)),
+            ("sidebar", "sidebar-hover", favourites, active => NeonChrome.SetPreviewHover(favourites, active))
+        ];
+        foreach (var (key, _, owner, _) in states)
+        {
+            var rect = owner.TransformToAncestor(root).TransformBounds(new Rect(owner.RenderSize));
+            if (!owner.IsVisible || rect.Width < 1 || rect.Height < 1 ||
+                rect.Left < 0 || rect.Top < 0 || rect.Right > root.ActualWidth || rect.Bottom > root.ActualHeight)
+                throw new InvalidOperationException($"The {key} hotspot is outside the visible window: {rect}.");
+            targets[key] = new { x = rect.X, y = rect.Y, width = rect.Width, height = rect.Height };
+        }
+        SaveWindowScreenshot(output);
+        File.WriteAllText(prefix + "-targets.json", JsonSerializer.Serialize(new
+        {
+            width = (int)Math.Ceiling(root.ActualWidth), height = (int)Math.Ceiling(root.ActualHeight), targets
+        }));
+        // Use one untouched fixture window for all frames. Let each real hover transition settle.
+        var position = 0;
+        var timer = new DispatcherTimer(DispatcherPriority.ApplicationIdle) { Interval = TimeSpan.FromMilliseconds(350) };
+        timer.Tick += (_, _) =>
+        {
+            try
+            {
+                root.UpdateLayout();
+                SaveWindowScreenshot(prefix + "-" + states[position].Scene + ".png");
+                states[position].Hover(false);
+                if (++position < states.Length)
+                    states[position].Hover(true);
+                else
+                {
+                    timer.Stop();
+                    Application.Current.Shutdown();
+                }
+            }
+            catch (Exception error)
+            {
+                timer.Stop();
+                Console.Error.WriteLine(error);
+                Application.Current.Shutdown(1);
+            }
+        };
+        states[position].Hover(true);
+        timer.Start();
+    }
+
+    static Button ReviewButton(DependencyObject parent, string label)
+    {
+        return Descendants(parent).OfType<Button>().FirstOrDefault(button =>
+            button.IsVisible && AutomationProperties.GetName(button) == label) ??
+            throw new InvalidOperationException($"Missing review button: {label}.");
+
+        static IEnumerable<DependencyObject> Descendants(DependencyObject current)
+        {
+            for (int index = 0; index < VisualTreeHelper.GetChildrenCount(current); index++)
+            {
+                var child = VisualTreeHelper.GetChild(current, index);
+                yield return child;
+                foreach (var next in Descendants(child)) yield return next;
+            }
+        }
+    }
+
+#endif
 
     void ApplyReviewHover()
     {

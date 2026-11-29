@@ -132,44 +132,48 @@
         <Setter Property="MinHeight" Value="32"/>
         <Setter Property="MinWidth" Value="34"/>
         <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Border x:Name="Shape" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                            BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7" SnapsToDevicePixels="True">
-                        <Grid>
-                            <Border x:Name="VividWash" IsHitTestVisible="False" CornerRadius="7" Opacity="0">
-                                <Border.Background>
-                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                        <GradientStop Color="#32F6A8F6" Offset="0"/>
-                                        <GradientStop Color="#00897BFE" Offset=".55"/>
-                                        <GradientStop Color="#2394FBD9" Offset="1"/>
-                                    </LinearGradientBrush>
-                                </Border.Background>
-                            </Border>
-                            <ContentPresenter x:Name="VividContent" Margin="{TemplateBinding Padding}"
+                    <Grid x:Name="Surface" Background="Transparent" SnapsToDevicePixels="True">
+                        <Border x:Name="Face" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6"/>
+                        <fylr:NeonChrome x:Name="Lamp" IsHitTestVisible="False" StyleKey="{DynamicResource FylrLightMode}"
+                                         Tone="{DynamicResource FylrLightTone}" Secondary="{DynamicResource FylrLightSecondary}"/>
+                        <Border BorderThickness="{TemplateBinding BorderThickness}">
+                            <ContentPresenter x:Name="VividContent" Margin="{TemplateBinding Padding}" RecognizesAccessKey="True"
                                               HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}" RecognizesAccessKey="True"
-                                              RenderTransformOrigin=".5,.5">
-                                <ContentPresenter.RenderTransform><ScaleTransform ScaleX="1" ScaleY="1"/></ContentPresenter.RenderTransform>
-                            </ContentPresenter>
-                        </Grid>
-                    </Border>
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                        </Border>
+                    </Grid>
                     <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Shape" Property="Background" Value="{DynamicResource FylrThemeButtonHover}"/>
-                            <Setter TargetName="Shape" Property="BorderBrush" Value="{DynamicResource FylrThemeButtonHoverEdge}"/>
-                            <Setter Property="Foreground" Value="{DynamicResource FylrThemeButtonTextHighlight}"/>
+                        <Trigger Property="fylr:NeonChrome.Signed" Value="True">
+                            <Setter TargetName="Lamp" Property="State" Value="Signature"/>
                         </Trigger>
-                        <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="Shape" Property="Background" Value="{DynamicResource FylrThemeButtonPressed}"/>
+                        <Trigger Property="fylr:NeonChrome.Selected" Value="True">
+                            <Setter TargetName="Lamp" Property="State" Value="Selected"/>
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Lamp" Property="State" Value="Hover"/>
+                            <Setter TargetName="VividContent" Property="Effect" Value="{DynamicResource FylrButtonLight}"/>
+                            <Setter TargetName="VividContent" Property="TextElement.Foreground" Value="{DynamicResource FylrThemeButtonTextHighlight}"/>
+                        </Trigger>
+                        <Trigger Property="fylr:NeonChrome.PreviewHover" Value="True">
+                            <Setter TargetName="Lamp" Property="State" Value="Hover"/>
+                            <Setter TargetName="VividContent" Property="Effect" Value="{DynamicResource FylrButtonLight}"/>
+                            <Setter TargetName="VividContent" Property="TextElement.Foreground" Value="{DynamicResource FylrThemeButtonTextHighlight}"/>
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="Shape" Property="BorderBrush" Value="{DynamicResource FylrThemeWindowFocus}"/>
-                            <Setter Property="Foreground" Value="{DynamicResource FylrThemeButtonTextHighlight}"/>
+                            <Setter TargetName="Lamp" Property="State" Value="Focused"/>
+                            <Setter TargetName="VividContent" Property="TextElement.Foreground" Value="{DynamicResource FylrThemeButtonTextHighlight}"/>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Lamp" Property="State" Value="Pressed"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
-                            <Setter TargetName="Shape" Property="Opacity" Value=".45"/>
+                            <Setter TargetName="Surface" Property="Opacity" Value=".42"/>
+                            <Setter TargetName="Lamp" Property="State" Value="Rest"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -177,35 +181,11 @@
         </Setter>
     </Style>
     <Style x:Key="CloseButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="Button">
-                    <Border x:Name="Shape" Background="Transparent" CornerRadius="7"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Shape" Property="Background" Value="#A93659"/></Trigger>
-                    </ControlTemplate.Triggers>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
+        <Setter Property="Padding" Value="0"/>
     </Style>
     <Style x:Key="ContextActionButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="Button">
-                    <Grid>
-                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="1" CornerRadius="8"/>
-                        <Border x:Name="ActionWash" Background="{TemplateBinding Foreground}" CornerRadius="8" Opacity="0"/>
-                        <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                    </Grid>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ActionWash" Property="Opacity" Value=".29"/></Trigger>
-                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="ActionWash" Property="Opacity" Value=".37"/></Trigger>
-                        <Trigger Property="IsPressed" Value="True"><Setter TargetName="ActionWash" Property="Opacity" Value=".47"/></Trigger>
-                    </ControlTemplate.Triggers>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
+        <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
     </Style>
     <Style TargetType="TextBox">
         <Setter Property="Background" Value="{DynamicResource FylrFieldFill}"/>

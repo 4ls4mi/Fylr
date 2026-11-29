@@ -47,9 +47,9 @@ internal static class ControlPanelCategoryArtwork
 
     static readonly Dictionary<(int Category, string Style), DrawingImage> Cache = new();
 
-    static readonly string[] MintAccents = ["#71E4CC", "#81E4ED", "#82BEFF", "#72E3B3", "#ADE4A5", "#B2C3FF", "#E8CE90", "#9AD9F2"];
-    static readonly string[] EnamelAccents = ["#F2AA82", "#FA8B82", "#D3A2EC", "#DAB56F", "#EBC288", "#C4BBEA", "#FF9569", "#ED94AD"];
-    static readonly string[] VioletAccents = ["#CC9FFF", "#94D3DE", "#A4AEFF", "#A7DBC1", "#DAB2E8", "#B3C9EF", "#DC9ACE", "#A5BCF3"];
+    static readonly string[] MintAccents = ["#44FBD1", "#65F7FF", "#70D7FF", "#44F8AE", "#AEF486", "#AFCDFF", "#D3EF99", "#52E9F7"];
+    static readonly string[] EnamelAccents = ["#FFBA59", "#FF9A72", "#FCA7B9", "#FFC451", "#FFD285", "#FFBA8F", "#FF895D", "#FF9997"];
+    static readonly string[] VioletAccents = ["#CB8FFF", "#62EDFF", "#A4A9FF", "#BA9CFF", "#69E9FA", "#C29CFF", "#E09DFF", "#8EDFFF"];
 
     internal static Color Accent(int category)
     {
@@ -72,22 +72,28 @@ internal static class ControlPanelCategoryArtwork
         if (!contrast && Cache.TryGetValue((category, style), out var cached)) return cached;
 
         bool ink = style == TileStyles.InkAndEnamel, violet = style == TileStyles.SmokedViolet;
+        var primary = Accent(category);
+        var secondary = ThemeColors.Parse(ink ? "#FF7446" : violet ? "#46EEFF" : "#37FFCC");
         var fill = contrast ? SystemColors.WindowBrush :
-            Gradient(ink ? "#624B46" : violet ? "#9473BD" : "#53C5AB", ink ? "#28262B" : violet ? "#44365F" : "#205A62", 60);
-        Brush inset = contrast ? SystemColors.WindowBrush :
-            new LinearGradientBrush(Accent(category), ThemeColors.Parse(ink ? "#CD6350" : violet ? "#6B93B1" : "#3C9FB3"), 60);
-        var edge = contrast ? SystemColors.WindowTextBrush :
-            new SolidColorBrush(Accent(category));
-        var detail = contrast ? SystemColors.WindowTextBrush :
-            new SolidColorBrush(ThemeColors.Parse(ink ? "#FFEADA" : violet ? "#F2EBFF" : "#E3FFF5"));
-
+            Gradient(ink ? "#48352D" : violet ? "#42305C" : "#20534B", "#172128", 66);
+        var inset = contrast ? SystemColors.WindowBrush :
+            Gradient(ink ? "#92482F" : violet ? "#4D4979" : "#237775", "#263237", 60);
+        Brush edge = contrast ? SystemColors.WindowTextBrush : new LinearGradientBrush(primary, secondary, 68);
+        Brush detail = contrast ? SystemColors.WindowTextBrush :
+            new LinearGradientBrush(ThemeColors.Parse(ink ? "#FFF0B4" : violet ? "#E5E2FF" : "#DEFFF6"), primary, 74);
+        var contour = Geometry.Parse(mark.Outline);
         var group = new DrawingGroup();
         using (var dc = group.Open())
         {
             dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, 64, 64));
-            dc.DrawGeometry(fill, Stroke(edge, ink ? 2.6 : 1.7), Geometry.Parse(mark.Outline));
-            dc.DrawGeometry(inset, Stroke(edge, contrast ? 1.8 : .9), Geometry.Parse(mark.Inset));
-            dc.DrawGeometry(null, Stroke(detail, ink ? 2.9 : 2.3), Geometry.Parse(mark.Detail));
+            if (!contrast)
+            {
+                var glow = new SolidColorBrush(Color.FromArgb(36, primary.R, primary.G, primary.B));
+                dc.DrawGeometry(null, Stroke(glow, 7), contour);
+            }
+            dc.DrawGeometry(fill, Stroke(edge, 2.2), contour);
+            dc.DrawGeometry(inset, Stroke(edge, contrast ? 1.8 : 1.15), Geometry.Parse(mark.Inset));
+            dc.DrawGeometry(null, Stroke(detail, 2.4), Geometry.Parse(mark.Detail));
         }
         var image = new DrawingImage(group);
         image.Freeze();

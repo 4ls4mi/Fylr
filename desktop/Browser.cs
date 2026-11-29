@@ -832,7 +832,11 @@ sealed partial class FylrWindow
 
     static void PaintSelectionState(Border panel, bool selected, bool hovered)
     {
-        if (panel is MaterialTile tile) tile.Highlight(selected, hovered);
+        if (panel is MaterialTile tile)
+        {
+            tile.Highlight(selected, hovered);
+            if (!SystemParameters.HighContrast) return; // The artwork paints its own contour.
+        }
         if (!selected && !hovered)
         {
             panel.Background = Clear;

@@ -22,12 +22,11 @@ function Add-ReviewCode([string]$First, [string]$Last) {
 Add-ReviewCode '        prefs = visualTest ? new() : session?.Preferences ?? LoadPreferences();' '        if (pickerOnly) RefreshAccentPalette();'
 Add-ReviewCode '        RefreshDrives();' '        InitializeTooltipOptions();'
 Add-ReviewCode '            window.ApplyBrowserActivation(activation);' '            if (location == null && viewOption >= 0) window.RenderContent();'
-Add-ReviewCode '        var deadline = Environment.TickCount64 + 30_000;' '        int quietTicks = 0;'
-Add-ReviewCode '            if (quietTicks < 3 && Environment.TickCount64 < deadline) return;' '            timer.Stop();'
-# QueueScreenshot has another UpdateLayout above this one. Restrict this anchor to its capture try block.
-$first = "            timer.Stop();`n            try`n            {`n                root.UpdateLayout();"
-$last = '                var bitmap = new RenderTargetBitmap((int)Math.Ceiling(root.ActualWidth)'
-Add-ReviewCode $first $last
+# The screenshot routines finish the partial class on both revisions.
+$stockCapture = $text.IndexOf('    void QueueScreenshot(string output)', [StringComparison]::Ordinal)
+$proposedCapture = $proposedText.IndexOf('    void SaveWindowScreenshot(string file)', [StringComparison]::Ordinal)
+if ($stockCapture -lt 0 -or $proposedCapture -lt 0) { throw 'Missing screenshot capture method.' }
+$text = $text.Substring(0, $stockCapture) + $proposedText.Substring($proposedCapture)
 [IO.File]::WriteAllText($path, $text, $utf8)
 foreach ($file in 'ThemeReviewCapture.cs','ReviewDialogCapture.cs') {
     Copy-Item -LiteralPath (Join-Path $proposal "desktop/$file") -Destination (Join-Path $desktop $file)
