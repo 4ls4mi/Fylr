@@ -82,8 +82,15 @@ internal static class Program
                     return;
                 }
                 object? request = null;
-                Wait(() => (request = NativeDialog.GetMethod("Inspect", Static)!.Invoke(null, [window, thread])) != null,
-                    name + ": supported picker was not recognized.");
+                object? inspection = null;
+                var inspectWithStatus = NativeDialog.GetMethod("InspectWithStatus", Static)!;
+                Wait(() =>
+                {
+                    inspection = inspectWithStatus.Invoke(null, [window, thread]);
+                    request = inspection!.GetType().GetProperty("Dialog")!.GetValue(inspection);
+                    return request != null;
+                }, name + ": supported picker was not recognized (" +
+                    (inspection?.GetType().GetProperty("Reason")?.GetValue(inspection) ?? "no diagnostic") + ").");
                 Check((string)NativeDialog.GetProperty("ActionLabel")!.GetValue(request)! == caption,
                     name + ": caller action label was lost.");
                 if (mode == "guard")
