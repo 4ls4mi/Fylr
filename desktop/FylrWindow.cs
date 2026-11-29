@@ -1083,6 +1083,69 @@ sealed partial class FylrWindow : Window
         if (!toastTimer.IsEnabled) status.Text = message;
     }
 
+    void WriteScreenshotInfo(string capture, BitmapSource screen)
+    {
+        using var info = File.CreateText(capture + ".txt");
+        string[] expected = ["01 Resource", "02 Legacy", "03 Conventional", "04 Plain"];
+        var parent = Path.GetDirectoryName(Location);
+        var fixture = parent != null && Path.GetFileName(Location) == "Sample folders" &&
+            Path.GetDirectoryName(parent)?.Equals(Path.TrimEndingDirectorySeparator(Path.GetTempPath()), StringComparison.OrdinalIgnoreCase) == true &&
+            Path.GetFileName(parent) is var tempName && tempName.StartsWith("fylr-icon-test-", StringComparison.Ordinal) &&
+            Guid.TryParseExact(tempName["fylr-icon-test-".Length..], "N", out _) &&
+            drawnItems.Count == expected.Length && expected.All(name => drawnItems.ContainsKey(Path.Combine(Location, name)));
+        info.WriteLine($"View={CurrentView}; fixture={fixture}; listed={visible.Count}; drawn={drawnItems.Count}");
+        info.WriteLine($"Root={root.RenderSize}; viewport={scroll.RenderSize}; visible={scroll.IsVisible}; queued={viewportWork.Count}; active={viewportWorkActive}; deferred={outsideViewport.Count}");
+        if (!fixture) return;
+        foreach (var name in expected)
+        {
+            var entryPath = Path.Combine(Location, name);
+            var panel = drawnItems[entryPath];
+            var bounds = panel.TransformToAncestor(root).TransformBounds(new Rect(panel.RenderSize));
+            var source = panel is MaterialTile { Artwork: Grid art }
+                ? art.Children.OfType<Image>().FirstOrDefault()?.Source as DrawingImage : null;
+            var image = (source?.Drawing as DrawingGroup)?.Children.OfType<GeometryDrawing>()
+                .Select(layer => layer.Brush).OfType<ImageBrush>().FirstOrDefault()?.ImageSource as BitmapSource;
+            var task = folderIcons.Peek(entryPath);
+            var resolution = task == null ? "not requested" : task.IsCompletedSuccessfully
+                ? task.Result is BitmapSource bitmap ? Describe(bitmap) : "no custom image"
+                : task.IsFaulted ? task.Exception?.GetBaseException().GetType().Name : task.Status.ToString();
+            string CapturePixel(double fx)
+            {
+                int x = (int)(bounds.X + fx * bounds.Width), y = (int)(bounds.Y + .45 * bounds.Height);
+                if (x < 0 || y < 0 || x >= screen.PixelWidth || y >= screen.PixelHeight) return "offscreen";
+                var value = new byte[4];
+                screen.CopyPixels(new Int32Rect(x, y, 1, 1), value, 4, 0);
+                return $"{value[2]:X2}{value[1]:X2}{value[0]:X2}{value[3]:X2}";
+            }
+            info.WriteLine($"{name}: {panel.GetType().Name}, bounds={bounds}, loaded={panel.IsLoaded}, visible={panel.IsVisible}, lookup={resolution}, applied={(image == null ? "none" : Describe(image))}, screen={CapturePixel(.3)},{CapturePixel(.7)}");
+            if (name == expected[0] && panel is MaterialTile)
+            {
+                // Export only this verified synthetic tile. Never export the window, address, or sidebar.
+                var onlyTile = new DrawingVisual();
+                using (var dc = onlyTile.RenderOpen())
+                    dc.DrawRectangle(new VisualBrush(panel), null, new Rect(0, 0, 160, 160));
+                var thumbnail = new RenderTargetBitmap(160, 160, 96, 96, PixelFormats.Pbgra32);
+                thumbnail.Render(onlyTile);
+                using var file = File.Create(capture + ".fixture-tile.png");
+                var png = new PngBitmapEncoder();
+                png.Frames.Add(BitmapFrame.Create(thumbnail));
+                png.Save(file);
+            }
+        }
+
+        static string Describe(BitmapSource image)
+        {
+            var rgb = new FormatConvertedBitmap(image, PixelFormats.Bgra32, null, 0);
+            string Pixel(int x)
+            {
+                var value = new byte[4];
+                rgb.CopyPixels(new Int32Rect(x, rgb.PixelHeight / 2, 1, 1), value, 4, 0);
+                return $"{value[2]:X2}{value[1]:X2}{value[0]:X2}{value[3]:X2}";
+            }
+            return $"{rgb.PixelWidth}x{rgb.PixelHeight} RGBA={Pixel(rgb.PixelWidth / 4)},{Pixel(rgb.PixelWidth * 3 / 4)}";
+        }
+    }
+
     void QueueScreenshot(string output)
     {
         var handle = new WindowInteropHelper(this).Handle;
@@ -1094,6 +1157,8 @@ sealed partial class FylrWindow : Window
         timer.Tick += (_, _) =>
         {
             root.UpdateLayout();
+            if (outsideViewport.Any(work => work.Element.IsLoaded && ItemIntersectsViewport(work.Element, work.Viewport)))
+                ViewportChanged();
             if (viewportWork.Count != 0 || viewportWorkActive != 0 || viewportWorkDispatch != null)
                 quietTicks = 0;
             else quietTicks++;
@@ -1110,6 +1175,8 @@ sealed partial class FylrWindow : Window
                 var encoder = new PngBitmapEncoder();
                 encoder.Frames.Add(BitmapFrame.Create(bitmap));
                 encoder.Save(target);
+                if (Environment.GetCommandLineArgs().Contains("--capture-info"))
+                    WriteScreenshotInfo(file, bitmap);
                 Application.Current.Shutdown();
             }
             catch (Exception error) { Console.Error.WriteLine(error); Application.Current.Shutdown(1); }

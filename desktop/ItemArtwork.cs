@@ -42,6 +42,7 @@ sealed partial class FylrWindow
         readonly Dictionary<string, (long Created, Task<ImageSource?> Image)> entries = new(StringComparer.OrdinalIgnoreCase);
         internal void Clear() => entries.Clear();
         internal void Remove(string path) => entries.Remove(path);
+        internal Task<ImageSource?>? Peek(string path) => entries.TryGetValue(path, out var item) ? item.Image : null;
         internal Task<ImageSource?> Get(string key, Func<Task<ImageSource?>> load)
         {
             var now = Environment.TickCount64;
