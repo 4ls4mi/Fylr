@@ -1,0 +1,37 @@
+name: Capture native Fylr theme previews
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          path: proposal
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: 8a0e52e055d377d75d9726a630010eec1d378d0e
+          path: before
+          persist-credentials: false
+      - name: Prepare the same sample folders and capture controls for both versions
+        shell: pwsh
+        run: ./proposal/tests/prepare-theme-baseline.ps1 -BeforeDirectory ./before
+      - name: Render original and proposed Windows desktop controls
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($source in 'before','proposal') {
+            dotnet build "./$source/desktop/Fylr.Desktop.csproj" -c Release -o "$env:RUNNER_TEMP/$source" -p:NuGetAudit=false
+            if ($LASTEXITCODE) { throw "Fylr $source could not compile." }
+          }
+          ./proposal/tests/render-theme-review.ps1 -BeforeExe "$env:RUNNER_TEMP/before/Fylr.Desktop.exe" -AppPath "$env:RUNNER_TEMP/proposal/Fylr.Desktop.exe" -OutputDirectory "$env:RUNNER_TEMP/native-views"
+      - name: Export native screenshots
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fylr-native-theme-comparison
+          path: ${{ runner.temp }}/native-views
+          retention-days: 3
+          if-no-files-found: error
