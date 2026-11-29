@@ -12,46 +12,77 @@ namespace Fylr;
 sealed partial class FylrWindow
 {
     const int ViewportWorkLimit = 6;
-    readonly List<(FrameworkElement Element, ScrollViewer Viewport, PickerListBox? Picker, Func<Task> Load)> viewportWork = [];
+    sealed record ViewportRequest(FrameworkElement Element, ScrollViewer Viewport, PickerListBox? Picker, Func<Task> Load);
+    readonly Queue<ViewportRequest> viewportWork = new();
+    readonly List<ViewportRequest> outsideViewport = [];
     DispatcherOperation? viewportWorkDispatch;
     int viewportWorkActive;
 
     void InitializeViewportWork()
     {
-        scroll.ScrollChanged += (_, _) => ScheduleViewportWork();
-        scroll.SizeChanged += (_, _) => ScheduleViewportWork();
-        scroll.IsVisibleChanged += (_, _) => ScheduleViewportWork();
-        preview.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, _) => ScheduleViewportWork()));
-        preview.SizeChanged += (_, _) => ScheduleViewportWork();
+        scroll.ScrollChanged += ViewportScrolled;
+        scroll.SizeChanged += (_, _) => ViewportChanged();
+        scroll.IsVisibleChanged += (_, _) => ViewportChanged();
+        preview.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(ViewportScrolled));
+        preview.SizeChanged += (_, _) => ViewportChanged();
+    }
+
+    void ViewportScrolled(object sender, ScrollChangedEventArgs args)
+    {
+        if (args.VerticalChange != 0 || args.HorizontalChange != 0) DeferFolderScans();
+        ViewportChanged();
     }
 
     void LoadItemInViewport(FrameworkElement element, Func<Task> load)
     {
-        RoutedEventHandler? firstLoad = null;
-        firstLoad = (_, _) =>
+        if (element.IsLoaded) Enqueue();
+        else element.Loaded += FirstLoad;
+
+        void FirstLoad(object sender, RoutedEventArgs args)
         {
-            element.Loaded -= firstLoad;
+            element.Loaded -= FirstLoad;
+            Enqueue();
+        }
+
+        void Enqueue()
+        {
             var (picker, viewport) = FindWorkViewport(element);
-            viewportWork.Add((element, viewport ?? scroll, picker, load));
+            viewportWork.Enqueue(new(element, viewport ?? scroll, picker, load));
             ScheduleViewportWork();
-        };
-        element.Loaded += firstLoad;
+        }
     }
 
     void ClearViewportWork()
     {
         viewportWorkDispatch?.Abort();
         viewportWorkDispatch = null;
-        viewportWork.RemoveAll(work => work.Picker == null && (work.Viewport == scroll || !work.Element.IsLoaded));
+        DiscardViewportWork(work => work.Picker == null && (work.Viewport == scroll || !work.Element.IsLoaded));
         ScheduleViewportWork();
     }
 
     void ClearPickerViewportWork(PickerListBox picker)
     {
-        viewportWork.RemoveAll(work => work.Picker == picker);
+        DiscardViewportWork(work => work.Picker == picker);
         if (viewportWork.Count != 0) return;
         viewportWorkDispatch?.Abort();
         viewportWorkDispatch = null;
+    }
+
+    void DiscardViewportWork(Predicate<ViewportRequest> discard)
+    {
+        outsideViewport.RemoveAll(discard);
+        for (int remaining = viewportWork.Count; remaining > 0; remaining--)
+        {
+            var request = viewportWork.Dequeue();
+            if (!discard(request)) viewportWork.Enqueue(request);
+        }
+    }
+
+    void ViewportChanged()
+    {
+        foreach (var work in outsideViewport) viewportWork.Enqueue(work);
+        outsideViewport.Clear();
+        ScheduleViewportWork();
     }
 
     (PickerListBox? Picker, ScrollViewer? Viewport) FindWorkViewport(FrameworkElement element)
@@ -77,19 +108,19 @@ sealed partial class FylrWindow
     {
         viewportWorkDispatch = null;
         if (shuttingDown) return;
-        for (var index = 0; index < viewportWork.Count && viewportWorkActive < ViewportWorkLimit;)
+        int remaining = 32;
+        while (remaining-- > 0 && viewportWorkActive < ViewportWorkLimit && viewportWork.TryDequeue(out var work))
         {
-            var (element, viewport, _, load) = viewportWork[index];
-            if (!element.IsLoaded)
+            if (!work.Element.IsLoaded) continue;
+            if (!ItemIntersectsViewport(work.Element, work.Viewport))
             {
-                viewportWork.RemoveAt(index);
+                outsideViewport.Add(work);
                 continue;
             }
-            if (!ItemIntersectsViewport(element, viewport)) { index++; continue; }
-            viewportWork.RemoveAt(index);
             viewportWorkActive++;
-            _ = CompleteViewportWork(load);
+            _ = CompleteViewportWork(work.Load);
         }
+        ScheduleViewportWork();
     }
 
     static bool ItemIntersectsViewport(FrameworkElement element, ScrollViewer viewport)

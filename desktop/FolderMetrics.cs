@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -50,24 +51,46 @@ sealed record FolderMetrics(long Bytes, long Items, bool Readable, bool Complete
 
 sealed partial class FylrWindow
 {
-    readonly Dictionary<string, Task<FolderMetrics>> folderMetrics = new(StringComparer.OrdinalIgnoreCase);
+    // One disk walk across all open browser windows. Completed sizes survive Back/Forward.
+    static readonly SemaphoreSlim folderScanSlot = new(1, 1);
+    readonly Dictionary<string, (DateTime Modified, long At, FolderMetrics Result)> folderMetrics = new(StringComparer.OrdinalIgnoreCase);
     CancellationTokenSource metricsCancellation = new();
     string? metricsLocation;
+    long metricsResumeAt;
+    string? measuringFolder;
+    bool measurementInvalidated;
 
-    void ResetFolderMetrics()
+    void DeferFolderScans() => metricsResumeAt = Environment.TickCount64 + 700;
+
+    void ResetFolderMetrics(bool clearCache = true)
     {
         metricsCancellation.Cancel();
         metricsCancellation.Dispose();
         metricsCancellation = new();
-        folderMetrics.Clear();
+        if (clearCache) folderMetrics.Clear();
         metricsLocation = Location;
+        DeferFolderScans();
     }
 
-    async Task<FolderMetrics> ReadFolderMetrics(string path, CancellationToken token)
+    void InvalidateFolderMetrics(string path)
     {
-        await sizeWorkers.WaitAsync(token).ConfigureAwait(false);
-        try { return await Task.Run(() => FolderMetrics.Read(path, token), token).ConfigureAwait(false); }
-        finally { sizeWorkers.Release(); }
+        for (string? current = path; current != null; current = Path.GetDirectoryName(current))
+        {
+            folderMetrics.Remove(current);
+            if (string.Equals(current, measuringFolder, StringComparison.OrdinalIgnoreCase)) measurementInvalidated = true;
+        }
+    }
+
+    bool TryFolderMetrics(FileEntry entry, out FolderMetrics result)
+    {
+        if (folderMetrics.TryGetValue(entry.Path, out var cached) &&
+            cached.Modified == entry.Modified && Environment.TickCount64 - cached.At < 90_000)
+        {
+            result = cached.Result;
+            return true;
+        }
+        result = null!;
+        return false;
     }
 
     void BindFolderMetrics(FrameworkElement owner, FileEntry entry, TextBlock? size, TextBlock? items = null)
@@ -79,27 +102,71 @@ sealed partial class FylrWindow
             if (items != null) items.Text = "—";
             return;
         }
-        LoadItemInViewport(owner, () =>
+        if (TryFolderMetrics(entry, out var completed))
         {
-            // Scans have their own two-worker queue. A large folder must not delay icons in the viewport.
-            _ = PopulateMetrics();
+            Display(completed);
+            return;
+        }
+
+        void Queue() => LoadItemInViewport(owner, () =>
+        {
+            // A waiting disk scan should never occupy an artwork loader.
+            _ = Populate(metricsCancellation.Token);
             return Task.CompletedTask;
         });
-        async Task PopulateMetrics()
+
+        async Task Populate(CancellationToken token)
         {
-            var token = metricsCancellation.Token;
             try
             {
-                if (!folderMetrics.TryGetValue(entry.Path, out var task))
-                    folderMetrics[entry.Path] = task = ReadFolderMetrics(entry.Path, token);
-                var result = await task;
-                if (token.IsCancellationRequested || !owner.IsLoaded || shuttingDown) return;
-                if (items != null) items.Text = result.Readable ? $"{result.Items:N0} {(result.Items == 1 ? "item" : "items")}" : "—";
-                if (size == null) return;
-                size.Text = !result.Readable ? "—" : (result.Complete ? "" : "≥ ") + SizeText(result.Bytes);
-                if (!result.Complete) size.ToolTip = result.Readable ? "Total of accessible files." : "Folder size is unavailable.";
+                long delay;
+                while ((delay = metricsResumeAt - Environment.TickCount64) > 0)
+                    await Task.Delay((int)delay, token);
+                await folderScanSlot.WaitAsync(token);
+                try
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (!owner.IsLoaded || shuttingDown) return;
+                    var (_, viewport) = FindWorkViewport(owner);
+                    if (metricsResumeAt > Environment.TickCount64 || !ItemIntersectsViewport(owner, viewport ?? scroll))
+                    {
+                        Queue();
+                        return;
+                    }
+                    if (!TryFolderMetrics(entry, out var measured))
+                    {
+                        measuringFolder = entry.Path;
+                        measurementInvalidated = false;
+                        measured = await Task.Run(() => FolderMetrics.Read(entry.Path, token), token);
+                        token.ThrowIfCancellationRequested();
+                        if (shuttingDown) return;
+                        if (measurementInvalidated)
+                        {
+                            if (owner.IsLoaded) Queue();
+                            return;
+                        }
+                        if (folderMetrics.Count >= 512) folderMetrics.Remove(folderMetrics.MinBy(pair => pair.Value.At).Key);
+                        folderMetrics[entry.Path] = (entry.Modified, Environment.TickCount64, measured);
+                    }
+                    if (owner.IsLoaded) Display(measured);
+                }
+                finally { measuringFolder = null; folderScanSlot.Release(); }
             }
-            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                // A picker in this window can stay open while the underlying browser refreshes.
+                if (owner.IsLoaded && !shuttingDown && FindWorkViewport(owner).Picker != null) Queue();
+            }
         }
+
+        void Display(FolderMetrics result)
+        {
+            if (items != null) items.Text = result.Readable ? $"{result.Items:N0} {(result.Items == 1 ? "item" : "items")}" : "—";
+            if (size == null) return;
+            size.Text = !result.Readable ? "—" : (result.Complete ? "" : "≥ ") + SizeText(result.Bytes);
+            if (!result.Complete) size.ToolTip = result.Readable ? "Total of accessible files." : "Folder size is unavailable.";
+        }
+
+        Queue();
     }
 }

@@ -49,7 +49,7 @@ sealed partial class FylrWindow
         return new MenuItem { Header = text, Icon = Glyph(glyph ?? symbol, 15, accent), BorderBrush = accent };
     }
 
-    ContextMenu ItemMenu(string path)
+    ContextMenu ItemMenu(string? fixedPath = null)
     {
         var menu = AcrylicMenu();
         menu.MinWidth = 280;
@@ -64,6 +64,8 @@ sealed partial class FylrWindow
         menu.Opened += (_, _) =>
         {
             menu.Items.Clear();
+            var path = fixedPath ?? (menu.PlacementTarget as FrameworkElement)?.Tag as string;
+            if (path == null) return;
             var paths = selection.Contains(path) ? selection.ToArray() : [path];
             var rootDrive = Path.GetPathRoot(path)?.Equals(path, StringComparison.OrdinalIgnoreCase) == true;
             var isFile = File.Exists(path);
@@ -101,10 +103,10 @@ sealed partial class FylrWindow
             if (isFile && Path.HasExtension(path))
                 menu.Items.Add(MenuAction("Change icon for this file type…", () => ChangeIcon(path, true)));
             if (prefs.Icons.ContainsKey(path))
-                menu.Items.Add(MenuAction("Reset icon", () => { prefs.Icons.Remove(path); Save(); RenderAll(); }));
+                menu.Items.Add(MenuAction("Reset icon", () => { prefs.Icons.Remove(path); Save(); ApplyToBrowsers(window => window.RenderAll()); }));
             var typeIcon = "ext:" + Path.GetExtension(path).ToLowerInvariant();
             if (isFile && prefs.Icons.ContainsKey(typeIcon))
-                menu.Items.Add(MenuAction("Reset file type icon", () => { prefs.Icons.Remove(typeIcon); Save(); RenderAll(); }));
+                menu.Items.Add(MenuAction("Reset file type icon", () => { prefs.Icons.Remove(typeIcon); Save(); ApplyToBrowsers(window => window.RenderAll()); }));
             var more = MenuEntry("More options");
             var extract = MenuAction("Extract…", () => Extract(path), null, "\uE8B5");
             extract.IsEnabled = IsZip(path) || IsTar(path);
@@ -243,14 +245,15 @@ sealed partial class FylrWindow
 
     void OpenPath(string path)
     {
-        if (Directory.Exists(path))
+        var entry = drawnItems.TryGetValue(path, out var tile) ? tile.DataContext as FileEntry : null;
+        if (entry?.Folder ?? Directory.Exists(path))
         {
             var fileAreaFocused = scroll.IsKeyboardFocusWithin;
-            TrackRecent(path);
+            TrackRecent(path, refreshView: false);
             Navigate(path);
             if (fileAreaFocused) Keyboard.Focus(scroll);
         }
-        else if (File.Exists(path))
+        else if (entry != null || File.Exists(path))
         {
             if (ShellExecute(path)) TrackRecent(path);
         }
@@ -271,13 +274,14 @@ sealed partial class FylrWindow
         }
     }
 
-    void TrackRecent(string path)
+    void TrackRecent(string path, bool refreshView = true)
     {
         prefs.Recent.RemoveAll(x => x.Equals(path, StringComparison.OrdinalIgnoreCase));
         prefs.Recent.Insert(0, path);
         if (prefs.Recent.Count > 40) prefs.Recent.RemoveRange(40, prefs.Recent.Count - 40);
-        Save();
-        if (Location is Home or Recent) RenderContent();
+        if (browserSession != null && !visualTest) browserSession.QueuePreferencesSave();
+        else Save();
+        if (refreshView && Location is (Home or Recent)) RenderContent();
     }
 
     void ToggleFavorite(string path)
@@ -306,7 +310,7 @@ sealed partial class FylrWindow
         if (string.IsNullOrWhiteSpace(name)) return;
         prefs.Workspaces[name.Trim()] = JsonSerializer.Serialize(tabs.Select(t => t.Location == Search ? Home : t.Location));
         Save();
-        RenderSidebar();
+        ApplyToBrowsers(window => window.RenderSidebar());
     }
 
     void OpenWorkspace(string name)

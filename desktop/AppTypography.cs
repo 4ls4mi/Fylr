@@ -26,8 +26,6 @@ public static class AppTypography
             var scaled = size * scale / 100;
             if (!Equals(resources[key], scaled)) resources[key] = scaled;
         }
-        if (SystemParameters.HighContrast) resources["FylrTextShadow"] = null;
-        else resources.Remove("FylrTextShadow");
     }
 
     static void BaseSizeChanged(DependencyObject target, DependencyPropertyChangedEventArgs change)

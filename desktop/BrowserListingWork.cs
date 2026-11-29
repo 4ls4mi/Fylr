@@ -49,7 +49,7 @@ sealed partial class FylrWindow
                 readyListing = result;
                 if (string.Equals(Location, request.Location, StringComparison.OrdinalIgnoreCase))
                 {
-                    RenderContent(true);
+                    RenderContent(true, refreshCommands: false);
                     if (result.Error != null) Notify(result.Error);
                 }
             }, DispatcherPriority.Background);

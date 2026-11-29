@@ -1,12 +1,13 @@
 using System;
-using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media.Effects;
+using System.Windows.Input;
 using System.Windows.Media;
 
 namespace Fylr;
@@ -26,15 +27,47 @@ sealed partial class FylrWindow
     static readonly Geometry PaperFold = ArtworkGeometry("M 65,3 V 22 Q 65,29 72,29 H 90 Z");
     static readonly Geometry VioletFacet = ArtworkGeometry("M 73,96 L 98,71 V 96 Z");
 
-    static readonly System.Collections.Generic.Dictionary<(string Style, bool Folder, bool Alternate), DrawingImage> MaterialFaces = new();
+    static readonly Dictionary<(string Style, bool Folder, bool Alternate), DrawingImage> MaterialFaces = new();
+    static readonly ConditionalWeakTable<ImageSource, Dictionary<(string Style, bool Folder, bool Alternate), DrawingImage>> CustomMaterialFaces = new();
     static readonly EnumerationOptions VisiblePreviewFiles = new()
     {
         AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint,
         IgnoreInaccessible = true
     };
 
-    readonly ConcurrentDictionary<string, Lazy<Task<ImageSource?>>> folderIcons = new(StringComparer.OrdinalIgnoreCase);
-    readonly ConcurrentDictionary<string, Lazy<Task<ImageSource?>>> systemIcons = new(StringComparer.OrdinalIgnoreCase);
+    // Only the dispatcher accesses these maps. Keep the completed images hot across navigation,
+    // and give failures a short lifetime so icons created later can be picked up on the next visit.
+    sealed class ArtworkCache
+    {
+        readonly Dictionary<string, (long Created, Task<ImageSource?> Image)> entries = new(StringComparer.OrdinalIgnoreCase);
+        internal void Clear() => entries.Clear();
+        internal void Remove(string path) => entries.Remove(path);
+        internal Task<ImageSource?> Get(string key, Func<Task<ImageSource?>> load)
+        {
+            var now = Environment.TickCount64;
+            if (entries.TryGetValue(key, out var current))
+            {
+                if (!current.Image.IsCompleted) return current.Image;
+                var lifetime = current.Image.IsCompletedSuccessfully && current.Image.Result != null ? 300_000 : 5_000;
+                if (now - current.Created < lifetime) return current.Image;
+            }
+            if (entries.Count >= 256) entries.Remove(entries.MinBy(item => item.Value.Created).Key);
+            var pending = load();
+            entries[key] = (now, pending);
+            return pending;
+        }
+    }
+
+    readonly ArtworkCache folderIcons = new(), systemIcons = new();
+
+    void InvalidateArtwork(string path)
+    {
+        folderIcons.Remove(path);
+        systemIcons.Remove(path);
+        systemIcons.Remove("default:" + path);
+        systemIcons.Remove("override:" + path);
+        if (Path.GetDirectoryName(path) is { } parent) folderIcons.Remove(parent);
+    }
 
     static bool HasExtension(string path, string extension) => Path.GetExtension(path).Equals(extension, StringComparison.OrdinalIgnoreCase);
     static bool ShowInFolderPreview(string path) => !HasExtension(path, ".ico") &&
@@ -59,7 +92,9 @@ sealed partial class FylrWindow
 
     static DrawingImage MaterialFace(string style, bool folder, ImageSource? custom = null, bool alternate = false)
     {
-        if (custom == null && MaterialFaces.TryGetValue((style, folder, alternate), out var cached)) return cached;
+        var faces = custom == null ? MaterialFaces : CustomMaterialFaces.GetOrCreateValue(custom);
+        var key = (style, folder, alternate);
+        if (faces.TryGetValue(key, out var cached)) return cached;
         var palette = TileStyles.Palette(style);
         var accent = ThemeColors.Parse(palette.Accent);
         var face = ThemeColors.Parse(palette.Face);
@@ -121,7 +156,7 @@ sealed partial class FylrWindow
         }
         var drawing = new DrawingImage(surface);
         drawing.Freeze();
-        if (custom == null) MaterialFaces[(style, folder, alternate)] = drawing;
+        faces[key] = drawing;
         return drawing;
     }
 
@@ -142,8 +177,8 @@ sealed partial class FylrWindow
 
         LoadItemInViewport(host, async () =>
         {
-            Task<ImageSource?> CachedFileImage(string path) => systemIcons.GetOrAdd("override:" + path,
-                _ => new Lazy<Task<ImageSource?>>(() => PreviewWork<ImageSource?>(() => Bitmap(path, 384, true)))).Value;
+            Task<ImageSource?> CachedFileImage(string path) => systemIcons.Get("override:" + path,
+                () => PreviewWork<ImageSource?>(() => ReadIconImage(path)));
 
             ImageSource? picture = null;
             if (!string.IsNullOrEmpty(overridePath)) picture = await CachedFileImage(overridePath);
@@ -152,16 +187,16 @@ sealed partial class FylrWindow
             if (picture == null)
             {
                 var cache = entry.Folder ? folderIcons : systemIcons;
-                picture = await cache.GetOrAdd(entry.Path, path => new Lazy<Task<ImageSource?>>(() =>
-                    PreviewWork(() => entry.Folder ? ReadWindowsFolderIcon(path) : ReadNativeFileLogo(path)))).Value;
+                picture = await cache.Get(entry.Path, () => PreviewWork(() => entry.Folder
+                    ? ReadWindowsFolderIcon(entry.Path) : ReadNativeFileLogo(entry.Path)));
             }
             if (!host.IsLoaded) return;
             bool stock = false;
             if (picture == null && stockFallback)
             {
                 stock = true;
-                picture = await systemIcons.GetOrAdd("default:" + entry.Path, _ => new Lazy<Task<ImageSource?>>(() =>
-                    PreviewWork<ImageSource?>(() => Native.SystemIcon(entry.Path, 64)))).Value;
+                picture = await systemIcons.Get(entry.Folder ? "stock:folder" : "default:" + entry.Path, () =>
+                    PreviewWork<ImageSource?>(() => entry.Folder ? Native.StockFolderIcon() : Native.SystemIcon(entry.Path, 64)));
             }
             if (host.IsLoaded && picture != null) display(picture, stock);
         });
@@ -193,14 +228,53 @@ sealed partial class FylrWindow
     {
         internal required FrameworkElement Artwork { get; init; }
         internal required TextBlock NameLabel { get; init; }
-        internal required DropShadowEffect Halo { get; init; }
         internal required Brush IdleText { get; init; }
         internal required Brush LitText { get; init; }
-        internal void Highlight(bool selected, bool hovered)
+        bool selected, hovered, pressed;
+
+        internal void Highlight(bool isSelected, bool isHovered)
         {
-            Artwork.Effect = selected || hovered ? Halo : null;
+            if (selected == isSelected && hovered == isHovered) return;
+            if (selected != isSelected)
+                NameLabel.TextDecorations = isSelected ? TextDecorations.Underline : null;
+            selected = isSelected;
+            hovered = isHovered;
             NameLabel.Foreground = selected || hovered ? LitText : IdleText;
-            NameLabel.TextDecorations = selected ? TextDecorations.Underline : null;
+            if (!hovered) pressed = false;
+            UpdateScale();
+        }
+
+        protected override void OnPreviewMouseLeftButtonDown(MouseButtonEventArgs e)
+        {
+            base.OnPreviewMouseLeftButtonDown(e);
+            pressed = true;
+            UpdateScale();
+        }
+
+        protected override void OnPreviewMouseLeftButtonUp(MouseButtonEventArgs e)
+        {
+            base.OnPreviewMouseLeftButtonUp(e);
+            EndPress();
+        }
+
+        protected override void OnLostMouseCapture(MouseEventArgs e)
+        {
+            base.OnLostMouseCapture(e);
+            EndPress();
+        }
+
+        void EndPress()
+        {
+            if (!pressed) return;
+            pressed = false;
+            UpdateScale();
+        }
+
+        void UpdateScale()
+        {
+            var animate = VividMotion.GetEnabled(this) && SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
+            var scale = pressed ? .975 : hovered ? 1.015 : 1;
+            VividMotion.ScaleArtwork(Artwork, animate ? scale : 1, animate);
         }
     }
 
@@ -231,25 +305,14 @@ sealed partial class FylrWindow
         title.MaxHeight = title.LineHeight * 2;
         title.ToolTip = entry.Name;
         var note = Text(entry.Folder ? "…" : SizeText(entry.Bytes), 11, ThemeColors.TextBrush("#ECEDF3"));
-        var lettering = new DropShadowEffect { Color = Colors.Black, BlurRadius = 3.5, ShadowDepth = 1.4, Opacity = 1 };
-        lettering.Freeze();
-        title.Effect = note.Effect = lettering;
-        if (!SystemParameters.HighContrast && prefs.VividHighlights)
-        {
-            var light = new DropShadowEffect { Color = ThemeColors.Parse(palette.Accent), BlurRadius = 3, ShadowDepth = 0, Opacity = .44 };
-            light.Freeze();
-            footer.Effect = light;
-        }
         footer.Children.Add(title);
         footer.Children.Add(note);
         layers.Children.Add(footer);
         if (entry.Folder) BindFolderMetrics(footer, entry, note);
 
-        var halo = new DropShadowEffect { Color = ThemeColors.Parse(palette.Accent), BlurRadius = 7, ShadowDepth = 0, Opacity = .85 };
-        halo.Freeze();
         var frame = new MaterialTile
         {
-            Child = layers, Artwork = art, NameLabel = title, Halo = halo,
+            Child = layers, Artwork = art, NameLabel = title,
             IdleText = idleText, LitText = litText, Background = Brushes.Transparent
         };
         ResolveArtwork(entry, frame, false, (source, _) =>
@@ -265,11 +328,6 @@ sealed partial class FylrWindow
             title.TextAlignment = note.TextAlignment = TextAlignment.Center;
         });
         frame.SetResourceReference(VividMotion.EnabledProperty, "FylrAnimateHighlights");
-        LoadItemInViewport(frame, () =>
-        {
-            VividMotion.DecorateArtwork(frame, art);
-            return Task.CompletedTask;
-        });
         return frame;
     }
 
@@ -302,51 +360,70 @@ sealed partial class FylrWindow
         return text.LengthInTextElements > 8 ? text.SubstringByTextElements(0, 7) + "…" : label;
     }
 
-    static ImageSource? ReadWindowsFolderIcon(string path)
+    static ImageSource? ReadIconImage(string path)
+    {
+        // The Shell can decode some old or mixed-frame ICOs that WIC rejects.
+        return Bitmap(path, 384, true) ?? (HasExtension(path, ".ico") ? Native.ExtractIcon(path, 0) : null);
+    }
+
+    static ImageSource? ReadFolderResource(string directory, FolderIconReference reference, ref bool allowShell)
     {
         try
         {
-            var config = Path.Combine(path, "desktop.ini");
-            if (!File.Exists(config)) return null;
-            string? file = null, resource = null;
-            var index = 0;
-            var section = false;
-            foreach (var raw in File.ReadLines(config).Take(128))
+            var value = Environment.ExpandEnvironmentVariables(reference.File);
+            if (string.IsNullOrWhiteSpace(value)) return null;
+            var path = Path.GetFullPath(value, directory);
+            if (Path.GetPathRoot(path) is { } root && root.StartsWith(@"\\", StringComparison.Ordinal) &&
+                !string.Equals(root, Path.GetPathRoot(directory), StringComparison.OrdinalIgnoreCase))
             {
-                var line = raw.Trim();
-                if (line.StartsWith('[')) section = line.Equals("[.ShellClassInfo]", StringComparison.OrdinalIgnoreCase);
-                if (!section) continue;
-                var equals = line.IndexOf('=');
-                if (equals < 0) continue;
-                var key = line[..equals].Trim();
-                var value = line[(equals + 1)..].Trim();
-                if (key.Equals("IconResource", StringComparison.OrdinalIgnoreCase)) resource = value;
-                if (key.Equals("IconFile", StringComparison.OrdinalIgnoreCase)) file = value;
-                if (key.Equals("IconIndex", StringComparison.OrdinalIgnoreCase)) int.TryParse(value, out index);
+                // Do not let an untrusted local folder initiate authentication against a different share.
+                allowShell = false;
+                return null;
             }
-            if (!string.IsNullOrWhiteSpace(resource))
-            {
-                var comma = resource.LastIndexOf(',');
-                if (comma >= 0 && int.TryParse(resource[(comma + 1)..], out var resourceIndex))
-                {
-                    file = resource[..comma];
-                    index = resourceIndex;
-                }
-                else file = resource;
-            }
-            if (string.IsNullOrWhiteSpace(file)) return null;
-            var iconPath = Path.GetFullPath(Path.Combine(path, Environment.ExpandEnvironmentVariables(file.Trim('"'))));
-            var iconRoot = Path.GetPathRoot(iconPath);
-            if (iconRoot?.StartsWith(@"\\", StringComparison.Ordinal) == true &&
-                !string.Equals(iconRoot, Path.GetPathRoot(path), StringComparison.OrdinalIgnoreCase)) return null;
-            if (HasExtension(iconPath, ".ico") || IsImage(iconPath)) return Bitmap(iconPath, 384);
-            return HasExtension(iconPath, ".dll") || HasExtension(iconPath, ".exe") || HasExtension(iconPath, ".icl")
-                ? Native.ExtractIcon(iconPath, index) : null;
+            if (!File.Exists(path)) return null;
+            if (IsImage(path)) return ReadIconImage(path);
+            if (HasExtension(path, ".dll") || HasExtension(path, ".exe") || HasExtension(path, ".icl") ||
+                HasExtension(path, ".cpl")) return Native.ExtractIcon(path, reference.Index);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { }
+        return null;
+    }
+
+    static ImageSource? ReadWindowsFolderIcon(string path)
+    {
+        var config = Path.Combine(path, "desktop.ini");
+        bool hasConfig = File.Exists(config), allowShell = true;
+        if (hasConfig)
         {
-            return null;
+            try
+            {
+                foreach (var reference in FolderIconFile.Read(config))
+                    if (ReadFolderResource(path, reference, ref allowShell) is { } image) return image;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { }
         }
+
+        // Explorer uses the read-only/system bits for customized folders. Unmarked, ordinary
+        // folders keep the Fylr material without starting Shell extraction for every row.
+        try
+        {
+            if (allowShell && (hasConfig || (File.GetAttributes(path) &
+                (FileAttributes.ReadOnly | FileAttributes.System | FileAttributes.ReparsePoint)) != 0) &&
+                Native.CustomFolderIcon(path) is { } shell) return shell;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { }
+
+        // Icon generators can leave the cover inside the folder, even when desktop.ini was not copied.
+        // Probe only the named covers. Never enumerate a potentially large directory or select unrelated icons.
+        var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
+        ImageSource? Cover(string file)
+        {
+            var full = Path.Combine(path, file);
+            return File.Exists(full) ? ReadIconImage(full) : null;
+        }
+        return Cover("folder.ico") ?? Cover(".folder.ico") ??
+            (name.Length > 0 && !name.Equals("folder", StringComparison.OrdinalIgnoreCase) &&
+                !name.Equals(".folder", StringComparison.OrdinalIgnoreCase) ? Cover(name + ".ico") : null);
     }
 
     static Geometry ArtworkGeometry(string data)

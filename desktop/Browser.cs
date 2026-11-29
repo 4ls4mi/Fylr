@@ -19,12 +19,15 @@ sealed record FileEntry(string Path, string Name, bool Folder, long Bytes, DateT
 sealed partial class FylrWindow
 {
     const int PageSize = 160;
+    ContextMenu? fileItemMenu;
+    readonly HashSet<string> paintedSelection = new(StringComparer.OrdinalIgnoreCase);
     readonly ConcurrentDictionary<string, Lazy<Task<ImageSource?>>> thumbnails = new(StringComparer.OrdinalIgnoreCase);
     readonly ConcurrentDictionary<string, Lazy<Task<string>>> glimpses = new(StringComparer.OrdinalIgnoreCase);
     readonly HashSet<string> collapsedGroups = new(StringComparer.OrdinalIgnoreCase);
     readonly System.Threading.SemaphoreSlim previewWorkers = new(4);
-    readonly System.Threading.SemaphoreSlim sizeWorkers = new(2);
     readonly Dictionary<string, (long ReadAt, long Total, long Free)> driveSpace = new(StringComparer.OrdinalIgnoreCase);
+    readonly Dictionary<string, string> driveTitles = new(StringComparer.OrdinalIgnoreCase);
+    static readonly object fileItemsPanel = new();
     List<FileEntry> visible = [];
     TextBlock? searchIndexProgress;
     int shown = PageSize;
@@ -32,18 +35,21 @@ sealed partial class FylrWindow
     void RefreshDrives()
     {
         driveSpace.Clear();
+        driveTitles.Clear();
         drives.Clear();
         drives.AddRange(DriveInfo.GetDrives());
     }
 
-    static string DriveTitle(DriveInfo drive)
+    string DriveTitle(DriveInfo drive)
     {
+        if (driveTitles.TryGetValue(drive.Name, out var title)) return title;
         try
         {
-            if (drive.IsReady && drive.VolumeLabel.Length > 0) return drive.VolumeLabel;
-            return drive.DriveType switch { DriveType.Network => "Network drive", DriveType.Removable => "Removable drive", DriveType.CDRom => "Optical drive", _ => "Local Disk" };
+            title = drive.IsReady && drive.VolumeLabel is { Length: > 0 } label ? label : drive.DriveType switch { DriveType.Network => "Network drive", DriveType.Removable => "Removable drive", DriveType.CDRom => "Optical drive", _ => "Local Disk" };
         }
-        catch (IOException) { return "Drive"; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { title = "Drive"; }
+        driveTitles[drive.Name] = title;
+        return title;
     }
 
     static string SizeText(long count)
@@ -77,28 +83,32 @@ sealed partial class FylrWindow
     string ViewKey => Location == Home ? Home : "folders";
     string CurrentView => prefs.Layouts.GetValueOrDefault(ViewKey, Location == Home ? "Tiles" : "Details");
 
-    void RenderContent(bool keepCount = false)
+    void RenderContent(bool keepCount = false, bool refreshCommands = true)
     {
         BeginBrowserScrollRender(keepCount);
-        RenderContentView();
+        RenderContentView(refreshCommands);
         RestoreBrowserScroll();
     }
 
-    void RenderContentView()
+    void RenderContentView(bool refreshCommands)
     {
         ClearViewportWork();
-        if (!string.Equals(metricsLocation, Location, StringComparison.OrdinalIgnoreCase)) ResetFolderMetrics();
+        if (!string.Equals(metricsLocation, Location, StringComparison.OrdinalIgnoreCase)) ResetFolderMetrics(clearCache: false);
         searchIndexProgress = null;
         if (requestedListing != null && !string.Equals(requestedListing.Location, Location, StringComparison.OrdinalIgnoreCase))
             InvalidateBrowserListing();
         CancelFileSelectionGesture();
         ResetFileKeyboardFocus();
         drawnItems.Clear();
+        paintedSelection.Clear();
         header.Children.Clear();
         previewPaneSetting = null;
         scroll.Content = null;
-        RenderFolderCommands();
-        RenderFolderCapacity();
+        if (refreshCommands)
+        {
+            RenderFolderCommands();
+            RenderFolderCapacity();
+        }
         if (WindowsLocationPath(Location) is { } shellPath)
         {
             RenderWindowsLocation(shellPath);
@@ -439,7 +449,7 @@ sealed partial class FylrWindow
         folderCapacity.Children.Clear();
         var root = Location.StartsWith('@') ? null : Path.GetPathRoot(Location);
         var drive = drives.FirstOrDefault(volume => volume.Name.Equals(root, StringComparison.OrdinalIgnoreCase));
-        if (drive == null || !Directory.Exists(Location))
+        if (drive == null)
         {
             folderCapacity.Visibility = Visibility.Collapsed;
             return;
@@ -581,14 +591,14 @@ sealed partial class FylrWindow
         var entries = source.ToList();
         if (layout == "List")
         {
-            var list = new StackPanel();
+            var list = new StackPanel { Tag = fileItemsPanel };
             list.Children.Add(BrowserListHeading());
             foreach (var entry in entries) list.Children.Add(FileTile(entry, layout, driveCards));
             return list;
         }
         if (layout is "Details" or "Content")
         {
-            var stack = new StackPanel();
+            var stack = new StackPanel { Tag = fileItemsPanel };
             if (layout == "Details")
             {
                 stack.Children.Add(FileDetailsHeading());
@@ -599,7 +609,7 @@ sealed partial class FylrWindow
         if (UsesArtworkTiles(layout, driveCards) && entries.Count > 0)
         {
             var tiles = entries.Select(entry => FileTile(entry, layout, false)).ToList();
-            var adaptive = new AdaptiveTilePanel(tiles[0].Width, tiles[0].Height / tiles[0].Width, prefs.WiderItems ? 12 : 7);
+            var adaptive = new AdaptiveTilePanel(tiles[0].Width, tiles[0].Height / tiles[0].Width, prefs.WiderItems ? 12 : 7) { Tag = fileItemsPanel };
             foreach (var tile in tiles)
             {
                 tile.Margin = new Thickness(0);
@@ -607,7 +617,7 @@ sealed partial class FylrWindow
             }
             return adaptive;
         }
-        var grid = new WrapPanel { Orientation = Orientation.Horizontal };
+        var grid = new WrapPanel { Orientation = Orientation.Horizontal, Tag = fileItemsPanel };
         foreach (var entry in entries) grid.Children.Add(FileTile(entry, layout, driveCards));
         return grid;
     }
@@ -703,9 +713,10 @@ sealed partial class FylrWindow
         panel.Cursor = Cursors.Hand;
         panel.Focusable = true;
         panel.Tag = entry.Path;
+        panel.DataContext = entry;
         panel.ToolTip = entry.Path;
         AutomationProperties.SetName(panel, entry.Name);
-        panel.ContextMenu = ItemMenu(entry.Path);
+        panel.ContextMenu = fileItemMenu ??= ItemMenu();
         panel.ContextMenuOpening += (_, _) => { if (!selection.Contains(entry.Path)) SelectItem(entry.Path, ModifierKeys.None); };
         panel.GotKeyboardFocus += (_, _) => focusedFile = entry.Path;
         panel.MouseLeftButtonDown += (_, e) =>
@@ -739,17 +750,10 @@ sealed partial class FylrWindow
         };
         if (entry.Folder) ConfigureDrop(panel, () => entry.Path);
         panel.KeyDown += (_, e) => { if (e.Key == Key.Enter) { OpenPath(entry.Path); e.Handled = true; } };
-        panel.MouseEnter += (_, _) => Hover(true);
-        panel.MouseLeave += (_, _) => Hover(false);
+        panel.MouseEnter += (_, _) => PaintSelection(panel, entry.Path, true);
+        panel.MouseLeave += (_, _) => PaintSelection(panel, entry.Path, false);
         drawnItems[entry.Path] = panel;
         return panel;
-
-        void Hover(bool active)
-        {
-            PaintSelection(panel, entry.Path, active);
-            if (panel is not MaterialTile && prefs.AnimatedHighlights && panel.Child is FrameworkElement artwork)
-                VividMotion.AnimateArtwork(artwork, active);
-        }
     }
 
     static Brush FileAccent(FileEntry entry)
@@ -852,7 +856,19 @@ sealed partial class FylrWindow
 
     void RefreshSelection()
     {
-        foreach (var (path, panel) in drawnItems) PaintSelection(panel, path, panel.IsMouseOver);
+        paintedSelection.RemoveWhere(path =>
+        {
+            if (selection.Contains(path)) return false;
+            if (drawnItems.TryGetValue(path, out var panel)) PaintSelectionState(panel, false, panel.IsMouseOver);
+            return true;
+        });
+        // A single click only visits the selection. Select All in a large folder only visits the loaded page.
+        IEnumerable<string> candidates = selection.Count <= drawnItems.Count ? selection : drawnItems.Keys;
+        foreach (var path in candidates)
+        {
+            if (selection.Contains(path) && drawnItems.TryGetValue(path, out var panel) && paintedSelection.Add(path))
+                PaintSelectionState(panel, true, panel.IsMouseOver);
+        }
         if (selection.Count > 0) status.Text = $"{selection.Count:N0} selected";
         else if (!toastTimer.IsEnabled) status.Text = defaultStatus;
         UpdatePreview();
@@ -882,7 +898,9 @@ sealed partial class FylrWindow
             using var stream = File.OpenRead(path);
             if (Path.GetExtension(path).Equals(".ico", StringComparison.OrdinalIgnoreCase))
             {
-                var frame = new IconBitmapDecoder(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames.OrderByDescending(x => x.PixelWidth).First();
+                var frame = new IconBitmapDecoder(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad)
+                    .Frames.MaxBy(x => x.PixelWidth);
+                if (frame == null) return null;
                 frame.Freeze();
                 return frame;
             }
@@ -905,7 +923,8 @@ sealed partial class FylrWindow
             bitmap.Freeze();
             return bitmap;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException or System.Runtime.InteropServices.COMException or ArgumentException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException
+            or System.Runtime.InteropServices.COMException or ArgumentException or FormatException or InvalidOperationException or OverflowException)
         { return null; }
     }
 
@@ -986,7 +1005,12 @@ sealed partial class FylrWindow
         if (previewPaneButton.Content is TextBlock icon) icon.Foreground = enabled ? Violet : Muted;
         ShowPreviewPaneColumn(enabled && showControls);
         if (!enabled || !showControls) { CloseContentsListing(); preview.Content = null; return; }
-        var entry = selection.Count == 1 ? ReadItem(selection.First()) : null;
+        FileEntry? entry = null;
+        if (selection.Count == 1)
+        {
+            var path = selection.First();
+            entry = drawnItems.TryGetValue(path, out var tile) && tile.DataContext is FileEntry item ? item : ReadItem(path);
+        }
         if (entry is { Folder: true })
         {
             ShowContentsListing(entry);

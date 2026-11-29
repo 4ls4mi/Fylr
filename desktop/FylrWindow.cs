@@ -135,7 +135,11 @@ sealed partial class FylrWindow : Window
     readonly DockPanel chrome = new();
     readonly StackPanel tabsBar = new() { Orientation = Orientation.Horizontal };
     DockPanel? tabHost;
+    Button? currentTabButton;
+    Image? titleBarIcon;
     readonly StackPanel sidebar = new();
+    readonly Dictionary<string, Action<bool>> sidebarSelection = new(StringComparer.OrdinalIgnoreCase);
+    string? activeSidebarLink;
     readonly StackPanel header = new();
     readonly StackPanel fileCommands = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
     readonly ScrollViewer scroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
@@ -225,7 +229,21 @@ sealed partial class FylrWindow : Window
         if (output != null)
         {
             var window = new FylrWindow(output);
+            int viewOption = Array.IndexOf(args, "--view");
+            if (viewOption >= 0)
+            {
+                if (viewOption + 1 >= args.Length || !Views.Contains(args[viewOption + 1])) return 2;
+                window.prefs.Layouts[location is null or "--this-pc" ? Home : "folders"] = args[viewOption + 1];
+            }
+            if (args.Contains("--offscreen"))
+            {
+                window.WindowStartupLocation = WindowStartupLocation.Manual;
+                window.Left = SystemParameters.VirtualScreenLeft - window.Width - 64;
+                window.Top = SystemParameters.VirtualScreenTop;
+                window.ShowInTaskbar = false;
+            }
             window.ApplyBrowserActivation(activation);
+            if (location == null && viewOption >= 0) window.RenderContent();
             window.Show();
             return application.Run();
         }
@@ -657,6 +675,11 @@ sealed partial class FylrWindow : Window
     {
         RenderTabs();
         RenderSidebar();
+        RenderBrowserPage();
+    }
+
+    void RenderBrowserPage()
+    {
         ResetAddress();
         RenderContent();
         ObserveFolder();
@@ -682,7 +705,8 @@ sealed partial class FylrWindow : Window
         tabsBar.Children.Clear();
         UpdateWindowTaskbarLocation();
         var mark = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 24, 0) };
-        mark.Children.Add(new Image { Source = Icon, Width = 34, Height = 34 });
+        titleBarIcon = new Image { Source = Icon, Width = 34, Height = 34 };
+        mark.Children.Add(titleBarIcon);
         var word = Text("Fylr", 21, Ink, FontWeights.SemiBold);
         word.Margin = new Thickness(8, 0, 0, 2);
         mark.Children.Add(word);
@@ -700,19 +724,9 @@ sealed partial class FylrWindow : Window
             var index = i;
             var tab = tabs[i];
             var body = Horizontal();
-            var brush = index == currentTab ? Violet : Muted;
-            FrameworkElement label;
-            if (ControlPanelAppletAt(tab.Location) is { } tabApplet)
-            {
-                var row = new StackPanel { Orientation = Orientation.Horizontal };
-                row.Children.Add(new Image { Source = ControlPanelIcons.Create(tabApplet.Canonical), Width = 18, Height = 18, Margin = new Thickness(0, 0, 7, 0) });
-                row.Children.Add(Text(tabApplet.Label, color: brush));
-                label = row;
-            }
-            else label = Inline(IconFor(tab.Location), LabelFor(tab.Location), brush);
-            if (index == currentTab && prefs.BoldActiveTab && label is StackPanel stack && stack.Children[^1] is TextBlock text)
-                text.FontWeight = FontWeights.SemiBold;
-            var action = ButtonFor(label, () => SwitchTab(index), tab.Location.StartsWith('@') ? LabelFor(tab.Location) : tab.Location);
+            var action = ButtonFor("", () => SwitchTab(index));
+            SetTabCaption(action, tab, index == currentTab);
+            if (index == currentTab) currentTabButton = action;
             action.HorizontalContentAlignment = HorizontalAlignment.Left;
             action.Padding = Box(10, 3);
             var remove = IconButton("\uE711", "Close tab", () => CloseTab(index));
@@ -751,6 +765,28 @@ sealed partial class FylrWindow : Window
         };
     }
 
+    void SetTabCaption(Button button, BrowserTab tab, bool selected)
+    {
+        var brush = selected ? Violet : Muted;
+        FrameworkElement label;
+        if (ControlPanelAppletAt(tab.Location) is { } tabApplet)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            row.Children.Add(new Image { Source = ControlPanelIcons.Create(tabApplet.Canonical), Width = 18, Height = 18, Margin = new Thickness(0, 0, 7, 0) });
+            row.Children.Add(Text(tabApplet.Label, color: brush));
+            label = row;
+        }
+        else label = Inline(IconFor(tab.Location), LabelFor(tab.Location), brush);
+        if (selected && prefs.BoldActiveTab && label is StackPanel stack && stack.Children[^1] is TextBlock text)
+            text.FontWeight = FontWeights.SemiBold;
+        button.Content = label;
+        if (label is StackPanel { Children.Count: > 0 } caption && caption.Children[0] is FrameworkElement graphic)
+            VividMotion.DecorateIcon(button, graphic);
+        var tooltip = tab.Location.StartsWith('@') ? LabelFor(tab.Location) : tab.Location;
+        button.ToolTip = tooltip;
+        System.Windows.Automation.AutomationProperties.SetName(button, tooltip);
+    }
+
     void ResizeTabHost()
     {
         if (tabHost == null || chrome.ActualWidth <= 0) return;
@@ -766,9 +802,20 @@ sealed partial class FylrWindow : Window
         return button;
     }
 
+    void UpdateSidebarSelection()
+    {
+        var next = sidebarSelection.ContainsKey(Location) ? Location : null;
+        if (StringComparer.OrdinalIgnoreCase.Equals(activeSidebarLink, next)) return;
+        if (activeSidebarLink != null) sidebarSelection[activeSidebarLink](false);
+        if (next != null) sidebarSelection[next](true);
+        activeSidebarLink = next;
+    }
+
     void RenderSidebar()
     {
         sidebar.Children.Clear();
+        sidebarSelection.Clear();
+        activeSidebarLink = null;
         SideLabel("LIBRARY");
         SideLink(Home, "Home", "\uE80F");
         SideLink(Favorites, "Favourites", "\uE734");
@@ -810,18 +857,10 @@ sealed partial class FylrWindow : Window
 
     void SideLink(string destination, string label, string icon, Brush? color = null)
     {
-        var active = StringComparer.OrdinalIgnoreCase.Equals(Location, destination);
         var content = Horizontal();
         var (textColor, selectedFill) = SidebarStyle(destination, icon);
-        var mark = prefs.Icons.ContainsKey(destination)
-            ? IconVisual(destination, icon, 20, color ?? (active ? Violet : Muted))
-            : SidebarSymbol(icon, textColor, active);
-        mark.Margin = new Thickness(2, 0, 9, 0);
-        Put(content, mark);
-        var text = Text(label, 12.5, ThemeColors.TextBrush(active ? ThemeColors.DefaultAccent : "#E0DFE4", active ? textColor : null),
-            active ? FontWeights.SemiBold : FontWeights.Medium);
+        var text = Text(label, 12.5);
         if (WindowsLocationPath(destination) != null) text.TextWrapping = TextWrapping.Wrap;
-        Put(content, text);
         var button = ButtonFor(content, () =>
         {
             if (destination.StartsWith("@work:", StringComparison.Ordinal)) OpenWorkspace(destination[6..]);
@@ -831,17 +870,38 @@ sealed partial class FylrWindow : Window
         button.Padding = Box(7, 4);
         button.MinHeight = 36;
         button.Margin = new Thickness(0, 0, 0, 3);
-        if (active)
+        void SetActive(bool active)
         {
-            button.Background = ThemeColors.IconBrush("#61382B57", selectedFill);
-            button.BorderBrush = ThemeColors.IconBrush("#78553F76", "#8C" + textColor[1..]);
+            content.Children.Clear();
+            var mark = prefs.Icons.ContainsKey(destination)
+                ? IconVisual(destination, icon, 20, color ?? (active ? Violet : Muted))
+                : SidebarSymbol(icon, textColor, active);
+            mark.Margin = new Thickness(2, 0, 9, 0);
+            Put(content, mark);
+            text.Foreground = ThemeColors.TextBrush(active ? ThemeColors.DefaultAccent : "#E0DFE4", active ? textColor : null);
+            text.FontWeight = active ? FontWeights.SemiBold : FontWeights.Medium;
+            Put(content, text);
+            if (active)
+            {
+                button.Background = ThemeColors.IconBrush("#61382B57", selectedFill);
+                button.BorderBrush = ThemeColors.IconBrush("#78553F76", "#8C" + textColor[1..]);
+            }
+            else
+            {
+                button.ClearValue(Control.BackgroundProperty);
+                button.ClearValue(Control.BorderBrushProperty);
+            }
+            VividMotion.DecorateIcon(button, mark);
         }
-        VividMotion.DecorateIcon(button, mark);
+        sidebarSelection[destination] = SetActive;
+        var selected = StringComparer.OrdinalIgnoreCase.Equals(destination, Location);
+        if (selected) activeSidebarLink = destination;
+        SetActive(selected);
         if (!destination.StartsWith('@')) button.ContextMenu = ItemMenu(destination);
         if (destination.StartsWith("@work:", StringComparison.Ordinal))
         {
             button.ContextMenu = AcrylicMenu();
-            button.ContextMenu.Items.Add(MenuAction("Remove workspace", () => { prefs.Workspaces.Remove(destination[6..]); Save(); RenderSidebar(); }));
+            button.ContextMenu.Items.Add(MenuAction("Remove workspace", () => { prefs.Workspaces.Remove(destination[6..]); Save(); ApplyToBrowsers(window => window.RenderSidebar()); }));
         }
         sidebar.Children.Add(button);
     }
@@ -874,7 +934,7 @@ sealed partial class FylrWindow : Window
         BrowserLocationChanged(preserveSearch);
     }
 
-    void BrowserLocationChanged(bool preserveSearch = false)
+    void BrowserLocationChanged(bool preserveSearch = false, bool tabsChanged = false)
     {
         selection.Clear();
         firstSelection = null;
@@ -885,7 +945,15 @@ sealed partial class FylrWindow : Window
             previousQuery = "";
             search.Text = "";
         }
-        RenderAll();
+        if (tabsChanged || currentTabButton == null) RenderTabs();
+        else
+        {
+            UpdateWindowTaskbarLocation();
+            if (titleBarIcon != null) titleBarIcon.Source = Icon;
+            SetTabCaption(currentTabButton, tabs[currentTab], true);
+        }
+        UpdateSidebarSelection();
+        RenderBrowserPage();
     }
 
     void History(bool forward)
@@ -927,7 +995,7 @@ sealed partial class FylrWindow : Window
         previousQuery = "";
         currentTab = index;
         search.Text = tabs[currentTab].Query;
-        BrowserLocationChanged(true);
+        BrowserLocationChanged(preserveSearch: true, tabsChanged: true);
         if (Location == Search) ChangeQuery();
     }
 
@@ -1019,12 +1087,17 @@ sealed partial class FylrWindow : Window
     {
         var handle = new WindowInteropHelper(this).Handle;
         Native.SetWindowPos(handle, new IntPtr(1), 0, 0, 0, 0, 0x0013);
-        var timer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16) };
-        var frames = 0;
+        // Allow Loaded, virtualized listing, and visible artwork callbacks to settle before capture.
+        var timer = new DispatcherTimer(DispatcherPriority.ApplicationIdle) { Interval = TimeSpan.FromMilliseconds(100) };
+        var deadline = Environment.TickCount64 + 30_000;
+        int quietTicks = 0;
         timer.Tick += (_, _) =>
         {
-            root.InvalidateVisual();
-            if (++frames < 120) return;
+            root.UpdateLayout();
+            if (viewportWork.Count != 0 || viewportWorkActive != 0 || viewportWorkDispatch != null)
+                quietTicks = 0;
+            else quietTicks++;
+            if (quietTicks < 3 && Environment.TickCount64 < deadline) return;
             timer.Stop();
             try
             {

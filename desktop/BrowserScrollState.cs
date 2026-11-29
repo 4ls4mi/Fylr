@@ -152,6 +152,8 @@ sealed partial class FylrWindow
     static IEnumerable<ScrollViewer> FindBrowserContentScrollers(DependencyObject element)
     {
         if (element is FrameworkElement { Visibility: not Visibility.Visible }) yield break;
+        // Rows and tile artwork share the main viewer. Only sibling panels can own additional scroll state.
+        if (element is Panel panel && ReferenceEquals(panel.Tag, fileItemsPanel)) yield break;
         if (element is ScrollViewer viewer) yield return viewer;
         if (element is TabControl { SelectedContent: DependencyObject selected })
         {

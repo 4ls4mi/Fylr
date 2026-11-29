@@ -235,8 +235,9 @@ static class Native
     }
 
     const int ShellMayReturnLargerImage = 0x01, ShellIconOnly = 0x04, ShellThumbnailOnly = 0x08;
-    const uint ShellUseFileAttributes = 0x0010, ShellSystemIconIndex = 0x4000, FileAttributeNormal = 0x0080;
+    const uint ShellUseFileAttributes = 0x0010, ShellSystemIconIndex = 0x4000, FileAttributeNormal = 0x0080, FileAttributeDirectory = 0x0010;
     static readonly uint shellFileInfoSize = (uint)Marshal.SizeOf<ShellFileInfo>();
+    static readonly Lazy<int?> genericFolderIconIndex = new(() => FileIconIndex("Folder", ShellUseFileAttributes, FileAttributeDirectory));
     static readonly Lazy<int?> genericFileIconIndex = new(() => FileIconIndex("File", ShellUseFileAttributes));
     static readonly Lazy<int?> genericExecutableIconIndex = new(() => FileIconIndex("File.exe", ShellUseFileAttributes));
 
@@ -252,6 +253,17 @@ static class Native
         return SHGetFileInfoW(path, 0, out var info, shellFileInfoSize, shellIcon) != IntPtr.Zero
             ? TakeShellIcon(info.Icon) ?? bitmap : bitmap;
     }
+
+    public static BitmapSource? CustomFolderIcon(string path)
+    {
+        var index = FileIconIndex(path, 0);
+        return index.HasValue && genericFolderIconIndex.Value is int stock && index.Value != stock
+            ? SystemIcon(path, 256) : null;
+    }
+
+    public static BitmapSource? StockFolderIcon() =>
+        SHGetFileInfoW("Folder", FileAttributeDirectory, out var info, shellFileInfoSize, ShellUseFileAttributes | 0x0100) != IntPtr.Zero
+            ? TakeShellIcon(info.Icon) : null;
 
     public static BitmapSource? ProgramIcon(string path, int index)
     {
@@ -275,8 +287,8 @@ static class Native
             && actual == genericExecutableIconIndex.Value);
     }
 
-    static int? FileIconIndex(string path, uint flags) =>
-        SHGetFileInfoW(path, FileAttributeNormal, out var info, shellFileInfoSize, flags | ShellSystemIconIndex) != IntPtr.Zero
+    static int? FileIconIndex(string path, uint flags, uint attributes = FileAttributeNormal) =>
+        SHGetFileInfoW(path, attributes, out var info, shellFileInfoSize, flags | ShellSystemIconIndex) != IntPtr.Zero
             ? info.IconIndex : null;
 
     static BitmapSource? ShellBitmap(string path, int width, int flags)

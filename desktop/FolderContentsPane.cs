@@ -346,6 +346,7 @@ sealed partial class FylrWindow
             {
                 Interlocked.Exchange(ref watcherDispatchQueued, 0);
                 if (disposed || watcher != observed) return;
+                window.InvalidateFolderMetrics(directory);
                 refreshTimer.Stop();
                 refreshTimer.Start();
             }, DispatcherPriority.Background);

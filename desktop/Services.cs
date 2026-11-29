@@ -355,7 +355,9 @@ sealed partial class FylrWindow
     {
         watcher?.Dispose();
         watcher = null;
-        if (visualTest || !Directory.Exists(Location)) return;
+        fileChangePending = false;
+        refreshTimer.Stop();
+        if (visualTest || Location.StartsWith('@')) return;
         try
         {
             var active = Location;
@@ -363,9 +365,15 @@ sealed partial class FylrWindow
             FileSystemEventHandler change = (sender, change) => Dispatcher.BeginInvoke(() =>
             {
                 if (Location != active) return;
+                InvalidateArtwork(change.FullPath);
+                InvalidateFolderMetrics(change.FullPath);
+                if (change is RenamedEventArgs renamed)
+                {
+                    InvalidateArtwork(renamed.OldFullPath);
+                    InvalidateFolderMetrics(renamed.OldFullPath);
+                }
                 thumbnails.TryRemove(change.FullPath, out _);
                 glimpses.TryRemove(change.FullPath, out _);
-                folderMetrics.Remove(change.FullPath);
                 fileChangePending = true;
                 refreshTimer.Stop();
                 refreshTimer.Start();

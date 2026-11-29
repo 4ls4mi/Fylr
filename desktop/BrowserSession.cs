@@ -39,10 +39,10 @@ sealed partial class FylrWindow
     {
         readonly Application application;
         readonly List<FylrWindow> windows = [];
-        readonly DispatcherTimer windowLayoutSave;
+        readonly DispatcherTimer preferencesSave;
         readonly ExternalFileDialogs openDialogs;
         readonly Dictionary<string, long> targetLayoutEdits = new(StringComparer.OrdinalIgnoreCase);
-        bool windowLayoutDirty;
+        bool preferencesDirty;
         long currentLayoutEdit;
         long lastRememberedLayoutEdit;
         bool exiting;
@@ -71,18 +71,18 @@ sealed partial class FylrWindow
                 finally { picker.Close(); }
             });
             if (Preferences.UseFylrForOpenDialogs) openDialogs.Start();
-            windowLayoutSave = new DispatcherTimer(DispatcherPriority.Background, application.Dispatcher)
+            preferencesSave = new DispatcherTimer(DispatcherPriority.Background, application.Dispatcher)
             {
                 Interval = TimeSpan.FromMilliseconds(350)
             };
-            windowLayoutSave.Tick += (_, _) => FlushWindowLayouts();
+            preferencesSave.Tick += (_, _) => FlushPreferences();
             application.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             application.SessionEnding += (_, _) =>
             {
                 exiting = true;
                 openDialogs.Stop();
                 foreach (var window in windows) window.FlushPendingWindowLayout();
-                FlushWindowLayouts();
+                FlushPreferences();
                 foreach (var window in windows) window.sessionEnding = true;
                 if (windows.LastOrDefault() is { } last) last.RememberTabs();
             };
@@ -165,7 +165,7 @@ sealed partial class FylrWindow
             windows.Remove(window);
             if (windows.Count == 0)
             {
-                FlushWindowLayouts();
+                FlushPreferences();
                 if (!window.joinedIntoAnotherWindow && !exiting) window.RememberTabs();
                 if (window.updateInstalling) exiting = true;
                 IndexHost?.StopIndex();
@@ -221,19 +221,24 @@ sealed partial class FylrWindow
                 foreach (var key in targetLayoutEdits.Keys.Where(key => !knownTargets.Contains(key)).ToArray())
                     targetLayoutEdits.Remove(key);
             }
-            windowLayoutDirty = true;
-            windowLayoutSave.Stop();
-            windowLayoutSave.Start();
+            QueuePreferencesSave();
         }
 
-        void FlushWindowLayouts()
+        public void QueuePreferencesSave()
         {
-            windowLayoutSave.Stop();
-            if (!windowLayoutDirty) return;
+            preferencesDirty = true;
+            preferencesSave.Stop();
+            preferencesSave.Start();
+        }
+
+        void FlushPreferences()
+        {
+            preferencesSave.Stop();
+            if (!preferencesDirty) return;
             try
             {
                 WritePreferences(Preferences);
-                windowLayoutDirty = false;
+                preferencesDirty = false;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
@@ -258,7 +263,7 @@ sealed partial class FylrWindow
             exiting = true;
             openDialogs.Stop();
             foreach (var item in windows) item.FlushPendingWindowLayout();
-            FlushWindowLayouts();
+            FlushPreferences();
             window.RememberTabs();
             foreach (var item in windows.ToArray())
             {

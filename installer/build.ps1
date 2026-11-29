@@ -52,6 +52,8 @@ try {
     $stream.Dispose()
 }
 
+& (Join-Path $app 'tests/windows-folder-icons.ps1') -AppPath (Join-Path $payload 'Fylr.exe')
+
 $languageCatalog = Join-Path $PSScriptRoot 'installer-languages.psv'
 $defaultPreferences = Join-Path $PSScriptRoot 'default-preferences.json'
 & $compiler /nologo /target:winexe /platform:x64 /optimize+ "/win32icon:$icon" "/out:$setup" "/resource:$archive,Fylr.zip" "/resource:$languageCatalog,installer-languages.psv" "/resource:$defaultPreferences,default-preferences.json" /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:Microsoft.CSharp.dll (Join-Path $PSScriptRoot 'Setup.cs') (Join-Path $PSScriptRoot 'InstallerLanguage.cs') (Join-Path $app 'desktop/ControlPanelStartShortcut.cs') (Join-Path $app 'desktop/FolderAssociation.cs') (Join-Path $app 'desktop/WindowsDefaultApps.cs') (Join-Path $app 'desktop/WindowsStartupIntegration.cs') (Join-Path $PSScriptRoot 'LegacyBrowserBridge.cs') $assemblyInfo

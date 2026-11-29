@@ -118,9 +118,9 @@ sealed partial class FylrWindow
             HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(0),
             SelectionMode = allowMultiple ? SelectionMode.Extended : SelectionMode.Single
         };
-        items.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, _) => ScheduleViewportWork()));
-        items.SizeChanged += (_, _) => ScheduleViewportWork();
-        items.IsVisibleChanged += (_, _) => ScheduleViewportWork();
+        items.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(ViewportScrolled));
+        items.SizeChanged += (_, _) => ViewportChanged();
+        items.IsVisibleChanged += (_, _) => ViewportChanged();
         AutomationProperties.SetName(items, chooseFolder ? "Folders" : "Files and folders");
         var list = new DockPanel { Margin = new Thickness(10, 11, 14, 0) };
         var headings = FileDetailsHeading(sortable: false);

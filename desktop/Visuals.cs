@@ -79,6 +79,9 @@ sealed partial class FylrWindow
 
     void RefreshMaterialSurfaces()
     {
+        if (backgroundMedia != null && !SystemParameters.HighContrast)
+            Resources["FylrTextShadow"] = FindResource("FylrWallpaperTextShadow");
+        else if (Resources.Contains("FylrTextShadow")) Resources.Remove("FylrTextShadow");
         ApplySurfaceTheme();
         if (backgroundMedia == null) ApplyBackgroundSurface();
         else ApplyBackgroundOptions();

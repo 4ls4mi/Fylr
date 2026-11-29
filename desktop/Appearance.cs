@@ -226,7 +226,7 @@ sealed partial class FylrWindow
             var key = forExtension ? "ext:" + Path.GetExtension(path).ToLowerInvariant() : path;
             prefs.Icons[key] = ImportAsset(file, "icons");
             Save();
-            RenderAll();
+            ApplyToBrowsers(window => window.RenderAll());
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Notify(error.Message); }
     }
