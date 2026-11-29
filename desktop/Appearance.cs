@@ -120,7 +120,6 @@ sealed partial class FylrWindow
             }));
         }
         appearance.Children.Add(SettingCard("Background", prefs.Background.Length > 0 ? Path.GetFileName(prefs.Background) : "Choose one image or looping video for every page.", backgroundRow));
-        appearance.Children.Add(AppFontSetting());
         FillAppearanceOptions(appearance);
         page.Children.Add(appearance);
         return page;

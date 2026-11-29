@@ -44,6 +44,17 @@ sealed class Preferences
         get => textPreset;
         set => textPreset = InterfaceLightingPresets.Find(value).Id;
     }
+    public string SidebarIconColor { get; set; } = "";
+    public string SidebarTextColor { get; set; } = "";
+    public string SidebarHoverColor { get; set; } = "";
+    public string SidebarSelectedColor { get; set; } = "";
+    public bool SidebarGlow { get; set; } = true;
+    public string ButtonHoverColor { get; set; } = "";
+    public string ButtonPressedColor { get; set; } = "";
+    public bool ButtonGlow { get; set; } = true;
+    public string ButtonShape { get; set; } = "Rounded";
+    public string TextHighlightColor { get; set; } = "";
+    public bool TextShadow { get; set; } = true;
     string tileStyle = TileStyles.MintGlass;
     [JsonConverter(typeof(TileStyles.PreferenceConverter))]
     public string TileStyle
@@ -959,7 +970,7 @@ sealed partial class FylrWindow : Window
         void SetActive(bool active)
         {
             content.Children.Clear();
-            ApplySidebarButtonAppearance(button);
+            ApplySidebarButtonAppearance(button, active);
             var iconTone = new SolidColorBrush(SidebarTone(textColor, active));
             iconTone.Freeze();
             var mark = prefs.Icons.ContainsKey(destination)
@@ -967,7 +978,9 @@ sealed partial class FylrWindow : Window
                 : SidebarSymbol(icon, destination, textColor, active);
             mark.Margin = new Thickness(2, 0, 9, 0);
             Put(content, mark);
-            var labelTone = new SolidColorBrush(Blend(SidebarTone(textColor, active), Colors.White, active ? .65 : .40, 255));
+            var labelBase = ThemeColors.NormalizeHex(prefs.SidebarTextColor) is { } customSidebarText
+                ? ThemeColors.Parse(customSidebarText) : SidebarTone(textColor, active);
+            var labelTone = new SolidColorBrush(Blend(labelBase, Colors.White, active ? .65 : .40, 255));
             labelTone.Freeze();
             text.Foreground = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : labelTone;
             text.SetResourceReference(EffectProperty, "FylrSidebarLetterLight");
