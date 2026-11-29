@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Media;
 
@@ -5,82 +6,98 @@ namespace Fylr;
 
 internal static class ControlPanelCategoryArtwork
 {
-    sealed record Mark(string Body, string Accent, string Line, string Light, string Shade, string Secondary);
+    // Three layers share the same 64-unit artboard. Each silhouette stays readable
+    // both in the 62px category slot and in smaller location badges.
+    sealed record Mark(string Outline, string Inset, string Detail);
+    static readonly Dictionary<int, Mark> Marks = new()
+    {
+        [5] = new( // System and Security — a single folded shield
+            "M32,5 Q42,12 55,14 L53,34 Q51,48 32,59 Q13,49 11,34 L9,14 Q22,12 32,5 Z",
+            "M32,10 Q42,15 50,17 L48,34 Q46,44 32,53 Z",
+            "M20,31 L28,39 L44,23"),
+        [3] = new( // Network and Internet — globe and two linked endpoints
+            "M30,7 A23,23 0 1 1 30,53 A23,23 0 1 1 30,7 Z",
+            "M41,39 A6,6 0 1 1 41,51 A6,6 0 1 1 41,39 Z M54,49 A5,5 0 1 1 54,59 A5,5 0 1 1 54,49 Z",
+            "M9,26 H51 M13,39 H36 M30,9 Q17,28 29,50 M31,9 Q39,19 39,31 M44,48 L50,52"),
+        [2] = new( // Hardware and Sound — speaker cone and sound waves
+            "M7,24 H17 L32,12 Q35,10 35,15 V50 Q35,54 31,51 L17,40 H7 Q5,40 5,37 V27 Q5,24 7,24 Z",
+            "M18,24 L29,16 V47 L18,39 Z",
+            "M42,23 Q50,32 42,41 M48,16 Q62,32 48,48 M54,10 Q72,32 54,54"),
+        [8] = new( // Programs — an isometric install package
+            "M32,5 L56,18 V44 L32,58 L8,44 V18 Z",
+            "M32,32 L55,19 V43 L32,56 Z M19,12 L42,25 V34 L36,37 V28 L14,15 Z",
+            "M9,19 L32,32 L55,19 M32,32 V55 M15,39 L22,43"),
+        [9] = new( // User Accounts — two distinct profiles
+            "M25,8 A10,10 0 1 1 25,28 A10,10 0 1 1 25,8 Z M7,53 V48 Q7,33 25,33 Q43,33 43,48 V53 Q43,55 40,55 H10 Q7,55 7,53 Z",
+            "M44,15 A8,8 0 1 1 44,31 A8,8 0 1 1 44,15 Z M43,36 Q58,35 59,48 V52 H48 V47 Q48,41 43,36 Z",
+            "M14,48 Q15,40 25,40 M20,17 Q21,13 25,13"),
+        [1] = new( // Appearance and Personalization — a fanned set of color samples
+            "M13,10 H26 Q29,10 29,13 V48 Q29,55 21,56 Q12,56 12,48 V13 Q12,10 13,10 Z M28,40 L49,32 H54 Q57,32 57,36 V50 Q57,53 53,53 H30 Z",
+            "M29,30 L40,14 Q42,12 45,14 L53,20 Q56,22 54,25 L29,49 Z",
+            "M17,20 H24 M17,28 H24 M20,48 H21 M39,22 L45,26 M35,29 L41,33 M46,43 H50"),
+        [6] = new( // Clock and Region — dial with a location pin
+            "M28,8 A21,21 0 1 1 28,50 A21,21 0 1 1 28,8 Z",
+            "M47,28 Q58,28 58,38 Q58,45 47,57 Q36,45 36,38 Q36,28 47,28 Z",
+            "M28,16 V29 L20,36 M12,29 H15 M28,11 V13 M47,34 A4,4 0 1 1 47,42 A4,4 0 1 1 47,34 Z"),
+        [7] = new( // Ease of Access — outstretched person and enclosing arcs
+            "M32,6 A6,6 0 1 1 32,18 A6,6 0 1 1 32,6 Z M15,22 Q13,19 16,18 L29,23 H35 L48,18 Q52,17 50,21 L39,30 L37,38 L46,51 Q48,55 44,56 L32,44 L21,56 Q16,56 18,52 L27,38 L25,30 Z",
+            "M11,29 Q6,36 12,46 L9,48 Q1,37 8,26 Z M53,29 L56,26 Q63,37 55,48 L52,46 Q58,36 53,29 Z",
+            "M28,28 L32,31 L36,28 M32,31 V39")
+    };
 
-    static readonly Mark Security = new(
-        "M 32,4 C 39,9 47,12 56,13 L 54,34 C 53,46 45,55 32,61 C 19,55 11,46 10,34 L 8,13 C 17,12 25,9 32,4 Z",
-        "M 32,9 C 38,13 45,15 51,17 L 49,33 C 48,43 42,50 32,55 Z",
-        "M 22,33 L 29,40 L 43,24",
-        "#6AF4BF", "#0E8A94", "#0C6F85");
+    static readonly Dictionary<(int Category, string Style), DrawingImage> Cache = new();
 
-    static readonly Mark Network = new(
-        "M 31,8 A 23,23 0 1 1 31,54 A 23,23 0 1 1 31,8 Z",
-        "M 43,33 L 58,39 V 55 L 42,60 L 34,54 V 41 Z",
-        "M 13,24 H 47 M 12,38 H 34 M 31,9 C 20,18 16,42 30,53 M 31,9 C 39,15 44,25 43,33 M 41,48 L 46,52 L 53,45",
-        "#81E3FF", "#3761CB", "#34B785");
+    static readonly string[] MintAccents = ["#71E4CC", "#81E4ED", "#82BEFF", "#72E3B3", "#ADE4A5", "#B2C3FF", "#E8CE90", "#9AD9F2"];
+    static readonly string[] EnamelAccents = ["#F2AA82", "#FA8B82", "#D3A2EC", "#DAB56F", "#EBC288", "#C4BBEA", "#FF9569", "#ED94AD"];
+    static readonly string[] VioletAccents = ["#CC9FFF", "#94D3DE", "#A4AEFF", "#A7DBC1", "#DAB2E8", "#B3C9EF", "#DC9ACE", "#A5BCF3"];
 
-    static readonly Mark Hardware = new(
-        "M 7,11 H 48 Q 52,11 52,15 V 43 Q 52,47 48,47 H 7 Q 3,47 3,43 V 15 Q 3,11 7,11 Z M 19,49 H 36 L 40,55 H 15 Z",
-        "M 45,30 H 57 Q 61,30 61,34 V 55 Q 61,59 57,59 H 45 Q 41,59 41,55 V 34 Q 41,30 45,30 Z",
-        "M 10,18 H 44 M 12,34 H 16 L 22,24 L 27,36 L 31,29 H 37 M 47,37 H 55 M 47,44 H 55 M 51,52 H 51.5",
-        "#9EBCFF", "#5453BF", "#CB68E9");
-
-    static readonly Mark Programs = new(
-        "M 32,6 L 56,18 V 44 L 32,59 L 8,44 V 18 Z",
-        "M 32,33 L 56,19 V 44 L 32,59 Z M 18,13 L 42,26 V 37 L 36,40 V 28 L 12,16 Z",
-        "M 9,19 L 32,33 L 55,19 M 32,33 V 56 M 43,26 V 33 M 15,42 L 22,46",
-        "#FFCF8C", "#BA672E", "#EB8D42");
-
-    static readonly Mark Accounts = new(
-        "M 23,6 A 12,12 0 1 1 23,30 A 12,12 0 1 1 23,6 Z M 5,55 V 47 C 5,38 12,33 23,33 C 34,33 41,38 41,47 V 55 Z",
-        "M 46,13 A 9,9 0 1 1 46,31 A 9,9 0 1 1 46,13 Z M 43,36 C 55,35 61,41 61,50 V 55 H 46 V 47 Q 46,40 43,36 Z",
-        "M 12,49 C 12,43 16,40 23,40 M 17,16 Q 19,12 23,12",
-        "#6BE8EB", "#217DAD", "#7A65CD");
-
-    static readonly Mark Appearance = new(
-        "M 7,8 H 57 Q 61,8 61,12 V 43 Q 61,47 57,47 H 7 Q 3,47 3,43 V 12 Q 3,8 7,8 Z M 24,49 H 40 L 44,56 H 20 Z",
-        "M 11,41 L 24,20 L 34,33 L 43,24 L 55,41 Z M 44,14 A 4,4 0 1 1 44,22 A 4,4 0 1 1 44,14 Z",
-        "M 10,15 V 39 M 13,41 H 54 M 26,20 L 35,32 L 44,24",
-        "#F8A7E6", "#8558C3", "#5FD8C5");
-
-    static readonly Mark Clock = new(
-        "M 26,9 A 22,22 0 1 1 26,53 A 22,22 0 1 1 26,9 Z",
-        "M 49,21 C 56,21 61,26 61,33 C 61,42 50,56 49,58 C 48,56 37,42 37,33 C 37,26 42,21 49,21 Z",
-        "M 26,15 V 19 M 26,22 V 33 L 19,38 M 10,31 H 14 M 49,28 A 5,5 0 1 1 49,38 A 5,5 0 1 1 49,28 Z",
-        "#FFF09B", "#D4782F", "#498FD7");
-
-    static readonly Mark Access = new(
-        "M 32,5 A 7,7 0 1 1 32,19 A 7,7 0 1 1 32,5 Z M 10,22 Q 10,18 15,19 L 28,25 H 36 L 49,19 Q 54,18 54,22 L 40,33 L 38,38 L 49,53 Q 50,58 44,58 L 32,46 L 20,58 Q 14,58 15,53 L 26,38 L 24,33 Z",
-        "M 8,29 Q 4,32 4,38 Q 4,43 10,49 L 12,45 Q 7,40 8,35 L 11,33 Z M 56,29 Q 60,32 60,38 Q 60,43 54,49 L 52,45 Q 57,40 56,35 L 53,33 Z",
-        "M 27,29 L 32,32 L 37,29 M 32,32 V 43 M 29,11 Q 30,9 32,9",
-        "#AEC1FF", "#6352C1", "#5FE8B9");
+    internal static Color Accent(int category)
+    {
+        if (SystemParameters.HighContrast) return SystemColors.WindowTextColor;
+        int idx = category switch { 1 => 0, 2 => 1, 3 => 2, 5 => 3, 6 => 4, 7 => 5, 8 => 6, 9 => 7, _ => 0 };
+        var colors = ThemeColors.FileStyle switch
+        {
+            TileStyles.InkAndEnamel => EnamelAccents,
+            TileStyles.SmokedViolet => VioletAccents,
+            _ => MintAccents
+        };
+        return ThemeColors.Parse(colors[idx]);
+    }
 
     internal static ImageSource Create(int category)
     {
-        var mark = category switch
-        {
-            5 => Security, 3 => Network, 2 => Hardware, 8 => Programs,
-            9 => Accounts, 1 => Appearance, 6 => Clock, 7 => Access,
-            _ => null
-        };
-        if (mark == null) return ControlPanelIcons.Create("ControlPanel");
+        if (!Marks.TryGetValue(category, out var mark)) return ControlPanelIcons.Create("ControlPanel");
+        var style = TileStyles.Normalize(ThemeColors.FileStyle);
+        bool contrast = SystemParameters.HighContrast;
+        if (!contrast && Cache.TryGetValue((category, style), out var cached)) return cached;
 
-        var highContrast = SystemParameters.HighContrast;
-        Brush fill = highContrast ? SystemColors.WindowBrush :
-            new LinearGradientBrush(ThemeColors.Parse(mark.Light), ThemeColors.Parse(mark.Shade), 40);
-        var edge = highContrast ? SystemColors.WindowTextBrush : new SolidColorBrush(ThemeColors.Parse(mark.Shade));
-        var accent = highContrast ? SystemColors.WindowBrush : new SolidColorBrush(ThemeColors.Parse(mark.Secondary));
-        var detail = highContrast ? SystemColors.WindowTextBrush : Brushes.White;
-        var art = new DrawingGroup();
-        art.Children.Add(new GeometryDrawing(Brushes.Transparent, null, new RectangleGeometry(new Rect(0, 0, 64, 64))));
-        art.Children.Add(new GeometryDrawing(fill, RoundedStroke(edge, 1.3), Geometry.Parse(mark.Body)));
-        art.Children.Add(new GeometryDrawing(accent, highContrast ? RoundedStroke(edge, 1) : null, Geometry.Parse(mark.Accent)));
-        art.Children.Add(new GeometryDrawing(null, RoundedStroke(detail, 2), Geometry.Parse(mark.Line)));
-        var image = new DrawingImage(art);
+        bool ink = style == TileStyles.InkAndEnamel, violet = style == TileStyles.SmokedViolet;
+        var fill = contrast ? SystemColors.WindowBrush :
+            Gradient(ink ? "#624B46" : violet ? "#9473BD" : "#53C5AB", ink ? "#28262B" : violet ? "#44365F" : "#205A62", 60);
+        Brush inset = contrast ? SystemColors.WindowBrush :
+            new LinearGradientBrush(Accent(category), ThemeColors.Parse(ink ? "#CD6350" : violet ? "#6B93B1" : "#3C9FB3"), 60);
+        var edge = contrast ? SystemColors.WindowTextBrush :
+            new SolidColorBrush(Accent(category));
+        var detail = contrast ? SystemColors.WindowTextBrush :
+            new SolidColorBrush(ThemeColors.Parse(ink ? "#FFEADA" : violet ? "#F2EBFF" : "#E3FFF5"));
+
+        var group = new DrawingGroup();
+        using (var dc = group.Open())
+        {
+            dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, 64, 64));
+            dc.DrawGeometry(fill, Stroke(edge, ink ? 2.6 : 1.7), Geometry.Parse(mark.Outline));
+            dc.DrawGeometry(inset, Stroke(edge, contrast ? 1.8 : .9), Geometry.Parse(mark.Inset));
+            dc.DrawGeometry(null, Stroke(detail, ink ? 2.9 : 2.3), Geometry.Parse(mark.Detail));
+        }
+        var image = new DrawingImage(group);
         image.Freeze();
+        if (!contrast) Cache[(category, style)] = image;
         return image;
     }
 
-    static Pen RoundedStroke(Brush brush, double width) =>
+    static Brush Gradient(string light, string shadow, double slope) =>
+        new LinearGradientBrush(ThemeColors.Parse(light), ThemeColors.Parse(shadow), slope);
+
+    static Pen Stroke(Brush brush, double width) =>
         new(brush, width) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
 }

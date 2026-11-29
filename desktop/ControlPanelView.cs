@@ -257,14 +257,16 @@ sealed class ControlPanelView : DockPanel
 
         var illustration = new Image
         {
-            Width = 62, Height = 62, Source = ControlPanelCategoryArtwork.Create(category.Id),
+            Width = 62, Height = 62,
             IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top
         };
+        if (category.Id == OtherCategory) illustration.Source = ControlPanelIcons.Create("ControlPanel");
+        else illustration.SetResourceReference(Image.SourceProperty, $"FylrCategory{category.Id}Icon");
         Grid.SetRowSpan(illustration, 2);
         row.Children.Add(illustration);
 
         var heading = CategoryButton(category.Label, "FylrControlPanelCategoryHeading",
-            "FylrPaletteTitle", newWindow => openCategory(categoryPath, newWindow));
+            category.Id == OtherCategory ? "FylrPaletteTitle" : $"FylrCategory{category.Id}Title", newWindow => openCategory(categoryPath, newWindow));
         heading.Margin = new Thickness(0, 1, 0, 0);
         AutomationProperties.SetAutomationId(heading, "Fylr.ControlPanel.Category." + category.Id.ToString(CultureInfo.InvariantCulture));
         Grid.SetColumn(heading, 1);
@@ -282,7 +284,7 @@ sealed class ControlPanelView : DockPanel
             if (applet != null)
             {
                 var link = CategoryButton(task.Label, "FylrControlPanelCategoryTask",
-                    "FylrPaletteLabel", newWindow => openApplet(applet.Canonical, newWindow));
+                    $"FylrCategory{category.Id}Link", newWindow => openApplet(applet.Canonical, newWindow));
                 AutomationProperties.SetAutomationId(link, applet.Canonical);
                 links.Children.Add(link);
             }

@@ -352,7 +352,7 @@ sealed partial class FylrWindow
         {
             Child = layers, Artwork = art, NameLabel = title,
             IdleText = idleText, LitText = litText, Background = Brushes.Transparent,
-            BorderBrush = Brushes.Transparent, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(9)
+            BorderBrush = Brushes.Transparent, BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(9)
         };
         ResolveArtwork(entry, frame, false, (source, _) =>
         {

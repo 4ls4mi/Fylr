@@ -1,6 +1,11 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Windows;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 
 namespace Fylr;
 
@@ -11,6 +16,7 @@ sealed partial class FylrWindow
     string? reviewFixture;
     string? reviewHover;
     bool reviewDeleteDialog;
+    bool reviewContextMenu;
 
     void ConfigureReviewCapture()
     {
@@ -28,6 +34,7 @@ sealed partial class FylrWindow
         if (Option("--review-sounds=") is { } soundDirectory) ExportFeedbackWaves(soundDirectory);
 #endif
         reviewDeleteDialog = Option("--review-dialog=") == "delete";
+        reviewContextMenu = Option("--review-dialog=") == "menu";
         prefs.TileStyle = style switch
         {
             "mint" or "before" => TileStyles.MintGlass,
@@ -64,6 +71,53 @@ sealed partial class FylrWindow
             // The temporary fixture owns the statistics for the whole life of this capture process.
             driveSpace[drive.Name] = (long.MaxValue, (long)(total * gb), (long)(free * gb));
         }
+    }
+
+    void CaptureReviewContextMenu(string output)
+    {
+        if (reviewFixture == null || !drawnItems.TryGetValue(Path.Combine(reviewFixture, "session.rig"), out var tile) ||
+            tile.ContextMenu is not { } menu) throw new InvalidOperationException("Missing file context menu.");
+        menu.Placement = PlacementMode.RelativePoint;
+        menu.PlacementTarget = tile;
+        menu.IsOpen = true;
+        // ContextMenu is a WPF popup with its own window. Wait for its actual template to populate.
+        var end = Environment.TickCount64 + 4_000;
+        var timer = new DispatcherTimer(DispatcherPriority.ApplicationIdle) { Interval = TimeSpan.FromMilliseconds(100) };
+        timer.Tick += (_, _) =>
+        {
+            menu.UpdateLayout();
+            if (Environment.TickCount64 < end && (menu.Items.Count == 0 || menu.ActualWidth < 1 || menu.ActualHeight < 1)) return;
+            timer.Stop();
+            try
+            {
+                if (menu.Items.Count == 0 || menu.ActualWidth < 1 || menu.ActualHeight < 1)
+                    throw new InvalidOperationException("The native file menu did not open.");
+                var image = new RenderTargetBitmap((int)Math.Ceiling(menu.ActualWidth),
+                    (int)Math.Ceiling(menu.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+                image.Render(menu);
+                using var stream = File.Create(output);
+                var png = new PngBitmapEncoder();
+                png.Frames.Add(BitmapFrame.Create(image));
+                png.Save(stream);
+                menu.IsOpen = false;
+                Application.Current.Shutdown();
+            }
+            catch (Exception error) { Console.Error.WriteLine(error); Application.Current.Shutdown(1); }
+        };
+        timer.Start();
+    }
+
+    bool ReviewSizesPending()
+    {
+        if (reviewFixture == null || reviewDeleteDialog || reviewContextMenu) return false;
+        foreach (var (path, panel) in drawnItems)
+        {
+            if (panel.DataContext is not FileEntry { Folder: true } entry ||
+                !string.Equals(Path.GetDirectoryName(path), reviewFixture, StringComparison.OrdinalIgnoreCase) ||
+                !panel.IsLoaded || !ItemIntersectsViewport(panel, scroll)) continue;
+            if (!TryFolderMetrics(entry, out _)) return true;
+        }
+        return false;
     }
 
     void ApplyReviewHover()

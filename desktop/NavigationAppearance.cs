@@ -28,10 +28,11 @@ sealed partial class FylrWindow
 
     // These are brushes, shared by all rendered items. A style change replaces them once.
     static (string Style, bool Contrast, bool Vivid)? interactionStyle;
-    void RefreshInteractionBrushes()
+    void RefreshInteractionBrushes(bool force = false)
     {
         var choice = (prefs.TileStyle, SystemParameters.HighContrast, ThemeColors.Vivid);
-        if (interactionStyle == choice) return;
+        if (!force && interactionStyle == choice) return;
+        ThemeColors.FileStyle = prefs.TileStyle;
         interactionStyle = choice;
         var palette = TileStyles.Palette(prefs.TileStyle);
         var accent = ThemeColors.Vivid ? ThemeColors.Parse(palette.Accent) : Color.FromRgb(153, 169, 186);
@@ -45,15 +46,44 @@ sealed partial class FylrWindow
             return brush;
         }
         var contrast = SystemParameters.HighContrast;
-        resources["FylrItemHover"] = contrast ? SystemColors.ControlBrush : Tone(Blend(dark, accent, .25, 255));
-        resources["FylrItemSelected"] = contrast ? SystemColors.HighlightBrush : Tone(Blend(dark, accent, .44, 255));
-        resources["FylrItemHoverEdge"] = contrast ? SystemColors.ControlTextBrush : Tone(Blend(dark, accent, .78, 255));
-        resources["FylrItemHoverTint"] = contrast ? Brushes.Transparent : Tone(Color.FromArgb(26, accent.R, accent.G, accent.B));
-        resources["FylrItemSelectedTint"] = contrast ? Brushes.Transparent : Tone(Color.FromArgb(50, accent.R, accent.G, accent.B));
-        resources["FylrItemSelectedEdge"] = contrast ? SystemColors.HighlightTextBrush : Tone(light);
-        resources["FylrPaletteTitle"] = contrast ? SystemColors.WindowTextBrush : ThemeColors.TextBrush(light.ToString());
-        resources["FylrPaletteLabel"] = contrast ? SystemColors.WindowTextBrush : ThemeColors.TextBrush(Blend(light, Colors.White, .40, 255).ToString());
-        resources["FylrPaletteActiveText"] = contrast ? SystemColors.HighlightTextBrush : Tone(Colors.White);
+        var selected = contrast ? SystemColors.HighlightBrush : Tone(Blend(dark, accent, .48, 255));
+        var hover = contrast ? SystemColors.ControlBrush : Tone(Blend(dark, accent, .35, 255));
+        var edge = contrast ? SystemColors.ControlTextBrush : Tone(Blend(accent, light, .30, 255));
+        var focus = contrast ? SystemColors.HighlightTextBrush : Tone(light);
+        var hot = contrast ? SystemColors.WindowTextBrush : Tone(accent);
+        var paletteText = ThemeColors.CustomText is Color customText ? Tone(customText) : null;
+        var title = contrast ? SystemColors.WindowTextBrush : paletteText ?? Tone(Blend(accent, light, .12, 255));
+        var label = contrast ? SystemColors.WindowTextBrush : paletteText ?? Tone(Blend(accent, light, .56, 255));
+        resources["FylrItemHover"] = resources["FylrThemeButtonHover"] = hover;
+        resources["FylrItemSelected"] = resources["FylrThemeButtonPressed"] = resources["FylrThemeFieldSelection"] = selected;
+        resources["FylrItemHoverEdge"] = resources["FylrThemeButtonHoverEdge"] = resources["FylrThemeToggleHoverEdge"] = edge;
+        resources["FylrItemSelectedEdge"] = resources["FylrThemeWindowFocus"] = focus;
+        resources["FylrItemHoverTint"] = contrast ? Brushes.Transparent : Tone(Color.FromArgb(46, accent.R, accent.G, accent.B));
+        resources["FylrItemSelectedTint"] = contrast ? Brushes.Transparent : Tone(Color.FromArgb(62, accent.R, accent.G, accent.B));
+        resources["FylrPaletteTitle"] = title;
+        resources["FylrPaletteLabel"] = label;
+        resources["FylrPanelEdge"] = contrast ? SystemColors.ControlTextBrush : Tone(Blend(dark, accent, .29, 255));
+        resources["FylrPaletteActiveText"] = resources["FylrThemeButtonTextHighlight"] =
+            contrast ? SystemColors.HighlightTextBrush : Tone(Colors.White);
+        resources["FylrThemeMenuAccent"] = resources["FylrThemeFieldCaret"] = resources["FylrThemeToggleEnabledEdge"] = hot;
+        resources["FylrThemeToggleEnabled"] = contrast ? SystemColors.HighlightBrush : Tone(Blend(dark, accent, .59, 255));
+        resources["FylrThemeToggleEnabledKnob"] = contrast ? SystemColors.HighlightTextBrush : Tone(Blend(light, Colors.White, .22, 255));
+        resources["FylrThemeToggleEdge"] = contrast ? SystemColors.WindowTextBrush : Tone(Blend(dark, accent, .48, 255));
+        resources["FylrThemeToggleFill"] = contrast ? SystemColors.WindowBrush : Tone(Blend(dark, accent, .09, 255));
+        foreach (int id in new[] { 1, 2, 3, 5, 6, 7, 8, 9 })
+        {
+            var categoryColor = ThemeColors.Vivid ? ControlPanelCategoryArtwork.Accent(id) : accent;
+            resources[$"FylrCategory{id}Title"] = contrast ? SystemColors.WindowTextBrush : paletteText ?? Tone(categoryColor);
+            resources[$"FylrCategory{id}Link"] = contrast ? SystemColors.HotTrackBrush : paletteText ??
+                Tone(Blend(categoryColor, Colors.White, .42, 255));
+            resources[$"FylrCategory{id}Icon"] = ControlPanelCategoryArtwork.Create(id);
+        }
+    }
+
+    Color SidebarTone(string category, bool active)
+    {
+        var palette = TileStyles.Palette(prefs.TileStyle);
+        return Blend(ThemeColors.Parse(palette.Accent), ThemeColors.Parse(category), active ? .13 : .37, 255);
     }
 
     FrameworkElement SidebarSymbol(string glyph, string tone, bool active)
@@ -61,7 +91,7 @@ sealed partial class FylrWindow
         if (SystemParameters.HighContrast) return Glyph(glyph, 20, SystemColors.WindowTextBrush);
         if (!ThemeColors.Vivid) return Glyph(glyph, 20, Muted);
         var palette = TileStyles.Palette(prefs.TileStyle);
-        var hue = ThemeColors.Parse(tone);
+        var hue = SidebarTone(tone, active);
         var edge = Blend(hue, ThemeColors.Parse(palette.Highlight), active ? .62 : .28, 255);
         var shade = Blend(hue, ThemeColors.Parse(palette.Accent), active ? .7 : .36, 255);
         var ink = new LinearGradientBrush(edge, shade, 78);

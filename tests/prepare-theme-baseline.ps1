@@ -22,6 +22,8 @@ function Add-ReviewCode([string]$First, [string]$Last) {
 Add-ReviewCode '        prefs = visualTest ? new() : session?.Preferences ?? LoadPreferences();' '        if (pickerOnly) RefreshAccentPalette();'
 Add-ReviewCode '        RefreshDrives();' '        InitializeTooltipOptions();'
 Add-ReviewCode '            window.ApplyBrowserActivation(activation);' '            if (location == null && viewOption >= 0) window.RenderContent();'
+Add-ReviewCode '        var deadline = Environment.TickCount64 + 30_000;' '        int quietTicks = 0;'
+Add-ReviewCode '            if (quietTicks < 3 && Environment.TickCount64 < deadline) return;' '            timer.Stop();'
 # QueueScreenshot has another UpdateLayout above this one. Restrict this anchor to its capture try block.
 $first = "            timer.Stop();`n            try`n            {`n                root.UpdateLayout();"
 $last = '                var bitmap = new RenderTargetBitmap((int)Math.Ceiling(root.ActualWidth)'

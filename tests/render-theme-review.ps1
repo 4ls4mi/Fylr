@@ -31,7 +31,8 @@ function Render-Window($App, $Style, $Scene, $Location, $View, [string[]]$Extra)
         }
         $image = [Drawing.Bitmap]::new($png)
         try {
-            if ($image.Width -lt 320 -or $image.Height -lt 100) { throw "Incomplete $Style $Scene image." }
+            $minWidth = if ($Scene -eq 'menu') { 200 } else { 320 }
+            if ($image.Width -lt $minWidth -or $image.Height -lt 100) { throw "Incomplete $Style $Scene image." }
             $colors = [Collections.Generic.HashSet[int]]::new()
             for ($y=1; $y -lt $image.Height; $y+=13) {
                 for ($x=1; $x -lt $image.Width; $x+=17) { [void]$colors.Add($image.GetPixel($x,$y).ToArgb()) }
@@ -85,6 +86,17 @@ try {
         Render-Window $executable $style control-panel $panel Tiles @()
         Render-Window $executable $style settings '@settings' Tiles @()
         Render-Window $executable $style delete $fixture Tiles @('--review-dialog=delete')
+    }
+    # Shell extensions available on the Windows runner can affect the native context menu.
+    # Preserve the complete set of primary views if a particular shell menu is unavailable.
+    foreach ($style in 'before','mint','enamel','violet') {
+        $executable = if ($style -eq 'before') { $before } else { $after }
+        try { Render-Window $executable $style menu $fixture Tiles @('--review-dialog=menu') }
+        catch {
+            $partial = Join-Path $root "$style-menu.png"
+            if (Test-Path -LiteralPath $partial) { Remove-Item -LiteralPath $partial }
+            Write-Warning "Native context menu capture unavailable for ${style}: $_"
+        }
     }
 } finally {
     if ($alias) { & subst.exe $alias /d }

@@ -855,7 +855,7 @@ sealed partial class FylrWindow : Window
             "LIBRARY" => "#A4C8ED", "WINDOWS" => "#C8ACE5", "THIS PC" => "#87D9C8",
             "WORKSPACES" => "#F1BF90", _ => "#C2AFE3"
         };
-        var label = Text(title, 10.5, ThemeColors.TextBrush("#8C89A5", tone), FontWeights.SemiBold);
+        var label = Text(title, 10.5, ThemeColors.TextBrush("#8C89A5", SidebarTone(tone, false).ToString()), FontWeights.SemiBold);
         label.Margin = new Thickness(11, top, 0, 8);
         sidebar.Children.Add(label);
     }
@@ -863,7 +863,7 @@ sealed partial class FylrWindow : Window
     void SideLink(string destination, string label, string icon, Brush? color = null)
     {
         var content = Horizontal();
-        var (textColor, selectedFill) = SidebarStyle(destination, icon);
+        var (textColor, _) = SidebarStyle(destination, icon);
         var text = Text(label, 12.5);
         if (WindowsLocationPath(destination) != null) text.TextWrapping = TextWrapping.Wrap;
         var button = ButtonFor(content, () =>
@@ -884,13 +884,13 @@ sealed partial class FylrWindow : Window
             mark.Margin = new Thickness(2, 0, 9, 0);
             Put(content, mark);
             text.Foreground = SystemParameters.HighContrast ? SystemColors.WindowTextBrush :
-                ThemeColors.TextBrush(active ? ThemeColors.DefaultAccent : "#E0DFE4", textColor);
+                ThemeColors.TextBrush(active ? ThemeColors.DefaultAccent : "#E0DFE4", SidebarTone(textColor, active).ToString());
             text.FontWeight = active ? FontWeights.SemiBold : FontWeights.Medium;
             Put(content, text);
             if (active)
             {
-                button.Background = ThemeColors.IconBrush("#61382B57", selectedFill);
-                button.BorderBrush = ThemeColors.IconBrush("#78553F76", "#8C" + textColor[1..]);
+                button.SetResourceReference(Control.BackgroundProperty, "FylrItemHover");
+                button.SetResourceReference(Control.BorderBrushProperty, "FylrItemHoverEdge");
             }
             else
             {
@@ -1159,6 +1159,7 @@ sealed partial class FylrWindow : Window
         // Allow Loaded, virtualized listing, and visible artwork callbacks to settle before capture.
         var timer = new DispatcherTimer(DispatcherPriority.ApplicationIdle) { Interval = TimeSpan.FromMilliseconds(100) };
         var deadline = Environment.TickCount64 + 30_000;
+        var reviewSizeDeadline = Environment.TickCount64 + 4_000;
         int quietTicks = 0;
         timer.Tick += (_, _) =>
         {
@@ -1169,10 +1170,16 @@ sealed partial class FylrWindow : Window
                 quietTicks = 0;
             else quietTicks++;
             if (quietTicks < 3 && Environment.TickCount64 < deadline) return;
+            if (Environment.TickCount64 < reviewSizeDeadline && ReviewSizesPending()) return;
             timer.Stop();
             try
             {
                 root.UpdateLayout();
+                if (reviewContextMenu)
+                {
+                    CaptureReviewContextMenu(Path.GetFullPath(output));
+                    return;
+                }
                 if (reviewDeleteDialog)
                 {
                     Application.Current.Shutdown(CaptureDeleteConfirmation(Path.GetFullPath(output), "session.rig") ? 0 : 1);
