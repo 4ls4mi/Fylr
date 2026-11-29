@@ -20,6 +20,7 @@ sealed record WindowsOpenDialog(IntPtr Handle, uint Thread, uint Process, IntPtr
     const int OpenControlId = 1;
     const int FileNameControlId = 1148;
     const int LegacyFileNameControlId = 1152;
+    const int SaveFileNameControlId = 1001;
     const int CancelControlId = 2;
     const int FileTypeControlId = 1136;
     const int AddressToolbarId = 1001;
@@ -66,16 +67,16 @@ sealed record WindowsOpenDialog(IntPtr Handle, uint Thread, uint Process, IntPtr
                 return new(null, "The dialog is no longer ready or in the foreground.");
             var parts = FindNativeParts(window);
             if (parts.Button == IntPtr.Zero || parts.Cancel == IntPtr.Zero)
-                return new(null, "The standard file-dialog actions are unavailable.");
+                return new(null, "The standard file-dialog actions are unavailable; child controls: " + DescribeNativeChildren(window));
             // This bridge handles native file choosers, not arbitrary dialogs with an OK button.
             // Folder-only pickers and custom application pickers remain with their original app.
             if (!parts.HasShellView)
-                return new(null, "This window does not expose a standard Windows file view.");
+                return new(null, "This window does not expose a standard Windows file view; child controls: " + DescribeNativeChildren(window));
             if (parts.NameEdit == IntPtr.Zero)
-                return new(null, "The native file-name field is unavailable.");
+                return new(null, "The native file-name field is unavailable; child controls: " + DescribeNativeChildren(window));
             var root = AutomationElement.FromHandle(window);
             if (GetControls(window, parts) is not { } controls)
-                return new(null, "Windows did not allow access to the file-name field.");
+                return new(null, "Windows did not allow access to the file-name field; child controls: " + DescribeNativeChildren(window));
             GetWindowThreadProcessId(window, out var process);
             // Chromium can request an unfiltered IFileOpenDialog. A filter combo, an address,
             // and a particular list provider are optional metadata, never recognition gates.
@@ -262,12 +263,28 @@ sealed record WindowsOpenDialog(IntPtr Handle, uint Thread, uint Process, IntPtr
         for (var depth = 0; current != IntPtr.Zero && current != dialog && depth < 8; depth++)
         {
             var id = GetDlgCtrlID(current);
-            if (current == edit && id is FileNameControlId or LegacyFileNameControlId) return true;
-            if (id == FileNameControlId && GetClassName(current, name, name.Capacity) != 0 &&
-                name.ToString() is "ComboBox" or "ComboBoxEx32") return true;
+            if (current == edit && (id == FileNameControlId || id == LegacyFileNameControlId || id == SaveFileNameControlId)) return true;
+            if ((id == FileNameControlId || id == SaveFileNameControlId) &&
+                GetClassName(current, name, name.Capacity) != 0 &&
+                (name.ToString() is "ComboBox" or "ComboBoxEx32")) return true;
             current = GetParent(current);
         }
         return false;
+    }
+
+    static string DescribeNativeChildren(IntPtr window)
+    {
+        var controls = new List<string>();
+        var name = new StringBuilder(32);
+        EnumChildWindows(window, (child, _) =>
+        {
+            if (controls.Count >= 48) return false;
+            var id = GetDlgCtrlID(child);
+            var kind = GetClassName(child, name, name.Capacity) == 0 ? "?" : name.ToString();
+            controls.Add(id.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" + kind);
+            return true;
+        }, IntPtr.Zero);
+        return string.Join(", ", controls);
     }
 
     internal static IntPtr FindDialogButton(IntPtr window, int controlId)

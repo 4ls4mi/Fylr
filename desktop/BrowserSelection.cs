@@ -38,7 +38,7 @@ sealed partial class FylrWindow
 
     FrameworkElement BuildBrowserSelectionSurface()
     {
-        scroll.Background = Clear;
+        scroll.Background = Brushes.Transparent;
         scroll.Focusable = true;
         var layer = new Grid();
         layer.Children.Add(scroll);

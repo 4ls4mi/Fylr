@@ -89,7 +89,7 @@ internal static class Program
                     inspection = inspectWithStatus.Invoke(null, [window, thread]);
                     request = inspection!.GetType().GetProperty("Dialog")!.GetValue(inspection);
                     return request != null;
-                }, name + ": supported picker was not recognized (" +
+                }, () => name + ": supported picker was not recognized (" +
                     (inspection?.GetType().GetProperty("Reason")?.GetValue(inspection) ?? "no diagnostic") + ").");
                 Check((string)NativeDialog.GetProperty("ActionLabel")!.GetValue(request)! == caption,
                     name + ": caller action label was lost.");
@@ -170,7 +170,9 @@ internal static class Program
         return result;
     }
 
-    static void Wait(Func<bool> predicate, string message)
+    static void Wait(Func<bool> predicate, string message) => Wait(predicate, () => message);
+
+    static void Wait(Func<bool> predicate, Func<string> message)
     {
         var clock = Stopwatch.StartNew();
         while (clock.ElapsedMilliseconds < 7000)
@@ -178,7 +180,7 @@ internal static class Program
             if (predicate()) return;
             Thread.Sleep(25);
         }
-        throw new InvalidOperationException(message);
+        throw new InvalidOperationException(message());
     }
 
     static void Check(bool condition, string message)

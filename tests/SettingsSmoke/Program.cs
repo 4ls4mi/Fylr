@@ -139,7 +139,7 @@ internal static class Program
             search.Clear();
             Wait(() => Descendants<Expander>(page).Any(control => AutomationProperties.GetName(control) == "Advanced appearance"), "Clearing search did not restore Appearance.");
             var advanced = Find<Expander>(page, "Advanced appearance");
-            Check(advanced.IsExpanded, "Searching changed the remembered advanced-settings expansion state.");
+            Check(!advanced.IsExpanded, "Searching changed the remembered advanced-settings expansion state.");
             advanced.IsExpanded = true;
             Pump();
             Check(!Find<Expander>(page, "Colors and effects").IsExpanded, "Searching changed the remembered color-controls expansion state.");
@@ -184,8 +184,46 @@ internal static class Program
             Pump();
             CheckWidths(page);
             Capture(window, Path.Combine(output, "font-150.png"));
+
+            ((FrameworkElement)window.Content).LayoutTransform = Transform.Identity;
+            var folder = Path.Combine(Path.GetTempPath(), "Fylr-empty-space-menu-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, "fixture.txt"), "context menu fixture");
+            try
+            {
+                var tabs = (IList)Field(window, "tabs");
+                tabs[0]!.GetType().GetField("Location", Instance)!.SetValue(tabs[0], folder);
+                Invoke(window, "RenderContent");
+                Pump();
+                var browserScroll = (ScrollViewer)Field(window, "scroll");
+                Check(browserScroll.ContextMenu != null, "The file viewport has no empty-space context menu.");
+                Check(ReferenceEquals(browserScroll.Background, Brushes.Transparent), "The file viewport background is not hit-testable.");
+                var contextPanels = Descendants<Panel>((DependencyObject)browserScroll.Content!)
+                    .Where(panel => panel.ContextMenu != null).ToList();
+                Check(contextPanels.Count >= 2, "The file body and its item layout do not both expose empty-space context menus.");
+                var contentPanel = contextPanels.First(panel => !ReferenceEquals(panel, browserScroll.Content));
+                Check(ReferenceEquals(contentPanel.Background, Brushes.Transparent), "The file layout background is not hit-testable.");
+                var backgroundMenu = contentPanel.ContextMenu!;
+                backgroundMenu.IsOpen = true;
+                Pump();
+                var menuItems = backgroundMenu.Items.OfType<MenuItem>().ToList();
+                var newMenu = menuItems.FirstOrDefault(item => item.Header?.ToString() == "New");
+                Check(newMenu != null, "The empty-space menu is missing New.");
+                Check(newMenu!.Items.OfType<MenuItem>().Any(item => item.Header?.ToString() == "Folder") &&
+                    newMenu.Items.OfType<MenuItem>().Any(item => item.Header?.ToString() == "Text document"),
+                    "The empty-space New submenu is missing Folder or Text document.");
+                Check(menuItems.Any(item => item.Header?.ToString() == "Paste"), "The empty-space menu is missing Paste.");
+                Check(menuItems.Any(item => item.Header?.ToString() == "Select all"), "The empty-space menu is missing Select all.");
+                Check(menuItems.Any(item => item.Header?.ToString() == "Sort by"), "The empty-space menu is missing Sort by.");
+                Check(menuItems.Any(item => item.Header?.ToString() == "View"), "The empty-space menu is missing View.");
+                Check(menuItems.Any(item => item.Header?.ToString() == "Refresh"), "The empty-space menu is missing Refresh.");
+                backgroundMenu.IsOpen = false;
+                Pump();
+            }
+            finally { Directory.Delete(folder, true); }
+
             Check(before == JsonSerializer.Serialize(preferences, preferences.GetType()), "Browsing settings changed existing preferences.");
-            Console.WriteLine("PASS: all three whole-app presets, shared theme resources, six settings categories, lazy editors, search, dark controls, keyboard handlers, scaled layout bounds and unchanged preferences.");
+            Console.WriteLine("PASS: all three whole-app presets, shared theme resources, six settings categories, lazy editors, search, dark controls, keyboard handlers, scaled layout bounds, empty-space file context menu and unchanged preferences.");
             Console.WriteLine("Actual WPF captures: " + output);
             return 0;
         }

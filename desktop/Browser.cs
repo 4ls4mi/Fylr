@@ -106,6 +106,7 @@ sealed partial class FylrWindow
         header.Children.Clear();
         previewPaneSetting = null;
         scroll.Content = null;
+        scroll.ContextMenu = null;
         if (refreshCommands)
         {
             RenderFolderCommands();
@@ -141,6 +142,12 @@ sealed partial class FylrWindow
                 _ => Location
             };
             var body = PageBody();
+            if (Directory.Exists(Location))
+            {
+                AttachFileBackgroundMenu(body);
+                scroll.ContextMenu = FileBackgroundContextMenu();
+            }
+            else scroll.ContextMenu = null;
             if (Location.StartsWith('@'))
                 RenderHeading(Location == Search ? "Search results" : LabelFor(Location), subtitle);
             else
@@ -628,11 +635,17 @@ sealed partial class FylrWindow
     FrameworkElement FileLayout(IEnumerable<FileEntry> source, string layout, bool driveCards = false)
     {
         var entries = source.ToList();
+        void Prepare(Panel panel)
+        {
+            if (!Directory.Exists(Location)) return;
+            AttachFileBackgroundMenu(panel);
+        }
         if (layout == "List")
         {
             var list = new StackPanel { Tag = fileItemsPanel };
             list.Children.Add(BrowserListHeading());
             foreach (var entry in entries) list.Children.Add(FileTile(entry, layout, driveCards));
+            Prepare(list);
             return list;
         }
         if (layout is "Details" or "Content")
@@ -643,6 +656,7 @@ sealed partial class FylrWindow
                 stack.Children.Add(FileDetailsHeading());
             }
             foreach (var entry in entries) stack.Children.Add(FileTile(entry, layout, driveCards));
+            Prepare(stack);
             return stack;
         }
         if (UsesArtworkTiles(layout, driveCards) && entries.Count > 0)
@@ -654,11 +668,92 @@ sealed partial class FylrWindow
                 tile.Margin = new Thickness(0);
                 adaptive.Children.Add(new Viewbox { Child = tile, Stretch = Stretch.Uniform });
             }
+            Prepare(adaptive);
             return adaptive;
         }
         var grid = new WrapPanel { Orientation = Orientation.Horizontal, Tag = fileItemsPanel };
         foreach (var entry in entries) grid.Children.Add(FileTile(entry, layout, driveCards));
+        Prepare(grid);
         return grid;
+    }
+
+    void AttachFileBackgroundMenu(Panel panel)
+    {
+        panel.Background = Brushes.Transparent;
+        panel.ContextMenu = FileBackgroundContextMenu();
+    }
+
+    bool HasFileClipboard()
+    {
+        if (FileClipboard.Paths.Length > 0) return true;
+        try { return Clipboard.ContainsFileDropList() && Clipboard.GetFileDropList().Count > 0; }
+        catch (Exception error) when (error is System.Runtime.InteropServices.ExternalException or InvalidOperationException)
+        { return false; }
+    }
+
+    ContextMenu FileBackgroundContextMenu()
+    {
+        var menu = AcrylicMenu();
+        menu.MinWidth = 245;
+        menu.Opened += (_, _) =>
+        {
+            menu.Items.Clear();
+            if (!Directory.Exists(Location)) return;
+            var folder = Location;
+            ClearFileSelection();
+            var create = MenuEntry("New");
+            create.Items.Add(MenuAction("Folder", () => CreateItem(folder, true), "Ctrl+Shift+N", "\uE8F4"));
+            create.Items.Add(MenuAction("Text document", () => CreateItem(folder, false), null, "\uE7C3"));
+            menu.Items.Add(create);
+
+            var paste = MenuAction("Paste", () => Paste(folder), "Ctrl+V", "\uE77F");
+            paste.IsEnabled = HasFileClipboard();
+            menu.Items.Add(paste);
+            menu.Items.Add(new Separator());
+            var selectAll = MenuAction("Select all", SelectAllFiles, "Ctrl+A", "\uE8B3");
+            selectAll.IsEnabled = drawnItems.Count > 0;
+            menu.Items.Add(selectAll);
+
+            var sort = MenuEntry("Sort by");
+            foreach (var value in new[] { "Name", "Modified", "Size", "Type" })
+                sort.Items.Add(CheckedMenu(value, prefs.Sort == value, () =>
+                {
+                    prefs.Sort = value;
+                    Save();
+                    InvalidateBrowserListing();
+                    RenderContent(keepCount: true);
+                }));
+            sort.Items.Add(new Separator());
+            sort.Items.Add(CheckedMenu("Group by type", prefs.Group, () =>
+            {
+                prefs.Group = !prefs.Group;
+                Save();
+                RenderContent(keepCount: true);
+            }));
+            menu.Items.Add(sort);
+
+            var view = MenuEntry("View");
+            foreach (var value in Views)
+                view.Items.Add(CheckedMenu(value, CurrentView == value, () =>
+                {
+                    prefs.Layouts[ViewKey] = value;
+                    Save();
+                    RenderContent(keepCount: true);
+                }));
+            menu.Items.Add(view);
+            menu.Items.Add(new Separator());
+            menu.Items.Add(MenuAction("Copy folder path", () => CopyText(folder), null, "\uE8C8"));
+            menu.Items.Add(MenuAction("Open in Terminal", () => OpenTerminal(folder), null, "\uE756"));
+            menu.Items.Add(MenuAction("Open Windows Properties", () => ShellExecute(folder, "properties"), null, "\uE946"));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(MenuAction("Refresh", () =>
+            {
+                InvalidateBrowserListing();
+                RefreshDrives();
+                RenderContent(keepCount: true);
+            }, "F5", "\uE72C"));
+        };
+        return menu;
     }
 
     static IEnumerable<FileEntry> SortEntries(IEnumerable<FileEntry> entries, string sort, bool preserveOrder = false) => sort switch
