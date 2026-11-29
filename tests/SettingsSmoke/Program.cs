@@ -147,8 +147,7 @@ internal static class Program
             search.Clear();
             Wait(() => Descendants<Expander>(page).Any(control => AutomationProperties.GetName(control) == "Advanced appearance"), "Clearing search did not restore Appearance.");
             var advanced = Find<Expander>(page, "Advanced appearance");
-            Check(!advanced.IsExpanded, "Searching changed the remembered advanced-settings expansion state.");
-            advanced.IsExpanded = true;
+            Check(advanced.IsExpanded, "Clearing search did not restore the remembered advanced-settings expansion state.");
             Pump();
             Check(!Find<Expander>(page, "Colors and effects").IsExpanded, "Searching changed the remembered color-controls expansion state.");
 

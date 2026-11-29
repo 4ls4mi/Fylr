@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Windows.Forms;
@@ -115,7 +116,8 @@ internal static class Program
                         // Click the native No button itself. Sending WM_COMMAND to the parent
                         // can be ignored by common-dialog implementations while the prompt is modal.
                         SetForegroundWindow(prompt);
-                        var decline = GetDlgItem(prompt, 7); // IDNO
+                        var decline = FindButton(prompt, "No");
+                        if (decline == IntPtr.Zero) decline = GetDlgItem(prompt, 7); // IDNO
                         Check(decline != IntPtr.Zero, "The native overwrite prompt has no No button.");
                         SendMessageW(decline, 0x00F5, IntPtr.Zero, IntPtr.Zero);
                         Wait(() => !IsWindowVisible(prompt) && IsWindowEnabled(window),
@@ -176,6 +178,23 @@ internal static class Program
         return result;
     }
 
+    static IntPtr FindButton(IntPtr parent, string caption)
+    {
+        var result = IntPtr.Zero;
+        EnumChildWindows(parent, (window, _) =>
+        {
+            var className = new StringBuilder(64);
+            GetClassNameW(window, className, className.Capacity);
+            if (!string.Equals(className.ToString(), "Button", StringComparison.OrdinalIgnoreCase)) return true;
+            var label = new StringBuilder(128);
+            GetWindowTextW(window, label, label.Capacity);
+            if (!string.Equals(label.ToString().Replace("&", "").Trim(), caption, StringComparison.OrdinalIgnoreCase)) return true;
+            result = window;
+            return false;
+        }, IntPtr.Zero);
+        return result;
+    }
+
     static void Wait(Func<bool> predicate, string message) => Wait(predicate, () => message);
 
     static void Wait(Func<bool> predicate, Func<string> message)
@@ -204,7 +223,10 @@ internal static class Program
     [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool SetWindowTextW(IntPtr window, string value);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr window, StringBuilder text, int maxCount);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr window, StringBuilder className, int maxCount);
     [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] static extern IntPtr SendMessageW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] static extern bool EnumWindows(WindowProc callback, IntPtr parameter);
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, WindowProc callback, IntPtr parameter);
 }
