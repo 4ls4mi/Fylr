@@ -234,6 +234,7 @@ sealed partial class FylrWindow
         var color = ThemeColors.Normalize(value);
         if (prefs.AccentColor == color) return;
         prefs.AccentColor = color;
+        MarkWholeAppCustom();
         Save();
         ApplyToBrowsers(window => window.ApplyAccentAppearance());
     }
@@ -244,7 +245,7 @@ sealed partial class FylrWindow
         UpdateWindowTaskbarLocation();
         if (!File.Exists(prefs.Background)) ApplyBackground();
         else ApplyMaterial();
-        if (Location != Settings) RenderContent();
+        RenderAll();
     }
 
     void RefreshAccentPalette()

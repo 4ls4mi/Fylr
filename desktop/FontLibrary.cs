@@ -77,7 +77,7 @@ sealed partial class FylrWindow
             prefs.FontColor = color;
             colorLabel.Text = FontColorLabel();
             Save();
-            RefreshTypography();
+            ApplyInterfacePresetChange();
         }
     }
 
@@ -206,8 +206,13 @@ sealed partial class FylrWindow
     {
         if (prefs.Font == preference) return;
         prefs.Font = preference;
+        MarkWholeAppCustom();
         Save();
-        ApplyToBrowsers(window => window.ApplyFont());
+        ApplyToBrowsers(window =>
+        {
+            window.ApplyFont();
+            if (window.Location == Settings) window.RenderContent(keepCount: true, refreshCommands: false);
+        });
     }
 
     void ApplyFont()

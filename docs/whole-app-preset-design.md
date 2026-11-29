@@ -2,7 +2,7 @@
 
 ## Status
 
-The proposed Mint Line, Graphite Spectrum and Graphite Mint whole-app designs await the owner's selection. The Settings organization and native file-picker repairs in 0.3.28 are separate, authorized fixes. Existing independently selectable sidebar/button/text palettes are not complete implementations of these proposals.
+The owner selected all three directions for inclusion as selectable whole-app presets. Mint Line, Graphite Spectrum and Graphite Mint are implemented in the Appearance settings gallery. Selecting one applies a coordinated palette and material to the shared Fylr resources, sidebar, buttons, typography, menus, Control Panel artwork, file/folder tiles, partition meters, Recycle Bin, Settings and Fylr-hosted pickers. Existing advanced sidebar/button/text controls remain available; changing one marks the active whole-app preset as customized.
 
 ## Scope
 

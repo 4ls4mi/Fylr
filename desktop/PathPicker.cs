@@ -171,7 +171,7 @@ sealed partial class FylrWindow
         var confirm = PickerAction(externalOwner.HasValue ? "\uE8E5" : saving ? "\uE74E" : chooseFolder ? "\uE8B7" : "\uE8E5",
             nativeActionLabel ?? (saving ? "Save" : chooseFolder ? "Choose folder" : allowMultiple ? "Open selected files" : "Open"), () => { });
         confirm.SetResourceReference(BackgroundProperty, "FylrPickerPrimaryFill");
-        confirm.BorderBrush = ThemeBrush("#806D5D9D");
+        confirm.SetResourceReference(BorderBrushProperty, "FylrThemeMenuAccent");
         confirm.Padding = Box(13, 6);
         confirm.IsDefault = true;
         AutomationProperties.SetAutomationId(confirm, "FylrPickerAccept");

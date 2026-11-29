@@ -28,11 +28,17 @@ sealed partial class FylrWindow
     };
 
     // These are brushes, shared by all rendered items. A style change replaces them once.
-    static (string Style, string Sidebar, string Button, string Text, bool Contrast, bool Vivid)? interactionStyle;
+    static (
+        string WholeApp, string Tile, string Partition, string Sidebar, string Button, string Text,
+        string SidebarIcon, string SidebarText, string SidebarHover, string SidebarSelected, bool SidebarGlow,
+        string ButtonHover, string ButtonPressed, bool ButtonGlow, string ButtonShape, string TextHighlight,
+        bool TextShadow, bool Contrast, bool Vivid)? interactionStyle;
     void RefreshInteractionBrushes(bool force = false)
     {
-        var choice = (prefs.TileStyle, prefs.SidebarPreset, prefs.ButtonPreset, prefs.TextPreset,
-            SystemParameters.HighContrast, ThemeColors.Vivid);
+        var choice = (prefs.WholeAppPreset, prefs.TileStyle, prefs.PartitionStyle, prefs.SidebarPreset, prefs.ButtonPreset, prefs.TextPreset,
+            prefs.SidebarIconColor, prefs.SidebarTextColor, prefs.SidebarHoverColor, prefs.SidebarSelectedColor, prefs.SidebarGlow,
+            prefs.ButtonHoverColor, prefs.ButtonPressedColor, prefs.ButtonGlow, prefs.ButtonShape,
+            prefs.TextHighlightColor, prefs.TextShadow, SystemParameters.HighContrast, ThemeColors.Vivid);
         if (!force && interactionStyle == choice) return;
         interactionStyle = choice;
         ThemeColors.FileStyle = prefs.TileStyle;
@@ -243,6 +249,8 @@ sealed partial class FylrWindow
         var categoryColor = ThemeColors.Parse(category);
         if (preset.Id == InterfaceLightingPresets.GraphiteSpectrum && string.IsNullOrWhiteSpace(prefs.SidebarIconColor))
             return Blend(categoryColor, Colors.White, active ? .28 : .12, 255);
+        if (preset.Id == InterfaceLightingPresets.GraphiteMint && string.IsNullOrWhiteSpace(prefs.SidebarIconColor))
+            return Blend(categoryColor, accent, active ? .20 : .08, 255);
         return Blend(accent, categoryColor, active ? .22 : .46, 255);
     }
 
@@ -274,6 +282,7 @@ static class InterfaceLightingPresets
     internal const string VioletGlass = "violet_glass";
     internal const string GraphiteSpectrum = "graphite_spectrum";
     internal const string ArcticEdge = "arctic_edge";
+    internal const string GraphiteMint = "graphite_mint";
 
     internal sealed record Preset(string Id, string Label, string Accent, string Secondary, string Bright, string ChromeStyle);
 
@@ -282,7 +291,8 @@ static class InterfaceLightingPresets
         new(MintLine, "Mint Line", "#38E4C6", "#8FFFF0", "#D4FFF8", TileStyles.MintGlass),
         new(VioletGlass, "Violet Glass", "#B78BFF", "#68DFF8", "#F0DFFF", TileStyles.SmokedViolet),
         new(GraphiteSpectrum, "Graphite Spectrum", "#70D9F2", "#FF91C8", "#E8F9FF", TileStyles.InkAndEnamel),
-        new(ArcticEdge, "Arctic Edge", "#55C9FF", "#A2F0FF", "#E0F8FF", TileStyles.Frostline)
+        new(ArcticEdge, "Arctic Edge", "#55C9FF", "#A2F0FF", "#E0F8FF", TileStyles.Frostline),
+        new(GraphiteMint, "Graphite Mint", "#45DCC4", "#8FCFE6", "#E5FFF9", TileStyles.TidalArc)
     ];
 
     internal static Preset Find(string? id)

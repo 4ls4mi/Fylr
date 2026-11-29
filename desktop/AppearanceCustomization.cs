@@ -83,10 +83,11 @@ sealed partial class FylrWindow
     {
         if (prefs.PartitionStyle == style) return;
         prefs.PartitionStyle = style;
+        MarkWholeAppCustom();
         Save();
         ApplyToBrowsers(window =>
         {
-            if (window.Location == Home || (window.Location == Settings && window != this))
+            if (window.Location == Home || window.Location == Settings)
                 window.RenderContent(keepCount: true, refreshCommands: false);
             else if (!window.Location.StartsWith('@'))
                 window.RenderFolderCapacity();
@@ -97,6 +98,7 @@ sealed partial class FylrWindow
     {
         if (prefs.TileStyle == style) return;
         prefs.TileStyle = style;
+        MarkWholeAppCustom();
         Save();
         ApplyToBrowsers(window =>
         {
@@ -370,6 +372,8 @@ sealed partial class FylrWindow
 
     void ApplyInterfacePresetChange()
     {
+        MarkWholeAppCustom();
+        Save();
         ApplyToBrowsers(window =>
         {
             window.RefreshTypography();
@@ -487,6 +491,7 @@ sealed partial class FylrWindow
         controls.Children.Add(Toggle("Vivid file and folder artwork", prefs.VividHighlights, value =>
         {
             prefs.VividHighlights = value;
+            MarkWholeAppCustom();
             ApplyToBrowsers(window => window.ApplyAccentAppearance());
         }));
         controls.Children.Add(Toggle("Animate highlights", prefs.AnimatedHighlights, value =>

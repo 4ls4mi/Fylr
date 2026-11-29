@@ -90,8 +90,13 @@ sealed partial class FylrWindow
             var button = ButtonFor(Inline(active ? "\uE73E" : "\uE7F8", material, active ? Violet : Ink), () =>
             {
                 prefs.Material = material;
+                MarkWholeAppCustom();
                 Save();
-                ApplyToBrowsers(window => window.ApplyMaterial());
+                ApplyToBrowsers(window =>
+                {
+                    window.ApplyMaterial();
+                    window.RenderContent(keepCount: true, refreshCommands: false);
+                });
                 RenderContent();
             });
             button.Margin = new Thickness(0, 0, 7, 7);

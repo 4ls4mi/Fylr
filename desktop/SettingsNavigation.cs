@@ -32,8 +32,10 @@ sealed partial class FylrWindow
 
     SettingsEntry[] SettingsEntries() =>
     [
-        new("appearance", "interface", "Interface styles", "Customize the sidebar, buttons or text.",
-            "design preset sidebar left panel navigation icons color colors colour colours hover selected pressed button shape glow highlight shadow text", InterfaceAppearanceOptions, true),
+        new("appearance", "whole-app", "Whole-app design", "Choose one coordinated design for every Fylr-owned window.",
+            "whole app preset mint line graphite spectrum graphite mint global theme all windows control panel recycle bin picker menu buttons icons text material", WholeAppPresetOptions, true),
+        new("appearance", "interface", "Advanced appearance", "Fine-tune the sidebar, buttons and text after choosing a whole-app design.",
+            "design preset sidebar left panel navigation icons color colors colour colours hover selected pressed button shape glow highlight shadow text", InterfaceAppearanceOptions),
         new("appearance", "font", "App font", "Font family, size and text color.", "typography font size import scale color", AppFontSetting),
         new("appearance", "accent", "Accent color", "Choose the accent used by app surfaces and menus.", "theme colors palette tint",
             () => SettingsGroup(FillThemeColors)),

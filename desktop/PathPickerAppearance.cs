@@ -175,11 +175,12 @@ sealed partial class FylrWindow
             var blend = !SystemParameters.HighContrast && (nativeBackdrop || media != null);
             backdrop.Background = AppearanceBackgroundFill(nativeBackdrop, media != null);
             if (media != null && shade != null) ApplyAppearanceEffects(media, shade, nativeBackdrop);
-            header.Background = SurfaceBrush("#171526", "#2618152B", blend);
-            dialog.Resources["FylrPickerToolFill"] = SurfaceBrush("#19172A", "#18181229", blend).Clone();
-            dialog.Resources["FylrPickerFooterFill"] = SurfaceBrush("#181626", "#2318132D", blend).Clone();
-            dialog.Resources["FylrPickerActionFill"] = SurfaceBrush("#27233B", "#32282042", blend).Clone();
-            dialog.Resources["FylrPickerPrimaryFill"] = SurfaceBrush("#493467", "#AD493467", blend).Clone();
+            header.Background = SurfaceBrush("#20262D", "#262B343C", blend);
+            dialog.Resources["FylrPickerToolFill"] = SurfaceBrush("#20262D", "#222B343C", blend);
+            dialog.Resources["FylrPickerFooterFill"] = SurfaceBrush("#1B2027", "#22252D36", blend);
+            // Tracked brushes follow accent changes even while this picker remains open.
+            dialog.Resources["FylrPickerActionFill"] = ThemeColors.Brush("#252D35");
+            dialog.Resources["FylrPickerPrimaryFill"] = ThemeColors.Brush("#29444A");
             ApplyFieldTheme(dialog.Resources, blend);
         }
     }

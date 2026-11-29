@@ -27,7 +27,7 @@ sealed partial class FylrWindow
 
     FrameworkElement ConfirmationText(string subject, string detail, string glyph, bool destructive = false, ImageSource? artwork = null)
     {
-        var color = destructive ? ThemeColors.IconBrush("#FFA8BE", "#FFA8BE") : Violet;
+        var color = destructive ? ThemeColors.IconBrush("#FF6478", "#FF6478") : ThemeColors.IconBrush(prefs.AccentColor, prefs.AccentColor);
         var summary = Horizontal();
         UIElement icon = artwork != null ? new Image { Source = artwork, Width = 28, Height = 28 } : Glyph(glyph, 21, color);
         var marker = Pill(icon, ColoredWash(color, 37), 9, outline: ColoredWash(color, 110));
@@ -76,7 +76,7 @@ sealed partial class FylrWindow
         accept.SetResourceReference(BackgroundProperty, "FylrPickerPrimaryFill");
         if (destructive)
         {
-            var tone = ThemeColors.IconBrush("#FFA8BE", "#FFA8BE");
+            var tone = ThemeColors.IconBrush("#FF6478", "#FF6478");
             accept.BorderBrush = ColoredWash(tone, 170);
             accept.Background = ColoredWash(tone, 68);
         }
@@ -95,7 +95,7 @@ sealed partial class FylrWindow
         accept.IsCancel = acknowledgeOnly;
         if (destructive && primaryIsDefault)
         {
-            var accent = ThemeColors.TextBrush(TileStyles.Palette(prefs.TileStyle).Highlight);
+            var accent = ThemeColors.TextBrush("#FF6478", "#FF6478");
             var ring = new Border { CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1.5),
                 BorderBrush = accent, Padding = new Thickness(2), Child = accept };
             actions.Children.Add(ring);

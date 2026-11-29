@@ -44,6 +44,12 @@ sealed class Preferences
         get => textPreset;
         set => textPreset = InterfaceLightingPresets.Find(value).Id;
     }
+    string wholeAppPreset = WholeAppPresets.Custom;
+    public string WholeAppPreset
+    {
+        get => wholeAppPreset;
+        set => wholeAppPreset = WholeAppPresets.Normalize(value);
+    }
     public string SidebarIconColor { get; set; } = "";
     public string SidebarTextColor { get; set; } = "";
     public string SidebarHoverColor { get; set; } = "";
