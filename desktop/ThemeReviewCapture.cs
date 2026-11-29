@@ -5,6 +5,8 @@ using System.Linq;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
@@ -53,7 +55,7 @@ sealed partial class FylrWindow
         prefs.ControlPanelView = "Category";
         string[] names = ["Games", "Projects", "Fylr.exe", "session.rig"];
         prefs.Favorites = names.Select(name => Path.Combine(reviewFixture, name)).ToList();
-        prefs.Recent.Clear();
+        prefs.Recent = new[] { "notes.txt", "Audio" }.Select(name => Path.Combine(reviewFixture, name)).ToList();
         prefs.Layouts[Home] = "Tiles";
         prefs.Layouts["folders"] = "Tiles";
     }
@@ -188,20 +190,70 @@ sealed partial class FylrWindow
         timer.Start();
     }
 
-    static Button ReviewButton(DependencyObject parent, string label)
+    void CaptureHomeDisclosure(string output)
     {
-        return Descendants(parent).OfType<Button>().FirstOrDefault(button =>
+        if (reviewFixture == null || Location != Home || !output.EndsWith("-home.png"))
+            throw new InvalidOperationException("Expected an isolated Home view.");
+        var note = Path.Combine(reviewFixture, "notes.txt");
+        Button Toggle() => ReviewDescendants(root).OfType<Button>().Single(button =>
+            AutomationProperties.GetAutomationId(button) == "HomeRecentActivity");
+        void InvokeToggle()
+        {
+            var button = Toggle();
+            var peer = new ButtonAutomationPeer(button);
+            ((IInvokeProvider)peer.GetPattern(PatternInterface.Invoke)!).Invoke();
+        }
+        void Check(bool open)
+        {
+            var state = AutomationProperties.GetItemStatus(Toggle());
+            if (!state.Equals(open ? "Expanded" : "Collapsed", StringComparison.OrdinalIgnoreCase) || drawnItems.ContainsKey(note) != open)
+                throw new InvalidOperationException($"Recent activity state differs from expected {open}, status {state}.");
+        }
+        Check(false);
+        SaveWindowScreenshot(output);
+        var rect = Toggle().TransformToAncestor(root).TransformBounds(new Rect(Toggle().RenderSize));
+        File.WriteAllText(output[..^4] + "-bounds.json", JsonSerializer.Serialize(new {x=rect.X, y=rect.Y, width=rect.Width, height=rect.Height}));
+        InvokeToggle();
+        bool captured = false;
+        var timer = new DispatcherTimer(DispatcherPriority.ApplicationIdle) { Interval = TimeSpan.FromMilliseconds(120) };
+        var deadline = Environment.TickCount64 + 12_000;
+        timer.Tick += (_, _) =>
+        {
+            try
+            {
+                if (Environment.TickCount64 > deadline) throw new TimeoutException("Recent activity did not settle.");
+                root.UpdateLayout();
+                if (viewportWork.Count != 0 || viewportWorkActive != 0 || viewportWorkDispatch != null || ReviewSizesPending()) return;
+                Check(!captured);
+                if (!captured)
+                {
+                    SaveWindowScreenshot(output[..^4] + "-open.png");
+                    captured = true;
+                    InvokeToggle();
+                }
+                else
+                {
+                    timer.Stop();
+                    Application.Current.Shutdown();
+                }
+            }
+            catch (Exception error) { timer.Stop(); Console.Error.WriteLine(error); Application.Current.Shutdown(1); }
+        };
+        timer.Start();
+    }
+
+    static Button ReviewButton(DependencyObject parent, string label) =>
+        ReviewDescendants(parent).OfType<Button>().FirstOrDefault(button =>
             button.IsVisible && AutomationProperties.GetName(button) == label) ??
             throw new InvalidOperationException($"Missing review button: {label}.");
 
-        static IEnumerable<DependencyObject> Descendants(DependencyObject current)
+    static IEnumerable<DependencyObject> ReviewDescendants(DependencyObject current)
+    {
+        for (int index = 0; index < VisualTreeHelper.GetChildrenCount(current); index++)
         {
-            for (int index = 0; index < VisualTreeHelper.GetChildrenCount(current); index++)
-            {
-                var child = VisualTreeHelper.GetChild(current, index);
-                yield return child;
-                foreach (var next in Descendants(child)) yield return next;
-            }
+            var child = VisualTreeHelper.GetChild(current, index);
+            yield return child;
+            foreach (var next in ReviewDescendants(child)) yield return next;
         }
     }
 

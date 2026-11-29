@@ -47,9 +47,9 @@ internal static class ControlPanelCategoryArtwork
 
     static readonly Dictionary<(int Category, string Style), DrawingImage> Cache = new();
 
-    static readonly string[] MintAccents = ["#44FBD1", "#65F7FF", "#70D7FF", "#44F8AE", "#AEF486", "#AFCDFF", "#D3EF99", "#52E9F7"];
-    static readonly string[] EnamelAccents = ["#FFBA59", "#FF9A72", "#FCA7B9", "#FFC451", "#FFD285", "#FFBA8F", "#FF895D", "#FF9997"];
-    static readonly string[] VioletAccents = ["#CB8FFF", "#62EDFF", "#A4A9FF", "#BA9CFF", "#69E9FA", "#C29CFF", "#E09DFF", "#8EDFFF"];
+    static readonly string[] MintAccents = ["#AEEDFF", "#A4CFFF", "#C6D9FF", "#9FE5F5", "#D2F3FF", "#C4E4EF", "#CEE2FF", "#A8EAF6"];
+    static readonly string[] EnamelAccents = ["#C9F766", "#C0EB77", "#E3F578", "#B7FA56", "#CDFAA4", "#C7FB8B", "#A6EC7A", "#E0F87D"];
+    static readonly string[] VioletAccents = ["#FFABC3", "#FFAFA1", "#EFA9D9", "#FF96B6", "#FFC7A5", "#F3B6CD", "#ECA1BF", "#FFC0AC"];
 
     internal static Color Accent(int category)
     {
@@ -73,14 +73,14 @@ internal static class ControlPanelCategoryArtwork
 
         bool ink = style == TileStyles.InkAndEnamel, violet = style == TileStyles.SmokedViolet;
         var primary = Accent(category);
-        var secondary = ThemeColors.Parse(ink ? "#FF7446" : violet ? "#46EEFF" : "#37FFCC");
+        var secondary = ThemeColors.Parse(ink ? "#EDFFC1" : violet ? "#FFC3A0" : "#E9F8FF");
         var fill = contrast ? SystemColors.WindowBrush :
-            Gradient(ink ? "#48352D" : violet ? "#42305C" : "#20534B", "#172128", 66);
+            Gradient(ink ? "#39432B" : violet ? "#492F42" : "#354859", "#1A1E23", 66);
         var inset = contrast ? SystemColors.WindowBrush :
-            Gradient(ink ? "#92482F" : violet ? "#4D4979" : "#237775", "#263237", 60);
+            Gradient(ink ? "#536C2E" : violet ? "#724052" : "#456072", "#283034", 60);
         Brush edge = contrast ? SystemColors.WindowTextBrush : new LinearGradientBrush(primary, secondary, 68);
         Brush detail = contrast ? SystemColors.WindowTextBrush :
-            new LinearGradientBrush(ThemeColors.Parse(ink ? "#FFF0B4" : violet ? "#E5E2FF" : "#DEFFF6"), primary, 74);
+            new LinearGradientBrush(ThemeColors.Parse(ink ? "#F1FFD5" : violet ? "#FFE7D6" : "#F3FBFF"), primary, 74);
         var contour = Geometry.Parse(mark.Outline);
         var group = new DrawingGroup();
         using (var dc = group.Open())

@@ -31,6 +31,8 @@ sealed partial class FylrWindow
     List<FileEntry> visible = [];
     TextBlock? searchIndexProgress;
     int shown = PageSize;
+    bool recentActivityExpanded;
+    string? focusHomeDisclosure;
 
     void RefreshDrives()
     {
@@ -335,30 +337,23 @@ sealed partial class FylrWindow
         else if (shortcuts.Count > 0) body.Children.Add(FileLayout(shortcuts, CurrentView));
         else body.Children.Add(HomeEmpty("\uE734", "Pin the items you use most", "Right-click a file or folder to add it to your favourites."));
 
-        var recentsSection = Section("Recent activity");
-        recentsSection.Margin = new Thickness(0, 17, 0, 8);
-        body.Children.Add(recentsSection);
-        var recents = prefs.Recent.Take(8).Select(ReadItem).OfType<FileEntry>().ToList();
-        if (recents.Count == 0) body.Children.Add(HomeEmpty("\uE823", "No recent files", "Open a file or folder to see it here."));
-        else if (prefs.Group)
+        body.Children.Add(HomeDisclosure("HomeRecentActivity", "Recent activity", recentActivityExpanded,
+            () => recentActivityExpanded = !recentActivityExpanded));
+        if (recentActivityExpanded)
         {
-            foreach (var group in recents.GroupBy(x => x.Kind)) AddFileGroup(body, "Recent · " + group.Key, group.ToList());
+            var recents = prefs.Recent.Take(8).Select(ReadItem).OfType<FileEntry>().ToList();
+            var items = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+            if (recents.Count == 0) items.Children.Add(HomeEmpty("\uE823", "No recent files", "Open a file or folder to see it here."));
+            else if (prefs.Group)
+            {
+                foreach (var group in recents.GroupBy(x => x.Kind)) AddFileGroup(items, "Recent · " + group.Key, group.ToList());
+            }
+            else items.Children.Add(FileLayout(recents, CurrentView));
+            body.Children.Add(items);
         }
-        else body.Children.Add(FileLayout(recents, CurrentView));
 
-        var directoryTitle = Horizontal();
-        Put(directoryTitle, Glyph(prefs.Directories ? "\uE70D" : "\uE76C", 13, Violet));
-        var directoryLabel = Text("User directories", 13, Ink, FontWeights.SemiBold);
-        directoryLabel.Margin = new Thickness(10, 0, 0, 0);
-        Put(directoryTitle, Text("Desktop, Documents, Downloads and more", 11.5, Faint), Dock.Right);
-        Put(directoryTitle, directoryLabel);
-        var expand = ButtonFor(directoryTitle, () => { prefs.Directories = !prefs.Directories; Save(); RenderContent(); }, "Expand or collapse user directories");
-        expand.Background = SurfaceBrush("#222037", "#2E25223E");
-        expand.BorderBrush = Edge;
-        expand.Padding = Box(12, 10);
-        expand.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-        expand.Margin = new Thickness(0, 17, 0, 0);
-        body.Children.Add(expand);
+        body.Children.Add(HomeDisclosure("HomeUserDirectories", "User directories", prefs.Directories,
+            () => { prefs.Directories = !prefs.Directories; Save(); }, "Desktop, Documents, Downloads and more"));
         if (prefs.Directories)
         {
             var folders = SpecialDirectories().Select(ReadItem).OfType<FileEntry>().ToList();
@@ -367,6 +362,38 @@ sealed partial class FylrWindow
             body.Children.Add(items);
         }
         scroll.Content = body;
+    }
+
+    Button HomeDisclosure(string id, string title, bool expanded, Action toggle, string? detail = null)
+    {
+        var content = Horizontal();
+        Put(content, Glyph(expanded ? "\uE70D" : "\uE76C", 13, Violet));
+        if (detail != null) Put(content, Text(detail, 11.5, Faint), Dock.Right);
+        var label = Text(title, 13, Ink, FontWeights.SemiBold);
+        label.Margin = new Thickness(10, 0, 0, 0);
+        Put(content, label);
+        var button = ButtonFor(content, () =>
+        {
+            focusHomeDisclosure = id;
+            toggle();
+            RenderContent(keepCount: true, refreshCommands: false);
+            // A collapsed section can contain the last visible tile for a selected path.
+            if (selection.RemoveWhere(path => !drawnItems.ContainsKey(path)) > 0) RefreshSelection();
+        }, (expanded ? "Collapse " : "Expand ") + title);
+        button.Background = SurfaceBrush("#222037", "#2E25223E");
+        button.BorderBrush = Edge;
+        button.Padding = Box(12, 10);
+        button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        button.Margin = new Thickness(0, 17, 0, 0);
+        AutomationProperties.SetAutomationId(button, id);
+        AutomationProperties.SetName(button, title);
+        AutomationProperties.SetItemStatus(button, expanded ? "Expanded" : "Collapsed");
+        if (focusHomeDisclosure == id)
+        {
+            focusHomeDisclosure = null;
+            button.Loaded += (_, _) => button.Focus();
+        }
+        return button;
     }
 
     static IEnumerable<string> SpecialDirectories()

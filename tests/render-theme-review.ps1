@@ -92,7 +92,8 @@ try {
                 throw "Invalid $style hotspot for $key."
             }
         }
-        Render-Window $style home '--this-pc' Tiles @()
+        Render-Window $style home '--this-pc' List @()
+        Check-Window $style home-open
         Render-Window $style list-hover $fixture List @('--review-hover=Games')
         Render-Window $style control-panel $panel Tiles @()
         Render-Window $style settings '@settings' Tiles @()

@@ -58,7 +58,7 @@ sealed partial class FylrWindow
         var glow = new DropShadowEffect { Color = tube, BlurRadius = 1.6, Opacity = contrast || !ThemeColors.Vivid ? 0 : .27, ShadowDepth = 0, RenderingBias = RenderingBias.Quality };
         glow.Freeze();
         resources["FylrButtonLight"] = glow;
-        var sidebarGlow = new DropShadowEffect { Color = tube, BlurRadius = 3, Opacity = contrast || !ThemeColors.Vivid ? 0 : .48, ShadowDepth = 0 };
+        var sidebarGlow = new DropShadowEffect { Color = tube, BlurRadius = 1.8, Opacity = contrast || !ThemeColors.Vivid ? 0 : .34, ShadowDepth = 0 };
         sidebarGlow.Freeze();
         resources["FylrSidebarLetterLight"] = sidebarGlow;
         var selected = contrast ? SystemColors.HighlightBrush : Tone(Blend(dark, accent, .48, 255));
@@ -77,7 +77,7 @@ sealed partial class FylrWindow
         resources["FylrItemSelectedEdge"] = resources["FylrThemeWindowFocus"] = focus;
         resources["FylrItemHoverTint"] = contrast ? Brushes.Transparent : Tone(Color.FromArgb(46, accent.R, accent.G, accent.B));
         resources["FylrItemSelectedTint"] = contrast ? Brushes.Transparent : Tone(Color.FromArgb(62, accent.R, accent.G, accent.B));
-        resources["FylrSideHeading"] = contrast ? SystemColors.WindowTextBrush : paletteText ?? Tone(Blend(tube, Colors.LightSteelBlue, .66, 255));
+        resources["FylrSideHeading"] = contrast ? SystemColors.WindowTextBrush : paletteText ?? Tone(Blend(tube, Colors.LightSteelBlue, .48, 255));
         resources["FylrPaletteTitle"] = title;
         resources["FylrPaletteLabel"] = label;
         resources["FylrPanelEdge"] = contrast ? SystemColors.ControlTextBrush : Tone(Blend(dark, accent, .29, 255));
@@ -100,15 +100,15 @@ sealed partial class FylrWindow
 
     static (Color Primary, Color Secondary) ChromeTones(string style) => style switch
     {
-        TileStyles.InkAndEnamel => (Color.FromRgb(255, 187, 75), Color.FromRgb(255, 91, 56)),
-        TileStyles.SmokedViolet => (Color.FromRgb(187, 116, 255), Color.FromRgb(63, 232, 255)),
-        _ => (Color.FromRgb(38, 245, 207), Color.FromRgb(101, 242, 250))
+        TileStyles.InkAndEnamel => (Color.FromRgb(190, 251, 65), Color.FromRgb(240, 255, 188)),
+        TileStyles.SmokedViolet => (Color.FromRgb(255, 108, 166), Color.FromRgb(255, 197, 151)),
+        _ => (Color.FromRgb(133, 209, 248), Color.FromRgb(244, 253, 255))
     };
 
     Color SidebarTone(string category, bool active)
     {
         var (tube, _) = ChromeTones(prefs.TileStyle);
-        return Blend(tube, ThemeColors.Parse(category), active ? .10 : .32, 255);
+        return Blend(tube, ThemeColors.Parse(category), active ? .05 : .16, 255);
     }
 
     FrameworkElement SidebarSymbol(string glyph, string destination, string tone, bool active)

@@ -1204,6 +1204,11 @@ sealed partial class FylrWindow : Window
                     return;
                 }
 #if !FYLR_REVIEW_BASELINE
+                if (reviewFixture != null && Location == Home && output.EndsWith("-home.png"))
+                {
+                    CaptureHomeDisclosure(Path.GetFullPath(output));
+                    return;
+                }
                 if (reviewInteractions)
                 {
                     CaptureReviewInteractions(Path.GetFullPath(output));

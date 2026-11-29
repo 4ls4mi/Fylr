@@ -16,15 +16,26 @@ sealed partial class FylrWindow
     // The taskbar's 32px location badge uses a slanted front pocket at a smaller scale.
     static readonly Geometry FolderBack = ArtworkGeometry("M 2,12 Q 2,5 9,5 H 24 Q 28,5 31,9 L 37,14 H 69 Q 76,14 76,21 V 49 H 2 Z");
     static readonly Geometry FolderFront = ArtworkGeometry("M 14,21 H 72 Q 79,21 77,28 L 70,51 Q 69,56 63,56 H 8 Q 2,56 3,50 L 7,28 Q 8,21 14,21 Z");
-    static readonly Geometry SoftFolder = ArtworkGeometry("M 2,18 Q 2,9 12,9 H 32 Q 36,9 39,13 L 44,18 H 88 Q 98,18 98,29 V 88 Q 98,96 89,96 H 11 Q 2,96 2,87 Z");
-    static readonly Geometry InkFolder = ArtworkGeometry("M 2,16 Q 2,8 10,8 H 31 L 40,18 H 89 Q 98,18 98,27 V 87 Q 98,96 89,96 H 11 Q 2,96 2,87 Z");
-    static readonly Geometry GlassPocket = ArtworkGeometry("M 2,43 Q 2,33 14,33 H 86 Q 95,33 98,25 V 98 H 2 Z");
-    static readonly Geometry InkPocket = ArtworkGeometry("M 2,51 Q 10,25 32,28 L 81,28 Q 95,28 98,23 V 98 H 2 Z");
-    static readonly Geometry VioletPocket = ArtworkGeometry("M 2,44 Q 2,32 14,32 H 74 Q 87,32 98,20 V 98 H 2 Z");
-    static readonly Geometry GlassReflection = ArtworkGeometry("M 0,5 H 100 V 26 C 67,25 56,66 0,80 Z");
-    static readonly Geometry PaperShape = ArtworkGeometry("M 11,3 H 65 L 90,28 V 89 Q 90,97 82,97 H 11 Q 4,97 4,90 V 11 Q 4,3 11,3 Z");
+    static readonly Geometry FrostFolder = ArtworkGeometry("M 2,16 Q 2,9 9,9 H 29 Q 33,9 36,12 L 42,17 H 89 Q 98,17 98,26 V 88 Q 98,95 91,95 H 9 Q 2,95 2,88 Z");
+    static readonly Geometry SignalFolder = ArtworkGeometry("M 2,13 L 8,7 H 28 L 37,16 H 90 L 98,24 V 83 L 85,96 H 9 L 2,89 Z");
+    static readonly Geometry AfterglowFolder = ArtworkGeometry("M 2,23 Q 2,9 15,9 H 29 Q 34,9 40,16 L 44,20 H 83 Q 98,20 98,36 V 76 Q 98,96 77,96 H 22 Q 2,96 2,77 Z");
+    static readonly Geometry PaperShape = ArtworkGeometry("M 12,3 H 65 L 90,28 V 89 Q 90,97 82,97 H 12 Q 4,97 4,89 V 11 Q 4,3 12,3 Z");
+    static readonly Geometry SignalPaper = ArtworkGeometry("M 4,10 L 11,3 H 65 L 90,28 V 84 L 77,97 H 11 L 4,90 Z");
+    static readonly Geometry AfterglowPaper = ArtworkGeometry("M 17,3 H 65 L 90,28 V 76 Q 90,97 69,97 H 25 Q 4,97 4,76 V 16 Q 4,3 17,3 Z");
     static readonly Geometry PaperFold = ArtworkGeometry("M 65,3 V 22 Q 65,29 72,29 H 90 Z");
-    static readonly Geometry VioletFacet = ArtworkGeometry("M 73,96 L 98,71 V 96 Z");
+    static readonly Geometry FrostPocket = ArtworkGeometry("M 2,40 Q 2,29 13,29 H 77 Q 90,29 98,22 V 98 H 2 Z");
+    static readonly Geometry SignalPocket = ArtworkGeometry("M 2,31 H 42 L 47,26 H 87 L 98,24 V 99 H 2 Z");
+    static readonly Geometry AfterglowPocket = ArtworkGeometry("M 0,56 C 21,37 37,43 62,35 Q 82,30 99,25 V 98 H 0 Z");
+    static readonly Geometry FrostFold = ArtworkGeometry("M 4,22 Q 28,29 57,21 L 66,17 V 25 Q 39,33 4,29 Z");
+    static readonly Geometry SignalFold = ArtworkGeometry("M 10,6 H 16 V 90 L 11,95 L 6,89 V 11 Z");
+    static readonly Geometry AfterglowEdge = ArtworkGeometry("M 0,77 C 24,70 55,96 99,61 V 99 H 0 Z");
+
+    static Geometry TileSilhouette(string style, bool folder) => style switch
+    {
+        TileStyles.InkAndEnamel => folder ? SignalFolder : SignalPaper,
+        TileStyles.SmokedViolet => folder ? AfterglowFolder : AfterglowPaper,
+        _ => folder ? FrostFolder : PaperShape
+    };
 
     static readonly Dictionary<(string Style, bool Folder, bool Alternate), DrawingImage> MaterialFaces = new();
     static readonly EnumerationOptions VisiblePreviewFiles = new()
@@ -93,38 +104,47 @@ sealed partial class FylrWindow
     {
         var key = (style, folder, alternate);
         if (MaterialFaces.TryGetValue(key, out var cached)) return cached;
-        var ink = style == TileStyles.InkAndEnamel;
-        var violet = style == TileStyles.SmokedViolet;
-        var accent = ThemeColors.Parse(ink ? "#C48043" : violet ? "#926DBF" : "#35B8AB");
-        var face = ThemeColors.Parse(ink ? alternate ? "#2D2624" : "#38302A" :
-            violet ? alternate ? "#3B436A" : "#3E345A" :
-            alternate ? "#1D4C52" : "#1C5958");
-        var shadow = ThemeColors.Parse(ink ? "#151519" : violet ? "#1E1C31" : "#102B33");
-        var light = ThemeColors.Parse(ink ? "#FFC28C" : violet ? "#C2B4FF" : "#86FDEE");
-        var trim = ThemeColors.Parse(ink ? "#C58458" : violet ? "#9CA8F0" : "#58D9D0");
-        var silhouette = folder ? ink ? InkFolder : SoftFolder : PaperShape;
+        var signal = style == TileStyles.InkAndEnamel;
+        var afterglow = style == TileStyles.SmokedViolet;
+        var palette = TileStyles.Palette(style);
+        var face = ThemeColors.Parse(palette.Face);
+        var shadow = ThemeColors.Parse(palette.Shadow);
+        var accent = ThemeColors.Parse(palette.Accent);
+        var light = ThemeColors.Parse(palette.Highlight);
+        var trim = ThemeColors.Parse(palette.Trim);
+        if (alternate) face = Blend(face, light, .045, 255);
+        var silhouette = TileSilhouette(style, folder);
         var surface = new DrawingGroup { ClipGeometry = silhouette };
-        using (var pen = surface.Open())
+        using (var dc = surface.Open())
         {
-            pen.DrawGeometry(new LinearGradientBrush(Blend(accent, face, .40, 255), shadow, 55), null, silhouette);
-            if (folder)
+            dc.DrawGeometry(new LinearGradientBrush(Blend(face, accent, .34, 255), shadow, 85), null, silhouette);
+            var panel = new LinearGradientBrush { StartPoint = new Point(.18, 0), EndPoint = new Point(.72, 1) };
+            panel.GradientStops.Add(new GradientStop(Blend(face, light, signal ? .035 : .13, 255), 0));
+            panel.GradientStops.Add(new GradientStop(face, .40));
+            panel.GradientStops.Add(new GradientStop(shadow, .90));
+            panel.GradientStops.Add(new GradientStop(Blend(shadow, accent, afterglow ? .38 : .05, 255), 1));
+            var front = folder ? signal ? SignalPocket : afterglow ? AfterglowPocket : FrostPocket : silhouette;
+            dc.DrawGeometry(panel, new Pen(new SolidColorBrush(Blend(trim, light, .15, signal ? (byte)85 : (byte)130)), .65), front);
+
+            if (signal)
             {
-                var pocket = ink ? InkPocket : violet ? VioletPocket : GlassPocket;
-                var fill = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(.74, 1) };
-                fill.GradientStops.Add(new GradientStop(Blend(face, light, ink ? .09 : .20, 255), 0));
-                fill.GradientStops.Add(new GradientStop(face, .46));
-                fill.GradientStops.Add(new GradientStop(shadow, 1));
-                pen.DrawGeometry(fill, new Pen(new SolidColorBrush(trim), ink ? 1.45 : .8), pocket);
-                pen.DrawGeometry(new SolidColorBrush(Blend(light, accent, .5, ink ? (byte)8 : (byte)18)), null, GlassReflection);
-                if (violet) pen.DrawGeometry(new SolidColorBrush(Blend(accent, light, .4, 66)), null, VioletFacet);
+                dc.DrawGeometry(new SolidColorBrush(Blend(face, accent, .19, 190)), null, SignalFold);
             }
-            else
+            else if (afterglow)
             {
-                pen.DrawGeometry(new LinearGradientBrush(Blend(face, light, .20, 255), shadow, 60), null, PaperShape);
-                pen.DrawGeometry(new SolidColorBrush(Blend(light, accent, .6, 15)), null, GlassReflection);
-                pen.DrawGeometry(new LinearGradientBrush(light, face, 60), new Pen(new SolidColorBrush(trim), .8), PaperFold);
+                var bloom = new LinearGradientBrush(Colors.Transparent, Blend(accent, shadow, .20, 125), 90);
+                dc.DrawGeometry(bloom, null, AfterglowEdge);
             }
-            pen.DrawGeometry(null, new Pen(new SolidColorBrush(trim), ink ? 1.8 : 1.05), silhouette);
+            else if (!folder)
+            {
+                dc.DrawGeometry(new SolidColorBrush(Blend(accent, light, .23, 28)), null, FrostFold);
+            }
+            if (!folder)
+            {
+                dc.DrawGeometry(new LinearGradientBrush(Blend(face, light, .38, 255), face, 68),
+                    new Pen(new SolidColorBrush(Blend(trim, light, .20, 177)), .75), PaperFold);
+            }
+            dc.DrawGeometry(null, new Pen(new SolidColorBrush(Blend(trim, light, .03, 168)), .85), silhouette);
         }
         var drawing = new DrawingImage(surface);
         drawing.Freeze();
@@ -134,7 +154,7 @@ sealed partial class FylrWindow
 
     static void ShowFolderCover(Grid art, string style, ImageSource picture, Stretch stretch)
     {
-        var silhouette = style == TileStyles.InkAndEnamel ? InkFolder : SoftFolder;
+        var silhouette = TileSilhouette(style, true);
         // Paint the decoded artwork directly onto the live folder shape. Transparent ICO pixels
         // reveal the shared material beneath it, including the folder tab.
         art.Children.Add(new System.Windows.Shapes.Path
@@ -216,7 +236,7 @@ sealed partial class FylrWindow
         var host = new Grid { Width = size, Height = size, VerticalAlignment = VerticalAlignment.Center };
         var graphic = new Image { Source = MaterialFace(style, entry.Folder, alternate: AlternateFace(entry)), Stretch = Stretch.Uniform };
         host.Children.Add(graphic);
-        if (!entry.Folder) host.Children.Add(ExtensionMark(entry.Path, size, true));
+        if (!entry.Folder) host.Children.Add(ExtensionMark(entry.Path, size, true, style));
         ResolveArtwork(entry, host, true, (picture, stock) =>
         {
             if (host.Children.Count > 1) host.Children.RemoveAt(1);
@@ -299,7 +319,7 @@ sealed partial class FylrWindow
         var art = new Grid { Margin = new Thickness(5, 7, 5, 6), IsHitTestVisible = false };
         var picture = new Image { Source = MaterialFace(style, entry.Folder, alternate: AlternateFace(entry)), Stretch = Stretch.Fill };
         art.Children.Add(picture);
-        var extension = entry.Folder ? null : ExtensionMark(entry.Path, size, false);
+        var extension = entry.Folder ? null : ExtensionMark(entry.Path, size, false, style);
         if (extension != null) art.Children.Add(extension);
         var lighting = new NeonTileLighting(style, entry.Folder);
         Panel.SetZIndex(lighting, 1);
@@ -309,12 +329,12 @@ sealed partial class FylrWindow
         var footer = new StackPanel
         {
             VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(size * .08, 0, size * .08, Math.Max(8, size * .08)),
+            Margin = new Thickness(size * (style == TileStyles.InkAndEnamel ? .16 : .10), 0, size * .08, Math.Max(11, size * .10)),
             IsHitTestVisible = false
         };
         var labelColor = Blend(Colors.White, ThemeColors.Parse(palette.Highlight), .60, 255).ToString();
-        var hoverColor = style == TileStyles.InkAndEnamel ? "#FFF0D9" :
-            style == TileStyles.SmokedViolet ? "#F1E9FF" : "#E2FFF9";
+        var hoverColor = style == TileStyles.InkAndEnamel ? "#F1FFD4" :
+            style == TileStyles.SmokedViolet ? "#FFF2F6" : "#EAF9FF";
         Brush idleText = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : ThemeColors.TextBrush(labelColor, labelColor);
         Brush litText = SystemParameters.HighContrast ? SystemColors.HotTrackBrush : ThemeColors.TextBrush(palette.Highlight, hoverColor);
         var title = Text(entry.Name, 13, idleText, FontWeights.SemiBold);
@@ -353,13 +373,16 @@ sealed partial class FylrWindow
         return frame;
     }
 
-    static FrameworkElement ExtensionMark(string path, double size, bool compact)
+    static FrameworkElement ExtensionMark(string path, double size, bool compact, string style)
     {
         var extension = FileExtensionLabel(path);
         var mark = new TextBlock
         {
             Text = extension.Length == 0 ? "···" : "." + extension, FontSize = 24,
-            FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, TextAlignment = TextAlignment.Center
+            FontFamily = new FontFamily(style == TileStyles.InkAndEnamel ? "Consolas" : "Segoe UI"),
+            FontWeight = style == TileStyles.MintGlass ? FontWeights.Light : FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(ThemeColors.Parse(TileStyles.Palette(style).Highlight)),
+            TextAlignment = TextAlignment.Center
         };
         return new Viewbox
         {

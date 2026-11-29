@@ -56,7 +56,7 @@ sealed partial class FylrWindow
         {
             base.OnRender(dc);
             if (nativeLogo || SystemParameters.HighContrast || ActualWidth <= 0 || ActualHeight <= 0) return;
-            var shape = folder ? style == TileStyles.InkAndEnamel ? InkFolder : SoftFolder : PaperShape;
+            var shape = TileSilhouette(style, folder);
             var bounds = shape.Bounds;
             double xScale = ActualWidth / bounds.Width, yScale = ActualHeight / bounds.Height;
             dc.PushTransform(new MatrixTransform(xScale, 0, 0, yScale, -bounds.X * xScale, -bounds.Y * yScale));
@@ -68,76 +68,99 @@ sealed partial class FylrWindow
 
         static (Color A, Color B) LightColors(string style) => style switch
         {
-            TileStyles.InkAndEnamel => (Color.FromRgb(255, 171, 65), Color.FromRgb(255, 86, 52)),
-            TileStyles.SmokedViolet => (Color.FromRgb(189, 113, 255), Color.FromRgb(83, 214, 255)),
-            _ => (Color.FromRgb(45, 255, 222), Color.FromRgb(83, 220, 255))
+            TileStyles.InkAndEnamel => (Color.FromRgb(179, 253, 23), Color.FromRgb(226, 255, 127)),
+            TileStyles.SmokedViolet => (Color.FromRgb(255, 65, 147), Color.FromRgb(255, 184, 153)),
+            _ => (Color.FromRgb(99, 193, 255), Color.FromRgb(206, 247, 255))
         };
 
         static Color Alpha(Color color, byte opacity) => Color.FromArgb(opacity, color.R, color.G, color.B);
-
-        static LinearGradientBrush Beam(Color a, Color b, byte opacity) =>
-            new(Alpha(a, opacity), Alpha(b, opacity), new Point(0, .1), new Point(1, .84));
 
         static Pen Stroke(Brush brush, double width) => new(brush, width)
         {
             LineJoin = PenLineJoin.Round, StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round
         };
 
-        static Geometry Corners(bool folder, bool extended)
+        static Brush Beam(Color a, Color b, byte opacity, bool upright = false)
         {
-            // The first elbow hugs the raised tab. Preserving the blank lengths between
-            // the corners makes this state legible even with a colorful custom cover.
-            if (!folder) return ArtworkGeometry(extended
-                ? "M 4,24 V 11 Q 4,3 11,3 H 30 M 73,11 L 90,28 V 40 M 90,73 V 89 Q 90,97 82,97 H 68 M 25,97 H 11 Q 4,97 4,90 V 77"
-                : "M 4,17 V 11 Q 4,3 11,3 H 17 M 80,18 L 90,28 V 33 M 90,84 V 89 Q 90,97 82,97 H 77 M 17,97 H 11 Q 4,97 4,90 V 84");
-            return ArtworkGeometry(extended
-                ? "M 2,33 V 16 Q 2,8 10,8 H 29 M 76,18 H 89 Q 98,18 98,27 V 41 M 98,75 V 87 Q 98,96 89,96 H 75 M 24,96 H 11 Q 2,96 2,87 V 75"
-                : "M 2,19 V 16 Q 2,8 10,8 H 16 M 84,18 H 89 Q 98,18 98,27 V 32 M 98,84 V 87 Q 98,96 89,96 H 83 M 16,96 H 11 Q 2,96 2,87 V 83");
+            var gradient = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = upright ? new Point(.15, 1) : new Point(1, .12) };
+            gradient.GradientStops.Add(new GradientStop(Alpha(a, (byte)(opacity * .65)), 0));
+            gradient.GradientStops.Add(new GradientStop(Alpha(a, opacity), .23));
+            gradient.GradientStops.Add(new GradientStop(Alpha(b, opacity), .65));
+            gradient.GradientStops.Add(new GradientStop(Alpha(a, (byte)(opacity * .50)), 1));
+            return gradient;
         }
 
-        static void Pool(DrawingContext dc, Rect bounds, Color color, Point origin, byte opacity, double radius)
+        static void Wash(DrawingContext dc, Geometry shape, Color color, Point focus, double xRadius, double yRadius, byte strength)
         {
-            var wash = new RadialGradientBrush(Alpha(color, opacity), Alpha(color, 0))
+            var fill = new RadialGradientBrush(Alpha(color, strength), Alpha(color, 0))
             {
-                GradientOrigin = origin, Center = origin, RadiusX = radius, RadiusY = radius * .8
+                GradientOrigin = focus, Center = focus, RadiusX = xRadius, RadiusY = yRadius
             };
-            dc.DrawRectangle(wash, null, bounds);
+            dc.DrawGeometry(fill, null, shape);
+        }
+
+        static Geometry LightPath(string style, bool folder)
+        {
+            if (style == TileStyles.InkAndEnamel)
+                return ArtworkGeometry(folder ? "M 3.5,84 V 18 L 8,13.5" : "M 5.8,86 V 17 L 10,12.8");
+            if (style == TileStyles.SmokedViolet)
+                return ArtworkGeometry(folder
+                    ? "M 2.8,78 Q 3.2,95.5 22,95.5 H 77 Q 96,95.5 97.7,78"
+                    : "M 4.6,78 Q 5.4,96.6 25,96.6 H 69 Q 89,96.6 89.6,78");
+            return ArtworkGeometry(folder ? "M 2.7,39 Q 3,29 14,29 H 77 Q 89,29 97.2,22.5"
+                : "M 4.8,16 V 11 Q 4.8,3.8 12,3.8 H 64.5 L 88.8,27.4");
         }
 
         static DrawingGroup MakeDrawing(string style, bool folder, int level, Geometry shape)
         {
             var group = new DrawingGroup();
-            bool active = level > 0, hovered = level is 1 or 3;
-            bool corner = style == TileStyles.InkAndEnamel, prism = style == TileStyles.SmokedViolet;
-            var (a, b) = LightColors(style);
-            var path = corner ? Corners(folder, hovered) : shape;
+            bool active = level > 0, hover = level is 1 or 3;
+            bool signal = style == TileStyles.InkAndEnamel, afterglow = style == TileStyles.SmokedViolet;
+            var (a,b) = LightColors(style);
+            var path = LightPath(style, folder);
             var bounds = shape.Bounds;
             using (var dc = group.Open())
             {
+                if (afterglow)
+                    Wash(dc, shape, a, new Point(.60, 1.05), .83, hover ? .48 : .31, active ? (byte)158 : (byte)62);
+                else if (signal)
+                    Wash(dc, shape, a, new Point(.025, .46), hover ? .32 : .17, .77, active ? (byte)110 : (byte)30);
+                else
+                    Wash(dc, shape, a, new Point(.55, folder ? .23 : .035), .83, hover ? .37 : .19, active ? (byte)98 : (byte)43);
+
                 if (active)
                 {
-                    dc.PushClip(shape);
-                    Pool(dc, bounds, a, new Point(prism ? 0 : .13, .18), hovered ? (byte)100 : (byte)60, .73);
-                    if (prism || corner) Pool(dc, bounds, b, new Point(.99, .78), 84, .58);
-                    dc.Pop();
+                    dc.DrawGeometry(null, Stroke(Beam(a,b,afterglow ? (byte)21 : (byte)16, signal), afterglow ? 12 : 8), path);
+                    dc.DrawGeometry(null, Stroke(Beam(a,b,56,signal), afterglow ? 6.5 : signal ? 5 : 3.6), path);
+                    dc.DrawGeometry(null, Stroke(Beam(a,b,194,signal), afterglow ? 2.8 : signal ? 2.8 : 1.9), path);
                 }
-                // A narrow white-hot filament against colored penumbrae reads at 100% scale.
-                // Painted pens also behave consistently on WPF's software renderer.
-                if (active)
+                var hotA = active ? Blend(a, Colors.White, .44, 255) : a;
+                var hotB = active ? Blend(b, Colors.White, .71, 255) : b;
+                dc.DrawGeometry(null, Stroke(Beam(hotA,hotB,active ? (byte)255 : (byte)179,signal),
+                    signal ? active ? 1.65 : 1.15 : active ? 1.12 : .8), path);
+
+                if (signal)
                 {
-                    dc.DrawGeometry(null, Stroke(Beam(a, b, 20), hovered ? 9.7 : 6.2), path);
-                    dc.DrawGeometry(null, Stroke(Beam(a, b, 45), hovered ? 5.6 : 3.8), path);
+                    double origin = folder ? 7 : 9;
+                    for (int i=0; i<8; i++)
+                    {
+                        double y = 24 + i * 6.2;
+                        double length = i % 3 == 0 ? 4.8 : 2.6;
+                        dc.DrawLine(Stroke(new SolidColorBrush(Alpha(b, active ? (byte)208 : (byte)102)), .82),
+                            new Point(origin, y), new Point(origin + length, y));
+                    }
                 }
-                dc.DrawGeometry(null, Stroke(Beam(a, b, active ? (byte)198 : (byte)57), active ? 2.95 : 2.05), path);
-                var coreA = active ? Blend(a, Colors.White, .67, 255) : a;
-                var coreB = active ? Blend(b, Colors.White, .66, 255) : b;
-                dc.DrawGeometry(null, Stroke(Beam(coreA, coreB, active ? (byte)255 : (byte)164),
-                    corner ? active ? 1.8 : .96 : active ? 1.18 : .7), path);
+                else if (!afterglow && active)
+                {
+                    // The upper tab catches the light above the transparent front lip.
+                    var glint = ArtworkGeometry(folder ? "M 9,9.8 H 29 Q 33,9.8 36,13 L 41.5,17.8 H 66"
+                        : "M 65.8,7.5 V 21.7 Q 65.8,28.2 72,28.2 H 86");
+                    dc.DrawGeometry(null, Stroke(Beam(b,a,177), .70), glint);
+                }
                 if (level >= 2)
                 {
-                    // A separate projection below the artwork distinguishes selection from hover.
-                    double middle = bounds.Left + bounds.Width / 2, y = bounds.Bottom + 2.0;
-                    dc.DrawLine(Stroke(Beam(a, b, 255), 1.75), new Point(middle - 10, y), new Point(middle + 10, y));
+                    double middle = bounds.Left + bounds.Width / 2, y = bounds.Bottom + 2.5;
+                    dc.DrawLine(Stroke(Beam(a,b,255), 1.4), new Point(middle-9,y), new Point(middle+9,y));
                 }
             }
             group.Freeze();
