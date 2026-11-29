@@ -190,7 +190,7 @@ sealed partial class FylrWindow
         }
     }
 
-    void ApplySidebarButtonAppearance(Button button)
+    void ApplySidebarButtonAppearance(Button button, bool active = false)
     {
         var preset = InterfaceLightingPresets.Find(prefs.SidebarPreset);
         Color PreferenceColor(string value, Color fallback) =>
@@ -207,13 +207,13 @@ sealed partial class FylrWindow
             return brush;
         }
         button.Resources["FylrButtonLightMode"] = preset.ChromeStyle;
-        button.Resources["FylrButtonLightTone"] = accent;
+        button.Resources["FylrButtonLightTone"] = active ? selected : accent;
         button.Resources["FylrButtonLightSecondary"] = ThemeColors.Parse(preset.Secondary);
         button.Resources["FylrButtonGlyph"] = Tone(accent);
         button.Resources["FylrButtonLight"] = Application.Current.Resources["FylrSidebarButtonLight"];
         button.Resources["FylrThemeButtonTextHighlight"] = Tone(bright);
         button.Resources["FylrThemeButtonHover"] = Tone(Blend(dark, hover, .24, 255));
-        button.Resources["FylrThemeButtonHoverEdge"] = Tone(hover);
+        button.Resources["FylrThemeButtonHoverEdge"] = Tone(bright);
         button.Resources["FylrThemeButtonPressed"] = Tone(Blend(dark, selected, .40, 255));
     }
 
