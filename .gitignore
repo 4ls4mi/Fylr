@@ -3,5 +3,7 @@
 /desktop/obj/
 /browser/host/bin/
 /browser/host/obj/
+/tests/**/bin/
+/tests/**/obj/
 /checks/
 /shots/

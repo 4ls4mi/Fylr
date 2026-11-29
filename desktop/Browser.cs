@@ -531,7 +531,7 @@ sealed partial class FylrWindow
         folderCapacity.Children.Add(folderCapacityDetail);
         folderCapacity.ToolTip = details;
         AutomationProperties.SetName(folderCapacity, details);
-        folderCapacity.Visibility = address.IsKeyboardFocusWithin ? Visibility.Collapsed : Visibility.Visible;
+        RefreshAddressCapacityLayout();
     }
 
     static Button? FindButton(DependencyObject? current)

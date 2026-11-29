@@ -56,6 +56,7 @@ sealed partial class FylrWindow
         public FylrWindow? UpdateHost { get; private set; }
         public FylrWindow? TrayHost => windows.FirstOrDefault(window => window.trayIcon != null);
         public bool KeepsRunningForFileDialogs => openDialogs.IsRunning;
+        public string FileDialogStatus => openDialogs.Status;
         public bool CanAutomaticallyRestart => !exiting && !HasFileActions && !openDialogs.IsBusy;
         public string UpdateRestartMode => windows.Any(window => window.IsVisible) ? "show" : TrayHost != null ? "tray" : "hidden";
         public FylrWindow? VisibleWindow => windows.FirstOrDefault(window => window.CanShowUpdateInApp && window.IsActive) ??
@@ -67,7 +68,7 @@ sealed partial class FylrWindow
             openDialogs = new ExternalFileDialogs(application.Dispatcher, dialog =>
             {
                 var picker = new FylrWindow(null, pickerOnly: true, this, restoreTabs: false);
-                try { return picker.ChooseFilesForExternalDialog(dialog.InitialDirectory, dialog.Extensions, dialog.AllowMultiple, dialog.Handle); }
+                try { return picker.ChooseFilesForExternalDialog(dialog); }
                 finally { picker.Close(); }
             });
             if (Preferences.UseFylrForOpenDialogs) openDialogs.Start();

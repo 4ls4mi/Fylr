@@ -52,17 +52,21 @@ sealed partial class FylrWindow
         string? saveName = null, Window? owner = null) =>
         ChoosePickerPaths(title, initialDirectory, filters, saveName, owner)?[0];
 
-    string[]? ChooseFilesForExternalDialog(string? initialDirectory, string[] extensions, bool allowMultiple, IntPtr owner)
+    string[]? ChooseFilesForExternalDialog(WindowsOpenDialog request)
     {
-        using var hidden = HiddenOpenDialog.TryHide(owner);
+        using var hidden = HiddenOpenDialog.TryHide(request.Handle);
         if (hidden == null) return null;
-        return ChoosePickerPaths(allowMultiple ? "Select files with Fylr" : "Select a file with Fylr", initialDirectory,
-            [("Files", extensions)], allowMultiple: allowMultiple, externalOwner: owner, hiddenOwner: hidden);
+        var original = request.OriginalName.Trim().Trim('"');
+        var initialName = original.Contains('"') ? "" : Path.GetFileName(original);
+        if (!ValidDownloadFileName(initialName)) initialName = "";
+        return ChoosePickerPaths(request.AllowMultiple ? "Select files with Fylr" : "Choose a file with Fylr", request.InitialDirectory,
+            [("Files", request.Extensions)], saveName: initialName, allowMultiple: request.AllowMultiple,
+            externalOwner: request.Handle, hiddenOwner: hidden, nativeActionLabel: request.ActionLabel);
     }
 
     string[]? ChoosePickerPaths(string title, string? initialDirectory, (string Label, string[] Extensions)[] filters,
         string? saveName = null, Window? owner = null, bool allowMultiple = false, IntPtr? externalOwner = null,
-        HiddenOpenDialog? hiddenOwner = null)
+        HiddenOpenDialog? hiddenOwner = null, string? nativeActionLabel = null)
     {
         var saving = saveName != null;
         var chooseFolder = !saving && filters.Length == 0;
@@ -157,8 +161,8 @@ sealed partial class FylrWindow
         }
         dialog.MinWidth = externalOwner.HasValue ? 520 : 430;
         dialog.MinHeight = 330;
-        var confirm = PickerAction(saving ? "\uE74E" : chooseFolder ? "\uE8B7" : "\uE8E5",
-            saving ? "Save" : chooseFolder ? "Choose folder" : allowMultiple ? "Open selected files" : "Open", () => { });
+        var confirm = PickerAction(externalOwner.HasValue ? "\uE8E5" : saving ? "\uE74E" : chooseFolder ? "\uE8B7" : "\uE8E5",
+            nativeActionLabel ?? (saving ? "Save" : chooseFolder ? "Choose folder" : allowMultiple ? "Open selected files" : "Open"), () => { });
         confirm.SetResourceReference(BackgroundProperty, "FylrPickerPrimaryFill");
         confirm.BorderBrush = ThemeBrush("#806D5D9D");
         confirm.Padding = Box(13, 6);
@@ -277,6 +281,13 @@ sealed partial class FylrWindow
             path.SelectAll();
             args.Handled = true;
         };
+        if (externalOwner.HasValue && filename != null)
+            items.SelectionChanged += (_, _) =>
+            {
+                var selectedFiles = items.SelectedItems.OfType<FileEntry>().Where(entry => !entry.Folder).ToArray();
+                if (selectedFiles.Length == 1) filename.Text = selectedFiles[0].Name;
+                else if (selectedFiles.Length > 1) filename.Text = "";
+            };
         items.PreviewKeyDown += (_, args) =>
         {
             if (args.Key != Key.Enter || items.SelectedItem is not FileEntry entry) return;
@@ -421,6 +432,17 @@ sealed partial class FylrWindow
                         else _ = Browse(target);
                         return;
                     }
+                    if (externalOwner.HasValue && filename != null && Directory.Exists(Path.GetDirectoryName(target)) &&
+                        ValidDownloadFileName(Path.GetFileName(target)))
+                    {
+                        if (navigateOnly)
+                        {
+                            filename.Text = Path.GetFileName(target);
+                            _ = Browse(Path.GetDirectoryName(target));
+                        }
+                        else Accept(target);
+                        return;
+                    }
                     if (!chooseFolder && !saving && File.Exists(target) && PickerMatches(target, filters[filter].Extensions))
                     {
                         Accept(target);
@@ -432,6 +454,12 @@ sealed partial class FylrWindow
                 return;
             }
             if (navigateOnly) return;
+            if (externalOwner.HasValue && allowMultiple && filename != null && filename.Text.Length == 0 &&
+                items.SelectedItems.OfType<FileEntry>().Count(entry => !entry.Folder) > 1)
+            {
+                ConfirmSelection();
+                return;
+            }
             if (saving)
             {
                 SaveInFolder(folder);
@@ -471,8 +499,12 @@ sealed partial class FylrWindow
             else if (filename != null)
             {
                 filename.Text = entry.Name;
-                filename.Focus();
-                filename.SelectAll();
+                if (externalOwner.HasValue) SaveInFolder(folder);
+                else
+                {
+                    filename.Focus();
+                    filename.SelectAll();
+                }
             }
             else if (File.Exists(entry.Path)) Accept(entry.Path);
             else message.Text = "This file is no longer available.";
@@ -482,7 +514,7 @@ sealed partial class FylrWindow
         {
             if (destination == null || !Directory.Exists(destination))
             {
-                message.Text = "Choose a folder for this download.";
+                message.Text = externalOwner.HasValue ? "Choose a destination folder." : "Choose a folder for this download.";
                 return;
             }
             var name = filename!.Text;
@@ -493,7 +525,7 @@ sealed partial class FylrWindow
                 return;
             }
             var target = Path.Combine(destination, name);
-            if (Path.Exists(target))
+            if (Directory.Exists(target) || (!externalOwner.HasValue && File.Exists(target)))
             {
                 message.Text = "That name already exists. Enter a different file name.";
                 filename.Focus();

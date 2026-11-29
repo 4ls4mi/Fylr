@@ -188,6 +188,7 @@ sealed partial class FylrWindow : Window
         VerticalAlignment = VerticalAlignment.Center, MinHeight = 30
     };
     readonly TextBlock folderCapacityDetail = Text("", 11, Muted);
+    double addressBarWidth;
     readonly ImageSource browserIcon;
     Button? copyAddressButton;
     readonly TextBlock status = new();
@@ -520,7 +521,7 @@ sealed partial class FylrWindow : Window
 
         var tools = new Grid { Margin = new Thickness(14, 0, 14, 0) };
         tools.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        tools.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
+        tools.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star), MinWidth = 210 });
         tools.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star), MinWidth = 140, MaxWidth = 405 });
         tools.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var navigation = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true };
@@ -658,6 +659,7 @@ sealed partial class FylrWindow : Window
         bar.ColumnDefinitions.Add(new ColumnDefinition());
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         address.Template = (ControlTemplate)FindResource("AddressFieldTemplate");
         address.MinHeight = 39;
@@ -683,7 +685,7 @@ sealed partial class FylrWindow : Window
         address.LostKeyboardFocus += (_, _) =>
         {
             ResetAddress();
-            if (folderCapacity.Children.Count > 0) folderCapacity.Visibility = Visibility.Visible;
+            RefreshAddressCapacityLayout();
         };
         address.KeyDown += (_, e) =>
         {
@@ -693,31 +695,40 @@ sealed partial class FylrWindow : Window
             ResetAddress();
             e.Handled = true;
         };
-        var fieldAndCapacity = new DockPanel { LastChildFill = true };
-        Put(fieldAndCapacity, folderCapacity, Dock.Right);
-        fieldAndCapacity.Children.Add(address);
-        fieldAndCapacity.SizeChanged += (_, e) =>
+        At(bar, address, 0, 0);
+        bar.SizeChanged += (_, e) =>
         {
             if (e.WidthChanged)
             {
-                folderCapacityDetail.Visibility = e.NewSize.Width >= 550 ? Visibility.Visible : Visibility.Collapsed;
-                folderCapacity.MaxWidth = Math.Max(0, e.NewSize.Width - 128);
+                addressBarWidth = e.NewSize.Width;
+                RefreshAddressCapacityLayout();
             }
         };
-        At(bar, fieldAndCapacity, 0, 0);
 
         copyAddressButton = IconButton("\uE8C8", "Copy full path", () => CopyText(WindowsLocationPath(Location) ?? Location));
         var pasteAddressButton = IconButton("\uE77F", "Paste path", PasteAddress);
         foreach (var button in new[] { copyAddressButton, pasteAddressButton })
         {
-            button.Width = 33;
+            button.Width = 34;
             button.Height = 39;
             button.Margin = new Thickness(4, 0, 0, 0);
             button.Padding = new Thickness(0);
         }
         At(bar, copyAddressButton, 0, 1);
         At(bar, pasteAddressButton, 0, 2);
+        At(bar, folderCapacity, 0, 3);
         return bar;
+    }
+
+    void RefreshAddressCapacityLayout()
+    {
+        // Keep the two path actions beside the field. Storage is secondary: reserve
+        // 180 DIP for the path, 76 DIP for its buttons, and 16 DIP for storage margins.
+        var capacityWidth = Math.Max(0, addressBarWidth - 272);
+        folderCapacity.MaxWidth = Math.Min(360, capacityWidth);
+        folderCapacityDetail.Visibility = capacityWidth >= 310 ? Visibility.Visible : Visibility.Collapsed;
+        folderCapacity.Visibility = !address.IsKeyboardFocusWithin && folderCapacity.Children.Count > 0 && capacityWidth >= 220
+            ? Visibility.Visible : Visibility.Collapsed;
     }
 
     void SaveSidebarWidth(double width)

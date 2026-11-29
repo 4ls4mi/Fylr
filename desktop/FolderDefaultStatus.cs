@@ -161,7 +161,7 @@ sealed partial class FylrWindow
         options.Children.Add(associationHelp);
         var openDialogs = new CheckBox
         {
-            Content = "Use Fylr for supported Windows Open dialogs",
+            Content = "Use Fylr for supported Windows file dialogs",
             IsEnabled = browserSession != null,
             IsChecked = prefs.UseFylrForOpenDialogs,
             Padding = new Thickness(5, 0, 0, 0),
@@ -173,7 +173,7 @@ sealed partial class FylrWindow
             if (browserSession?.SetOpenDialogsEnabled(enabled) != true)
             {
                 openDialogs.IsChecked = prefs.UseFylrForOpenDialogs;
-                Notify("Fylr could not watch for Windows Open dialogs.");
+                Notify("Fylr could not watch for Windows file dialogs.");
                 return;
             }
             prefs.UseFylrForOpenDialogs = enabled;
@@ -181,10 +181,21 @@ sealed partial class FylrWindow
             ApplyToBrowsers(window => { if (window != this && window.Location == Settings) window.RenderContent(); });
         };
         options.Children.Add(openDialogs);
-        var openDialogsHelp = Text("Shows Fylr when a supported Open dialog appears. Choose files in Fylr or return to the Windows picker. Fylr stays in the background until you choose Exit Fylr in the main menu.", 12, Muted);
+        var openDialogsHelp = Text("Handles standard Windows Open and Save dialogs, including localized or renamed action buttons. The original app keeps its filters and validation. Custom, folder-only, and elevated-app pickers may stay with Windows. Fylr must be running; enable launch at sign-in to keep it available after restarting Windows.", 12, Muted);
         openDialogsHelp.TextWrapping = TextWrapping.Wrap;
         openDialogsHelp.Margin = new Thickness(5, 4, 0, 0);
         options.Children.Add(openDialogsHelp);
+        var pickerStatus = Text(browserSession?.FileDialogStatus ?? "File-picker detection is unavailable in this preview.", 12, Muted);
+        pickerStatus.TextWrapping = TextWrapping.Wrap;
+        pickerStatus.Margin = new Thickness(5, 5, 0, 0);
+        var pickerStatusTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+        {
+            Interval = TimeSpan.FromSeconds(1)
+        };
+        pickerStatusTimer.Tick += (_, _) => pickerStatus.Text = browserSession?.FileDialogStatus ?? "File-picker detection is unavailable.";
+        pickerStatus.Loaded += (_, _) => pickerStatusTimer.Start();
+        pickerStatus.Unloaded += (_, _) => pickerStatusTimer.Stop();
+        options.Children.Add(pickerStatus);
         RefreshFolderDefaultStatus();
         return SettingCard("Default file manager", folderDefault.IsEnabled
             ? "Choose how Windows opens folders, drives, and This PC through Fylr."

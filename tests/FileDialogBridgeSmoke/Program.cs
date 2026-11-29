@@ -1,0 +1,174 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Threading;
+using System.Windows.Forms;
+
+// Native, cross-process integration tests. Run on an interactive Windows desktop with Fylr exited:
+// dotnet run --project tests/FileDialogBridgeSmoke
+// Every native dialog and every temporary path belongs to this test, never to another application.
+internal static class Program
+{
+    static readonly Assembly Desktop = Assembly.Load("Fylr.Desktop");
+    static readonly Type NativeDialog = Desktop.GetType("Fylr.WindowsOpenDialog", true)!;
+    static readonly Type HiddenDialog = Desktop.GetType("Fylr.HiddenOpenDialog", true)!;
+    const BindingFlags Static = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+    const BindingFlags Instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        if (args.Length > 0 && args[0] == "--restore-hidden-open-dialog")
+            return (int)HiddenDialog.GetMethod("RunRestoreGuard", Static)!.Invoke(null, [args])!;
+        if (args.Length > 0 && args[0] == "--host") return Host(args);
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("These tests need an interactive Windows desktop.");
+        var folder = Path.Combine(Path.GetTempPath(), "Fylr-picker-smoke-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var first = Path.Combine(folder, "existing file.txt");
+            var second = Path.Combine(folder, "Unicode-ملف.txt");
+            File.WriteAllText(first, "test fixture");
+            File.WriteAllText(second, "test fixture");
+            Run("localized Open", "open", "فتح", false, [first]);
+            Run("renamed Upload", "open", "Upload…", false, [second]);
+            Run("legacy Open", "legacy", "Open", false, [first]);
+            Run("multiple files", "multiple", "Attach", false, [first, second]);
+            var newFile = Path.Combine(folder, "new document.txt");
+            Run("Save new filename", "save", "Save", false, [newFile]);
+            Check(!File.Exists(newFile), "Choosing a save path created a file prematurely.");
+            Run("Save overwrite remains native", "save", "Save", true, [first]);
+            Run("recovery restores native picker", "guard", "Open", false, [first]);
+            Console.WriteLine("PASS: 7 native file-dialog bridge scenarios.");
+            return 0;
+        }
+        finally { Directory.Delete(folder, true); }
+
+        void Run(string name, string mode, string caption, bool expectPrompt, string[] paths)
+        {
+            var title = "Fylr smoke " + Guid.NewGuid().ToString("N");
+            var resultPath = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".json");
+            var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
+            if (Path.GetFileNameWithoutExtension(Environment.ProcessPath!).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+                start.ArgumentList.Add(Assembly.GetExecutingAssembly().Location);
+            foreach (var arg in new[] { "--host", mode, title, folder, resultPath }) start.ArgumentList.Add(arg);
+            using var process = Process.Start(start)!;
+            IntPtr window = IntPtr.Zero;
+            try
+            {
+                Wait(() => (window = FindWindowW("#32770", title)) != IntPtr.Zero, name + ": native dialog was not shown.");
+                var accept = GetDlgItem(window, 1);
+                Check(accept != IntPtr.Zero && SetWindowTextW(accept, caption), name + ": could not set test caption.");
+                SetForegroundWindow(window);
+                var thread = GetWindowThreadProcessId(window, out var owner);
+                Check(owner == process.Id, name + ": wrong dialog owner.");
+                object? request = null;
+                Wait(() => (request = NativeDialog.GetMethod("Inspect", Static)!.Invoke(null, [window, thread])) != null,
+                    name + ": supported picker was not recognized.");
+                Check((string)NativeDialog.GetProperty("ActionLabel")!.GetValue(request)! == caption,
+                    name + ": caller action label was lost.");
+                if (mode == "guard")
+                {
+                    var hidden = (IDisposable?)HiddenDialog.GetMethod("TryHide", Static)!.Invoke(null, [window]);
+                    Check(hidden != null, "Recovery guard failed to start.");
+                    Check(!IsWindowVisible(window), "Native picker was not hidden.");
+                    hidden!.Dispose();
+                    Wait(() => IsWindowVisible(window), "Recovery guard did not restore the picker.");
+                    PostMessageW(window, 0x0111, (IntPtr)2, GetDlgItem(window, 2));
+                }
+                else
+                {
+                    var submitted = (bool)NativeDialog.GetMethod("Submit", Instance)!.Invoke(request, [paths, CancellationToken.None])!;
+                    Check(submitted, name + ": selection was not submitted.");
+                    if (expectPrompt)
+                    {
+                        IntPtr prompt = IntPtr.Zero;
+                        Wait(() => (prompt = FindOwnedDialog(process.Id, window)) != IntPtr.Zero,
+                            "The native overwrite confirmation was bypassed.");
+                        Check(File.ReadAllText(paths[0]) == "test fixture", "Choosing a save path modified the existing file.");
+                        // Decline this fixture-only overwrite, then cancel the test dialog.
+                        PostMessageW(prompt, 0x0111, (IntPtr)7, GetDlgItem(prompt, 7));
+                        Wait(() => IsWindowEnabled(window), "The native picker did not resume after declining overwrite.");
+                        PostMessageW(window, 0x0111, (IntPtr)2, GetDlgItem(window, 2));
+                    }
+                }
+                Wait(() => File.Exists(resultPath), name + ": native caller did not receive a result.");
+                Check(process.WaitForExit(2000), name + ": test host did not finish writing its result.");
+                var result = JsonSerializer.Deserialize<Result>(File.ReadAllText(resultPath))!;
+                if (mode == "guard" || expectPrompt) Check(!result.Accepted, name + ": cancellation was not preserved.");
+                else Check(result.Accepted && result.Paths.Order().SequenceEqual(paths.Order()), name + ": caller received different paths.");
+                Console.WriteLine("PASS: " + name);
+            }
+            finally
+            {
+                if (!process.HasExited)
+                {
+                    if (window != IntPtr.Zero) PostMessageW(window, 0x0010, IntPtr.Zero, IntPtr.Zero);
+                    if (!process.WaitForExit(2000)) process.Kill(entireProcessTree: true);
+                }
+            }
+        }
+    }
+
+    static int Host(string[] args)
+    {
+        Application.EnableVisualStyles();
+        var mode = args[1];
+        using FileDialog dialog = mode == "save" ? new SaveFileDialog { OverwritePrompt = true } :
+            new OpenFileDialog { Multiselect = mode == "multiple", AutoUpgradeEnabled = mode != "legacy" };
+        dialog.Title = args[2];
+        dialog.InitialDirectory = args[3];
+        dialog.Filter = "Text files (*.txt)|*.txt|All files (*.*)|*.*";
+        dialog.CheckPathExists = true;
+        dialog.FileName = "";
+        var accepted = dialog.ShowDialog() == DialogResult.OK;
+        File.WriteAllText(args[4], JsonSerializer.Serialize(new Result(accepted, accepted ? dialog.FileNames : [])));
+        return 0;
+    }
+
+    static IntPtr FindOwnedDialog(int process, IntPtr original)
+    {
+        var result = IntPtr.Zero;
+        EnumWindows((window, _) =>
+        {
+            GetWindowThreadProcessId(window, out var owner);
+            if (window != original && owner == process && IsWindowVisible(window) && GetWindow(window, 4) == original)
+                result = window;
+            return result == IntPtr.Zero;
+        }, IntPtr.Zero);
+        return result;
+    }
+
+    static void Wait(Func<bool> predicate, string message)
+    {
+        var clock = Stopwatch.StartNew();
+        while (clock.ElapsedMilliseconds < 7000)
+        {
+            if (predicate()) return;
+            Thread.Sleep(25);
+        }
+        throw new InvalidOperationException(message);
+    }
+
+    static void Check(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException(message);
+    }
+
+    public sealed record Result(bool Accepted, string[] Paths);
+    delegate bool WindowProc(IntPtr window, IntPtr parameter);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowW(string className, string title);
+    [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr window, int id);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window, uint command);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool SetWindowTextW(IntPtr window, string value);
+    [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] static extern bool EnumWindows(WindowProc callback, IntPtr parameter);
+}
