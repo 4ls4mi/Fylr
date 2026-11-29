@@ -41,7 +41,8 @@ sealed partial class FylrWindow
             option.Checked += (_, _) => SetTileStyle(preset.Id);
             options.Children.Add(option);
         }
-        return SettingCard("Interface lighting", "Choose the lighting for files, folders, buttons, the sidebar, and Control Panel.", options);
+        return SettingCard("File & folder lighting",
+            "Changes only file and folder tile artwork. It does not change the sidebar, buttons, window controls, or text. Applies immediately and saves automatically.", options);
     }
 
     Border PartitionStyleOptions()
@@ -98,53 +99,143 @@ sealed partial class FylrWindow
         Save();
         ApplyToBrowsers(window =>
         {
-            window.ApplyMaterial();
-            window.RenderTabs();
-            window.RenderSidebar();
-            if (window != this || Location != Settings) window.RenderContent(true);
+            window.RefreshInteractionBrushes(force: true);
+            window.RenderContent(keepCount: true, refreshCommands: false);
         });
     }
 
-    Border InterfacePresetOptions(string title, string group, string selected, Action<string> change)
+    Border InterfacePresetOptions(string title, string description, string group, string selected, string previewKind, Action<string> change)
     {
         var options = new WrapPanel();
         foreach (var preset in InterfaceLightingPresets.Choices)
         {
-            var sample = new StackPanel { Orientation = Orientation.Horizontal };
-            foreach (var color in new[] { preset.Accent, preset.Secondary, preset.Bright })
-            {
-                var swatch = new Border
-                {
-                    Width = 13, Height = 13, CornerRadius = new CornerRadius(7),
-                    Background = ThemeBrush(color), BorderBrush = Edge, BorderThickness = new Thickness(1),
-                    Margin = new Thickness(0, 0, 4, 0)
-                };
-                sample.Children.Add(swatch);
-            }
-            var label = Text(preset.Label, 12, Ink, FontWeights.SemiBold);
-            label.Margin = new Thickness(4, 0, 0, 0);
-            label.VerticalAlignment = VerticalAlignment.Center;
-            sample.Children.Add(label);
-            var option = new RadioButton
-            {
-                GroupName = group, Content = sample, IsChecked = selected == preset.Id,
-                VerticalContentAlignment = VerticalAlignment.Center, Padding = Box(7, 5),
-                Margin = new Thickness(0, 0, 9, 7)
-            };
+            bool isSelected = selected == preset.Id;
+            var content = new StackPanel();
+            var header = new DockPanel { LastChildFill = true };
+            var name = Text(preset.Label, 12, BrushOf(preset.Bright), FontWeights.SemiBold);
+            DockPanel.SetDock(name, Dock.Left);
+            header.Children.Add(name);
+            var state = Text(isSelected ? "✓ APPLIED" : "SELECT", 9,
+                isSelected ? BrushOf(preset.Accent) : Muted, FontWeights.SemiBold);
+            state.HorizontalAlignment = HorizontalAlignment.Right;
+            DockPanel.SetDock(state, Dock.Right);
+            header.Children.Add(state);
+            content.Children.Add(header);
+            content.Children.Add(InterfacePresetPreview(previewKind, preset));
+
+            var option = ButtonFor(content, () => change(preset.Id), preset.Label);
+            option.Width = 204;
+            option.Height = 119;
+            option.Padding = new Thickness(10, 8, 10, 8);
+            option.Margin = new Thickness(0, 0, 9, 9);
+            option.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            option.VerticalContentAlignment = VerticalAlignment.Stretch;
+            option.Background = isSelected ? BrushOf("#202C32") : BrushOf("#171B22");
+            option.BorderBrush = isSelected ? BrushOf(preset.Accent) : Edge;
+            option.BorderThickness = new Thickness(isSelected ? 1.7 : 1);
+            option.ToolTip = isSelected ? preset.Label + " is currently applied." : "Apply " + preset.Label;
             AutomationProperties.SetName(option, preset.Label);
-            option.Checked += (_, _) => change(preset.Id);
+            AutomationProperties.SetHelpText(option, description);
+            NeonChrome.SetSelected(option, isSelected);
             options.Children.Add(option);
         }
-        return SettingCard(title, "Choose a separate color and lighting treatment for this part of Fylr.", options);
+        return SettingCard(title, description, options);
+    }
+
+    FrameworkElement InterfacePresetPreview(string kind, InterfaceLightingPresets.Preset preset)
+    {
+        var accent = BrushOf(preset.Accent);
+        var secondary = BrushOf(preset.Secondary);
+        var bright = BrushOf(preset.Bright);
+        var dark = BrushOf("#111820");
+        var frame = new Border
+        {
+            Background = dark, BorderBrush = BrushOf("#35414C"), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(7), Padding = new Thickness(7),
+            Height = 70, Margin = new Thickness(0, 7, 0, 0), ClipToBounds = true
+        };
+
+        if (kind == "sidebar")
+        {
+            var layout = new Grid();
+            layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(66) });
+            layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var nav = new StackPanel();
+            foreach (var (label, glyph, active) in new[]
+            {
+                ("Home", "\uE80F", true), ("Files", "\uE8B7", false), ("Network", "\uE968", false), ("Settings", "\uE713", false)
+            })
+            {
+                var rowContent = new DockPanel { LastChildFill = true };
+                var mark = Text(glyph, 8, active ? bright : secondary);
+                mark.FontFamily = new FontFamily("Segoe MDL2 Assets");
+                mark.Width = 12;
+                rowContent.Children.Add(mark);
+                var caption = Text(label, 7.5, active ? bright : secondary);
+                caption.Margin = new Thickness(3, 0, 0, 0);
+                rowContent.Children.Add(caption);
+                nav.Children.Add(new Border
+                {
+                    Background = active ? BrushOf("#263A43") : Brushes.Transparent,
+                    CornerRadius = new CornerRadius(3),
+                    Margin = new Thickness(0, 1, 0, 1),
+                    Padding = new Thickness(3, 2, 2, 2),
+                    Child = rowContent
+                });
+            }
+            Grid.SetColumn(nav, 0);
+            layout.Children.Add(nav);
+            var page = new StackPanel { Margin = new Thickness(7, 4, 0, 0) };
+            page.Children.Add(Text("HOME", 7.5, accent, FontWeights.SemiBold));
+            page.Children.Add(Text("Your files", 11, bright, FontWeights.SemiBold));
+            page.Children.Add(Text("Quick access", 7.5, secondary));
+            Grid.SetColumn(page, 1);
+            layout.Children.Add(page);
+            frame.Child = layout;
+        }
+        else if (kind == "buttons")
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            foreach (var (label, state) in new[] { ("New", 0), ("Copy", 1), ("Delete", 2) })
+            {
+                var button = new Border
+                {
+                    Background = state == 1 ? BrushOf("#27323A") : BrushOf("#1A232B"),
+                    BorderBrush = state == 1 ? bright : accent,
+                    BorderThickness = new Thickness(state == 1 ? 1.5 : 1),
+                    CornerRadius = new CornerRadius(5),
+                    Padding = new Thickness(6, 5, 6, 5),
+                    Margin = new Thickness(0, 0, 5, 0),
+                    Child = Text(label, 8, state == 1 ? bright : secondary, FontWeights.SemiBold)
+                };
+                row.Children.Add(button);
+            }
+            frame.Child = row;
+        }
+        else
+        {
+            var sample = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            sample.Children.Add(Text("RECENT FILES", 7.5, accent, FontWeights.SemiBold));
+            sample.Children.Add(Text("Fylr Setup.exe", 11, bright, FontWeights.SemiBold));
+            sample.Children.Add(Text("Application  ·  913 KB", 7.5, secondary));
+            var underline = new Border
+            {
+                Height = 2, Width = 72, HorizontalAlignment = HorizontalAlignment.Left,
+                Background = accent, CornerRadius = new CornerRadius(1), Margin = new Thickness(0, 4, 0, 0)
+            };
+            sample.Children.Add(underline);
+            frame.Child = sample;
+        }
+        return frame;
     }
 
     void ApplyInterfacePresetChange()
     {
         ApplyToBrowsers(window =>
         {
-            window.ApplyAccentAppearance();
+            window.RefreshTypography();
             window.RenderSidebar();
-            if (window.Location == Settings) window.RenderContent();
+            window.RenderContent(keepCount: true, refreshCommands: false);
         });
     }
 
@@ -166,17 +257,24 @@ sealed partial class FylrWindow
 
     void SetTextPreset(string preset)
     {
-        if (prefs.TextPreset == preset) return;
+        if (prefs.TextPreset == preset && string.IsNullOrEmpty(prefs.FontColor)) return;
         prefs.TextPreset = preset;
+        prefs.FontColor = "";
         Save();
         ApplyInterfacePresetChange();
     }
 
     partial void FillAppearanceOptions(StackPanel appearance)
     {
-        appearance.Children.Add(InterfacePresetOptions("Left sidebar", "SidebarAppearance", prefs.SidebarPreset, SetSidebarPreset));
-        appearance.Children.Add(InterfacePresetOptions("Buttons", "ButtonAppearance", prefs.ButtonPreset, SetButtonPreset));
-        appearance.Children.Add(InterfacePresetOptions("Text and labels", "TextAppearance", prefs.TextPreset, SetTextPreset));
+        appearance.Children.Add(InterfacePresetOptions("Left sidebar",
+            "Changes sidebar icons, labels, section headings, selected rows, and hover lighting only. Applies immediately and saves automatically.",
+            "SidebarAppearance", prefs.SidebarPreset, "sidebar", SetSidebarPreset));
+        appearance.Children.Add(InterfacePresetOptions("Buttons",
+            "Changes toolbar, command, menu, and window-control button colors and lighting only. Applies immediately and saves automatically.",
+            "ButtonAppearance", prefs.ButtonPreset, "buttons", SetButtonPreset));
+        appearance.Children.Add(InterfacePresetOptions("Text and labels",
+            "Changes general text, file names, headings, metadata, and text highlights throughout Fylr. Applying a preset replaces any previously chosen custom text color. Applies immediately and saves automatically.",
+            "TextAppearance", prefs.TextPreset, "text", SetTextPreset));
         var highlights = new StackPanel();
         highlights.Children.Add(Toggle("Vivid icons and highlights", prefs.VividHighlights, value =>
         {

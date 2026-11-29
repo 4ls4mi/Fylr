@@ -467,7 +467,7 @@ sealed partial class FylrWindow : Window
     static TextBlock NavigationGlyph(string glyph, Brush? color)
     {
         var mark = Glyph(glyph, 15, color);
-        if (color == null) mark.SetResourceReference(TextBlock.ForegroundProperty, "FylrNavigationGlyph");
+        if (color == null) mark.SetResourceReference(TextBlock.ForegroundProperty, "FylrButtonGlyph");
         return mark;
     }
     static FrameworkElement Inline(string icon, string label, Brush? color = null, double size = 13)
@@ -871,7 +871,8 @@ sealed partial class FylrWindow : Window
         SideLabel("WORKSPACES", 23);
         foreach (var (name, _) in prefs.Workspaces)
             SideLink("@work:" + name, name, "\uE838");
-        var saveWorkspace = ButtonFor(Inline("\uE710", "Save workspace", Muted), SaveWorkspace);
+        var saveWorkspace = ButtonFor(Inline("\uE710", "Save workspace", BrushOf(InterfaceLightingPresets.Find(prefs.SidebarPreset).Accent)), SaveWorkspace);
+        ApplySidebarButtonAppearance(saveWorkspace);
         saveWorkspace.HorizontalContentAlignment = HorizontalAlignment.Left;
         saveWorkspace.Padding = Box(10, 7);
         sidebar.Children.Add(saveWorkspace);
@@ -905,14 +906,17 @@ sealed partial class FylrWindow : Window
         void SetActive(bool active)
         {
             content.Children.Clear();
+            ApplySidebarButtonAppearance(button);
+            var iconTone = new SolidColorBrush(SidebarTone(textColor, active));
+            iconTone.Freeze();
             var mark = prefs.Icons.ContainsKey(destination)
-                ? IconVisual(destination, icon, 20, color ?? (active ? Violet : Muted))
+                ? IconVisual(destination, icon, 20, color ?? iconTone)
                 : SidebarSymbol(icon, destination, textColor, active);
             mark.Margin = new Thickness(2, 0, 9, 0);
             Put(content, mark);
-            text.Foreground = SystemParameters.HighContrast ? SystemColors.WindowTextBrush :
-                ThemeColors.TextBrush(active ? ThemeColors.DefaultAccent : "#E0DFE4",
-                    Blend(SidebarTone(textColor, active), Colors.White, active ? .65 : .40, 255).ToString());
+            var labelTone = new SolidColorBrush(Blend(SidebarTone(textColor, active), Colors.White, active ? .65 : .40, 255));
+            labelTone.Freeze();
+            text.Foreground = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : labelTone;
             text.SetResourceReference(EffectProperty, "FylrSidebarLetterLight");
             text.FontWeight = active ? FontWeights.SemiBold : FontWeights.Medium;
             Put(content, text);

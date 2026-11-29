@@ -139,8 +139,8 @@
                     <Grid x:Name="Surface" Background="Transparent" SnapsToDevicePixels="True">
                         <Border x:Name="Face" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6"/>
-                        <fylr:NeonChrome x:Name="Lamp" IsHitTestVisible="False" StyleKey="{DynamicResource FylrLightMode}"
-                                         Tone="{DynamicResource FylrLightTone}" Secondary="{DynamicResource FylrLightSecondary}"/>
+                        <fylr:NeonChrome x:Name="Lamp" IsHitTestVisible="False" StyleKey="{DynamicResource FylrButtonLightMode}"
+                                         Tone="{DynamicResource FylrButtonLightTone}" Secondary="{DynamicResource FylrButtonLightSecondary}"/>
                         <Border BorderThickness="{TemplateBinding BorderThickness}">
                             <ContentPresenter x:Name="VividContent" Margin="{TemplateBinding Padding}" RecognizesAccessKey="True"
                                               HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"

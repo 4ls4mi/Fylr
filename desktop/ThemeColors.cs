@@ -23,6 +23,16 @@ static class ThemeColors
     internal static bool Vivid { get; set; } = true;
     internal static string FileStyle { get; set; } = TileStyles.MintGlass;
     internal static Color? CustomText { get; set; }
+    internal static bool CustomTextIsTint { get; set; }
+
+    static Color TintText(Color original, Color tint)
+    {
+        const double strength = .34;
+        return Color.FromArgb(original.A,
+            (byte)Math.Round(original.R * (1 - strength) + tint.R * strength),
+            (byte)Math.Round(original.G * (1 - strength) + tint.G * strength),
+            (byte)Math.Round(original.B * (1 - strength) + tint.B * strength));
+    }
 
     static readonly Dictionary<string, Color> VividHighlightColors = new()
     {
@@ -77,7 +87,7 @@ static class ThemeColors
     static Color BrushColor(Color original, Color? vivid, bool isText)
     {
         if (SystemParameters.HighContrast) return original;
-        if (isText && CustomText is Color custom) return custom;
+        if (isText && CustomText is Color custom) return CustomTextIsTint ? TintText(original, custom) : custom;
         return Vivid && vivid is Color color ? color : Tint(original);
     }
 
@@ -248,7 +258,9 @@ sealed partial class FylrWindow
     void RefreshTypography()
     {
         var resources = Application.Current.Resources;
-        ThemeColors.CustomText = ThemeColors.NormalizeHex(prefs.FontColor) is { } color ? ThemeColors.Parse(color) : ThemeColors.Parse(InterfaceLightingPresets.Find(prefs.TextPreset).Bright);
+        var customText = ThemeColors.NormalizeHex(prefs.FontColor);
+        ThemeColors.CustomTextIsTint = customText == null;
+        ThemeColors.CustomText = customText is { } color ? ThemeColors.Parse(color) : ThemeColors.Parse(InterfaceLightingPresets.Find(prefs.TextPreset).Accent);
         AppTypography.Apply(prefs.FontScale, resources);
         ThemeColors.Apply(prefs.AccentColor, resources);
         RefreshInteractionBrushes(force: true);
