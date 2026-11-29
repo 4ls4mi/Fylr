@@ -203,6 +203,137 @@ sealed partial class FylrWindow
             _ => "\uE968"
         };
 
+        string QuotePowerShell(string value) => value.Replace("'", "''", StringComparison.Ordinal);
+
+        async void RunAdapterCommand(NetworkInterface adapter, string operation, string command, string successMessage)
+        {
+            if (!ConfirmWindowsChange("Fylr.NetworkConnections", operation, adapter.Name,
+                $"{operation} will change the selected Windows network adapter. Your connection may be interrupted.",
+                operation.Split(' ')[0])) return;
+            try
+            {
+                var exit = await RunNetworkPowerShell(command);
+                if (exit == 0)
+                {
+                    Notify(successMessage);
+                    await Task.Delay(900);
+                    RefreshAdapters();
+                }
+                else
+                    Notify($"Windows could not {operation.ToLowerInvariant()} '{adapter.Name}' (exit code {exit}). Try running Fylr as administrator.");
+            }
+            catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error))
+            {
+                Notify(ManagementOperationFailure(error));
+            }
+        }
+
+        void SetAdapterEnabled(NetworkInterface adapter, bool enabled)
+        {
+            var name = QuotePowerShell(adapter.Name);
+            var verb = enabled ? "Enable" : "Disable";
+            var command = $"$ErrorActionPreference='Stop'; {verb}-NetAdapter -Name '{name}' -Confirm:$false -ErrorAction Stop | Out-Null";
+            RunAdapterCommand(adapter, verb + " adapter", command,
+                enabled ? $"'{adapter.Name}' enabled." : $"'{adapter.Name}' disabled.");
+        }
+
+        void RestartAdapter(NetworkInterface adapter)
+        {
+            var name = QuotePowerShell(adapter.Name);
+            var command = $"$ErrorActionPreference='Stop'; Restart-NetAdapter -Name '{name}' -Confirm:$false -ErrorAction Stop | Out-Null";
+            RunAdapterCommand(adapter, "Restart adapter", command, $"'{adapter.Name}' restarted.");
+        }
+
+        void RenameAdapter(NetworkInterface adapter)
+        {
+            var nextName = Prompt("Rename network adapter", "Enter a new adapter name", adapter.Name)?.Trim();
+            if (string.IsNullOrWhiteSpace(nextName) || string.Equals(nextName, adapter.Name, StringComparison.Ordinal)) return;
+            if (nextName.Length > 64 || nextName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            {
+                Notify("Enter a valid adapter name (1–64 characters).");
+                return;
+            }
+            var oldName = QuotePowerShell(adapter.Name);
+            var safeName = QuotePowerShell(nextName);
+            var command = $"$ErrorActionPreference='Stop'; Rename-NetAdapter -Name '{oldName}' -NewName '{safeName}' -Confirm:$false -ErrorAction Stop | Out-Null";
+            RunAdapterCommand(adapter, "Rename adapter", command, $"Adapter renamed to '{nextName}'.");
+        }
+
+        async void DiagnoseAdapter(NetworkInterface adapter)
+        {
+            try
+            {
+                var gateway = adapter.GetIPProperties().GatewayAddresses
+                    .Select(item => item.Address)
+                    .FirstOrDefault(address => address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork ||
+                                               address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6);
+                if (gateway == null)
+                {
+                    Notify($"'{adapter.Name}' has no default gateway. Check its IP configuration.");
+                    return;
+                }
+                using var ping = new Ping();
+                var reply = await ping.SendPingAsync(gateway, 1800);
+                Notify(reply.Status == IPStatus.Success
+                    ? $"'{adapter.Name}': gateway {gateway} responded in {reply.RoundtripTime} ms."
+                    : $"'{adapter.Name}': gateway {gateway} did not respond ({reply.Status}).");
+            }
+            catch (Exception error) when (error is NetworkInformationException or InvalidOperationException or ArgumentException)
+            {
+                Notify($"Windows could not diagnose '{adapter.Name}': {error.Message}");
+            }
+        }
+
+        void CopyAdapterDetails(NetworkInterface adapter)
+        {
+            var snapshot = Snapshot(adapter);
+            var mac = adapter.GetPhysicalAddress().ToString();
+            var formattedMac = mac.Length == 0 ? "—" :
+                string.Join("-", Enumerable.Range(0, mac.Length / 2).Select(index => mac.Substring(index * 2, 2)));
+            var report = string.Join(Environment.NewLine,
+                $"Adapter: {adapter.Name}",
+                $"Description: {adapter.Description}",
+                $"Status: {snapshot.Status}",
+                $"Type: {adapter.NetworkInterfaceType}",
+                $"Link speed: {snapshot.Speed}",
+                $"MAC address: {formattedMac}",
+                $"IP addresses: {snapshot.Addresses}",
+                $"Default gateway: {snapshot.Gateway}",
+                $"DNS servers: {snapshot.Dns}");
+            try { Clipboard.SetText(report); Notify("Adapter details copied."); }
+            catch (Exception error) when (error is System.Runtime.InteropServices.ExternalException or UnauthorizedAccessException)
+            { Notify("Windows could not access the clipboard."); }
+        }
+
+        ContextMenu AdapterContextMenu(NetworkInterface adapter)
+        {
+            var menu = new ContextMenu();
+            void Add(string label, Action action)
+            {
+                var item = new MenuItem { Header = label };
+                AutomationProperties.SetName(item, label);
+                item.Click += (_, _) => action();
+                menu.Items.Add(item);
+            }
+            Add("Properties", () =>
+            {
+                selectedId = adapter.Id;
+                RenderDetails();
+                UpdateCardVisuals();
+            });
+            menu.Items.Add(new Separator());
+            Add("Enable adapter", () => SetAdapterEnabled(adapter, true));
+            Add("Disable adapter", () => SetAdapterEnabled(adapter, false));
+            Add("Restart adapter", () => RestartAdapter(adapter));
+            menu.Items.Add(new Separator());
+            Add("Rename adapter…", () => RenameAdapter(adapter));
+            Add("Diagnose connection", () => DiagnoseAdapter(adapter));
+            Add("Copy adapter details", () => CopyAdapterDetails(adapter));
+            menu.Items.Add(new Separator());
+            Add("Refresh adapters", RefreshAdapters);
+            return menu;
+        }
+
         void UpdateCardVisuals()
         {
             foreach (var (id, card) in cards)
@@ -248,33 +379,11 @@ sealed partial class FylrWindow
                 ("Default gateway", snapshot.Gateway),
                 ("DNS servers", snapshot.Dns)));
             var actions = new WrapPanel { Margin = new Thickness(0, 14, 0, 0) };
-            bool enable = adapter.OperationalStatus != OperationalStatus.Up;
-            actions.Children.Add(Capsule(enable ? "\uE774" : "\uE711", enable ? "Enable adapter" : "Disable adapter", async () =>
-            {
-                if (!ConfirmWindowsChange("Fylr.NetworkConnections", enable ? "Enable network adapter" : "Disable network adapter",
-                    adapter.Name, enable ? "This will enable the selected Windows network adapter." : "This will disconnect the selected Windows network adapter.",
-                    enable ? "Enable" : "Disable")) return;
-                try
-                {
-                    var quoted = adapter.Name.Replace("'", "''", StringComparison.Ordinal);
-                    var command = enable
-                        ? $"$ErrorActionPreference='Stop'; Enable-NetAdapter -Name '{quoted}' -Confirm:$false -ErrorAction Stop"
-                        : $"$ErrorActionPreference='Stop'; Disable-NetAdapter -Name '{quoted}' -Confirm:$false -ErrorAction Stop";
-                    var exit = await RunNetworkPowerShell(command);
-                    Notify(exit == 0 ? "Network adapter updated." : "Windows could not update the network adapter.");
-                    RefreshAdapters();
-                }
-                catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error))
-                { Notify(ManagementOperationFailure(error)); }
-            }));
-            actions.Children.Add(Capsule("\uE8A7", "Network status", () => Navigate(Network)));
-            actions.Children.Add(Capsule("\uE8CB", "Copy IP details", () =>
-            {
-                if (snapshot.Addresses == "—") { Notify("This adapter has no reported IP address."); return; }
-                try { Clipboard.SetText(snapshot.Addresses); Notify("IP details copied."); }
-                catch (Exception error) when (error is System.Runtime.InteropServices.ExternalException or UnauthorizedAccessException)
-                { Notify("Windows could not access the clipboard."); }
-            }));
+            actions.Children.Add(Capsule("\uE774", "Enable adapter", () => SetAdapterEnabled(adapter, true)));
+            actions.Children.Add(Capsule("\uE711", "Disable adapter", () => SetAdapterEnabled(adapter, false)));
+            actions.Children.Add(Capsule("\uE72C", "Restart", () => RestartAdapter(adapter)));
+            actions.Children.Add(Capsule("\uE8A7", "Diagnose", () => DiagnoseAdapter(adapter)));
+            actions.Children.Add(Capsule("\uE8CB", "Copy details", () => CopyAdapterDetails(adapter)));
             details.Children.Add(actions);
             detailsHost.Child = details;
         }
@@ -326,6 +435,13 @@ sealed partial class FylrWindow
                     ToolTip = adapter.Name + " · " + snapshot.Status
                 };
                 AutomationProperties.SetName(card, adapter.Name + ", " + snapshot.Status);
+                card.ContextMenu = AdapterContextMenu(adapter);
+                card.PreviewMouseRightButtonDown += (_, _) =>
+                {
+                    selectedId = adapter.Id;
+                    RenderDetails();
+                    UpdateCardVisuals();
+                };
                 card.MouseLeftButtonUp += (_, args) => { selectedId = adapter.Id; RenderDetails(); UpdateCardVisuals(); args.Handled = true; };
                 card.KeyDown += (_, args) =>
                 {

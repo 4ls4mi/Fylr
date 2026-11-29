@@ -104,42 +104,100 @@ sealed partial class FylrWindow
         });
     }
 
-    Border InterfacePresetOptions(string title, string description, string group, string selected, string previewKind, Action<string> change)
+    Border InterfacePresetOptions(string title, string description, string selected, string previewKind, Action<string> change)
     {
-        var options = new WrapPanel();
-        foreach (var preset in InterfaceLightingPresets.Choices)
+        var body = new StackPanel();
+        var row = new DockPanel { LastChildFill = true };
+        var designLabel = Text("Design", 12, Muted, FontWeights.SemiBold);
+        designLabel.VerticalAlignment = VerticalAlignment.Center;
+        row.Children.Add(designLabel);
+        var selector = new ComboBox
         {
-            bool isSelected = selected == preset.Id;
-            var content = new StackPanel();
-            var header = new DockPanel { LastChildFill = true };
-            var name = Text(preset.Label, 12, BrushOf(preset.Bright), FontWeights.SemiBold);
-            DockPanel.SetDock(name, Dock.Left);
-            header.Children.Add(name);
-            var state = Text(isSelected ? "✓ APPLIED" : "SELECT", 9,
-                isSelected ? BrushOf(preset.Accent) : Muted, FontWeights.SemiBold);
-            state.HorizontalAlignment = HorizontalAlignment.Right;
-            DockPanel.SetDock(state, Dock.Right);
-            header.Children.Add(state);
-            content.Children.Add(header);
-            content.Children.Add(InterfacePresetPreview(previewKind, preset));
+            ItemsSource = InterfaceLightingPresets.Choices,
+            DisplayMemberPath = nameof(InterfaceLightingPresets.Preset.Label),
+            SelectedValuePath = nameof(InterfaceLightingPresets.Preset.Id),
+            SelectedValue = selected,
+            MinWidth = 154, Height = 34, Margin = new Thickness(12, 0, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Right
+        };
+        AutomationProperties.SetName(selector, title + " design");
+        DockPanel.SetDock(selector, Dock.Right);
+        row.Children.Add(selector);
+        body.Children.Add(row);
 
-            var option = ButtonFor(content, () => change(preset.Id), preset.Label);
-            option.Width = 204;
-            option.Height = 119;
-            option.Padding = new Thickness(10, 8, 10, 8);
-            option.Margin = new Thickness(0, 0, 9, 9);
-            option.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-            option.VerticalContentAlignment = VerticalAlignment.Stretch;
-            option.Background = isSelected ? BrushOf("#202C32") : BrushOf("#171B22");
-            option.BorderBrush = isSelected ? BrushOf(preset.Accent) : Edge;
-            option.BorderThickness = new Thickness(isSelected ? 1.7 : 1);
-            option.ToolTip = isSelected ? preset.Label + " is currently applied." : "Apply " + preset.Label;
-            AutomationProperties.SetName(option, preset.Label);
-            AutomationProperties.SetHelpText(option, description);
-            NeonChrome.SetSelected(option, isSelected);
-            options.Children.Add(option);
+        var previewHost = new ContentControl
+        {
+            Content = InterfacePresetPreview(previewKind, InterfaceLightingPresets.Find(selected)),
+            Margin = new Thickness(0, 11, 0, 0)
+        };
+        body.Children.Add(previewHost);
+        var applied = Text("✓ " + InterfaceLightingPresets.Find(selected).Label + " is applied", 11,
+            BrushOf(InterfaceLightingPresets.Find(selected).Accent), FontWeights.SemiBold);
+        applied.Margin = new Thickness(0, 8, 0, 0);
+        body.Children.Add(applied);
+        selector.SelectionChanged += (_, _) =>
+        {
+            if (selector.SelectedItem is not InterfaceLightingPresets.Preset preset || preset.Id == selected) return;
+            change(preset.Id);
+        };
+        return SettingCard(title, description, body);
+    }
+
+    Border WindowControlsPreview()
+    {
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var roles = new[]
+        {
+            ("Minimize", "\uE921", "#FFC34F", "#FFE6A4"),
+            ("Maximize", "\uE922", "#42E6A0", "#C4FFE7"),
+            ("Close", "\uE8BB", "#FF6478", "#FFC0CA")
+        };
+        for (var column = 0; column < roles.Length; column++)
+        {
+            var (name, glyph, accentHex, brightHex) = roles[column];
+            var title = Text(name, 11, Muted, FontWeights.SemiBold);
+            title.HorizontalAlignment = HorizontalAlignment.Center;
+            Grid.SetRow(title, 0);
+            Grid.SetColumn(title, column);
+            grid.Children.Add(title);
+
+            var idle = new Border
+            {
+                Background = BrushOf("#171B22"), BorderBrush = BrushOf(accentHex),
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(5, 7, 5, 4),
+                Child = Text(glyph, 18, BrushOf(accentHex))
+            };
+            ((TextBlock)idle.Child).FontFamily = IconFont;
+            ((TextBlock)idle.Child).HorizontalAlignment = HorizontalAlignment.Center;
+            Grid.SetRow(idle, 1);
+            Grid.SetColumn(idle, column);
+            grid.Children.Add(idle);
+
+            var hover = new Border
+            {
+                Background = BrushOf("#24" + accentHex[1..]), BorderBrush = BrushOf(brightHex),
+                BorderThickness = new Thickness(1.5), CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(5, 3, 5, 0),
+                Effect = new System.Windows.Media.Effects.DropShadowEffect
+                {
+                    Color = ThemeColors.Parse(accentHex), BlurRadius = 7, ShadowDepth = 0, Opacity = .62
+                },
+                Child = Text(glyph, 18, BrushOf(brightHex))
+            };
+            ((TextBlock)hover.Child).FontFamily = IconFont;
+            ((TextBlock)hover.Child).HorizontalAlignment = HorizontalAlignment.Center;
+            Grid.SetRow(hover, 2);
+            Grid.SetColumn(hover, column);
+            grid.Children.Add(hover);
         }
-        return SettingCard(title, description, options);
+        return SettingCard("Window controls", "Function colors stay consistent across every design: amber minimizes, mint maximizes/restores, and coral closes. Each has its own hover glow.", grid);
     }
 
     FrameworkElement InterfacePresetPreview(string kind, InterfaceLightingPresets.Preset preset)
@@ -266,17 +324,32 @@ sealed partial class FylrWindow
 
     partial void FillAppearanceOptions(StackPanel appearance)
     {
-        appearance.Children.Add(InterfacePresetOptions("Left sidebar",
-            "Changes sidebar icons, labels, section headings, selected rows, and hover lighting only. Applies immediately and saves automatically.",
-            "SidebarAppearance", prefs.SidebarPreset, "sidebar", SetSidebarPreset));
-        appearance.Children.Add(InterfacePresetOptions("Buttons",
-            "Changes toolbar, command, menu, and window-control button colors and lighting only. Applies immediately and saves automatically.",
-            "ButtonAppearance", prefs.ButtonPreset, "buttons", SetButtonPreset));
-        appearance.Children.Add(InterfacePresetOptions("Text and labels",
-            "Changes general text, file names, headings, metadata, and text highlights throughout Fylr. Applying a preset replaces any previously chosen custom text color. Applies immediately and saves automatically.",
-            "TextAppearance", prefs.TextPreset, "text", SetTextPreset));
+        var presets = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+        for (var column = 0; column < 3; column++)
+            presets.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var sidebar = InterfacePresetOptions("Left sidebar",
+            "Controls navigation icons, labels, selected rows and hover lighting. Applies immediately.",
+            prefs.SidebarPreset, "sidebar", SetSidebarPreset);
+        sidebar.Margin = new Thickness(0, 0, 8, 0);
+        Grid.SetColumn(sidebar, 0);
+        presets.Children.Add(sidebar);
+        var buttons = InterfacePresetOptions("Buttons",
+            "Controls toolbar and command buttons. Window controls retain their function colors. Applies immediately.",
+            prefs.ButtonPreset, "buttons", SetButtonPreset);
+        buttons.Margin = new Thickness(4, 0, 4, 0);
+        Grid.SetColumn(buttons, 1);
+        presets.Children.Add(buttons);
+        var text = InterfacePresetOptions("Text and labels",
+            "Controls filenames, headings, metadata and text highlights. Applies immediately.",
+            prefs.TextPreset, "text", SetTextPreset);
+        text.Margin = new Thickness(8, 0, 0, 0);
+        Grid.SetColumn(text, 2);
+        presets.Children.Add(text);
+        appearance.Children.Add(presets);
+        appearance.Children.Add(WindowControlsPreview());
+
         var highlights = new StackPanel();
-        highlights.Children.Add(Toggle("Vivid icons and highlights", prefs.VividHighlights, value =>
+        highlights.Children.Add(Toggle("Vivid file and folder artwork", prefs.VividHighlights, value =>
         {
             prefs.VividHighlights = value;
             ApplyToBrowsers(window => window.ApplyAccentAppearance());
@@ -286,12 +359,16 @@ sealed partial class FylrWindow
             prefs.AnimatedHighlights = value;
             Application.Current.Resources["FylrAnimateHighlights"] = value;
         }));
-        highlights.Children.Add(Toggle("Interface sounds", prefs.InterfaceSounds, value =>
+        appearance.Children.Add(SettingCard("Highlights and motion", "", highlights));
+
+        var soundControls = new WrapPanel();
+        soundControls.Children.Add(Toggle("Interface sounds", prefs.InterfaceSounds, value =>
         {
             prefs.InterfaceSounds = value;
             if (value) PlayFeedback(FeedbackCue.Click);
         }));
-        appearance.Children.Add(SettingCard("Highlights, motion and sound", "", highlights));
+        soundControls.Children.Add(Capsule("\uE768", "Test sound", () => PlayFeedback(FeedbackCue.Click)));
+        appearance.Children.Add(SettingCard("Interface sounds", "Hear feedback for hover, clicks, copy, paste, delete and confirmations.", soundControls));
         appearance.Children.Add(BackgroundEffectsOptions());
         appearance.Children.Add(HomeBannerOptions());
         FillIconAndPreviewOptions(appearance);

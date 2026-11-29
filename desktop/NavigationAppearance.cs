@@ -53,7 +53,7 @@ sealed partial class FylrWindow
             var effect = new DropShadowEffect
             {
                 Color = color, BlurRadius = radius, ShadowDepth = 0,
-                Opacity = contrast || !ThemeColors.Vivid ? 0 : opacity,
+                Opacity = contrast ? 0 : opacity,
                 RenderingBias = RenderingBias.Quality
             };
             effect.Freeze();
@@ -91,8 +91,7 @@ sealed partial class FylrWindow
         var buttonGlyph = new LinearGradientBrush(buttonAccent, buttonBright, 42);
         buttonGlyph.GradientStops.Add(new GradientStop(buttonSecondary, .72));
         buttonGlyph.Freeze();
-        resources["FylrButtonGlyph"] = contrast ? SystemColors.WindowTextBrush :
-            ThemeColors.Vivid ? buttonGlyph : Tone(Color.FromRgb(174, 180, 191));
+        resources["FylrButtonGlyph"] = contrast ? SystemColors.WindowTextBrush : buttonGlyph;
         resources["FylrButtonLight"] = Glow(buttonAccent, 2.2, .43);
         resources["FylrThemeButtonHover"] = contrast ? SystemColors.ControlBrush : Tone(BlendSafe(dark, buttonAccent, .24));
         resources["FylrThemeButtonHoverEdge"] = contrast ? SystemColors.ControlTextBrush : Tone(buttonBright);
@@ -114,6 +113,12 @@ sealed partial class FylrWindow
         resources["FylrThemeTooltipFill"] = contrast ? SystemColors.InfoBrush : Tone(BlendSafe(dark, buttonAccent, .13));
         resources["FylrThemeTooltipEdge"] = contrast ? SystemColors.InfoTextBrush : Tone(BlendSafe(dark, buttonAccent, .36));
         resources["FylrThemeMenuSeparator"] = contrast ? SystemColors.ControlDarkBrush : Tone(Color.FromArgb(92, buttonAccent.R, buttonAccent.G, buttonAccent.B));
+        resources["FylrChromeSurface"] = contrast ? SystemColors.WindowBrush : Tone(BlendSafe(dark, buttonAccent, .075));
+        resources["FylrToolbarSurface"] = contrast ? SystemColors.ControlBrush : Tone(BlendSafe(dark, buttonAccent, .115));
+        resources["FylrTabSurface"] = contrast ? SystemColors.ControlBrush : Tone(BlendSafe(dark, buttonAccent, .09));
+        resources["FylrTabSelected"] = contrast ? SystemColors.HighlightBrush : Tone(BlendSafe(dark, buttonAccent, .25));
+        resources["FylrTabEdge"] = contrast ? SystemColors.HighlightTextBrush : Tone(BlendSafe(buttonAccent, buttonBright, .32));
+        resources["FylrChromeEdge"] = contrast ? SystemColors.ControlTextBrush : Tone(BlendSafe(dark, buttonAccent, .28));
         resources["FylrThemeScrollThumbEdge"] = contrast ? SystemColors.ControlTextBrush : Tone(BlendSafe(dark, buttonBright, .42));
         resources["FylrThemeScrollThumbHover"] = contrast ? SystemColors.HighlightBrush : Tone(buttonAccent);
         resources["FylrThemeScrollThumbLight"] = contrast ? SystemColors.HighlightColor : buttonBright;
@@ -128,8 +133,7 @@ sealed partial class FylrWindow
         var sidebarGradient = new LinearGradientBrush(sidebarAccent, sidebarBright, 42);
         sidebarGradient.GradientStops.Add(new GradientStop(sidebarSecondary, .72));
         sidebarGradient.Freeze();
-        resources["FylrNavigationGlyph"] = contrast ? SystemColors.WindowTextBrush :
-            ThemeColors.Vivid ? sidebarGradient : Tone(Color.FromRgb(174, 180, 191));
+        resources["FylrNavigationGlyph"] = contrast ? SystemColors.WindowTextBrush : sidebarGradient;
         resources["FylrSidebarLetterLight"] = Glow(sidebarAccent, 2.2, .40);
         resources["FylrSidebarButtonLight"] = Glow(sidebarAccent, 2.1, .42);
         resources["FylrSidebarTextHighlight"] = contrast ? SystemColors.HighlightTextBrush : Tone(sidebarBright);
@@ -140,6 +144,10 @@ sealed partial class FylrWindow
         resources["FylrThemeSidebarDivider"] = contrast ? SystemColors.ControlDarkBrush : Tone(BlendSafe(dark, sidebarAccent, .34));
         resources["FylrThemeSidebarDividerHover"] = contrast ? SystemColors.HighlightBrush : Tone(sidebarAccent);
         resources["FylrThemeSidebarDividerFocus"] = contrast ? SystemColors.HighlightTextBrush : Tone(sidebarBright);
+        resources["FylrSidebarSurface"] = contrast ? SystemColors.WindowBrush : Tone(BlendSafe(dark, sidebarAccent, .085));
+        resources["FylrSidebarEdge"] = contrast ? SystemColors.ControlTextBrush : Tone(BlendSafe(dark, sidebarAccent, .30));
+        resources["FylrSidebarHover"] = contrast ? SystemColors.ControlBrush : Tone(BlendSafe(dark, sidebarAccent, .23));
+        resources["FylrSidebarSelected"] = contrast ? SystemColors.HighlightBrush : Tone(BlendSafe(dark, sidebarAccent, .34));
 
         // Text styling has its own palette and does not feed back into the other three systems.
         var textPreset = InterfaceLightingPresets.Find(prefs.TextPreset);
@@ -154,7 +162,7 @@ sealed partial class FylrWindow
 
         foreach (int id in new[] { 1, 2, 3, 5, 6, 7, 8, 9 })
         {
-            var categoryColor = ThemeColors.Vivid ? ControlPanelCategoryArtwork.Accent(id) : textAccent;
+            var categoryColor = ControlPanelCategoryArtwork.Accent(id);
             resources[$"FylrCategory{id}Title"] = contrast ? SystemColors.WindowTextBrush : Tone(textBright);
             resources[$"FylrCategory{id}Link"] = contrast ? SystemColors.HotTrackBrush : Tone(BlendSafe(categoryColor, textBright, .53));
             resources[$"FylrCategory{id}Icon"] = ControlPanelCategoryArtwork.Create(id);
@@ -164,11 +172,25 @@ sealed partial class FylrWindow
     void ApplySidebarButtonAppearance(Button button)
     {
         var preset = InterfaceLightingPresets.Find(prefs.SidebarPreset);
+        var accent = ThemeColors.Parse(preset.Accent);
+        var bright = ThemeColors.Parse(preset.Bright);
+        var dark = Color.FromRgb(22, 25, 31);
+        SolidColorBrush Tone(Color color)
+        {
+            var brush = new SolidColorBrush(color);
+            brush.Freeze();
+            return brush;
+        }
         button.Resources["FylrButtonLightMode"] = preset.ChromeStyle;
-        button.Resources["FylrButtonLightTone"] = ThemeColors.Parse(preset.Accent);
+        button.Resources["FylrButtonLightTone"] = accent;
         button.Resources["FylrButtonLightSecondary"] = ThemeColors.Parse(preset.Secondary);
+        button.Resources["FylrButtonGlyph"] = Tone(accent);
         button.Resources["FylrButtonLight"] = Application.Current.Resources["FylrSidebarButtonLight"];
         button.Resources["FylrThemeButtonTextHighlight"] = Application.Current.Resources["FylrSidebarTextHighlight"];
+        button.Resources["FylrThemeButtonHover"] = Tone(Blend(dark, accent, .24, 255));
+        button.Resources["FylrThemeButtonHoverEdge"] = Tone(bright);
+        button.Resources["FylrThemeButtonPressed"] = Tone(Blend(dark, accent, .40, 255));
+        button.Resources["FylrThemeWindowFocus"] = Tone(bright);
     }
 
     static (Color Primary, Color Secondary) ChromeTones(string style)
@@ -202,7 +224,6 @@ sealed partial class FylrWindow
     FrameworkElement SidebarSymbol(string glyph, string destination, string tone, bool active)
     {
         if (SystemParameters.HighContrast) return Glyph(glyph, 20, SystemColors.WindowTextBrush);
-        if (!ThemeColors.Vivid) return Glyph(glyph, 20, Muted);
         var secondary = ThemeColors.Parse(InterfaceLightingPresets.Find(prefs.SidebarPreset).Secondary);
         string symbol = destination switch
         {

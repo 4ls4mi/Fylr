@@ -500,8 +500,9 @@ sealed partial class FylrWindow : Window
         workspace.ColumnDefinitions.Add(new ColumnDefinition());
 
         var bar = FrameSurface(chrome, "#171526", "#2618152B");
+        bar.SetResourceReference(Border.BackgroundProperty, "FylrChromeSurface");
         chrome.SizeChanged += (_, _) => ResizeTabHost();
-        bar.BorderBrush = Edge;
+        bar.SetResourceReference(Border.BorderBrushProperty, "FylrChromeEdge");
         bar.BorderThickness = new Thickness(0, 0, 0, 1);
         Grid.SetColumnSpan(bar, 2);
         At(workspace, bar, 0, 0);
@@ -520,10 +521,12 @@ sealed partial class FylrWindow : Window
         At(tools, navigation, 0, 0);
         At(tools, BuildAddressBar(), 0, 1);
         var searchLine = Horizontal();
-        var magnifier = Glyph("\uE721", 16, Violet);
+        var magnifier = NavigationGlyph("\uE721", null);
         magnifier.Margin = new Thickness(13, 0, 3, 0);
         Put(searchLine, magnifier);
         var shortcut = FrameSurface(Text("Ctrl + K", 10.5, Muted), "#2C2740", "#382C2545", 5, Box(7, 4));
+        shortcut.SetResourceReference(Border.BackgroundProperty, "FylrTabSurface");
+        shortcut.SetResourceReference(Border.BorderBrushProperty, "FylrChromeEdge");
         shortcut.VerticalAlignment = VerticalAlignment.Center;
         shortcut.Margin = new Thickness(0, 0, 6, 0);
         Put(searchLine, shortcut, Dock.Right);
@@ -533,8 +536,8 @@ sealed partial class FylrWindow : Window
         placeholder.IsHitTestVisible = false;
         search.Background = Clear;
         search.Foreground = Brushes.White;
-        search.CaretBrush = ThemeBrush("#EAD9FF");
-        search.SelectionBrush = ThemeBrush("#7355A3");
+        search.SetResourceReference(TextBox.CaretBrushProperty, "FylrThemeFieldCaret");
+        search.SetResourceReference(TextBox.SelectionBrushProperty, "FylrThemeFieldSelection");
         search.SelectionTextBrush = Brushes.White;
         search.SelectionOpacity = .9;
         search.BorderThickness = new Thickness(0);
@@ -547,6 +550,8 @@ sealed partial class FylrWindow : Window
         searchHost.Children.Add(placeholder);
         Put(searchLine, searchHost);
         var searchSurface = FrameSurface(searchLine, "#201D34", "#8018132D", 10, Box(0, 2), ThemeBrush("#A36D5D9D"));
+        searchSurface.SetResourceReference(Border.BackgroundProperty, "FylrFieldFill");
+        searchSurface.SetResourceReference(Border.BorderBrushProperty, "FylrFieldEdge");
         searchSurface.Height = 39;
         searchSurface.VerticalAlignment = VerticalAlignment.Center;
         searchSurface.Margin = new Thickness(8, 0, 8, 0);
@@ -567,7 +572,8 @@ sealed partial class FylrWindow : Window
         At(tools, topRight, 0, 3);
         tools.SizeChanged += (_, _) => ResizeFolderCommands();
         var toolSurface = FrameSurface(tools, "#19172A", "#18181229");
-        toolSurface.BorderBrush = Edge;
+        toolSurface.SetResourceReference(Border.BackgroundProperty, "FylrToolbarSurface");
+        toolSurface.SetResourceReference(Border.BorderBrushProperty, "FylrChromeEdge");
         toolSurface.BorderThickness = new Thickness(0, 0, 0, 1);
         toolSurface.Height = 61;
         var toolbar = new StackPanel();
@@ -578,6 +584,8 @@ sealed partial class FylrWindow : Window
 
         var navScroll = new ScrollViewer { Content = sidebar, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         var navSurface = FrameSurface(navScroll, "#19172A", "#22141025", 0, new Thickness(8, 16, 9, 10));
+        navSurface.SetResourceReference(Border.BackgroundProperty, "FylrSidebarSurface");
+        navSurface.SetResourceReference(Border.BorderBrushProperty, "FylrSidebarEdge");
         At(workspace, navSurface, 2, 0);
 
         var contentGrid = new Grid();
@@ -626,7 +634,8 @@ sealed partial class FylrWindow : Window
         status.VerticalAlignment = VerticalAlignment.Center;
         Put(strip, status);
         var statusSurface = FrameSurface(strip, "#181626", "#2318132D", 0, new Thickness(17, 0, 20, 0));
-        statusSurface.BorderBrush = Edge;
+        statusSurface.SetResourceReference(Border.BackgroundProperty, "FylrChromeSurface");
+        statusSurface.SetResourceReference(Border.BorderBrushProperty, "FylrChromeEdge");
         statusSurface.BorderThickness = new Thickness(0, 1, 0, 0);
         Grid.SetColumnSpan(statusSurface, 2);
         At(workspace, statusSurface, 3, 0);
@@ -749,9 +758,16 @@ sealed partial class FylrWindow : Window
         AttachWindowDockingHandle(mark);
         Put(chrome, mark);
         var windowActions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
-        windowActions.Children.Add(FrameButton("\uE921", "Minimize", () => WindowState = WindowState.Minimized));
-        windowActions.Children.Add(FrameButton(WindowState == WindowState.Maximized ? "\uE923" : "\uE922", "Maximize or restore", () => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized));
-        var close = FrameButton("\uE8BB", "Close Fylr", Close);
+        windowActions.Children.Add(FrameButton("\uE921", "Minimize", () => WindowState = WindowState.Minimized, "#FFC34F", "#FFE6A4"));
+        var maximize = FrameButton(WindowState == WindowState.Maximized ? "\uE923" : "\uE922", "Maximize or restore",
+            () => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized,
+            "#42E6A0", "#C4FFE7");
+        StateChanged += (_, _) =>
+        {
+            if (maximize.Content is TextBlock mark) mark.Text = WindowState == WindowState.Maximized ? "\uE923" : "\uE922";
+        };
+        windowActions.Children.Add(maximize);
+        var close = FrameButton("\uE8BB", "Close Fylr", Close, "#FF6478", "#FFC0CA");
         close.Style = (Style)FindResource("CloseButton");
         windowActions.Children.Add(close);
         Put(chrome, windowActions, Dock.Right);
@@ -774,6 +790,8 @@ sealed partial class FylrWindow : Window
             Put(body, action);
             var tabSurface = Pill(body, index == currentTab ? SurfaceBrush("#2C2446", "#4B392857") : Clear, 8, Box(1, 0),
                 index == currentTab ? ThemeBrush("#483760") : null);
+            tabSurface.SetResourceReference(Border.BackgroundProperty, index == currentTab ? "FylrTabSelected" : "FylrTabSurface");
+            tabSurface.SetResourceReference(Border.BorderBrushProperty, index == currentTab ? "FylrTabEdge" : "FylrChromeEdge");
             tabSurface.Width = 148;
             tabSurface.Height = 34;
             tabSurface.Margin = new Thickness(0, 0, 5, 0);
@@ -803,7 +821,7 @@ sealed partial class FylrWindow : Window
 
     void SetTabCaption(Button button, BrowserTab tab, bool selected)
     {
-        var brush = selected ? Violet : Muted;
+        var brush = selected ? ThemeBrush(InterfaceLightingPresets.Find(prefs.TextPreset).Bright) : Muted;
         FrameworkElement label;
         if (ControlPanelAppletAt(tab.Location) is { } tabApplet)
         {
@@ -829,9 +847,44 @@ sealed partial class FylrWindow : Window
         tabHost.Width = Math.Min(tabs.Count * 153 + 35, Math.Max(48, chrome.ActualWidth - 250));
     }
 
-    Button FrameButton(string icon, string label, Action action)
+    Button FrameButton(string icon, string label, Action action, string accentHex, string highlightHex)
     {
         var button = IconButton(icon, label, action);
+        var accent = ThemeColors.Parse(accentHex);
+        var highlight = ThemeColors.Parse(highlightHex);
+        var glyph = new SolidColorBrush(accent);
+        glyph.Freeze();
+        var bright = new SolidColorBrush(highlight);
+        bright.Freeze();
+        var dark = Color.FromRgb(22, 25, 31);
+        SolidColorBrush Fill(Color color)
+        {
+            var brush = new SolidColorBrush(color);
+            brush.Freeze();
+            return brush;
+        }
+
+        var glow = new System.Windows.Media.Effects.DropShadowEffect
+        {
+            Color = accent, BlurRadius = 4.2, ShadowDepth = 0, Opacity = .34,
+            RenderingBias = System.Windows.Media.Effects.RenderingBias.Quality
+        };
+        glow.Freeze();
+        button.Resources["FylrButtonLightMode"] = TileStyles.MintGlass;
+        button.Resources["FylrButtonLightTone"] = accent;
+        button.Resources["FylrButtonLightSecondary"] = highlight;
+        button.Resources["FylrButtonGlyph"] = glyph;
+        button.Resources["FylrButtonLight"] = glow;
+        button.Resources["FylrThemeButtonHover"] = Fill(Blend(dark, accent, .25, 255));
+        button.Resources["FylrThemeButtonHoverEdge"] = glyph;
+        button.Resources["FylrThemeButtonPressed"] = Fill(Blend(dark, accent, .43, 255));
+        button.Resources["FylrThemeButtonTextHighlight"] = bright;
+        button.Resources["FylrThemeWindowFocus"] = bright;
+        button.Background = Fill(Color.FromArgb(22, accent.R, accent.G, accent.B));
+        button.BorderBrush = Fill(Color.FromArgb(76, accent.R, accent.G, accent.B));
+        button.BorderThickness = new Thickness(1);
+        button.Foreground = glyph;
+        if (button.Content is TextBlock mark) mark.Effect = glow;
         button.Width = 45;
         button.Height = 40;
         WindowChrome.SetIsHitTestVisibleInChrome(button, true);
