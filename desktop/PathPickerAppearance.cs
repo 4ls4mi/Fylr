@@ -61,7 +61,7 @@ sealed partial class FylrWindow
 
         var titleBar = Horizontal();
         titleBar.Height = titleHeight - 1;
-        var close = FrameButton("\uE8BB", "Close window", () => SystemCommands.CloseWindow(dialog));
+        var close = FrameButton("\uE8BB", "Close window", () => SystemCommands.CloseWindow(dialog), "#FF6478", "#FFC0CA");
         close.Style = (Style)FindResource("CloseButton");
         close.VerticalAlignment = VerticalAlignment.Top;
         Put(titleBar, close, Dock.Right);
@@ -71,19 +71,19 @@ sealed partial class FylrWindow
             {
                 if (dialog.WindowState == WindowState.Maximized) SystemCommands.RestoreWindow(dialog);
                 else SystemCommands.MaximizeWindow(dialog);
-            });
+            }, "#42E6A0", "#C4FFE7");
             maximize.VerticalAlignment = VerticalAlignment.Top;
             Put(titleBar, maximize, Dock.Right);
             if (!owned)
             {
-                var minimize = FrameButton("\uE921", "Minimize window", () => SystemCommands.MinimizeWindow(dialog));
+                var minimize = FrameButton("\uE921", "Minimize window", () => SystemCommands.MinimizeWindow(dialog), "#FFC34F", "#FFE6A4");
                 minimize.VerticalAlignment = VerticalAlignment.Top;
                 Put(titleBar, minimize, Dock.Right);
             }
             dialog.StateChanged += (_, _) =>
             {
                 var maximized = dialog.WindowState == WindowState.Maximized;
-                maximize.Content = Glyph(maximized ? "\uE923" : "\uE922", 15);
+                if (maximize.Content is TextBlock mark) mark.Text = maximized ? "\uE923" : "\uE922";
                 maximize.ToolTip = maximized ? "Restore window" : "Maximize window";
                 AutomationProperties.SetName(maximize, (string)maximize.ToolTip);
             };

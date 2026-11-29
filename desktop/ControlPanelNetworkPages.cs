@@ -248,7 +248,7 @@ sealed partial class FylrWindow
         {
             var nextName = Prompt("Rename network adapter", "Enter a new adapter name", adapter.Name)?.Trim();
             if (string.IsNullOrWhiteSpace(nextName) || string.Equals(nextName, adapter.Name, StringComparison.Ordinal)) return;
-            if (nextName.Length > 64 || nextName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            if (nextName.Length > 64 || nextName.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0)
             {
                 Notify("Enter a valid adapter name (1–64 characters).");
                 return;
