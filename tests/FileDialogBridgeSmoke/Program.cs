@@ -112,9 +112,15 @@ internal static class Program
                         Wait(() => (prompt = FindOwnedDialog(process.Id, window)) != IntPtr.Zero,
                             "The native overwrite confirmation was bypassed.");
                         Check(File.ReadAllText(paths[0]) == "test fixture", "Choosing a save path modified the existing file.");
-                        // Decline this fixture-only overwrite, then cancel the test dialog.
-                        PostMessageW(prompt, 0x0111, (IntPtr)7, GetDlgItem(prompt, 7));
-                        Wait(() => IsWindowEnabled(window), "The native picker did not resume after declining overwrite.");
+                        // Click the native No button itself. Sending WM_COMMAND to the parent
+                        // can be ignored by common-dialog implementations while the prompt is modal.
+                        SetForegroundWindow(prompt);
+                        var decline = GetDlgItem(prompt, 7); // IDNO
+                        Check(decline != IntPtr.Zero, "The native overwrite prompt has no No button.");
+                        SendMessageW(decline, 0x00F5, IntPtr.Zero, IntPtr.Zero);
+                        Wait(() => !IsWindowVisible(prompt) && IsWindowEnabled(window),
+                            "The native picker did not resume after declining overwrite; promptVisible=" +
+                            IsWindowVisible(prompt) + ", pickerEnabled=" + IsWindowEnabled(window) + ".");
                         PostMessageW(window, 0x0111, (IntPtr)2, GetDlgItem(window, 2));
                     }
                 }
@@ -199,5 +205,6 @@ internal static class Program
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool SetWindowTextW(IntPtr window, string value);
     [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] static extern IntPtr SendMessageW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] static extern bool EnumWindows(WindowProc callback, IntPtr parameter);
 }

@@ -199,8 +199,8 @@ internal static class Program
             File.WriteAllText(Path.Combine(folder, "fixture.txt"), "context menu fixture");
             try
             {
-                var tabs = (IList)Field(window, "tabs");
-                tabs[0]!.GetType().GetField("Location", Instance)!.SetValue(tabs[0], folder);
+                var browserTabs = (IList)Field(window, "tabs");
+                browserTabs[0]!.GetType().GetField("Location", Instance)!.SetValue(browserTabs[0], folder);
                 Invoke(window, "RenderContent");
                 Pump();
                 var browserScroll = (ScrollViewer)Field(window, "scroll");
