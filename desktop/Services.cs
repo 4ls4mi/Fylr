@@ -365,7 +365,7 @@ sealed partial class FylrWindow
                 if (Location != active) return;
                 thumbnails.TryRemove(change.FullPath, out _);
                 glimpses.TryRemove(change.FullPath, out _);
-                sizes.TryRemove(change.FullPath, out _);
+                folderMetrics.Remove(change.FullPath);
                 fileChangePending = true;
                 refreshTimer.Stop();
                 refreshTimer.Start();
@@ -395,7 +395,8 @@ sealed partial class FylrWindow
             RenderContent();
             return;
         }
-        sizes.Clear();
+        ResetFolderMetrics();
+        RefreshContentsListing();
         thumbnails.Clear();
         glimpses.Clear();
         folderIcons.Clear();
@@ -409,6 +410,8 @@ sealed partial class FylrWindow
     void ShutdownServices()
     {
         shuttingDown = true;
+        metricsCancellation.Cancel();
+        CloseContentsListing();
         matching?.Cancel();
         watcher?.Dispose();
         video?.Close();

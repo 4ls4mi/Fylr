@@ -80,9 +80,10 @@ sealed partial class FylrWindow
         page.Children.Add(SettingCard("Included extensions", "Available in your file context menu.", extensions));
 
         var appearance = new StackPanel();
-        var appearanceHeading = Text("Appearance", 21, Ink, FontWeights.SemiBold);
+        var appearanceHeading = Text("Customization", 21, Ink, FontWeights.SemiBold);
         appearanceHeading.Margin = new Thickness(0, 13, 0, 11);
         appearance.Children.Add(appearanceHeading);
+        appearance.Children.Add(TileStyleOptions());
         FillThemeColors(appearance);
 
         var materials = new WrapPanel();
@@ -103,7 +104,7 @@ sealed partial class FylrWindow
             materials.Children.Add(button);
         }
         var materialHelp = !DesktopEffectsEnabled ? "Windows transparency effects are currently unavailable."
-            : "Frosted adds a cool, translucent glass finish. Acrylic, Translucent, Blur, and Glass blend with the desktop. Mica uses your wallpaper.";
+            : "Graphite adds fine grain over smoky charcoal. Frosted adds a cool, translucent glass finish. Acrylic, Translucent, Blur, and Glass blend with the desktop. Mica uses your wallpaper.";
         appearance.Children.Add(SettingCard("Window material", materialHelp, materials));
         var backgroundRow = new WrapPanel();
         backgroundRow.Children.Add(Capsule("\uEB9F", "Choose image or video", ChooseBackground));
@@ -204,6 +205,7 @@ sealed partial class FylrWindow
             fill.A = blend ? MaterialTint().Color.A : (byte)255;
             return new SolidColorBrush(fill);
         }
+        if (GraphiteChrome && !media) return GraphiteBase(blend);
         if (blend) return MaterialTint();
         if (media) return ThemeBrush("#161428");
         var gradient = new LinearGradientBrush { StartPoint = new Point(.12, 0), EndPoint = new Point(1, .94) };

@@ -26,7 +26,14 @@ sealed class Preferences
     public Dictionary<string, string> Workspaces { get; set; } = new();
     public List<string> Favorites { get; set; } = new();
     public List<string> Recent { get; set; } = new();
-    public string Material { get; set; } = "Acrylic dark";
+    string tileStyle = TileStyles.MintGlass;
+    [JsonConverter(typeof(TileStyles.PreferenceConverter))]
+    public string TileStyle
+    {
+        get => tileStyle;
+        set => tileStyle = TileStyles.Normalize(value);
+    }
+    public string Material { get; set; } = "Graphite";
     public string AccentColor { get; set; } = ThemeColors.NeutralAccent;
     public bool VividHighlights { get; set; } = true;
     public bool AnimatedHighlights { get; set; } = true;
@@ -106,7 +113,7 @@ sealed partial class FylrWindow : Window
 {
     const string Home = "@home", Favorites = "@favorites", Recent = "@recent", Tags = "@tags", Network = "@network", Settings = "@settings", Search = "@search";
     static readonly string[] Views = ["Extra large icons", "Large icons", "Medium icons", "Small icons", "List", "Details", "Tiles", "Content"];
-    static readonly string[] Materials = ["Solid", "Translucent", "Mica", "Mica light", "Mica dark", "Mica Alt", "Mica Alt light", "Mica Alt dark", "Acrylic", "Acrylic light", "Acrylic dark", "Frosted", "Blur", "Glass"];
+    static readonly string[] Materials = ["Graphite", "Solid", "Translucent", "Mica", "Mica light", "Mica dark", "Mica Alt", "Mica Alt light", "Mica Alt dark", "Acrylic", "Acrylic light", "Acrylic dark", "Frosted", "Blur", "Glass"];
     static readonly string[] Accents = ["#B594FB", "#75D7CE", "#F6B382", "#83ABFF", "#F196BB"];
     static readonly string DataDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Fylr");
     static readonly string SettingsFile = Path.Combine(DataDirectory, "preferences.json");
@@ -618,7 +625,10 @@ sealed partial class FylrWindow : Window
         fieldAndCapacity.SizeChanged += (_, e) =>
         {
             if (e.WidthChanged)
-                folderCapacityDetail.Visibility = e.NewSize.Width >= 500 ? Visibility.Visible : Visibility.Collapsed;
+            {
+                folderCapacityDetail.Visibility = e.NewSize.Width >= 550 ? Visibility.Visible : Visibility.Collapsed;
+                folderCapacity.MaxWidth = Math.Max(0, e.NewSize.Width - 128);
+            }
         };
         At(bar, fieldAndCapacity, 0, 0);
 
@@ -802,15 +812,13 @@ sealed partial class FylrWindow : Window
     {
         var active = StringComparer.OrdinalIgnoreCase.Equals(Location, destination);
         var content = Horizontal();
-        var (iconId, textColor, selectedFill) = SidebarStyle(destination, icon);
+        var (textColor, selectedFill) = SidebarStyle(destination, icon);
         var mark = prefs.Icons.ContainsKey(destination)
             ? IconVisual(destination, icon, 20, color ?? (active ? Violet : Muted))
-            : new Image { Source = ControlPanelIcons.CreateVariant(iconId, iconId == "Fylr.Navigation.Drive" ? destination : iconId),
-                Width = 23, Height = 23, IsHitTestVisible = false,
-                VerticalAlignment = VerticalAlignment.Center };
+            : SidebarSymbol(icon, textColor, active);
         mark.Margin = new Thickness(2, 0, 9, 0);
         Put(content, mark);
-        var text = Text(label, 12.5, ThemeColors.TextBrush(active ? ThemeColors.DefaultAccent : "#F0EFF8", textColor),
+        var text = Text(label, 12.5, ThemeColors.TextBrush(active ? ThemeColors.DefaultAccent : "#E0DFE4", active ? textColor : null),
             active ? FontWeights.SemiBold : FontWeights.Medium);
         if (WindowsLocationPath(destination) != null) text.TextWrapping = TextWrapping.Wrap;
         Put(content, text);

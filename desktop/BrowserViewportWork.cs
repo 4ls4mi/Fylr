@@ -21,6 +21,8 @@ sealed partial class FylrWindow
         scroll.ScrollChanged += (_, _) => ScheduleViewportWork();
         scroll.SizeChanged += (_, _) => ScheduleViewportWork();
         scroll.IsVisibleChanged += (_, _) => ScheduleViewportWork();
+        preview.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, _) => ScheduleViewportWork()));
+        preview.SizeChanged += (_, _) => ScheduleViewportWork();
     }
 
     void LoadItemInViewport(FrameworkElement element, Func<Task> load)
@@ -29,7 +31,7 @@ sealed partial class FylrWindow
         firstLoad = (_, _) =>
         {
             element.Loaded -= firstLoad;
-            var (picker, viewport) = FindPickerViewport(element);
+            var (picker, viewport) = FindWorkViewport(element);
             viewportWork.Add((element, viewport ?? scroll, picker, load));
             ScheduleViewportWork();
         };
@@ -40,7 +42,7 @@ sealed partial class FylrWindow
     {
         viewportWorkDispatch?.Abort();
         viewportWorkDispatch = null;
-        viewportWork.RemoveAll(work => work.Picker == null);
+        viewportWork.RemoveAll(work => work.Picker == null && (work.Viewport == scroll || !work.Element.IsLoaded));
         ScheduleViewportWork();
     }
 
@@ -52,13 +54,15 @@ sealed partial class FylrWindow
         viewportWorkDispatch = null;
     }
 
-    static (PickerListBox? Picker, ScrollViewer? Viewport) FindPickerViewport(FrameworkElement element)
+    (PickerListBox? Picker, ScrollViewer? Viewport) FindWorkViewport(FrameworkElement element)
     {
         ScrollViewer? viewport = null;
         for (DependencyObject? candidate = element; candidate != null; candidate = VisualTreeHelper.GetParent(candidate))
         {
             if (candidate is PickerListBox picker && viewport != null) return (picker, viewport);
-            if (candidate is ScrollViewer scrolling) viewport = scrolling;
+            if (candidate == preview)
+                return (null, viewport ?? previewBorder?.Child as ScrollViewer);
+            if (candidate is ScrollViewer scrolling) viewport ??= scrolling;
         }
         return (null, null);
     }

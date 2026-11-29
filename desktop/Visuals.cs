@@ -62,7 +62,7 @@ sealed partial class FylrWindow
     static bool ApplyWindowBackdrop(Window window, string style)
     {
         if (PresentationSource.FromVisual(window) is not HwndSource { CompositionTarget: { } target } source) return false;
-        var material = DesktopEffectsEnabled ? style : "Solid";
+        var material = DesktopEffectsEnabled && style != "Graphite" ? style : "Solid";
         var chrome = WindowChrome.GetWindowChrome(window);
         if (chrome != null) chrome.GlassFrameThickness = new Thickness(material == "Solid" ? 0 : -1);
         var applied = Native.SetBackdrop(source.Handle, material);
@@ -82,11 +82,12 @@ sealed partial class FylrWindow
         ApplySurfaceTheme();
         if (backgroundMedia == null) ApplyBackgroundSurface();
         else ApplyBackgroundOptions();
+        UpdateWindowGrain();
     }
 
     Brush SurfaceBrush(string solid, string tint) => SurfaceBrush(solid, tint, CanBlend);
 
-    Brush SurfaceBrush(string solid, string tint, bool blend) => ThemeBrush(!blend ? solid : prefs.Material switch
+    Brush SurfaceBrush(string solid, string tint, bool blend) => GraphiteChrome ? GraphiteFrame(solid, tint) : ThemeBrush(!blend ? solid : prefs.Material switch
     {
         "Translucent" => WithMaterialAlpha(tint, .68),
         "Glass" => WithMaterialAlpha(tint, .81),

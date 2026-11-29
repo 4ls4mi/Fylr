@@ -19,7 +19,6 @@ sealed record FileEntry(string Path, string Name, bool Folder, long Bytes, DateT
 sealed partial class FylrWindow
 {
     const int PageSize = 160;
-    readonly ConcurrentDictionary<string, Lazy<Task<long>>> sizes = new(StringComparer.OrdinalIgnoreCase);
     readonly ConcurrentDictionary<string, Lazy<Task<ImageSource?>>> thumbnails = new(StringComparer.OrdinalIgnoreCase);
     readonly ConcurrentDictionary<string, Lazy<Task<string>>> glimpses = new(StringComparer.OrdinalIgnoreCase);
     readonly HashSet<string> collapsedGroups = new(StringComparer.OrdinalIgnoreCase);
@@ -88,6 +87,7 @@ sealed partial class FylrWindow
     void RenderContentView()
     {
         ClearViewportWork();
+        if (!string.Equals(metricsLocation, Location, StringComparison.OrdinalIgnoreCase)) ResetFolderMetrics();
         searchIndexProgress = null;
         if (requestedListing != null && !string.Equals(requestedListing.Location, Location, StringComparison.OrdinalIgnoreCase))
             InvalidateBrowserListing();
@@ -245,8 +245,8 @@ sealed partial class FylrWindow
     void RenderHeading(string title, string subtitle, bool home = false)
     {
         var labels = new StackPanel();
-        labels.Margin = new Thickness(30, 20, 30, home ? 22 : 18);
-        var titleText = Text(title, home ? 38 : 32, Ink, FontWeights.SemiBold);
+        labels.Margin = new Thickness(30, 20, 30, home ? 12 : 18);
+        var titleText = Text(title, home ? 26 : 32, Ink, FontWeights.SemiBold);
         labels.Children.Add(titleText);
         if (subtitle.Length > 0)
         {
@@ -295,15 +295,15 @@ sealed partial class FylrWindow
 
     void RenderHome()
     {
-        RenderHeading("Home", "Your drives, folders, and recent files", true);
+        RenderHeading("Home", "", true);
         var body = PageBody();
         if (BuildHomeBanner() is { } banner) body.Children.Add(banner);
         body.Children.Add(Section("Drives & storage", $"{drives.Count} {(drives.Count == 1 ? "drive" : "drives")}"));
         if (drives.Count == 0) body.Children.Add(EmptyState("\uEDA2", "No drives are available", ""));
         else if (CurrentView == "Tiles")
         {
-            const double preferredSlot = 352;
-            const double minimumSlot = 270;
+            const double preferredSlot = 310;
+            const double minimumSlot = 235;
             var cards = new WrapPanel { ItemWidth = preferredSlot };
             cards.SizeChanged += (_, e) =>
             {
@@ -372,8 +372,6 @@ sealed partial class FylrWindow
             Environment.GetFolderPath(Environment.SpecialFolder.MyVideos) }.Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase);
     }
 
-    static Brush DriveCapacityAccent(double ratio) => BrushOf(ratio >= .90 ? "#C7777F" : "#57BDAE");
-
     Border DriveCard(DriveInfo drive)
     {
         var (total, free) = Space(drive);
@@ -405,20 +403,26 @@ sealed partial class FylrWindow
         caption.Margin = new Thickness(12, 4, 0, 0);
         At(details, caption, 1, 1);
 
-        var panel = new Grid();
+        var panel = new Grid { ClipToBounds = true };
         panel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(4) });
         panel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         if (total > 0)
         {
-            var meter = CapacityBar(ratio, DriveCapacityAccent(ratio), 4);
-            meter.LayoutTransform = new RotateTransform(-90);
+            var accent = PartitionAccent(drives.IndexOf(drive), ratio);
+            if (Math.Round(ratio * 100) > 0 && !SystemParameters.HighContrast)
+            {
+                var light = PartitionLight(accent, 148, 36);
+                light.Margin = new Thickness(0, 0, 0, 14);
+                At(panel, light, 0, 1);
+            }
+            var meter = PartitionLed(ratio, accent);
             meter.Margin = new Thickness(0, 3, 0, 3);
             At(panel, meter, 0, 0);
         }
         At(panel, details, 0, 1);
         var frame = Pill(panel, Clear, 9);
         frame.SetResourceReference(Border.BackgroundProperty, "HomeDriveFill");
-        frame.MinHeight = 68;
+        frame.MinHeight = 64;
         frame.Margin = new Thickness(0, 0, 12, 9);
         frame.Cursor = Cursors.Hand;
         frame.ToolTip = "Open " + drive.Name;
@@ -442,22 +446,38 @@ sealed partial class FylrWindow
         }
 
         var (total, free) = Space(drive);
-        var percentage = "—";
-        var details = drive.Name + " · Storage unavailable";
+        var title = $"{DriveTitle(drive)} ({drive.Name.TrimEnd(Path.DirectorySeparatorChar)})";
+        var details = title + " · Storage unavailable";
+        var readout = new Grid { ClipToBounds = true, VerticalAlignment = VerticalAlignment.Center };
+        readout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        readout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        string percentage = "—";
         folderCapacityDetail.Text = "Storage unavailable";
         if (total > 0)
         {
             var ratio = Math.Clamp((double)(total - free) / total, 0, 1);
-            var meter = CapacityBar(ratio, DriveCapacityAccent(ratio), 4);
-            meter.Width = 36;
-            meter.VerticalAlignment = VerticalAlignment.Center;
-            meter.Margin = new Thickness(0, 0, 6, 0);
-            Put(folderCapacity, meter);
+            var accent = PartitionAccent(drives.IndexOf(drive), ratio);
+            if (Math.Round(ratio * 100) > 0 && !SystemParameters.HighContrast)
+            {
+                var wash = PartitionLight(accent, 98, 23);
+                Grid.SetColumnSpan(wash, 2);
+                At(readout, wash, 0, 0);
+            }
+            var led = PartitionLed(ratio, accent);
+            led.Height = 24;
+            At(readout, led, 0, 0);
             percentage = $"{ratio:P0}";
-            folderCapacityDetail.Text = $"used · {SizeText(free)} free";
-            details = $"{DriveTitle(drive)} ({drive.Name.TrimEnd('\\')}) · {SizeText(total - free)} used · {SizeText(free)} free of {SizeText(total)}";
+            folderCapacityDetail.Text = "· " + SizeText(free) + " free";
+            details = $"{title} · {SizeText(total - free)} used · {SizeText(free)} free of {SizeText(total)}";
         }
-        Put(folderCapacity, Text(percentage, 11, Ink));
+        var caption = Text(title, 11.5, Ink, FontWeights.SemiBold);
+        caption.Margin = new Thickness(8, 0, 0, 0);
+        caption.MaxWidth = 112;
+        At(readout, caption, 0, 1);
+        Put(folderCapacity, readout);
+        var used = Text(percentage + (total > 0 ? " used" : ""), 11, Muted);
+        used.Margin = new Thickness(6, 0, 0, 0);
+        Put(folderCapacity, used);
         folderCapacityDetail.Margin = new Thickness(4, 0, 0, 0);
         folderCapacity.Children.Add(folderCapacityDetail);
         folderCapacity.ToolTip = details;
@@ -561,19 +581,10 @@ sealed partial class FylrWindow
         var entries = source.ToList();
         if (layout == "List")
         {
-            var columns = new StackPanel { Orientation = Orientation.Horizontal };
-            var available = scroll.ViewportHeight;
-            var rows = Location == Home ? 4 : Math.Clamp(double.IsFinite(available) && available > 80 ? (int)(available - 30) / 54 : 9, 3, 24);
-            foreach (var group in entries.Chunk(rows))
-            {
-                var column = new StackPanel();
-                foreach (var entry in group) column.Children.Add(FileTile(entry, layout, driveCards));
-                columns.Children.Add(column);
-            }
-            return new ScrollViewer
-            {
-                Content = columns, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
-            };
+            var list = new StackPanel();
+            list.Children.Add(BrowserListHeading());
+            foreach (var entry in entries) list.Children.Add(FileTile(entry, layout, driveCards));
+            return list;
         }
         if (layout is "Details" or "Content")
         {
@@ -585,7 +596,7 @@ sealed partial class FylrWindow
             foreach (var entry in entries) stack.Children.Add(FileTile(entry, layout, driveCards));
             return stack;
         }
-        if (!driveCards && (layout is "Extra large icons" or "Large icons" or "Medium icons") && entries.Count > 0)
+        if (UsesArtworkTiles(layout, driveCards) && entries.Count > 0)
         {
             var tiles = entries.Select(entry => FileTile(entry, layout, false)).ToList();
             var adaptive = new AdaptiveTilePanel(tiles[0].Width, tiles[0].Height / tiles[0].Width, prefs.WiderItems ? 12 : 7);
@@ -617,7 +628,7 @@ sealed partial class FylrWindow
         return Pill(headings, Surface, 7, Box(4, 7), Edge);
     }
 
-    Grid ItemColumns(object name, string date, string kind, string size, bool headings = false, bool sortable = true)
+    Grid ItemColumns(object name, string date, string kind, object size, bool headings = false, bool sortable = true)
     {
         var row = new Grid();
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star), MinWidth = 120 });
@@ -631,14 +642,14 @@ sealed partial class FylrWindow
             At(row, Heading((string)name, "Name"), 0, 0);
             At(row, Heading(date, "Modified"), 0, 1);
             At(row, Heading(kind, "Type"), 0, 2);
-            At(row, Heading(size, "Size"), 0, 3);
+            At(row, Heading((string)size, "Size"), 0, 3);
         }
         else
         {
             At(row, (UIElement)name, 0, 0);
             At(row, Text(date, 11.5, color), 0, 1);
             At(row, Text(kind, 11.5, color), 0, 2);
-            At(row, Text(size, 11.5, color), 0, 3);
+            At(row, size is UIElement visual ? visual : Text((string)size, 11.5, color), 0, 3);
         }
         return row;
     }
@@ -662,20 +673,21 @@ sealed partial class FylrWindow
     {
         "Extra large icons" => (236d, 172d, 95d), "Large icons" => (186d, 141d, 73d),
         "Medium icons" => (141d, 114d, 52d), "Small icons" => (170d, 49d, 25d),
-        "List" => (259d, 48d, 27d), "Tiles" => (272d, 96d, 56d),
+        "List" => (259d, 48d, 27d), "Tiles" => (158d, 142d, 56d),
         "Content" => (double.NaN, 83d, 57d), _ => (double.NaN, folder ? 54d : 39d, 26d)
     };
 
     static bool UsesArtworkTiles(string layout, bool isDrive) =>
-        !isDrive && layout is ("Extra large icons" or "Large icons" or "Medium icons");
+        !isDrive && layout is ("Extra large icons" or "Large icons" or "Medium icons" or "Tiles");
 
     Border FileTileVisual(FileEntry entry, string layout, bool isDrive)
     {
+        if (layout == "List") return BrowserListRow(entry, isDrive);
         var accent = isDrive ? DriveAccent(Math.Max(0, drives.FindIndex(d => d.Name == entry.Path))) : FileAccent(entry);
         var (width, height, iconSize) = FileTileDimensions(layout, entry.Folder);
         var glyph = isDrive ? "\uEDA2" : entry.Folder ? "\uE8B7" : entry.Kind == "ZIP file" ? "\uF012" : "\uE7C3";
         var useBackdrop = UsesArtworkTiles(layout, isDrive);
-        var panel = useBackdrop ? FileBackdrop(entry, glyph, width, accent) :
+        var panel = useBackdrop ? FileBackdrop(entry, width) :
             Pill(FileTileContent(entry, layout, isDrive, glyph, iconSize, accent), Clear, layout == "Details" ? 6 : 9,
                 Box(layout == "Details" ? 10 : 7, 3), Clear);
         panel.Width = width;
@@ -735,7 +747,7 @@ sealed partial class FylrWindow
         void Hover(bool active)
         {
             PaintSelection(panel, entry.Path, active);
-            if (prefs.AnimatedHighlights && panel.Child is FrameworkElement artwork)
+            if (panel is not MaterialTile && prefs.AnimatedHighlights && panel.Child is FrameworkElement artwork)
                 VividMotion.AnimateArtwork(artwork, active);
         }
     }
@@ -759,12 +771,7 @@ sealed partial class FylrWindow
 
     FrameworkElement FileTileContent(FileEntry entry, string layout, bool isDrive, string glyph, double iconSize, Brush accent)
     {
-        var previewSize = layout switch
-        {
-            "Extra large icons" => (136d, 86d), "Large icons" => (105d, 65d), "Medium icons" => (76d, 46d),
-            "Content" => (97d, 49d), "Tiles" => (67d, 47d), "Details" => (43d, 23d), "List" => (42d, 23d), _ => (29d, 20d)
-        };
-        var graphic = FileGraphic(entry, glyph, iconSize, accent, previewSize.Item1, previewSize.Item2, isDrive);
+        var graphic = isDrive ? (FrameworkElement)Glyph(glyph, iconSize, accent) : CompactEntryGraphic(entry, iconSize);
         var name = Text(entry.Name, layout is "Small icons" or "List" ? 11.5 : 12.5, Ink, FontWeights.SemiBold);
         name.Margin = Box(8, 0);
         FrameworkElement content;
@@ -776,7 +783,7 @@ sealed partial class FylrWindow
             name.HorizontalAlignment = HorizontalAlignment.Center;
             name.Margin = new Thickness(5, 5, 5, 3);
             column.Children.Add(name);
-            if (isDrive) column.Children.Add(FolderMeter(entry, accent, true, true));
+            if (isDrive) column.Children.Add(DriveMeter(entry, accent, true));
             content = column;
         }
         else
@@ -787,10 +794,11 @@ sealed partial class FylrWindow
             {
                 var column = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
                 column.Children.Add(name);
-                if (isDrive) column.Children.Add(FolderMeter(entry, accent, true, layout == "Details"));
+                if (isDrive) column.Children.Add(DriveMeter(entry, accent, layout == "Details"));
                 else if (layout != "Details")
                 {
-                    var info = Text($"{entry.Kind}  ·  {SizeText(entry.Bytes)}", 11, Muted);
+                    var info = Text(entry.Folder ? "…" : SizeText(entry.Bytes), 11, Muted);
+                    if (entry.Folder) BindFolderMetrics(info, entry, info);
                     info.Margin = new Thickness(8, 4, 0, 0);
                     column.Children.Add(info);
                 }
@@ -800,14 +808,21 @@ sealed partial class FylrWindow
             {
                 var column = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
                 column.Children.Add(name);
-                if (isDrive) column.Children.Add(FolderMeter(entry, accent, true, true));
-                else if (!entry.Folder) column.Children.Add(Text(SizeText(entry.Bytes), 9.5, Muted));
+                if (isDrive) column.Children.Add(DriveMeter(entry, accent, true));
+                else
+                {
+                    var info = Text(entry.Folder ? "…" : SizeText(entry.Bytes), 9.5, Muted);
+                    if (entry.Folder) BindFolderMetrics(info, entry, info);
+                    column.Children.Add(info);
+                }
                 Put(namePanel, column);
             }
             if (layout == "Details")
             {
                 namePanel.Margin = new Thickness(0, 0, 12, 0);
-                content = ItemColumns(namePanel, entry.Modified == DateTime.MinValue ? "" : entry.Modified.ToString("g"), entry.Kind, entry.Folder ? "" : SizeText(entry.Bytes));
+                var bytes = Text(entry.Folder ? "…" : SizeText(entry.Bytes), 11.5, Muted);
+                if (entry.Folder) BindFolderMetrics(bytes, entry, bytes);
+                content = ItemColumns(namePanel, entry.Modified == DateTime.MinValue ? "" : entry.Modified.ToString("g"), entry.Kind, bytes);
             }
             else content = namePanel;
         }
@@ -818,6 +833,16 @@ sealed partial class FylrWindow
 
     static void PaintSelectionState(Border panel, bool selected, bool hovered)
     {
+        if (panel is BrowserListItem)
+        {
+            PaintBrowserListItem(panel, selected, hovered);
+            return;
+        }
+        if (panel is MaterialTile tile)
+        {
+            tile.Highlight(selected, hovered);
+            return;
+        }
         var vivid = ThemeColors.Vivid && !SystemParameters.HighContrast;
         panel.Background = selected ? ThemeBrush(vivid ? "#83523B9A" : "#694F376F") :
             hovered ? ThemeBrush(vivid ? "#484D3A86" : "#373E2E5C") : Clear;
@@ -836,82 +861,18 @@ sealed partial class FylrWindow
     FrameworkElement IconVisual(string path, string glyph, double size, Brush color)
     {
         if (prefs.Icons.TryGetValue(path, out var icon) && Bitmap(icon, 128) is { } picture)
-            return ItemIcon(glyph, size + 3, color, false, picture);
+            return new Image { Source = picture, Width = size + 3, Height = size + 3, Stretch = Stretch.Uniform };
         return Glyph(glyph, size, color);
     }
 
-    FrameworkElement FolderMeter(FileEntry entry, Brush accent, bool drive, bool compact)
+    FrameworkElement DriveMeter(FileEntry entry, Brush accent, bool compact)
     {
         var section = new StackPanel { Margin = new Thickness(8, 2, 5, 0), MaxWidth = compact ? 225 : double.PositiveInfinity };
-        var owner = drives.FirstOrDefault(d => entry.Path.StartsWith(d.Name, StringComparison.OrdinalIgnoreCase));
+        var owner = drives.Find(d => string.Equals(d.Name, entry.Path, StringComparison.OrdinalIgnoreCase));
         var (total, free) = Space(owner);
-        if (drive)
-        {
-            section.Children.Add(CapacityBar(total == 0 ? 0 : (double)(total - free) / total, accent, 4));
-            section.Children.Add(Text(total == 0 ? "Storage unavailable" : $"{SizeText(free)} free of {SizeText(total)}", 9, Muted));
-            return section;
-        }
-        var freeText = total > 0 ? $"  ·  {SizeText(free)} free" : "";
-        var track = new ContentControl { Content = CapacityBar(0, accent, 4) };
-        var note = Text($"Calculating…{freeText}", 9, Muted);
-        section.Children.Add(track);
-        section.Children.Add(note);
-        LoadItemInViewport(section, async () =>
-        {
-            var size = await FolderSize(entry.Path);
-            if (!section.IsLoaded) return;
-            track.Content = CapacityBar(total == 0 ? 0 : (double)size / total, accent, 4);
-            note.Text = $"{SizeText(size)}{freeText}";
-            note.ToolTip = note.Text + (owner != null ? $" on {owner.Name[..2]}" : "");
-        });
+        section.Children.Add(CapacityBar(total == 0 ? 0 : (double)(total - free) / total, accent, 4));
+        section.Children.Add(Text(total == 0 ? "Storage unavailable" : $"{SizeText(free)} free of {SizeText(total)}", 9, Muted));
         return section;
-    }
-
-    FrameworkElement FileBackdropFooter(FileEntry entry, double size)
-    {
-        var footer = new StackPanel
-        {
-            VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(size * .08, 0, size * .08, size * .09)
-        };
-        var title = Text(entry.Name, 13, ThemeColors.TextBrush("#FFF8FF"), FontWeights.SemiBold);
-        title.TextWrapping = TextWrapping.Wrap;
-        title.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
-        title.LineHeight = 16;
-        title.MaxHeight = 32;
-        title.Margin = new Thickness(0, 0, 0, 4);
-        footer.Children.Add(title);
-
-        footer.Children.Add(Text(entry.Folder ? "Folder" : SizeText(entry.Bytes), 11,
-            ThemeColors.TextBrush("#E6DBF0")));
-        return footer;
-    }
-
-    Task<long> FolderSize(string path) => sizes.GetOrAdd(path, source => new Lazy<Task<long>>(() => ScanSize(source))).Value;
-
-    async Task<long> ScanSize(string path)
-    {
-        await sizeWorkers.WaitAsync();
-        try
-        {
-            return await Task.Run(() =>
-            {
-                long value = 0;
-                if (new DirectoryInfo(path).Attributes.HasFlag(FileAttributes.ReparsePoint)) return value;
-                var options = new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = true, RecurseSubdirectories = true };
-                try
-                {
-                    foreach (var item in new DirectoryInfo(path).EnumerateFiles("*", options))
-                    {
-                        try { value += item.Length; } catch (IOException) { }
-                    }
-                }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-                return value;
-            });
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return 0; }
-        finally { sizeWorkers.Release(); }
     }
 
     static BitmapSource? Bitmap(string path, int width, bool capLongestEdge = false)
@@ -952,58 +913,6 @@ sealed partial class FylrWindow
     static bool IsText(string path) => Path.GetExtension(path).ToLowerInvariant() is ".txt" or ".md" or ".csv" or ".log" or ".json" or ".xml" or ".ini" or ".yaml" or ".yml" or ".rs" or ".cs" or ".js" or ".css" or ".html" or ".ps1";
     static bool IsVideo(string path) => Path.GetExtension(path).ToLowerInvariant() is ".mp4" or ".wmv" or ".avi" or ".mov" or ".m4v" or ".mpg" or ".mkv" or ".webm";
     static bool IsZip(string path) => Path.GetExtension(path).Equals(".zip", StringComparison.OrdinalIgnoreCase);
-
-    FrameworkElement MiniPreview(FileEntry entry, double width, double height, double overlap, bool overlay = false)
-    {
-        var radius = Math.Min(5, height / 4);
-        var host = new Border
-        {
-            Width = width, Height = height, CornerRadius = new CornerRadius(radius), VerticalAlignment = VerticalAlignment.Center,
-            Visibility = Visibility.Collapsed, BorderBrush = ThemeBrush("#5AAE9FCB"), BorderThickness = new Thickness(1),
-            Clip = new RectangleGeometry(new Rect(0, 0, width, height), radius, radius)
-        };
-        LoadItemInViewport(host, async () =>
-        {
-            var image = await GetThumb(entry);
-            if (!host.IsLoaded) return;
-            if (image != null)
-            {
-                host.Child = new Image { Source = image, Stretch = Stretch.UniformToFill };
-                host.Visibility = Visibility.Visible;
-                return;
-            }
-            if (!entry.Folder && !IsText(entry.Path) && !IsZip(entry.Path)) return;
-            var text = await GetGlimpse(entry);
-            if (!host.IsLoaded || text.Length == 0) return;
-            host.Background = ThemeBrush(overlay ? "#F0282033" : "#AB302444");
-            if (overlay)
-            {
-                var compact = width < 25;
-                var lines = new StackPanel { Margin = compact ? new Thickness(1, 0, 1, 0) : new Thickness(5, 3, 4, 3) };
-                var font = new FontFamily("Cascadia Mono");
-                var fontSize = compact ? 5 : width < 64 ? 9 : 10;
-                var availableHeight = height - lines.Margin.Top - lines.Margin.Bottom - host.BorderThickness.Top - host.BorderThickness.Bottom;
-                var lineCount = compact ? 1 : Math.Clamp((int)(availableHeight / Math.Ceiling(font.LineSpacing * fontSize)), 1, 3);
-                foreach (var part in text.Split('\n', 4).Take(lineCount))
-                {
-                    var caption = Text(part.TrimEnd('\r'), fontSize, ThemeColors.TextBrush("#F2E9FF"));
-                    caption.FontFamily = font;
-                    lines.Children.Add(caption);
-                }
-                host.Child = lines;
-            }
-            else
-            {
-                host.Child = new TextBlock
-                {
-                    Text = text, FontSize = width < 45 ? 7 : width < 94 ? 9 : 10, TextWrapping = TextWrapping.NoWrap, Foreground = ThemeBrush("#F0E6FC"),
-                    FontFamily = new FontFamily("Cascadia Mono"), Margin = new Thickness(overlap + 4, 4, 4, 2), ClipToBounds = true
-                };
-            }
-            host.Visibility = Visibility.Visible;
-        });
-        return host;
-    }
 
     Task<ImageSource?> GetThumb(FileEntry entry) => thumbnails.GetOrAdd(entry.Path, _ => new Lazy<Task<ImageSource?>>(() => PreviewWork<ImageSource?>(() =>
     {
@@ -1076,11 +985,16 @@ sealed partial class FylrWindow
         AutomationProperties.SetName(previewPaneButton, label);
         if (previewPaneButton.Content is TextBlock icon) icon.Foreground = enabled ? Violet : Muted;
         ShowPreviewPaneColumn(enabled && showControls);
-        if (!enabled || !showControls) { preview.Content = null; return; }
-
+        if (!enabled || !showControls) { CloseContentsListing(); preview.Content = null; return; }
+        var entry = selection.Count == 1 ? ReadItem(selection.First()) : null;
+        if (entry is { Folder: true })
+        {
+            ShowContentsListing(entry);
+            return;
+        }
+        CloseContentsListing();
         var pane = new StackPanel();
         pane.Children.Add(Text("Preview", 16, Violet, FontWeights.SemiBold));
-        var entry = selection.Count == 1 ? ReadItem(selection.First()) : null;
         if (entry == null)
         {
             var hint = Text("Select a single file or folder to see its preview.", 12, Muted);
@@ -1095,7 +1009,6 @@ sealed partial class FylrWindow
         title.TextWrapping = TextWrapping.Wrap;
         pane.Children.Add(title);
         pane.Children.Add(Text(entry.Kind + (entry.Folder ? "" : "  ·  " + SizeText(entry.Bytes)), 11.5, Muted));
-        if (entry.Folder) pane.Children.Add(FolderMeter(entry, Violet, drives.Any(d => d.Name == entry.Path), false));
         var open = Capsule("\uE8A7", "Quick view", () => QuickView(entry.Path));
         open.HorizontalAlignment = HorizontalAlignment.Left;
         open.Margin = new Thickness(0, 12, 0, 4);

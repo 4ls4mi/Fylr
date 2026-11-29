@@ -125,6 +125,8 @@ sealed partial class FylrWindow
         var list = new DockPanel { Margin = new Thickness(10, 11, 14, 0) };
         var headings = FileDetailsHeading(sortable: false);
         Put(list, headings, Dock.Top);
+        var listHeadings = BrowserListHeading(sortable: false);
+        Put(list, listHeadings, Dock.Top);
         var more = ButtonFor("Show more items", () => { });
         more.Click += (_, _) =>
         {
@@ -380,9 +382,10 @@ sealed partial class FylrWindow
             ClearPickerViewportWork(items);
             items.ItemsSource = null;
             headings.Visibility = selectedView == "Details" ? Visibility.Visible : Visibility.Collapsed;
+            listHeadings.Visibility = selectedView == "List" ? Visibility.Visible : Visibility.Collapsed;
             items.SetView(selectedView, folder == null, prefs.WiderItems);
             int count = entries.Length;
-            if (selectedView is not ("Details" or "Content"))
+            if (selectedView is not ("List" or "Details" or "Content"))
             {
                 var selectedEntries = selected?.ToHashSet();
                 count = selectedEntries is { Count: > 0 }

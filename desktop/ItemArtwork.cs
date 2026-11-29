@@ -6,24 +6,27 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Data;
+using System.Windows.Media.Effects;
 using System.Windows.Media;
-using ShapePath = System.Windows.Shapes.Path;
 
 namespace Fylr;
 
 sealed partial class FylrWindow
 {
-    static readonly Geometry Squircle = ArtworkGeometry("M 50,0 C 91,0 100,9 100,50 C 100,91 91,100 50,100 C 9,100 0,91 0,50 C 0,9 9,0 50,0 Z");
-    static readonly Geometry BackdropSquircle = ArtworkGeometry(
-        "M 16,0 H 84 C 97,0 100,3 100,16 V 84 C 100,97 97,100 84,100 H 16 C 3,100 0,97 0,84 V 16 C 0,3 3,0 16,0 Z");
-    static readonly Brush BackdropRim = ThemeBrush("#70A188BC");
-    static Brush backdropShade = MakeBackdropShade();
+    // The taskbar's 32px location badge uses a slanted front pocket at a smaller scale.
     static readonly Geometry FolderBack = ArtworkGeometry("M 2,12 Q 2,5 9,5 H 24 Q 28,5 31,9 L 37,14 H 69 Q 76,14 76,21 V 49 H 2 Z");
     static readonly Geometry FolderFront = ArtworkGeometry("M 14,21 H 72 Q 79,21 77,28 L 70,51 Q 69,56 63,56 H 8 Q 2,56 3,50 L 7,28 Q 8,21 14,21 Z");
-    static readonly Geometry FileSheet = ArtworkGeometry("M 12,2 H 38 L 55,19 V 58 Q 55,65 48,65 H 12 Q 5,65 5,58 V 9 Q 5,2 12,2 Z");
-    static readonly Geometry FileFold = ArtworkGeometry("M 38,3 V 14 Q 38,20 44,20 H 54");
-    static readonly Geometry FileLines = ArtworkGeometry("M 17,32 H 43 M 17,42 H 43 M 17,52 H 33");
+    static readonly Geometry SoftFolder = ArtworkGeometry("M 2,18 Q 2,9 12,9 H 32 Q 36,9 39,13 L 44,18 H 88 Q 98,18 98,29 V 88 Q 98,96 89,96 H 11 Q 2,96 2,87 Z");
+    static readonly Geometry InkFolder = ArtworkGeometry("M 2,16 Q 2,8 10,8 H 31 L 40,18 H 89 Q 98,18 98,27 V 87 Q 98,96 89,96 H 11 Q 2,96 2,87 Z");
+    static readonly Geometry GlassPocket = ArtworkGeometry("M 2,43 Q 2,33 14,33 H 86 Q 95,33 98,25 V 98 H 2 Z");
+    static readonly Geometry InkPocket = ArtworkGeometry("M 2,51 Q 10,25 32,28 L 81,28 Q 95,28 98,23 V 98 H 2 Z");
+    static readonly Geometry VioletPocket = ArtworkGeometry("M 2,44 Q 2,32 14,32 H 74 Q 87,32 98,20 V 98 H 2 Z");
+    static readonly Geometry GlassReflection = ArtworkGeometry("M 0,5 H 100 V 26 C 67,25 56,66 0,80 Z");
+    static readonly Geometry PaperShape = ArtworkGeometry("M 11,3 H 65 L 90,28 V 89 Q 90,97 82,97 H 11 Q 4,97 4,90 V 11 Q 4,3 11,3 Z");
+    static readonly Geometry PaperFold = ArtworkGeometry("M 65,3 V 22 Q 65,29 72,29 H 90 Z");
+    static readonly Geometry VioletFacet = ArtworkGeometry("M 73,96 L 98,71 V 96 Z");
+
+    static readonly System.Collections.Generic.Dictionary<(string Style, bool Folder, bool Alternate), DrawingImage> MaterialFaces = new();
     static readonly EnumerationOptions VisiblePreviewFiles = new()
     {
         AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint,
@@ -34,7 +37,6 @@ sealed partial class FylrWindow
     readonly ConcurrentDictionary<string, Lazy<Task<ImageSource?>>> systemIcons = new(StringComparer.OrdinalIgnoreCase);
 
     static bool HasExtension(string path, string extension) => Path.GetExtension(path).Equals(extension, StringComparison.OrdinalIgnoreCase);
-
     static bool ShowInFolderPreview(string path) => !HasExtension(path, ".ico") &&
         !Path.GetFileName(path).Equals("desktop.ini", StringComparison.OrdinalIgnoreCase);
 
@@ -46,162 +48,247 @@ sealed partial class FylrWindow
         return null;
     }
 
-    ImageSource? FileArtwork(FileEntry entry, int width = 160) =>
-        FindPresetIcon(entry.Path, !entry.Folder, width) ??
-        (!entry.Folder && HasExtension(entry.Path, ".ico") ? Bitmap(entry.Path, width) : null);
-
-    FrameworkElement FileGraphic(FileEntry entry, string glyph, double size, Brush accent, double previewWidth, double previewHeight,
-        bool isDrive)
+    static bool AlternateFace(FileEntry entry)
     {
-        if (entry.Folder && !isDrive)
-            return CompactFolderBackdrop(entry, glyph, size, accent);
-
-        var art = new Grid { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
-        if (!isDrive && !HasExtension(entry.Path, ".ico"))
-        {
-            var overlap = size * .24;
-            var peek = MiniPreview(entry, previewWidth, previewHeight, overlap);
-            peek.HorizontalAlignment = HorizontalAlignment.Left;
-            peek.Margin = new Thickness(size - overlap, 0, 0, 0);
-            art.Children.Add(peek);
-        }
-
-        var custom = FileArtwork(entry);
-        var extension = custom == null && !isDrive ? FileExtensionLabel(entry.Path) : "";
-        var icon = ItemIcon(glyph, size, accent, false, custom, extension);
-        art.Children.Add(icon);
-        if (custom == null && !isDrive && icon.Child is Grid plate && plate.Children[0] is Border symbol)
-            LoadFileArtwork(entry, symbol);
-        return art;
+        // Avoid runtime string hashes: a folder keeps its accent after restart.
+        var identity = entry.Folder ? entry.Name : Path.GetExtension(entry.Path);
+        int hash = 17;
+        foreach (char character in identity) hash = unchecked(hash * 31 + char.ToUpperInvariant(character));
+        return (hash & 1) == 0;
     }
 
-    void LoadFileArtwork(FileEntry entry, Border artwork)
+    static DrawingImage MaterialFace(string style, bool folder, ImageSource? custom = null, bool alternate = false)
     {
-        var useSystem = entry.Folder ? prefs.WindowsFolderIcons : prefs.WindowsFileIcons;
-        if (!entry.Folder && !useSystem) return;
-        LoadItemInViewport(artwork, async () =>
+        if (custom == null && MaterialFaces.TryGetValue((style, folder, alternate), out var cached)) return cached;
+        var palette = TileStyles.Palette(style);
+        var accent = ThemeColors.Parse(palette.Accent);
+        var face = ThemeColors.Parse(palette.Face);
+        var shadow = ThemeColors.Parse(palette.Shadow);
+        var light = ThemeColors.Parse(palette.Highlight);
+        var trim = ThemeColors.Parse(palette.Trim);
+        var ink = style == TileStyles.InkAndEnamel;
+        var violet = style == TileStyles.SmokedViolet;
+        if (!folder && style == TileStyles.MintGlass)
         {
-            var picture = entry.Folder
-                ? await folderIcons.GetOrAdd(entry.Path, path => new Lazy<Task<ImageSource?>>(
-                    () => PreviewWork(() => ReadWindowsFolderIcon(path)))).Value
-                : null;
-            if (picture == null && useSystem && artwork.IsLoaded)
-                picture = await systemIcons.GetOrAdd(entry.Path, path => new Lazy<Task<ImageSource?>>(
-                    () => PreviewWork(() => ReadSystemItemIcon(path, entry.Folder)))).Value;
-            if (picture != null && artwork.IsLoaded) artwork.Child = IconImage(picture);
+            face = ThemeColors.Parse(alternate ? "#506F97" : "#745795");
+            light = ThemeColors.Parse(alternate ? "#B5DBFF" : "#E6D4FF");
+            trim = Blend(face, light, .62, 255);
+            accent = Blend(face, light, .35, 255);
+            shadow = Blend(face, Colors.Black, .57, 255);
+        }
+        else if (alternate && ink)
+        {
+            face = ThemeColors.Parse("#466258");
+            shadow = ThemeColors.Parse("#263B35");
+        }
+        else if (alternate && violet && folder)
+        {
+            face = ThemeColors.Parse("#397E7B");
+            shadow = ThemeColors.Parse("#193C44");
+            light = ThemeColors.Parse("#BDFFF3");
+            accent = ThemeColors.Parse("#76DCD1");
+            trim = Blend(face, light, .6, 255);
+        }
+        var silhouette = folder ? ink ? InkFolder : SoftFolder : PaperShape;
+        var surface = new DrawingGroup { ClipGeometry = silhouette };
+        using (var pen = surface.Open())
+        {
+            pen.DrawGeometry(new LinearGradientBrush(accent, shadow, 55), null, silhouette);
+            if (folder)
+            {
+                var pocket = ink ? InkPocket : violet ? VioletPocket : GlassPocket;
+                var fill = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(.74, 1) };
+                fill.GradientStops.Add(new GradientStop(Blend(face, light, ink ? .15 : .34, 255), 0));
+                fill.GradientStops.Add(new GradientStop(face, .46));
+                fill.GradientStops.Add(new GradientStop(shadow, 1));
+                pen.DrawGeometry(fill, new Pen(new SolidColorBrush(trim), ink ? 1.45 : .8), pocket);
+                pen.DrawGeometry(new SolidColorBrush(Blend(light, accent, .5, ink ? (byte)16 : (byte)44)), null, GlassReflection);
+                if (violet) pen.DrawGeometry(new SolidColorBrush(Blend(accent, light, .4, 66)), null, VioletFacet);
+                if (custom != null)
+                {
+                    // The image fills the same complete outline, including the tab. Its alpha reveals the material beneath it.
+                    pen.DrawGeometry(new ImageBrush(custom) { Stretch = Stretch.UniformToFill }, null, silhouette);
+                    pen.DrawGeometry(new LinearGradientBrush(Colors.Transparent, Color.FromArgb(150, 9, 11, 17), 90), null, silhouette);
+                }
+            }
+            else
+            {
+                pen.DrawGeometry(new LinearGradientBrush(Blend(face, light, .34, 255), shadow, 60), null, PaperShape);
+                pen.DrawGeometry(new SolidColorBrush(Blend(light, accent, .6, 30)), null, GlassReflection);
+                pen.DrawGeometry(new LinearGradientBrush(light, face, 60), new Pen(new SolidColorBrush(trim), .8), PaperFold);
+            }
+            pen.DrawGeometry(null, new Pen(new SolidColorBrush(trim), ink ? 1.8 : 1.05), silhouette);
+        }
+        var drawing = new DrawingImage(surface);
+        drawing.Freeze();
+        if (custom == null) MaterialFaces[(style, folder, alternate)] = drawing;
+        return drawing;
+    }
+
+    static Viewbox FolderStylePreview(string style, double width, double height) => new()
+    {
+        Width = width, Height = height, Stretch = Stretch.Uniform,
+        Child = new Image { Source = MaterialFace(style, true), Width = 100, Height = 90, Stretch = Stretch.Fill }
+    };
+
+    void ResolveArtwork(FileEntry entry, FrameworkElement host, bool compact, Action<ImageSource, bool> display)
+    {
+        // Read the mutable preferences on the dispatcher, then resolve icons only for visible items.
+        prefs.Icons.TryGetValue(entry.Path, out var overridePath);
+        string? extensionOverride = null;
+        if (!entry.Folder)
+            prefs.Icons.TryGetValue("ext:" + Path.GetExtension(entry.Path).ToLowerInvariant(), out extensionOverride);
+        var stockFallback = compact && (entry.Folder ? prefs.WindowsFolderIcons : prefs.WindowsFileIcons);
+
+        LoadItemInViewport(host, async () =>
+        {
+            Task<ImageSource?> CachedFileImage(string path) => systemIcons.GetOrAdd("override:" + path,
+                _ => new Lazy<Task<ImageSource?>>(() => PreviewWork<ImageSource?>(() => Bitmap(path, 384, true)))).Value;
+
+            ImageSource? picture = null;
+            if (!string.IsNullOrEmpty(overridePath)) picture = await CachedFileImage(overridePath);
+            if (picture == null && !string.IsNullOrEmpty(extensionOverride)) picture = await CachedFileImage(extensionOverride);
+            if (picture == null && !entry.Folder && HasExtension(entry.Path, ".ico")) picture = await CachedFileImage(entry.Path);
+            if (picture == null)
+            {
+                var cache = entry.Folder ? folderIcons : systemIcons;
+                picture = await cache.GetOrAdd(entry.Path, path => new Lazy<Task<ImageSource?>>(() =>
+                    PreviewWork(() => entry.Folder ? ReadWindowsFolderIcon(path) : ReadNativeFileLogo(path)))).Value;
+            }
+            if (!host.IsLoaded) return;
+            bool stock = false;
+            if (picture == null && stockFallback)
+            {
+                stock = true;
+                picture = await systemIcons.GetOrAdd("default:" + entry.Path, _ => new Lazy<Task<ImageSource?>>(() =>
+                    PreviewWork<ImageSource?>(() => Native.SystemIcon(entry.Path, 64)))).Value;
+            }
+            if (host.IsLoaded && picture != null) display(picture, stock);
         });
     }
 
-    static ImageSource? ReadSystemItemIcon(string path, bool folder)
+    static ImageSource? ReadNativeFileLogo(string path)
     {
-        if (folder) return Native.SystemIcon(path, 256);
-        if (HasExtension(path, ".exe"))
+        // Some executable resources do not register a distinct shell image-list index.
+        if (HasExtension(path, ".exe") && Native.ExtractIcon(path, 0) is { } embedded) return embedded;
+        return Native.HasGenericFileIcon(path) ? null : Native.SystemIcon(path, 256);
+    }
+
+    FrameworkElement CompactEntryGraphic(FileEntry entry, double size)
+    {
+        var style = prefs.TileStyle;
+        var host = new Grid { Width = size, Height = size, VerticalAlignment = VerticalAlignment.Center };
+        var graphic = new Image { Source = MaterialFace(style, entry.Folder, alternate: AlternateFace(entry)), Stretch = Stretch.Uniform };
+        host.Children.Add(graphic);
+        if (!entry.Folder) host.Children.Add(ExtensionMark(entry.Path, size, true));
+        ResolveArtwork(entry, host, true, (picture, stock) =>
         {
-            var embedded = Native.ExtractIcon(path, 0);
-            return embedded == null ? null : Native.SystemIcon(path, 256) ?? embedded;
+            if (host.Children.Count > 1) host.Children.RemoveAt(1);
+            graphic.Source = entry.Folder && !stock ? MaterialFace(style, true, picture, AlternateFace(entry)) : picture;
+        });
+        return host;
+    }
+
+    sealed class MaterialTile : Border
+    {
+        internal required FrameworkElement Artwork { get; init; }
+        internal required TextBlock NameLabel { get; init; }
+        internal required DropShadowEffect Halo { get; init; }
+        internal required Brush IdleText { get; init; }
+        internal required Brush LitText { get; init; }
+        internal void Highlight(bool selected, bool hovered)
+        {
+            Artwork.Effect = selected || hovered ? Halo : null;
+            NameLabel.Foreground = selected || hovered ? LitText : IdleText;
+            NameLabel.TextDecorations = selected ? TextDecorations.Underline : null;
         }
-        return Path.HasExtension(path) && Native.HasGenericFileIcon(path) ? null : Native.SystemIcon(path, 256);
     }
 
-    static Geometry BackdropMask(double size)
+    Border FileBackdrop(FileEntry entry, double size)
     {
-        var mask = BackdropSquircle.Clone();
-        mask.Transform = new ScaleTransform(size / 100, size / 100);
-        mask.Freeze();
-        return mask;
-    }
+        var style = prefs.TileStyle;
+        var palette = TileStyles.Palette(style);
+        var layers = new Grid { Background = Brushes.Transparent };
+        var art = new Grid { Margin = new Thickness(2, 6, 2, 4), IsHitTestVisible = false };
+        var picture = new Image { Source = MaterialFace(style, entry.Folder, alternate: AlternateFace(entry)), Stretch = Stretch.Fill };
+        art.Children.Add(picture);
+        if (!entry.Folder) art.Children.Add(ExtensionMark(entry.Path, size, false));
+        layers.Children.Add(art);
 
-    Border BackdropArtwork(FileEntry entry, string glyph, double size, Brush accent, int imageWidth)
-    {
-        var archive = !ThemeColors.Vivid && IsZip(entry.Path) && !entry.Folder;
-        var tone = ((SolidColorBrush)(archive ? Violet : accent)).Color;
-        var custom = FileArtwork(entry, imageWidth);
-        var extension = custom == null && !entry.Folder ? FileExtensionLabel(entry.Path) : "";
-        var artwork = new Border
+        var footer = new StackPanel
         {
-            Background = BackdropGradient(tone),
-            Child = custom != null ? IconImage(custom) : extension.Length > 0
-                ? ExtensionArtwork(extension, size, tone, true) : DefaultArtwork(glyph, size * .75, tone, entry.Folder)
-        };
-        if (custom == null) LoadFileArtwork(entry, artwork);
-        return artwork;
-    }
-
-    Border CompactFolderBackdrop(FileEntry entry, string glyph, double size, Brush accent)
-    {
-        var mask = BackdropMask(size);
-        var layers = new Grid();
-        layers.Children.Add(BackdropArtwork(entry, glyph, size, accent, 160));
-        layers.Children.Add(BackdropPreview(entry, size * .60, size * .48,
-            new Thickness(0, 0, size * .08, size * .08), VerticalAlignment.Bottom));
-        layers.Children.Add(new ShapePath { Data = mask, Stroke = BackdropRim, StrokeThickness = 1, IsHitTestVisible = false });
-        return new Border
-        {
-            Width = size, Height = size, Clip = mask, Child = layers,
-            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center
-        };
-    }
-
-    Border FileBackdrop(FileEntry entry, string glyph, double size, Brush accent)
-    {
-        var mask = BackdropMask(size);
-        var layers = new Grid();
-        var frame = new Border { Background = Clear, BorderBrush = Clear, Child = layers, Clip = mask };
-        layers.Children.Add(BackdropArtwork(entry, glyph, size, accent, 384));
-
-        var selection = new Border { IsHitTestVisible = false };
-        selection.SetBinding(Border.BackgroundProperty, new Binding(nameof(Border.Background)) { Source = frame });
-        layers.Children.Add(selection);
-        layers.Children.Add(new Border
-        {
-            Height = size * .54, VerticalAlignment = VerticalAlignment.Bottom, Background = backdropShade,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(size * .08, 0, size * .08, Math.Max(8, size * .08)),
             IsHitTestVisible = false
-        });
-
-        if (entry.Folder || !HasExtension(entry.Path, ".ico"))
+        };
+        var labelColor = Blend(Colors.White, ThemeColors.Parse(palette.Highlight), .4, 255);
+        Brush idleText = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : ThemeColors.TextBrush(labelColor.ToString());
+        Brush litText = SystemParameters.HighContrast ? SystemColors.HotTrackBrush : ThemeColors.TextBrush(palette.Highlight);
+        var title = Text(entry.Name, 13, idleText, FontWeights.SemiBold);
+        title.TextWrapping = TextWrapping.Wrap;
+        title.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+        title.LineHeight = Math.Max(15, title.FontSize * 1.22);
+        title.MaxHeight = title.LineHeight * 2;
+        title.ToolTip = entry.Name;
+        var note = Text(entry.Folder ? "…" : SizeText(entry.Bytes), 11, ThemeColors.TextBrush("#ECEDF3"));
+        var lettering = new DropShadowEffect { Color = Colors.Black, BlurRadius = 3.5, ShadowDepth = 1.4, Opacity = 1 };
+        lettering.Freeze();
+        title.Effect = note.Effect = lettering;
+        if (!SystemParameters.HighContrast && prefs.VividHighlights)
         {
-            var previewHeight = size * .245;
-            layers.Children.Add(BackdropPreview(entry, size * .30, previewHeight,
-                new Thickness(0, size * .42 - previewHeight / 2, size * .07, 0), VerticalAlignment.Top));
+            var light = new DropShadowEffect { Color = ThemeColors.Parse(palette.Accent), BlurRadius = 3, ShadowDepth = 0, Opacity = .44 };
+            light.Freeze();
+            footer.Effect = light;
         }
+        footer.Children.Add(title);
+        footer.Children.Add(note);
+        layers.Children.Add(footer);
+        if (entry.Folder) BindFolderMetrics(footer, entry, note);
 
-        layers.Children.Add(FileBackdropFooter(entry, size));
-        layers.Children.Add(new ShapePath { Data = mask, Stroke = BackdropRim, StrokeThickness = 2, IsHitTestVisible = false });
-        var highlight = new ShapePath { Data = mask, StrokeThickness = 3, IsHitTestVisible = false };
-        highlight.SetBinding(ShapePath.StrokeProperty, new Binding(nameof(Border.BorderBrush)) { Source = frame });
-        layers.Children.Add(highlight);
+        var halo = new DropShadowEffect { Color = ThemeColors.Parse(palette.Accent), BlurRadius = 7, ShadowDepth = 0, Opacity = .85 };
+        halo.Freeze();
+        var frame = new MaterialTile
+        {
+            Child = layers, Artwork = art, NameLabel = title, Halo = halo,
+            IdleText = idleText, LitText = litText, Background = Brushes.Transparent
+        };
+        ResolveArtwork(entry, frame, false, (source, _) =>
+        {
+            if (entry.Folder) { picture.Source = MaterialFace(style, true, source, AlternateFace(entry)); return; }
+            // Keep the embedded logo's alpha silhouette and natural proportions; reserve its own caption area.
+            if (art.Children.Count > 1) art.Children.RemoveAt(1);
+            picture.Source = source;
+            picture.Stretch = Stretch.Uniform;
+            art.Margin = new Thickness(4, 2, 4, Math.Min(size * .46, footer.ActualHeight + 8));
+            footer.HorizontalAlignment = HorizontalAlignment.Center;
+            footer.Margin = new Thickness(3, 0, 3, 2);
+            title.TextAlignment = note.TextAlignment = TextAlignment.Center;
+        });
+        frame.SetResourceReference(VividMotion.EnabledProperty, "FylrAnimateHighlights");
+        LoadItemInViewport(frame, () =>
+        {
+            VividMotion.DecorateArtwork(frame, art);
+            return Task.CompletedTask;
+        });
         return frame;
     }
 
-    FrameworkElement BackdropPreview(FileEntry entry, double width, double height, Thickness margin, VerticalAlignment alignment)
+    static FrameworkElement ExtensionMark(string path, double size, bool compact)
     {
-        var preview = MiniPreview(entry, width, height, 0, overlay: true);
-        preview.HorizontalAlignment = HorizontalAlignment.Right;
-        preview.VerticalAlignment = alignment;
-        preview.Margin = margin;
-        preview.IsHitTestVisible = false;
-        return preview;
-    }
-
-    static Brush MakeBackdropShade()
-    {
-        var shade = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
-        shade.GradientStops.Add(new GradientStop(ThemeColors.Tint(Color.FromArgb(0, 18, 13, 27)), .03));
-        shade.GradientStops.Add(new GradientStop(ThemeColors.Tint(Color.FromArgb(35, 16, 11, 28)), .36));
-        shade.GradientStops.Add(new GradientStop(ThemeColors.Tint(Color.FromArgb(230, 18, 13, 27)), .79));
-        shade.GradientStops.Add(new GradientStop(ThemeColors.Tint(Color.FromRgb(18, 13, 27)), 1));
-        shade.Freeze();
-        return shade;
-    }
-
-    static Brush BackdropGradient(Color tone)
-    {
-        var center = new Point(.39, .22);
-        var fill = new RadialGradientBrush { Center = center, GradientOrigin = center, RadiusX = .82, RadiusY = .86 };
-        fill.GradientStops.Add(new GradientStop(Blend(tone, ThemeColors.Tint(Color.FromRgb(126, 94, 190)), .34, 255), 0));
-        fill.GradientStops.Add(new GradientStop(Blend(tone, ThemeColors.Tint(Color.FromRgb(55, 41, 79)), .68, 255), .58));
-        fill.GradientStops.Add(new GradientStop(ThemeColors.Tint(Color.FromRgb(38, 29, 54)), 1));
-        return fill;
+        var extension = FileExtensionLabel(path);
+        var mark = new TextBlock
+        {
+            Text = extension.Length == 0 ? "···" : "." + extension, FontSize = 24,
+            FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, TextAlignment = TextAlignment.Center
+        };
+        return new Viewbox
+        {
+            Width = size * (compact ? .78 : .69), Height = size * (compact ? .39 : .23),
+            Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = compact ? VerticalAlignment.Center : VerticalAlignment.Top,
+            Margin = compact ? new Thickness(0) : new Thickness(0, size * .27, 0, 0),
+            Child = mark
+        };
     }
 
     static string FileExtensionLabel(string path)
@@ -213,38 +300,6 @@ sealed partial class FylrWindow
                 character is '\u200C' or '\u200D'))).ToUpperInvariant();
         var text = new StringInfo(label);
         return text.LengthInTextElements > 8 ? text.SubstringByTextElements(0, 7) + "…" : label;
-    }
-
-    static Border ExtensionArtwork(string extension, double size, Color tone, bool backdrop)
-    {
-        var verticalInset = size * (backdrop ? .07 : .025);
-        var label = new TextBlock
-        {
-            Text = extension,
-            FontFamily = RegularFont,
-            FontSize = 24,
-            FontWeight = FontWeights.Bold,
-            Foreground = ThemeBrush("#FFF5FF"),
-            FlowDirection = FlowDirection.LeftToRight
-        };
-        return new Border
-        {
-            Width = size * (backdrop ? .48 : .91),
-            Height = size * (backdrop ? .45 : .64),
-            CornerRadius = new CornerRadius(size * .055, size * .12, size * .055, size * .055),
-            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-            Margin = backdrop ? new Thickness(0, 0, size * .22, size * .15) : new Thickness(0),
-            BorderThickness = new Thickness(1),
-            BorderBrush = new SolidColorBrush(Blend(tone, Colors.White, .58, 210)),
-            Background = VerticalGradient(Blend(tone, ThemeColors.Tint(Color.FromRgb(41, 34, 65)), .65, 250),
-                Blend(tone, ThemeColors.Tint(Color.FromRgb(25, 20, 43)), .78, 250)),
-            IsHitTestVisible = false,
-            Child = new Viewbox
-            {
-                Margin = new Thickness(size * .04, verticalInset, size * .04, verticalInset),
-                Child = label
-            }
-        };
     }
 
     static ImageSource? ReadWindowsFolderIcon(string path)
@@ -292,74 +347,6 @@ sealed partial class FylrWindow
         {
             return null;
         }
-    }
-
-    static Border ItemIcon(string glyph, double size, Brush accent, bool folder, ImageSource? picture = null, string extension = "")
-    {
-        var mask = Squircle.Clone();
-        mask.Transform = new ScaleTransform(size / 100, size / 100);
-        var tone = ((SolidColorBrush)accent).Color;
-        var plate = new Grid();
-        var rim = new System.Windows.Shapes.Path
-        {
-            Data = Squircle, Stretch = Stretch.Fill, Stroke = ThemeBrush("#54DCDAFF"), StrokeThickness = 1
-        };
-        var symbol = new Border
-        {
-            Child = picture != null ? IconImage(picture) : extension.Length > 0
-                ? ExtensionArtwork(extension, size, tone, false) : DefaultArtwork(glyph, size, tone, folder)
-        };
-        plate.Children.Add(symbol);
-        plate.Children.Add(rim);
-        return new Border
-        {
-            Width = size, Height = size, Clip = mask,
-            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
-            Background = VerticalGradient(Blend(tone, ThemeColors.Tint(Color.FromRgb(51, 40, 87)), .62, 245),
-                Blend(tone, ThemeColors.Tint(Color.FromRgb(27, 20, 52)), .88, 245)),
-            Child = plate
-        };
-    }
-
-    static Image IconImage(ImageSource source) => new() { Source = source, Stretch = Stretch.UniformToFill };
-
-    static UIElement DefaultArtwork(string glyph, double size, Color tone, bool folder)
-    {
-        if (!folder && glyph is not "\uE7C3")
-        {
-            var symbol = Glyph(glyph, size * .49, new SolidColorBrush(Blend(tone, Colors.White, .24, 255)));
-            symbol.HorizontalAlignment = HorizontalAlignment.Center;
-            return symbol;
-        }
-
-        var art = new Grid { Width = size * .69, Height = size * .69 };
-        var artTop = Blend(tone, Colors.White, .50, 255);
-        var artBottom = Blend(tone, ThemeColors.Tint(Color.FromRgb(62, 53, 131)), .28, 255);
-        var face = VerticalGradient(artTop, artBottom);
-        var stroke = new SolidColorBrush(Blend(tone, Colors.White, .6, 210));
-        var drawing = new System.Windows.Controls.Canvas { Width = 80, Height = 68 };
-        var back = new System.Windows.Shapes.Path { Data = folder ? FolderBack : FileSheet, Fill = face, Stroke = stroke, StrokeThickness = 1.6 };
-        if (folder)
-        {
-            back.Fill = VerticalGradient(artBottom, Blend(tone, ThemeColors.Tint(Color.FromRgb(44, 35, 87)), .52, 255));
-            drawing.Children.Add(back);
-            drawing.Children.Add(new System.Windows.Shapes.Path { Data = FolderFront, Fill = face, Stroke = stroke, StrokeThickness = 1.6 });
-        }
-        else
-        {
-            Canvas.SetLeft(back, 10);
-            drawing.Children.Add(back);
-            var detail = new System.Windows.Shapes.Path
-            {
-                Data = new GeometryGroup { Children = { FileFold, FileLines } },
-                Stroke = new SolidColorBrush(Blend(tone, ThemeColors.Tint(Color.FromRgb(46, 39, 101)), .55, 240)), StrokeThickness = 2.3,
-                StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round
-            };
-            Canvas.SetLeft(detail, 10);
-            drawing.Children.Add(detail);
-        }
-        art.Children.Add(new Viewbox { Child = drawing });
-        return art;
     }
 
     static Geometry ArtworkGeometry(string data)

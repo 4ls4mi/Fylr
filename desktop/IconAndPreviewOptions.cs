@@ -21,7 +21,7 @@ sealed partial class FylrWindow
         var iconChoices = new WrapPanel();
         iconChoices.Children.Add(IconThemeChoice("Folder icons", prefs.WindowsFolderIcons, choice => prefs.WindowsFolderIcons = choice));
         iconChoices.Children.Add(IconThemeChoice("File icons", prefs.WindowsFileIcons, choice => prefs.WindowsFileIcons = choice));
-        appearance.Children.Add(SettingCard("Icon theme", "Choose default icons separately for files and folders. Custom icons take precedence.", iconChoices));
+        appearance.Children.Add(SettingCard("Fallback icons in compact views", "Used in rows and small-icon views for items without a logo or custom artwork.", iconChoices));
 
         var previewOptions = new StackPanel();
         previewPaneSetting = Toggle("Show preview pane", IsPreviewPaneEnabled, SetPreviewPane);

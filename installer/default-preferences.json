@@ -3,7 +3,8 @@
     "@home": "Tiles",
     "folders": "Medium icons"
   },
-  "Material": "Acrylic dark",
+  "Material": "Graphite",
+  "TileStyle": "mint_glass",
   "AccentColor": "#B3B3B3",
   "VividHighlights": true,
   "AnimatedHighlights": true,

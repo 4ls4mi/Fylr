@@ -20,6 +20,49 @@ sealed partial class FylrWindow
     Border? backgroundShade;
     MediaElement? homeBannerVideo;
 
+    Border TileStyleOptions()
+    {
+        var options = new WrapPanel();
+        foreach (var (style, label) in new[]
+        {
+            (TileStyles.MintGlass, "Mint Glass"),
+            (TileStyles.InkAndEnamel, "Ink and Enamel"),
+            (TileStyles.SmokedViolet, "Smoked Violet"),
+        })
+        {
+            var sample = new StackPanel { Orientation = Orientation.Horizontal };
+            sample.Children.Add(FolderStylePreview(style, 40, 33));
+            var title = Text(label, 13, Ink, FontWeights.SemiBold);
+            title.Margin = new Thickness(8, 0, 0, 0);
+            title.VerticalAlignment = VerticalAlignment.Center;
+            sample.Children.Add(title);
+            var option = new RadioButton
+            {
+                GroupName = "FileTileStyle", Content = sample, IsChecked = prefs.TileStyle == style,
+                VerticalContentAlignment = VerticalAlignment.Center, Padding = Box(6, 3),
+                Margin = new Thickness(0, 0, 17, 6),
+            };
+            AutomationProperties.SetName(option, label);
+            option.Checked += (_, _) => SetTileStyle(style);
+            options.Children.Add(option);
+        }
+        return SettingCard("File and folder style", "Choose a style for your tiles and drive lighting.", options);
+    }
+
+    void SetTileStyle(string style)
+    {
+        if (prefs.TileStyle == style) return;
+        prefs.TileStyle = style;
+        Save();
+        ApplyToBrowsers(window =>
+        {
+            window.ApplyMaterial();
+            window.RenderTabs();
+            window.RenderSidebar();
+            if (window != this || Location != Settings) window.RenderContent(true);
+        });
+    }
+
     partial void FillAppearanceOptions(StackPanel appearance)
     {
         var highlights = new StackPanel();

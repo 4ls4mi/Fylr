@@ -23,6 +23,8 @@ static class Native
     [DllImport("shell32", CharSet = CharSet.Unicode, EntryPoint = "ExtractIconExW")]
     static extern uint ExtractIconEx(string file, int index, out IntPtr large, IntPtr small, uint count);
     [DllImport("shell32", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    static extern int SHDefExtractIconW(string file, int index, uint flags, out IntPtr large, IntPtr small, uint size);
+    [DllImport("shell32", CharSet = CharSet.Unicode, ExactSpelling = true)]
     static extern IntPtr SHGetFileInfoW(string path, uint attributes, out ShellFileInfo info, uint size, uint flags);
     [DllImport("gdi32")] static extern bool DeleteObject(IntPtr handle);
     [DllImport("shell32", CharSet = CharSet.Unicode)] static extern int SHCreateItemFromParsingName(string path, IntPtr context, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out ShellImage result);
@@ -186,7 +188,17 @@ static class Native
 
     public static BitmapSource? ExtractIcon(string file, int index)
     {
-        ExtractIconEx(file, index, out var handle, IntPtr.Zero, 1);
+        // Shell resource extraction requests the largest frame for the file rather than the default 32px icon.
+        if (SHDefExtractIconW(file, index, 0, out var handle, IntPtr.Zero, 256) != 0 || handle == IntPtr.Zero)
+        {
+            if (handle != IntPtr.Zero) DestroyIcon(handle);
+            ExtractIconEx(file, index, out handle, IntPtr.Zero, 1);
+        }
+        return TakeShellIcon(handle);
+    }
+
+    static BitmapSource? TakeShellIcon(IntPtr handle)
+    {
         if (handle == IntPtr.Zero) return null;
         try
         {
@@ -194,6 +206,7 @@ static class Native
             image.Freeze();
             return image;
         }
+        catch (Exception error) when (error is ArgumentException or ExternalException or InvalidOperationException) { return null; }
         finally { DestroyIcon(handle); }
     }
 
@@ -225,10 +238,20 @@ static class Native
     const uint ShellUseFileAttributes = 0x0010, ShellSystemIconIndex = 0x4000, FileAttributeNormal = 0x0080;
     static readonly uint shellFileInfoSize = (uint)Marshal.SizeOf<ShellFileInfo>();
     static readonly Lazy<int?> genericFileIconIndex = new(() => FileIconIndex("File", ShellUseFileAttributes));
+    static readonly Lazy<int?> genericExecutableIconIndex = new(() => FileIconIndex("File.exe", ShellUseFileAttributes));
 
     public static BitmapSource? Thumbnail(string path, int width) => ShellBitmap(path, width, ShellMayReturnLargerImage | ShellThumbnailOnly);
 
-    public static BitmapSource? SystemIcon(string path, int width) => ShellBitmap(path, width, ShellMayReturnLargerImage | ShellIconOnly);
+    public static BitmapSource? SystemIcon(string path, int width)
+    {
+        var bitmap = ShellBitmap(path, width, ShellMayReturnLargerImage | ShellIconOnly);
+        if (bitmap != null && (bitmap.Format == System.Windows.Media.PixelFormats.Pbgra32 ||
+            bitmap.Format == System.Windows.Media.PixelFormats.Bgra32)) return bitmap;
+        // HICON keeps legacy transparency masks if the shell bitmap has no alpha channel.
+        const uint shellIcon = 0x0100;
+        return SHGetFileInfoW(path, 0, out var info, shellFileInfoSize, shellIcon) != IntPtr.Zero
+            ? TakeShellIcon(info.Icon) ?? bitmap : bitmap;
+    }
 
     public static BitmapSource? ProgramIcon(string path, int index)
     {
@@ -244,7 +267,13 @@ static class Native
         finally { if (icon != IntPtr.Zero) DestroyIcon(icon); }
     }
 
-    public static bool HasGenericFileIcon(string path) => genericFileIconIndex.Value is int index && FileIconIndex(path, 0) == index;
+    public static bool HasGenericFileIcon(string path)
+    {
+        var actual = FileIconIndex(path, 0);
+        if (actual == null) return false;
+        return actual == genericFileIconIndex.Value || (path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+            && actual == genericExecutableIconIndex.Value);
+    }
 
     static int? FileIconIndex(string path, uint flags) =>
         SHGetFileInfoW(path, FileAttributeNormal, out var info, shellFileInfoSize, flags | ShellSystemIconIndex) != IntPtr.Zero

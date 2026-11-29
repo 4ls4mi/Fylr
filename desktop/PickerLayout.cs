@@ -24,18 +24,17 @@ sealed partial class FylrWindow
             layout = view;
             drives = showDrives;
             adaptive = UsesArtworkTiles(view, showDrives);
-            var rows = view is "Details" or "Content";
+            var rows = view is "List" or "Details" or "Content";
             var panel = new FrameworkElementFactory(adaptive ? typeof(AdaptiveTilePanel) : rows ? typeof(VirtualizingStackPanel) : typeof(WrapPanel));
             if (adaptive)
             {
                 panel.SetValue(AdaptiveTilePanel.PreferredWidthProperty, FileTileDimensions(view, false).width);
                 panel.SetValue(AdaptiveTilePanel.GapProperty, wider ? 12d : 7d);
             }
-            else if (view == "List") panel.SetValue(WrapPanel.OrientationProperty, Orientation.Vertical);
             ItemsPanel = new ItemsPanelTemplate(panel);
             SetValue(ScrollViewer.CanContentScrollProperty, rows);
-            SetValue(ScrollViewer.HorizontalScrollBarVisibilityProperty, view == "List" ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled);
-            SetValue(ScrollViewer.VerticalScrollBarVisibilityProperty, view == "List" ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto);
+            SetValue(ScrollViewer.HorizontalScrollBarVisibilityProperty, ScrollBarVisibility.Disabled);
+            SetValue(ScrollViewer.VerticalScrollBarVisibilityProperty, ScrollBarVisibility.Auto);
             VirtualizingPanel.SetVirtualizationMode(this, VirtualizationMode.Recycling);
         }
 

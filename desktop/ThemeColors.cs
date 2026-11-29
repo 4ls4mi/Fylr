@@ -242,7 +242,6 @@ sealed partial class FylrWindow
         var resources = Application.Current.Resources;
         resources["FylrAnimateHighlights"] = prefs.AnimatedHighlights;
         RefreshTypography();
-        backdropShade = MakeBackdropShade();
     }
 
     void RefreshTypography()

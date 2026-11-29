@@ -17,6 +17,7 @@ public static class VividMotion
 
     static void Changed(DependencyObject target, DependencyPropertyChangedEventArgs args)
     {
+        if (target.GetValue(IconMotionProperty) is IconMotion icon) icon.Update();
         if (target is not Button button) return;
         if ((bool)args.NewValue)
         {
@@ -33,13 +34,14 @@ public static class VividMotion
             button.IsEnabledChanged -= FocusChanged;
             SetHighlight(button, reset: true);
         }
-        if (button.GetValue(IconMotionProperty) is IconMotion icon) icon.Update();
     }
 
     static readonly DependencyProperty IconMotionProperty = DependencyProperty.RegisterAttached(
         "IconMotion", typeof(IconMotion), typeof(VividMotion));
 
-    public static void DecorateIcon(Button button, FrameworkElement icon)
+    public static void DecorateIcon(Button button, FrameworkElement icon) => DecorateArtwork(button, icon);
+
+    internal static void DecorateArtwork(FrameworkElement button, FrameworkElement icon)
     {
         if (button.GetValue(IconMotionProperty) == null)
             button.SetValue(IconMotionProperty, new IconMotion(button, icon));
@@ -96,16 +98,17 @@ public static class VividMotion
     sealed class IconMotion
     {
         static readonly DependencyPropertyDescriptor PressedProperty = DependencyPropertyDescriptor.FromProperty(Button.IsPressedProperty, typeof(Button));
-        readonly Button button;
+        readonly FrameworkElement button;
         readonly FrameworkElement icon;
         readonly ScaleTransform scale = new();
         readonly TranslateTransform lift = new();
         Window? owner;
         bool observing;
         bool pointerOver;
+        bool pressed;
         int state = -1;
 
-        public IconMotion(Button button, FrameworkElement icon)
+        public IconMotion(FrameworkElement button, FrameworkElement icon)
         {
             this.button = button;
             this.icon = icon;
@@ -122,6 +125,12 @@ public static class VividMotion
             button.IsKeyboardFocusedChanged += Availability;
             button.IsEnabledChanged += Availability;
             button.IsVisibleChanged += Availability;
+            if (button is not Button)
+            {
+                button.PreviewMouseLeftButtonDown += (_, _) => { pressed = true; Update(); };
+                button.PreviewMouseLeftButtonUp += (_, _) => { pressed = false; Update(); };
+                button.LostMouseCapture += (_, _) => { pressed = false; Update(); };
+            }
             if (button.IsLoaded) Start();
         }
 
@@ -152,7 +161,7 @@ public static class VividMotion
                 owner.Deactivated += OwnerChanged;
                 owner.StateChanged += OwnerChanged;
             }
-            PressedProperty.AddValueChanged(button, OwnerChanged);
+            if (button is Button) PressedProperty.AddValueChanged(button, OwnerChanged);
             SystemParameters.StaticPropertyChanged += DisplayChanged;
             Update();
         }
@@ -161,7 +170,8 @@ public static class VividMotion
         {
             if (!observing) return;
             observing = false;
-            PressedProperty.RemoveValueChanged(button, OwnerChanged);
+            if (button is Button) PressedProperty.RemoveValueChanged(button, OwnerChanged);
+            pressed = false;
             SystemParameters.StaticPropertyChanged -= DisplayChanged;
             if (owner != null)
             {
@@ -178,7 +188,7 @@ public static class VividMotion
             var next = !observing || !button.IsVisible || !button.IsEnabled || !GetEnabled(button) ||
                 SystemParameters.HighContrast || !SystemParameters.ClientAreaAnimation ||
                 owner is { IsActive: false } || owner?.WindowState == WindowState.Minimized ? 0 :
-                button.IsPressed ? 3 : (pointerOver || button.IsKeyboardFocused) ? 2 : 1;
+                (button is Button { IsPressed: true } || pressed) ? 3 : (pointerOver || button.IsKeyboardFocused) ? 2 : 1;
             if (next == state) return;
             state = next;
             if (state == 0)
@@ -190,7 +200,7 @@ public static class VividMotion
             }
             if (state == 1)
             {
-                var breath = new DoubleAnimation(1, 1.075, TimeSpan.FromMilliseconds(2100))
+                var breath = new DoubleAnimation(1, button is Button ? 1.075 : 1.009, TimeSpan.FromMilliseconds(button is Button ? 2100 : 3000))
                 {
                     AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever,
                     EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
@@ -200,7 +210,7 @@ public static class VividMotion
                 Animate(lift, TranslateTransform.YProperty, 0);
                 return;
             }
-            var size = state == 3 ? .86 : 1.15;
+            var size = button is Button ? (state == 3 ? .86 : 1.15) : (state == 3 ? .972 : 1.025);
             Animate(scale, ScaleTransform.ScaleXProperty, size);
             Animate(scale, ScaleTransform.ScaleYProperty, size);
             Animate(lift, TranslateTransform.YProperty, state == 3 ? 1 : -1.5);
