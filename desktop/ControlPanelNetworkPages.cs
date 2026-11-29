@@ -106,7 +106,7 @@ sealed partial class FylrWindow
         page.Children.Add(heading);
 
         var toolbar = new DockPanel { Margin = new Thickness(0, 0, 0, 10), LastChildFill = true };
-        var refresh = ButtonFor("Refresh adapters", RefreshAdapters);
+        var refresh = ButtonFor("Refresh adapters", () => { });
         refresh.Margin = new Thickness(0, 0, 8, 0);
         DockPanel.SetDock(refresh, Dock.Right);
         toolbar.Children.Add(refresh);
@@ -367,6 +367,7 @@ sealed partial class FylrWindow
 
         searchBox.TextChanged += (_, _) => RenderCards();
         filter.SelectionChanged += (_, _) => RenderCards();
+        refresh.Click += (_, _) => RefreshAdapters();
         RefreshAdapters();
         return page;
     }
