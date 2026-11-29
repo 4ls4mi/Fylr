@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
@@ -26,6 +27,8 @@ static class Native
     static extern int SHDefExtractIconW(string file, int index, uint flags, out IntPtr large, IntPtr small, uint size);
     [DllImport("shell32", CharSet = CharSet.Unicode, ExactSpelling = true)]
     static extern IntPtr SHGetFileInfoW(string path, uint attributes, out ShellFileInfo info, uint size, uint flags);
+    [DllImport("shlwapi", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    static extern int AssocQueryStringW(uint flags, uint kind, string association, string? extra, IntPtr buffer, ref uint characters);
     [DllImport("gdi32")] static extern bool DeleteObject(IntPtr handle);
     [DllImport("shell32", CharSet = CharSet.Unicode)] static extern int SHCreateItemFromParsingName(string path, IntPtr context, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out ShellImage result);
     [DllImport("shell32", CharSet = CharSet.Unicode, ExactSpelling = true, EntryPoint = "SHCreateItemFromParsingName")]
@@ -279,12 +282,51 @@ static class Native
         finally { if (icon != IntPtr.Zero) DestroyIcon(icon); }
     }
 
+    // Image-list indices are not an association: the first Shell lookup can fail, and a
+    // type may initially get a different cache slot for the same blank document graphic.
+    // Resolve the actual association before allowing the shell image to replace the tile.
+    static readonly Dictionary<string, bool> iconAssociations = new(StringComparer.OrdinalIgnoreCase);
+    static long refreshIconAssociations;
+
+    static bool HasIconAssociation(string extension)
+    {
+        if (extension.Length == 0) return false;
+        lock (iconAssociations)
+        {
+            if (Environment.TickCount64 >= refreshIconAssociations)
+            {
+                iconAssociations.Clear();
+                refreshIconAssociations = Environment.TickCount64 + 60_000;
+            }
+            if (iconAssociations.TryGetValue(extension, out var known)) return known;
+        }
+
+        // IGNOREUNKNOWN prevents the Shell's synthetic "Unknown" ProgID from looking
+        // like a registered type. Per-user choices, extension-only icon resources and
+        // icon handlers still count. A size query returns S_FALSE and a nonempty length.
+        const uint ignoreUnknown = 0x0400, progId = 20, defaultIcon = 15, shellExtension = 16;
+        bool HasValue(uint kind, string? extra = null)
+        {
+            uint length = 0;
+            return AssocQueryStringW(ignoreUnknown, kind, extension, extra, IntPtr.Zero, ref length) >= 0 && length > 1;
+        }
+        var associated = HasValue(progId) || HasValue(defaultIcon) ||
+            HasValue(shellExtension, "{000214FA-0000-0000-C000-000000000046}"); // IExtractIconW
+        lock (iconAssociations)
+        {
+            if (iconAssociations.Count < 256) iconAssociations[extension] = associated;
+        }
+        return associated;
+    }
+
     public static bool HasGenericFileIcon(string path)
     {
+        var extension = Path.GetExtension(path);
+        if (!HasIconAssociation(extension)) return true;
         var actual = FileIconIndex(path, 0);
-        if (actual == null) return false;
-        return actual == genericFileIconIndex.Value || (path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
-            && actual == genericExecutableIconIndex.Value);
+        // If the index lookup is unavailable, permit the registered provider to supply its logo.
+        return actual.HasValue && (actual == genericFileIconIndex.Value ||
+            (extension.Equals(".exe", StringComparison.OrdinalIgnoreCase) && actual == genericExecutableIconIndex.Value));
     }
 
     static int? FileIconIndex(string path, uint flags, uint attributes = FileAttributeNormal) =>

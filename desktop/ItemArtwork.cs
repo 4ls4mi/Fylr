@@ -313,8 +313,8 @@ sealed partial class FylrWindow
             IsHitTestVisible = false
         };
         var labelColor = Blend(Colors.White, ThemeColors.Parse(palette.Highlight), .60, 255).ToString();
-        var hoverColor = style == TileStyles.InkAndEnamel ? "#FFCC91" :
-            style == TileStyles.SmokedViolet ? "#D4CEFF" : "#A4FFF1";
+        var hoverColor = style == TileStyles.InkAndEnamel ? "#FFF0D9" :
+            style == TileStyles.SmokedViolet ? "#F1E9FF" : "#E2FFF9";
         Brush idleText = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : ThemeColors.TextBrush(labelColor, labelColor);
         Brush litText = SystemParameters.HighContrast ? SystemColors.HotTrackBrush : ThemeColors.TextBrush(palette.Highlight, hoverColor);
         var title = Text(entry.Name, 13, idleText, FontWeights.SemiBold);

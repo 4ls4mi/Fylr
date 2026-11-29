@@ -45,7 +45,7 @@ sealed partial class FylrWindow
             var shadow = new DropShadowEffect
             {
                 Color = LightColors(style).A, ShadowDepth = 0,
-                BlurRadius = label ? 5 : 10, Opacity = label ? .72 : .92,
+                BlurRadius = label ? 2 : 10, Opacity = label ? .40 : .92,
                 RenderingBias = RenderingBias.Performance
             };
             shadow.Freeze();

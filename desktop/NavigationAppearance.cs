@@ -55,7 +55,7 @@ sealed partial class FylrWindow
         var glyphBrush = new LinearGradientBrush(Blend(tube, Colors.White, .35, 255), secondary, 68);
         glyphBrush.Freeze();
         resources["FylrNavigationGlyph"] = contrast ? SystemColors.WindowTextBrush : glyphBrush;
-        var glow = new DropShadowEffect { Color = tube, BlurRadius = 5, Opacity = contrast || !ThemeColors.Vivid ? 0 : .63, ShadowDepth = 0 };
+        var glow = new DropShadowEffect { Color = tube, BlurRadius = 1.6, Opacity = contrast || !ThemeColors.Vivid ? 0 : .27, ShadowDepth = 0, RenderingBias = RenderingBias.Quality };
         glow.Freeze();
         resources["FylrButtonLight"] = glow;
         var sidebarGlow = new DropShadowEffect { Color = tube, BlurRadius = 3, Opacity = contrast || !ThemeColors.Vivid ? 0 : .48, ShadowDepth = 0 };
