@@ -52,7 +52,7 @@ sealed class HiddenOpenDialog : IDisposable
     public void CancelOriginal()
     {
         if (!IsActive) return;
-        var cancelButton = GetDlgItem(target.Window, CancelControlId);
+        var cancelButton = WindowsOpenDialog.FindDialogButton(target.Window, CancelControlId);
         if (cancelButton == IntPtr.Zero || !IsWindowEnabled(cancelButton) ||
             !PostMessageW(target.Window, CommandMessage, (IntPtr)CancelControlId, cancelButton)) return;
 
@@ -428,7 +428,6 @@ sealed class HiddenOpenDialog : IDisposable
     static extern int GetClassNameW(IntPtr window, StringBuilder name, int capacity);
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] static extern bool IsWindowEnabled(IntPtr window);
-    [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr window, int id);
     [DllImport("user32.dll", ExactSpelling = true)] [return: MarshalAs(UnmanagedType.Bool)]
     static extern bool PostMessageW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] static extern bool ShowWindowAsync(IntPtr window, int command);

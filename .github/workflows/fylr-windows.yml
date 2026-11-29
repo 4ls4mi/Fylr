@@ -65,6 +65,7 @@ jobs:
           "FYLR_SOURCE=$source" >> $env:GITHUB_ENV
 
       - name: Prepare Rust and check the Windows toolchain
+        id: toolchain
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -110,6 +111,43 @@ jobs:
             if ($LASTEXITCODE) { throw 'The pinned Rust toolchain could not be installed.' }
           }
           "RUSTUP_TOOLCHAIN=$toolchain" >> $env:GITHUB_ENV
+
+      - name: Verify native file dialogs and Microsoft Edge
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location -LiteralPath $env:FYLR_SOURCE
+          $output = Join-Path $env:RUNNER_TEMP 'fylr-picker-smoke'
+          dotnet build tests/FileDialogBridgeSmoke/FileDialogBridgeSmoke.csproj -c Release -r win-x64 --no-self-contained --nologo -o $output
+          if ($LASTEXITCODE) { throw 'The native file-picker checks could not be built.' }
+          & (Join-Path $output 'FileDialogBridgeSmoke.exe')
+          if ($LASTEXITCODE) { throw 'A native file-dialog bridge scenario failed.' }
+          & (Join-Path $output 'FileDialogBridgeSmoke.exe') --edge
+          if ($LASTEXITCODE) { throw 'A real Microsoft Edge picker scenario failed.' }
+
+      - name: Verify Settings layout and capture native previews
+        id: settings
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location -LiteralPath $env:FYLR_SOURCE
+          $output = Join-Path $env:RUNNER_TEMP 'fylr-settings-smoke'
+          $captures = Join-Path $env:RUNNER_TEMP 'fylr-settings-captures'
+          dotnet build tests/SettingsSmoke/SettingsSmoke.csproj -c Release -r win-x64 --no-self-contained --nologo -o $output
+          if ($LASTEXITCODE) { throw 'The native Settings checks could not be built.' }
+          & (Join-Path $output 'SettingsSmoke.exe') $captures
+          if ($LASTEXITCODE) { throw 'A native Settings layout or interaction check failed.' }
+
+      - name: Upload native Settings captures
+        if: ${{ !cancelled() && steps.settings.outcome != 'skipped' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fylr-settings-native-previews
+          path: ${{ runner.temp }}/fylr-settings-captures/*.png
+          if-no-files-found: warn
 
       - name: Build and stage the installer
         id: package

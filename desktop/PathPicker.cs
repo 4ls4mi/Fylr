@@ -55,7 +55,11 @@ sealed partial class FylrWindow
     string[]? ChooseFilesForExternalDialog(WindowsOpenDialog request)
     {
         using var hidden = HiddenOpenDialog.TryHide(request.Handle);
-        if (hidden == null) return null;
+        if (hidden == null)
+        {
+            request.ReportFailure("The native picker could not be safely hidden. Complete the request in its original window.");
+            return null;
+        }
         var original = request.OriginalName.Trim().Trim('"');
         var initialName = original.Contains('"') ? "" : Path.GetFileName(original);
         if (!ValidDownloadFileName(initialName)) initialName = "";
@@ -87,6 +91,7 @@ sealed partial class FylrWindow
         Put(content, toolbar, Dock.Top);
 
         var path = PickerField(chooseFolder || saving ? "Folder path" : "File or folder path");
+        AutomationProperties.SetAutomationId(path, "FylrPickerPath");
         path.MinWidth = 90;
         path.Margin = new Thickness(6, 0, 7, 0);
         var up = IconButton("\uE74A", "Up one folder", () => { });
@@ -108,6 +113,7 @@ sealed partial class FylrWindow
             var nameRow = Horizontal();
             nameRow.Margin = new Thickness(16, 7, 16, 2);
             filename = PickerField("File name", saveName!);
+            AutomationProperties.SetAutomationId(filename, "FylrPickerFileName");
             var nameLabel = new Label { Content = "_File name", Target = filename, Foreground = Muted, VerticalAlignment = VerticalAlignment.Center };
             nameLabel.Margin = new Thickness(0, 0, 6, 0);
             AppTypography.SetBaseSize(nameLabel, 13);
@@ -126,6 +132,7 @@ sealed partial class FylrWindow
         items.SizeChanged += (_, _) => ViewportChanged();
         items.IsVisibleChanged += (_, _) => ViewportChanged();
         AutomationProperties.SetName(items, chooseFolder ? "Folders" : "Files and folders");
+        AutomationProperties.SetAutomationId(items, "FylrPickerItems");
         var list = new DockPanel { Margin = new Thickness(10, 11, 14, 0) };
         var headings = FileDetailsHeading(sortable: false);
         Put(list, headings, Dock.Top);
@@ -167,9 +174,11 @@ sealed partial class FylrWindow
         confirm.BorderBrush = ThemeBrush("#806D5D9D");
         confirm.Padding = Box(13, 6);
         confirm.IsDefault = true;
+        AutomationProperties.SetAutomationId(confirm, "FylrPickerAccept");
         confirm.IsEnabled = false;
         Put(footer, confirm, Dock.Right);
         var cancel = PickerAction("\uE711", "Cancel", () => dialog.DialogResult = false);
+        AutomationProperties.SetAutomationId(cancel, "FylrPickerCancel");
         cancel.IsCancel = true;
         cancel.Margin = new Thickness(0, 0, 7, 0);
         Put(footer, cancel, Dock.Right);
@@ -195,6 +204,7 @@ sealed partial class FylrWindow
         UpdateViewMenu();
         Put(navigation, viewButton, Dock.Right);
         var go = IconButton("\uE72A", "Go", () => OpenPath(navigateOnly: true));
+        AutomationProperties.SetAutomationId(go, "FylrPickerGo");
         go.Margin = new Thickness(0, 0, 7, 0);
         Put(navigation, go, Dock.Right);
         Put(navigation, path);

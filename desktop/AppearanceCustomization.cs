@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -117,7 +118,7 @@ sealed partial class FylrWindow
             DisplayMemberPath = nameof(InterfaceLightingPresets.Preset.Label),
             SelectedValuePath = nameof(InterfaceLightingPresets.Preset.Id),
             SelectedValue = selected,
-            MinWidth = 154, Height = 34, Margin = new Thickness(12, 0, 0, 0),
+            MinWidth = 154, MaxWidth = 240, MinHeight = 36, Margin = new Thickness(12, 0, 0, 0),
             HorizontalAlignment = HorizontalAlignment.Right
         };
         AutomationProperties.SetName(selector, title + " design");
@@ -135,7 +136,24 @@ sealed partial class FylrWindow
             BrushOf(InterfaceLightingPresets.Find(selected).Accent), FontWeights.SemiBold);
         applied.Margin = new Thickness(0, 8, 0, 0);
         body.Children.Add(applied);
-        addCustomControls?.Invoke(body);
+        if (addCustomControls != null)
+        {
+            var fineTune = new StackPanel { Margin = new Thickness(12, 0, 12, 9) };
+            addCustomControls(fineTune);
+            var key = "interface-" + previewKind;
+            var searching = settingsSearchQuery.Length > 0;
+            var details = new Expander
+            {
+                Header = Text("Colors and effects", 12, Ink, FontWeights.SemiBold),
+                Content = fineTune, Margin = new Thickness(0, 12, 0, 0),
+                Style = (Style)FindResource("FylrSettingsExpander"),
+                IsExpanded = searching || settingsExpansion.GetValueOrDefault(key)
+            };
+            AutomationProperties.SetName(details, "Colors and effects");
+            details.Expanded += (_, _) => { if (!searching) settingsExpansion[key] = true; };
+            details.Collapsed += (_, _) => { if (!searching) settingsExpansion[key] = false; };
+            body.Children.Add(details);
+        }
         selector.SelectionChanged += (_, _) =>
         {
             if (selector.SelectedItem is not InterfaceLightingPresets.Preset preset || preset.Id == selected) return;
@@ -220,7 +238,7 @@ sealed partial class FylrWindow
         caption.VerticalAlignment = VerticalAlignment.Center;
         DockPanel.SetDock(caption, Dock.Left);
         row.Children.Add(caption);
-        var picker = new ComboBox { MinWidth = 126, Height = 30, HorizontalAlignment = HorizontalAlignment.Right };
+        var picker = new ComboBox { MinWidth = 150, MaxWidth = 210, MinHeight = 34, HorizontalAlignment = HorizontalAlignment.Right };
         foreach (var (name, hex) in choices)
             picker.Items.Add(new ComboBoxItem { Content = name, Tag = hex });
         if (!string.IsNullOrWhiteSpace(current) && !choices.Any(item => item.Item2.Equals(current, StringComparison.OrdinalIgnoreCase)))
@@ -248,7 +266,7 @@ sealed partial class FylrWindow
         {
             ItemsSource = new[] { "Rounded", "Square", "Pill" },
             SelectedItem = prefs.ButtonShape,
-            MinWidth = 126, Height = 30, HorizontalAlignment = HorizontalAlignment.Right
+            MinWidth = 150, MaxWidth = 210, MinHeight = 34, HorizontalAlignment = HorizontalAlignment.Right
         };
         AutomationProperties.SetName(picker, "Button shape");
         picker.SelectionChanged += (_, _) =>
@@ -273,7 +291,7 @@ sealed partial class FylrWindow
         {
             Background = dark, BorderBrush = BrushOf("#35414C"), BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(7), Padding = new Thickness(7),
-            Height = 70, Margin = new Thickness(0, 7, 0, 0), ClipToBounds = true
+            MinHeight = 88, Margin = new Thickness(0, 7, 0, 0), ClipToBounds = true
         };
 
         if (kind == "sidebar")
@@ -385,14 +403,69 @@ sealed partial class FylrWindow
         ApplyInterfacePresetChange();
     }
 
-    partial void FillAppearanceOptions(StackPanel appearance)
-    {
-        var presets = new Grid { Margin = new Thickness(0, 0, 0, 12) };
-        for (var column = 0; column < 3; column++)
-            presets.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+    string interfaceSettingsArea = "sidebar";
 
-        var sidebar = InterfacePresetOptions("Left sidebar",
-            "Controls navigation icons, labels, selected rows and hover lighting. Each control below can override its preset color.",
+    FrameworkElement InterfaceAppearanceOptions()
+    {
+        var body = new StackPanel();
+        var choices = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) };
+        var host = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        var buttons = new System.Collections.Generic.List<(string Area, Button Button)>();
+        foreach (var (area, label, icon) in new[]
+        {
+            ("sidebar", "Left sidebar", "\uE8A7"), ("buttons", "Buttons", "\uE8B9"), ("text", "Text", "\uE8D2")
+        })
+        {
+            var choose = ButtonFor(Inline(icon, label, Ink, 12), () => { interfaceSettingsArea = area; ShowArea(); });
+            choose.Style = (Style)FindResource("FylrSettingsSectionButton");
+            choose.Margin = new Thickness(0, 0, 6, 6);
+            AutomationProperties.SetName(choose, label + " customization");
+            choices.Children.Add(choose);
+            buttons.Add((area, choose));
+        }
+        body.Children.Add(choices);
+        body.Children.Add(host);
+        if (settingsSearchQuery.Contains("sidebar", StringComparison.OrdinalIgnoreCase) ||
+            settingsSearchQuery.Contains("icon", StringComparison.OrdinalIgnoreCase)) interfaceSettingsArea = "sidebar";
+        else if (settingsSearchQuery.Contains("button", StringComparison.OrdinalIgnoreCase) ||
+            settingsSearchQuery.Contains("pressed", StringComparison.OrdinalIgnoreCase) ||
+            settingsSearchQuery.Contains("shape", StringComparison.OrdinalIgnoreCase)) interfaceSettingsArea = "buttons";
+        else if (settingsSearchQuery.Contains("text", StringComparison.OrdinalIgnoreCase) ||
+            settingsSearchQuery.Contains("shadow", StringComparison.OrdinalIgnoreCase)) interfaceSettingsArea = "text";
+        ShowArea();
+        return body;
+
+        void ShowArea()
+        {
+            foreach (var (area, choose) in buttons) NeonChrome.SetSelected(choose, area == interfaceSettingsArea);
+            host.Content = SettingsBody(InterfaceAreaOptions(interfaceSettingsArea));
+        }
+    }
+
+    Border InterfaceAreaOptions(string area) => area switch
+    {
+        "buttons" => InterfacePresetOptions("Buttons", "Toolbar and command-button appearance.",
+            prefs.ButtonPreset, "buttons", SetButtonPreset, controls =>
+            {
+                controls.Children.Add(ButtonShapeRow());
+                controls.Children.Add(ColorChoiceRow("Hover color", prefs.ButtonHoverColor, value =>
+                { prefs.ButtonHoverColor = value; Save(); ApplyInterfacePresetChange(); }));
+                controls.Children.Add(ColorChoiceRow("Pressed color", prefs.ButtonPressedColor, value =>
+                { prefs.ButtonPressedColor = value; Save(); ApplyInterfacePresetChange(); }));
+                controls.Children.Add(Toggle("Glow", prefs.ButtonGlow, value =>
+                { prefs.ButtonGlow = value; ApplyInterfacePresetChange(); }));
+            }),
+        "text" => InterfacePresetOptions("Text", "Text color, highlights and shadow.",
+            prefs.TextPreset, "text", SetTextPreset, controls =>
+            {
+                controls.Children.Add(ColorChoiceRow("Text color", prefs.FontColor, value =>
+                { prefs.FontColor = value; Save(); ApplyInterfacePresetChange(); }));
+                controls.Children.Add(ColorChoiceRow("Highlight color", prefs.TextHighlightColor, value =>
+                { prefs.TextHighlightColor = value; Save(); ApplyInterfacePresetChange(); }));
+                controls.Children.Add(Toggle("Shadow", prefs.TextShadow, value =>
+                { prefs.TextShadow = value; ApplyInterfacePresetChange(); }));
+            }),
+        _ => InterfacePresetOptions("Left sidebar", "Navigation icons, labels and selection lighting.",
             prefs.SidebarPreset, "sidebar", SetSidebarPreset, controls =>
             {
                 controls.Children.Add(ColorChoiceRow("Icon color", prefs.SidebarIconColor, value =>
@@ -405,70 +478,35 @@ sealed partial class FylrWindow
                 { prefs.SidebarSelectedColor = value; Save(); ApplyInterfacePresetChange(); }));
                 controls.Children.Add(Toggle("Glow", prefs.SidebarGlow, value =>
                 { prefs.SidebarGlow = value; ApplyInterfacePresetChange(); }));
-            });
-        sidebar.Margin = new Thickness(0, 0, 8, 0);
-        Grid.SetColumn(sidebar, 0);
-        presets.Children.Add(sidebar);
+            })
+    };
 
-        var buttons = InterfacePresetOptions("Buttons",
-            "Controls toolbar and command buttons. Window controls keep their own amber, mint and coral function colors.",
-            prefs.ButtonPreset, "buttons", SetButtonPreset, controls =>
-            {
-                controls.Children.Add(ButtonShapeRow());
-                controls.Children.Add(ColorChoiceRow("Hover", prefs.ButtonHoverColor, value =>
-                { prefs.ButtonHoverColor = value; Save(); ApplyInterfacePresetChange(); }));
-                controls.Children.Add(ColorChoiceRow("Pressed", prefs.ButtonPressedColor, value =>
-                { prefs.ButtonPressedColor = value; Save(); ApplyInterfacePresetChange(); }));
-                controls.Children.Add(Toggle("Glow", prefs.ButtonGlow, value =>
-                { prefs.ButtonGlow = value; ApplyInterfacePresetChange(); }));
-            });
-        buttons.Margin = new Thickness(4, 0, 4, 0);
-        Grid.SetColumn(buttons, 1);
-        presets.Children.Add(buttons);
-
-        var text = InterfacePresetOptions("Text",
-            "Controls filenames, headings, metadata and text highlights. Font selection is included below.",
-            prefs.TextPreset, "text", SetTextPreset, controls =>
-            {
-                controls.Children.Add(AppFontSetting());
-                controls.Children.Add(ColorChoiceRow("Color", prefs.FontColor, value =>
-                { prefs.FontColor = value; Save(); ApplyInterfacePresetChange(); }));
-                controls.Children.Add(ColorChoiceRow("Highlight", prefs.TextHighlightColor, value =>
-                { prefs.TextHighlightColor = value; Save(); ApplyInterfacePresetChange(); }));
-                controls.Children.Add(Toggle("Shadow", prefs.TextShadow, value =>
-                { prefs.TextShadow = value; ApplyInterfacePresetChange(); }));
-            });
-        text.Margin = new Thickness(8, 0, 0, 0);
-        Grid.SetColumn(text, 2);
-        presets.Children.Add(text);
-        appearance.Children.Add(presets);
-        appearance.Children.Add(WindowControlsPreview());
-
-        var highlights = new StackPanel();
-        highlights.Children.Add(Toggle("Vivid file and folder artwork", prefs.VividHighlights, value =>
+    FrameworkElement FileArtworkEffectsOptions()
+    {
+        var controls = new StackPanel();
+        controls.Children.Add(Toggle("Vivid file and folder artwork", prefs.VividHighlights, value =>
         {
             prefs.VividHighlights = value;
             ApplyToBrowsers(window => window.ApplyAccentAppearance());
         }));
-        highlights.Children.Add(Toggle("Animate highlights", prefs.AnimatedHighlights, value =>
+        controls.Children.Add(Toggle("Animate highlights", prefs.AnimatedHighlights, value =>
         {
             prefs.AnimatedHighlights = value;
             Application.Current.Resources["FylrAnimateHighlights"] = value;
         }));
-        appearance.Children.Add(SettingCard("File and folder effects", "These effects no longer override sidebar, button or text customization.", highlights));
+        return controls;
+    }
 
-        var soundControls = new WrapPanel();
-        soundControls.Children.Add(Toggle("Interface sounds", prefs.InterfaceSounds, value =>
+    FrameworkElement InterfaceSoundOptions()
+    {
+        var controls = new WrapPanel();
+        controls.Children.Add(Toggle("Interface sounds", prefs.InterfaceSounds, value =>
         {
             prefs.InterfaceSounds = value;
             if (value) PlayFeedback(FeedbackCue.Click);
         }));
-        soundControls.Children.Add(Capsule("\\uE768", "Test sound", () => PlayFeedback(FeedbackCue.Click)));
-        appearance.Children.Add(SettingCard("Interface sounds", "Hear feedback for hover, clicks, copy, paste, delete and confirmations.", soundControls));
-        appearance.Children.Add(BackgroundEffectsOptions());
-        appearance.Children.Add(HomeBannerOptions());
-        FillIconAndPreviewOptions(appearance);
-        FillTooltipOptions(appearance);
+        controls.Children.Add(Capsule("\uE768", "Test sound", () => PlayFeedback(FeedbackCue.Click)));
+        return controls;
     }
 
     Border BackgroundEffectsOptions()

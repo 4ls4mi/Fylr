@@ -388,4 +388,207 @@
             </Setter.Value>
         </Setter>
     </Style>
+    <!-- These controls are scoped to SettingsPage; applying a preset still controls the app. -->
+    <Style x:Key="FylrSettingsSectionButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="MinHeight" Value="36"/>
+        <Setter Property="Padding" Value="11,8"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="HorizontalContentAlignment" Value="Left"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Face" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="6">
+                        <Grid>
+                            <Border x:Name="Marker" Width="3" Margin="0,7" CornerRadius="1.5" HorizontalAlignment="Left" Background="{DynamicResource FylrThemeMenuAccent}" Visibility="Collapsed"/>
+                            <ContentPresenter Margin="{TemplateBinding Padding}" VerticalAlignment="Center" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" RecognizesAccessKey="True"/>
+                        </Grid>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="fylr:NeonChrome.Selected" Value="True">
+                            <Setter TargetName="Face" Property="Background" Value="{DynamicResource FylrFieldFill}"/>
+                            <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource FylrPanelEdge}"/>
+                            <Setter TargetName="Marker" Property="Visibility" Value="Visible"/>
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Face" Property="Background" Value="{DynamicResource FylrFieldFill}"/>
+                            <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource FylrThemeMenuAccent}"/>
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource FylrThemeMenuAccent}"/>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True"><Setter TargetName="Face" Property="Opacity" Value=".75"/></Trigger>
+                        <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Face" Property="Opacity" Value=".45"/></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="FylrSettingsExpander" TargetType="Expander">
+        <Setter Property="Foreground" Value="{DynamicResource FylrThemeText}"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Expander">
+                    <Border BorderBrush="{DynamicResource FylrPanelEdge}" BorderThickness="1" CornerRadius="8" Background="{DynamicResource FylrFieldFill}">
+                        <StackPanel>
+                            <ToggleButton Content="{TemplateBinding Header}" HorizontalContentAlignment="Stretch" FocusVisualStyle="{x:Null}"
+                                          AutomationProperties.Name="{Binding Path=(AutomationProperties.Name), RelativeSource={RelativeSource TemplatedParent}}"
+                                          IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border x:Name="HeaderEdge" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="7" Padding="13,11">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="22"/></Grid.ColumnDefinitions>
+                                                <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                                                <Path x:Name="Arrow" Grid.Column="1" Data="M 2,1 L 6,5 L 2,9" Stroke="{DynamicResource FylrThemeMenuAccent}" StrokeThickness="1.5" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                            </Grid>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsChecked" Value="True"><Setter TargetName="Arrow" Property="Data" Value="M 1,2 L 5,6 L 9,2"/></Trigger>
+                                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="HeaderEdge" Property="BorderBrush" Value="{DynamicResource FylrThemeMenuEdge}"/></Trigger>
+                                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="HeaderEdge" Property="BorderBrush" Value="{DynamicResource FylrThemeMenuAccent}"/></Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+                            <ContentPresenter x:Name="Body" ContentSource="Content" Visibility="Collapsed" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
+                        </StackPanel>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsExpanded" Value="True"><Setter TargetName="Body" Property="Visibility" Value="Visible"/></Trigger>
+                        <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".45"/></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="FylrSettingsComboBox" TargetType="ComboBox">
+        <Setter Property="Foreground" Value="{DynamicResource FylrThemeText}"/>
+        <Setter Property="Background" Value="{DynamicResource FylrThemeMenuFill}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource FylrFieldEdge}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="Padding" Value="10,7,30,7"/>
+        <Setter Property="MinHeight" Value="34"/>
+        <Setter Property="FontFamily" Value="{DynamicResource FylrAppFontFamily}"/>
+        <Setter Property="fylr:AppTypography.BaseSize" Value="12"/>
+        <Setter Property="MaxDropDownHeight" Value="320"/>
+        <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+        <Setter Property="ItemContainerStyle">
+            <Setter.Value>
+                <Style TargetType="ComboBoxItem">
+                    <Setter Property="Foreground" Value="{DynamicResource FylrThemeText}"/>
+                    <Setter Property="Padding" Value="9,7"/>
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="ComboBoxItem">
+                                <Border x:Name="Item" Padding="{TemplateBinding Padding}" CornerRadius="4" Background="Transparent" BorderThickness="1" BorderBrush="Transparent">
+                                    <ContentPresenter RecognizesAccessKey="True"/>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsSelected" Value="True"><Setter TargetName="Item" Property="Background" Value="{DynamicResource FylrItemSelected}"/></Trigger>
+                                    <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Item" Property="BorderBrush" Value="{DynamicResource FylrThemeMenuAccent}"/></Trigger>
+                                    <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Item" Property="Opacity" Value=".45"/></Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
+            </Setter.Value>
+        </Setter>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ComboBox">
+                    <Grid x:Name="Root" SnapsToDevicePixels="True">
+                        <ToggleButton x:Name="OpenList" Focusable="False" ClickMode="Press" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                                      IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                            <ToggleButton.Template>
+                                <ControlTemplate TargetType="ToggleButton"><Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6"/></ControlTemplate>
+                            </ToggleButton.Template>
+                        </ToggleButton>
+                        <ContentPresenter Margin="{TemplateBinding Padding}" VerticalAlignment="Center" IsHitTestVisible="False" Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" ContentStringFormat="{TemplateBinding SelectionBoxItemStringFormat}"/>
+                        <Path Data="M 1,1 L 5,5 L 9,1" Stroke="{DynamicResource FylrThemeMenuAccent}" StrokeThickness="1.5" Margin="0,0,10,0" HorizontalAlignment="Right" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                        <Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}" Focusable="False" Placement="Bottom" PlacementTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}" AllowsTransparency="True">
+                            <Border Background="{DynamicResource FylrThemeMenuFill}" BorderBrush="{DynamicResource FylrThemeMenuEdge}" BorderThickness="1" CornerRadius="6" Padding="4" MinWidth="{Binding ActualWidth, ElementName=Root}">
+                                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" CanContentScroll="True" MaxHeight="{TemplateBinding MaxDropDownHeight}">
+                                    <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/>
+                                </ScrollViewer>
+                            </Border>
+                        </Popup>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="OpenList" Property="BorderBrush" Value="{DynamicResource FylrThemeMenuAccent}"/></Trigger>
+                        <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="OpenList" Property="BorderBrush" Value="{DynamicResource FylrThemeMenuAccent}"/></Trigger>
+                        <Trigger Property="IsDropDownOpen" Value="True"><Setter TargetName="OpenList" Property="BorderBrush" Value="{DynamicResource FylrThemeMenuAccent}"/></Trigger>
+                        <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Root" Property="Opacity" Value=".45"/></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="FylrSettingsRadioButton" TargetType="RadioButton">
+        <Setter Property="Foreground" Value="{DynamicResource FylrThemeText}"/>
+        <Setter Property="Padding" Value="9,7"/>
+        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                    <Border x:Name="Face" Background="Transparent" BorderBrush="{DynamicResource FylrFieldEdge}" BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="20"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <Ellipse Width="12" Height="12" Stroke="{DynamicResource FylrThemeMenuAccent}" StrokeThickness="1" VerticalAlignment="Center"/>
+                            <Ellipse x:Name="Mark" Width="6" Height="6" Fill="{DynamicResource FylrThemeMenuAccent}" VerticalAlignment="Center" Visibility="Collapsed"/>
+                            <ContentPresenter Grid.Column="1" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                        </Grid>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Mark" Property="Visibility" Value="Visible"/>
+                            <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource FylrThemeMenuAccent}"/>
+                            <Setter TargetName="Face" Property="Background" Value="{DynamicResource FylrThemeMenuFill}"/>
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource FylrThemeMenuAccent}"/></Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource FylrThemeMenuAccent}"/></Trigger>
+                        <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Face" Property="Opacity" Value=".45"/></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="FylrSettingsSliderTrack" TargetType="RepeatButton">
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RepeatButton"><Border Height="3" Background="{TemplateBinding Background}" CornerRadius="1.5" VerticalAlignment="Center"/></ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key="FylrSettingsSlider" TargetType="Slider">
+        <Setter Property="MinHeight" Value="28"/>
+        <Setter Property="IsMoveToPointEnabled" Value="True"/>
+        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Slider">
+                    <Grid Margin="1,0" Background="Transparent">
+                        <Border x:Name="FocusRing" BorderBrush="Transparent" BorderThickness="1" CornerRadius="5"/>
+                        <Track x:Name="PART_Track" Margin="5,0" Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}" IsDirectionReversed="{TemplateBinding IsDirectionReversed}"
+                               Value="{Binding Value, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                            <Track.DecreaseRepeatButton><RepeatButton Command="{x:Static Slider.DecreaseLarge}" Style="{StaticResource FylrSettingsSliderTrack}" Background="{DynamicResource FylrThemeMenuAccent}"/></Track.DecreaseRepeatButton>
+                            <Track.Thumb>
+                                <Thumb Width="13" Height="19">
+                                    <Thumb.Template><ControlTemplate TargetType="Thumb">
+                                        <Border x:Name="Handle" Background="{DynamicResource FylrThemeText}" BorderBrush="{DynamicResource FylrThemeMenuAccent}" BorderThickness="1" CornerRadius="6"/>
+                                        <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Handle" Property="Background" Value="{DynamicResource FylrThemeMenuAccent}"/></Trigger></ControlTemplate.Triggers>
+                                    </ControlTemplate></Thumb.Template>
+                                </Thumb>
+                            </Track.Thumb>
+                            <Track.IncreaseRepeatButton><RepeatButton Command="{x:Static Slider.IncreaseLarge}" Style="{StaticResource FylrSettingsSliderTrack}" Background="{DynamicResource FylrFieldEdge}"/></Track.IncreaseRepeatButton>
+                        </Track>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="FocusRing" Property="BorderBrush" Value="{DynamicResource FylrThemeMenuAccent}"/></Trigger>
+                        <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".45"/></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
 </ResourceDictionary>

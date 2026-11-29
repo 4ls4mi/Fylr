@@ -10,25 +10,22 @@ namespace Fylr;
 
 sealed partial class FylrWindow
 {
-    StackPanel SettingsPage()
+    FrameworkElement FileDisplayOptions()
     {
-        var page = PageBody();
-        page.Children.Add(SettingCard("Updates", $"Version {UpdateChannel.CurrentVersion.ToString(3)}", UpdateSettingsOptions()));
-        page.Children.Add(SettingCard("Startup and system tray", "", StartupAndTrayOptions()));
-
-        page.Children.Add(FolderDefaultOptions());
-
         var switches = new StackPanel();
         switches.Children.Add(Toggle("Group files by type", prefs.Group, value => prefs.Group = value));
         switches.Children.Add(Toggle("Show hidden items", prefs.Hidden, value => prefs.Hidden = value));
         switches.Children.Add(Toggle("Show the selected item’s preview", IsPreviewPaneEnabled, SetPreviewPane));
         switches.Children.Add(Toggle("Expand user directories on Home", prefs.Directories, value => prefs.Directories = value));
         switches.Children.Add(Toggle("Give file cards more space", prefs.WiderItems, value => prefs.WiderItems = value));
-        page.Children.Add(SettingCard("File display", "", switches));
+        return switches;
+    }
 
-        var tabSettings = new StackPanel();
-        tabSettings.Children.Add(Toggle("Reopen my tabs at startup", prefs.RestoreTabs, value => prefs.RestoreTabs = value));
-        tabSettings.Children.Add(Toggle("Bold the active tab title", prefs.BoldActiveTab, value => { prefs.BoldActiveTab = value; RenderTabs(); }));
+    FrameworkElement TabSettingsOptions()
+    {
+        var options = new StackPanel();
+        options.Children.Add(Toggle("Reopen my tabs at startup", prefs.RestoreTabs, value => prefs.RestoreTabs = value));
+        options.Children.Add(Toggle("Bold the active tab title", prefs.BoldActiveTab, value => { prefs.BoldActiveTab = value; RenderTabs(); }));
         var lastTab = Capsule("\uE8CB", "When closing the last tab · " + prefs.LastTab, () => { });
         lastTab.HorizontalAlignment = HorizontalAlignment.Left;
         SetDropdown(lastTab, new[] { "Go to Home", "Create a new Home tab", "Close window" }.Select(choice => CheckedMenu(choice, prefs.LastTab == choice, () =>
@@ -37,27 +34,29 @@ sealed partial class FylrWindow
             Save();
             RenderContent();
         })));
-        tabSettings.Children.Add(lastTab);
-        page.Children.Add(SettingCard("Tabs and workspaces", "", tabSettings));
+        options.Children.Add(lastTab);
+        return options;
+    }
 
-        var searchSettings = new StackPanel();
-        searchSettings.Children.Add(Toggle("Include files", prefs.SearchFiles, value => prefs.SearchFiles = value));
-        searchSettings.Children.Add(Toggle("Include folders", prefs.SearchFolders, value => prefs.SearchFolders = value));
-        searchSettings.Children.Add(Toggle("Exact names only", prefs.SearchExact, value => prefs.SearchExact = value));
-        searchSettings.Children.Add(Toggle("Allow small typos", prefs.SearchTypos, value => prefs.SearchTypos = value));
-        searchSettings.Children.Add(Toggle("Refresh the index every hour", prefs.SearchAutoRefresh, value => prefs.SearchAutoRefresh = value));
-        var searchButtons = new WrapPanel();
-        var exclusions = Capsule("\uE721", "Edit excluded paths", () =>
+    FrameworkElement GlobalSearchSettings()
+    {
+        var options = new StackPanel();
+        options.Children.Add(Toggle("Include files", prefs.SearchFiles, value => prefs.SearchFiles = value));
+        options.Children.Add(Toggle("Include folders", prefs.SearchFolders, value => prefs.SearchFolders = value));
+        options.Children.Add(Toggle("Exact names only", prefs.SearchExact, value => prefs.SearchExact = value));
+        options.Children.Add(Toggle("Allow small typos", prefs.SearchTypos, value => prefs.SearchTypos = value));
+        options.Children.Add(Toggle("Refresh the index every hour", prefs.SearchAutoRefresh, value => prefs.SearchAutoRefresh = value));
+        var actions = new WrapPanel();
+        actions.Children.Add(Capsule("\uE721", "Edit excluded paths", () =>
         {
             var value = Prompt("Exclude paths from search", "Enter patterns separated by a semicolon. Example: *\\Temp\\*", string.Join("; ", prefs.SearchExclusions));
             if (value == null) return;
             prefs.SearchExclusions = value.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
             Save();
             RenderContent();
-        });
-        searchButtons.Children.Add(exclusions);
-        searchButtons.Children.Add(Capsule("\uE72C", "Rescan drives", () => { ScheduleIndexRefresh(); Notify("The drive index will refresh shortly."); }));
-        searchButtons.Children.Add(Capsule("\uE8CB", $"Result limit · {prefs.SearchLimit:N0}", () =>
+        }));
+        actions.Children.Add(Capsule("\uE72C", "Rescan drives", () => { ScheduleIndexRefresh(); Notify("The drive index will refresh shortly."); }));
+        actions.Children.Add(Capsule("\uE8CB", $"Result limit · {prefs.SearchLimit:N0}", () =>
         {
             var result = Prompt("Search result limit", "Choose a whole number from 25 to 5,000.", prefs.SearchLimit.ToString());
             if (result == null) return;
@@ -66,10 +65,12 @@ sealed partial class FylrWindow
             Save();
             RenderContent();
         }));
-        searchSettings.Children.Add(searchButtons);
-        page.Children.Add(SettingCard("Global search", prefs.SearchExclusions.Count == 0 ? "Search indexed files and folders." : $"{prefs.SearchExclusions.Count} excluded path pattern(s).", searchSettings));
-        page.Children.Add(PreferenceBackupOptions());
+        options.Children.Add(actions);
+        return options;
+    }
 
+    FrameworkElement IncludedExtensionsOptions()
+    {
         var extensions = new WrapPanel();
         foreach (var label in new[] { "Archive tools", "Quick view", "Print", "LAN sharing", "Favourites", "Tags", "Windows shell actions" })
         {
@@ -77,16 +78,11 @@ sealed partial class FylrWindow
             feature.Margin = new Thickness(0, 0, 7, 6);
             extensions.Children.Add(feature);
         }
-        page.Children.Add(SettingCard("Included extensions", "Available in your file context menu.", extensions));
+        return extensions;
+    }
 
-        var appearance = new StackPanel();
-        var appearanceHeading = Text("Customization", 21, Ink, FontWeights.SemiBold);
-        appearanceHeading.Margin = new Thickness(0, 13, 0, 11);
-        appearance.Children.Add(appearanceHeading);
-        appearance.Children.Add(TileStyleOptions());
-        appearance.Children.Add(PartitionStyleOptions());
-        FillThemeColors(appearance);
-
+    FrameworkElement WindowMaterialOptions()
+    {
         var materials = new WrapPanel();
         foreach (var material in Materials)
         {
@@ -104,14 +100,28 @@ sealed partial class FylrWindow
             button.Padding = Box(12, 7);
             materials.Children.Add(button);
         }
-        var materialHelp = !DesktopEffectsEnabled ? "Windows transparency effects are currently unavailable."
-            : "Graphite adds fine grain over smoky charcoal. Frosted adds a cool, translucent glass finish. Acrylic, Translucent, Blur, and Glass blend with the desktop. Mica uses your wallpaper.";
-        appearance.Children.Add(SettingCard("Window material", materialHelp, materials));
-        var backgroundRow = new WrapPanel();
-        backgroundRow.Children.Add(Capsule("\uEB9F", "Choose image or video", ChooseBackground));
+        var options = new StackPanel();
+        var materialHelp = Text(!DesktopEffectsEnabled ? "Windows transparency effects are currently unavailable."
+            : "Graphite adds fine grain over smoky charcoal. Frosted adds a cool, translucent glass finish. Acrylic, Translucent, Blur, and Glass blend with the desktop. Mica uses your wallpaper.", 12, Muted);
+        materialHelp.TextWrapping = TextWrapping.Wrap;
+        materialHelp.Margin = new Thickness(0, 0, 0, 10);
+        options.Children.Add(materialHelp);
+        options.Children.Add(materials);
+        return options;
+    }
+
+    FrameworkElement BackgroundSettingsOptions()
+    {
+        var controls = new StackPanel();
+        var selected = Text(prefs.Background.Length > 0 ? Path.GetFileName(prefs.Background) : "No background selected", 12, Muted);
+        selected.TextWrapping = TextWrapping.Wrap;
+        selected.Margin = new Thickness(0, 0, 0, 8);
+        controls.Children.Add(selected);
+        var actions = new WrapPanel();
+        actions.Children.Add(Capsule("\uEB9F", "Choose image or video", ChooseBackground));
         if (prefs.Background.Length > 0)
         {
-            backgroundRow.Children.Add(Capsule("\uE711", "Clear background", () =>
+            actions.Children.Add(Capsule("\uE711", "Clear background", () =>
             {
                 prefs.Background = "";
                 Save();
@@ -119,14 +129,11 @@ sealed partial class FylrWindow
                 RenderContent();
             }));
         }
-        appearance.Children.Add(SettingCard("Background", prefs.Background.Length > 0 ? Path.GetFileName(prefs.Background) : "Choose one image or looping video for every page.", backgroundRow));
-        FillAppearanceOptions(appearance);
-        page.Children.Add(appearance);
-        return page;
+        controls.Children.Add(actions);
+        return controls;
     }
 
     partial void FillThemeColors(StackPanel appearance);
-    partial void FillAppearanceOptions(StackPanel appearance);
 
     void OpenSettings()
     {
@@ -149,6 +156,7 @@ sealed partial class FylrWindow
         control.Margin = new Thickness(0, 12, 0, 0);
         group.Children.Add(control);
         var card = Pill(group, Surface, 12, new Thickness(16), Edge);
+        card.Tag = new SettingsCardContent(title, subtitle, control);
         card.SetResourceReference(Border.BorderBrushProperty, "FylrPanelEdge");
         card.Margin = new Thickness(0, 0, 0, 11);
         return card;

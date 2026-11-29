@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -7,6 +8,8 @@ using System.Threading;
 using System.Windows.Automation;
 
 namespace Fylr;
+
+sealed record FileDialogInspection(WindowsOpenDialog? Dialog, string Reason);
 
 sealed record WindowsOpenDialog(IntPtr Handle, uint Thread, uint Process, IntPtr OpenButton, int[] RuntimeId,
     string? InitialDirectory, string[] Extensions, bool AllowMultiple, string OriginalName, string ActionLabel)
@@ -21,6 +24,9 @@ sealed record WindowsOpenDialog(IntPtr Handle, uint Thread, uint Process, IntPtr
     const int FileTypeControlId = 1136;
     const int AddressToolbarId = 1001;
     const int AncestorRoot = 2;
+
+    public string? FailureReason { get; private set; }
+    public void ReportFailure(string reason) => FailureReason = reason;
 
     public bool IsAvailable => GetDialogThread(Handle) == Thread &&
         GetWindowThreadProcessId(Handle, out var process) == Thread && process == Process;
@@ -50,38 +56,87 @@ sealed record WindowsOpenDialog(IntPtr Handle, uint Thread, uint Process, IntPtr
         catch (Exception error) when (AutomationFailure(error)) { }
     }
 
-    public static WindowsOpenDialog? Inspect(IntPtr window, uint thread)
+    public static WindowsOpenDialog? Inspect(IntPtr window, uint thread) => InspectWithStatus(window, thread).Dialog;
+
+    public static FileDialogInspection InspectWithStatus(IntPtr window, uint thread)
     {
         try
         {
-            if (GetForegroundWindow() != window || GetDialogThread(window) != thread ||
-                GetDlgItem(window, OpenControlId) == IntPtr.Zero || GetDlgItem(window, CancelControlId) == IntPtr.Zero) return null;
-            var (toolbar, shellView) = FindShellWindows(window);
+            if (GetForegroundWindow() != window || GetDialogThread(window) != thread)
+                return new(null, "The dialog is no longer ready or in the foreground.");
+            var parts = FindNativeParts(window);
+            if (parts.Button == IntPtr.Zero || parts.Cancel == IntPtr.Zero)
+                return new(null, "The standard file-dialog actions are unavailable.");
             // This bridge handles native file choosers, not arbitrary dialogs with an OK button.
             // Folder-only pickers and custom application pickers remain with their original app.
-            if (shellView == IntPtr.Zero) return null;
+            if (!parts.HasShellView)
+                return new(null, "This window does not expose a standard Windows file view.");
+            if (parts.NameEdit == IntPtr.Zero)
+                return new(null, "The native file-name field is unavailable.");
             var root = AutomationElement.FromHandle(window);
-            if (GetControls(root, window) is not { } controls) return null;
+            if (GetControls(window, parts) is not { } controls)
+                return new(null, "Windows did not allow access to the file-name field.");
             GetWindowThreadProcessId(window, out var process);
-            var address = (FindNative(toolbar, "1001", ControlType.ToolBar) ?? Find(root, "1001", ControlType.ToolBar))?.Current.Name;
-            var directory = ReadFolder(address);
-            var type = FindNative(GetDlgItem(window, FileTypeControlId), "1136", ControlType.ComboBox) ??
-                Find(root, "1136", ControlType.ComboBox);
-            if (type == null) return null;
-            var filter = type.TryGetCurrentPattern(SelectionPattern.Pattern, out var selectedType) ?
-                ((SelectionPattern)selectedType).Current.GetSelection().FirstOrDefault()?.Current.Name : null;
-            var fileList = FindFileList(shellView);
-            if (fileList == null) return null;
-            var multiple = fileList.TryGetCurrentPattern(SelectionPattern.Pattern, out var selection) &&
-                ((SelectionPattern)selection).Current.CanSelectMultiple;
+            // Chromium can request an unfiltered IFileOpenDialog. A filter combo, an address,
+            // and a particular list provider are optional metadata, never recognition gates.
+            var directory = Optional(() => ReadFolder(FromNative(parts.Toolbar)?.Current.Name));
+            var filter = Optional(() => SelectedFilter(FromNative(parts.FileType) ?? Find(root, "1136", ControlType.ComboBox)));
+            var multiple = Optional(() => CanSelectMultiple(FindFileList(parts.ShellView, root)));
             var caption = FromNative(controls.Button)?.Current.Name;
             // Keep the caller's label; it can be translated or customized to Upload/Attach/etc.
             // Open and Save have the same controls. The original dialog retains its mode and validation.
             var action = string.IsNullOrWhiteSpace(caption) ? "Choose" : caption.Replace("&", "").Trim();
-            return new WindowsOpenDialog(window, thread, process, controls.Button, root.GetRuntimeId(),
-                directory, FileExtensions(filter), multiple, controls.Name.Current.Value, action);
+            return new(new WindowsOpenDialog(window, thread, process, controls.Button, root.GetRuntimeId(),
+                directory, FileExtensions(filter), multiple, controls.Name.Current.Value, action), "Recognized a native Windows file dialog.");
         }
-        catch (Exception error) when (AutomationFailure(error)) { return null; }
+        catch (Exception error) when (AutomationFailure(error))
+        {
+            // Do not include exception messages, titles, filenames, URLs or user paths in diagnostics.
+            return new(null, "Windows file-dialog controls are not accessible (" + error.GetType().Name + ").");
+        }
+    }
+
+    public static string ApplicationName(IntPtr window)
+    {
+        GetWindowThreadProcessId(window, out var id);
+        try
+        {
+            using var process = System.Diagnostics.Process.GetProcessById((int)id);
+            return process.ProcessName.ToLowerInvariant() switch
+            {
+                "msedge" => "Microsoft Edge", "chrome" => "Google Chrome", "firefox" => "Firefox",
+                "brave" => "Brave", "vivaldi" => "Vivaldi", "opera" => "Opera", _ => "Application"
+            };
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        { return "Application"; }
+    }
+
+    static T? Optional<T>(Func<T> read)
+    {
+        try { return read(); }
+        catch (Exception error) when (AutomationFailure(error)) { return default; }
+    }
+
+    static string? SelectedFilter(AutomationElement? type) =>
+        type != null && type.TryGetCurrentPattern(SelectionPattern.Pattern, out var selected)
+            ? ((SelectionPattern)selected).Current.GetSelection().FirstOrDefault()?.Current.Name : null;
+
+    static bool CanSelectMultiple(AutomationElement? list) =>
+        list != null && list.TryGetCurrentPattern(SelectionPattern.Pattern, out var selection) &&
+        ((SelectionPattern)selection).Current.CanSelectMultiple;
+
+    internal FileDialogInspection Revalidate()
+    {
+        try
+        {
+            if (IsForeground && RuntimeId.SequenceEqual(AutomationElement.FromHandle(Handle).GetRuntimeId()) &&
+                GetControls(Handle, FindNativeParts(Handle)) is { } controls && controls.Button == OpenButton &&
+                controls.Name.Current.Value == OriginalName && IsForeground)
+                return new(this, "Recognized a native Windows file dialog.");
+        }
+        catch (Exception error) when (AutomationFailure(error)) { }
+        return new(null, "The original file dialog changed while Windows was responding.");
     }
 
     public bool Submit(string[] files, CancellationToken cancellation = default)
@@ -95,7 +150,7 @@ sealed record WindowsOpenDialog(IntPtr Handle, uint Thread, uint Process, IntPtr
         try
         {
             var root = AutomationElement.FromHandle(Handle);
-            if (!RuntimeId.SequenceEqual(root.GetRuntimeId()) || GetControls(root, Handle) is not { } controls ||
+            if (!RuntimeId.SequenceEqual(root.GetRuntimeId()) || GetControls(Handle, FindNativeParts(Handle)) is not { } controls ||
                 controls.Button != OpenButton || controls.Name.Current.Value != OriginalName) return false;
             // A new name is allowed here because a Save dialog must be able to create a new file.
             // The owning native dialog still performs its Open/Save filters, validation and overwrite prompt.
@@ -105,7 +160,7 @@ sealed record WindowsOpenDialog(IntPtr Handle, uint Thread, uint Process, IntPtr
             for (var retry = 0; retry < 10; retry++)
             {
                 cancellation.ThrowIfCancellationRequested();
-                if (!IsAvailable || GetDlgItem(Handle, OpenControlId) != OpenButton ||
+                if (!IsAvailable || !IsChild(Handle, OpenButton) || GetDlgCtrlID(OpenButton) != OpenControlId ||
                     !RuntimeId.SequenceEqual(AutomationElement.FromHandle(Handle).GetRuntimeId())) return false;
                 if (controls.Name.Current.Value == value && IsWindowEnabled(OpenButton))
                 {
@@ -119,29 +174,24 @@ sealed record WindowsOpenDialog(IntPtr Handle, uint Thread, uint Process, IntPtr
         return false;
     }
 
-    static (IntPtr Button, IntPtr Edit, ValuePattern Name)? GetControls(AutomationElement root, IntPtr window)
+    static (IntPtr Button, IntPtr Edit, ValuePattern Name)? GetControls(IntPtr window, NativeParts parts)
     {
-        var button = GetDlgItem(window, OpenControlId);
+        var button = parts.Button;
         if (button == IntPtr.Zero) return null;
         var accept = FromNative(button);
         if (accept == null || accept.Current.ControlType != ControlType.Button ||
             accept.Current.NativeWindowHandle != unchecked((int)button.ToInt64())) return null;
-        // Explorer-style dialogs use cmb13/1148; legacy dialogs may expose edt1/1152.
-        var name = Find(root, "1148", ControlType.Edit) ?? Find(root, "1152", ControlType.Edit);
+        // Locate the actual native Edit through its file-name combo ancestry. Modern dialogs
+        // need not repeat the combo's ID on the nested Edit or its AutomationId.
+        var name = FromNative(parts.NameEdit);
         if (name == null || !string.Equals(name.Current.ClassName, "Edit", StringComparison.Ordinal) ||
             !name.TryGetCurrentPattern(ValuePattern.Pattern, out var pattern) || pattern is not ValuePattern value ||
             value.Current.IsReadOnly || !name.Current.IsEnabled) return null;
         var edit = (IntPtr)name.Current.NativeWindowHandle;
-        if (edit == IntPtr.Zero || !IsChild(window, edit) || GetDlgCtrlID(edit) is not (FileNameControlId or LegacyFileNameControlId))
+        if (edit != parts.NameEdit || !IsChild(window, edit) || !IsFileNameEdit(window, edit))
             return null;
         // The native accept button may remain disabled until a filename is supplied.
         return (button, edit, value);
-    }
-
-    static AutomationElement? FindNative(IntPtr handle, string id, ControlType type)
-    {
-        var element = FromNative(handle);
-        return element != null && element.Current.AutomationId == id && element.Current.ControlType == type ? element : null;
     }
 
     static AutomationElement? FromNative(IntPtr handle)
@@ -151,31 +201,86 @@ sealed record WindowsOpenDialog(IntPtr Handle, uint Thread, uint Process, IntPtr
         catch (Exception error) when (AutomationFailure(error)) { return null; }
     }
 
-    static AutomationElement? FindFileList(IntPtr shellView)
+    static AutomationElement? FindFileList(IntPtr shellView, AutomationElement root)
     {
         var view = FromNative(shellView);
-        if (view == null) return null;
         var nativeLists = new OrCondition(
             new PropertyCondition(AutomationElement.ClassNameProperty, "UIItemsView"),
             new PropertyCondition(AutomationElement.ClassNameProperty, "SysListView32"));
-        return view.FindFirst(TreeScope.Descendants, nativeLists);
+        if (view?.Current.ClassName is "UIItemsView" or "SysListView32") return view;
+        return view?.FindFirst(TreeScope.Descendants, nativeLists) ?? root.FindFirst(TreeScope.Descendants, nativeLists);
     }
 
-    static (IntPtr Toolbar, IntPtr ShellView) FindShellWindows(IntPtr window)
+    readonly record struct NativeParts(IntPtr Button, IntPtr Cancel, IntPtr NameEdit, IntPtr FileType,
+        IntPtr Toolbar, IntPtr ShellView, bool HasShellView);
+
+    static NativeParts FindNativeParts(IntPtr window)
     {
+        var button = FindDialogButton(window, OpenControlId);
+        var cancel = FindDialogButton(window, CancelControlId);
+        var edit = IntPtr.Zero;
+        var type = IntPtr.Zero;
         var toolbar = IntPtr.Zero;
         var shellView = IntPtr.Zero;
+        var hasShell = false;
+        var shellHosts = new List<IntPtr>();
+        var directHosts = new List<IntPtr>();
         var name = new StringBuilder(32);
         EnumChildWindows(window, (child, _) =>
         {
             var id = GetDlgCtrlID(child);
-            if (id == AddressToolbarId && GetClassName(child, name, name.Capacity) != 0 && name.ToString() == "ToolbarWindow32")
-                toolbar = child;
-            if (GetClassName(child, name, name.Capacity) != 0 && name.ToString() == "SHELLDLL_DefView")
+            if (GetClassName(child, name, name.Capacity) == 0) return true;
+            var kind = name.ToString();
+            if (kind == "Edit" && edit == IntPtr.Zero && IsFileNameEdit(window, child)) edit = child;
+            if (id == FileTypeControlId && kind is "ComboBox" or "ComboBoxEx32") type = child;
+            if (id == AddressToolbarId && kind == "ToolbarWindow32") toolbar = child;
+            if (kind == "SHELLDLL_DefView")
+            {
                 shellView = child;
-            return toolbar == IntPtr.Zero || shellView == IntPtr.Zero;
+                hasShell = true;
+            }
+            if (kind == "DUIViewWndClassName") shellHosts.Add(child);
+            if (kind == "DirectUIHWND") directHosts.Add(child);
+            return true;
         }, IntPtr.Zero);
-        return (toolbar, shellView);
+        // DirectUIHWND alone is a generic UI host. Require the shell's DUIView host
+        // hierarchy as well as the file-name combo and native actions above.
+        if (!hasShell)
+        {
+            shellView = shellHosts.FirstOrDefault(host => directHosts.Any(child => IsChild(host, child)));
+            hasShell = shellView != IntPtr.Zero;
+        }
+        return new(button, cancel, edit, type, toolbar, shellView, hasShell);
+    }
+
+    static bool IsFileNameEdit(IntPtr dialog, IntPtr edit)
+    {
+        // cmb13/1148 may own nested ComboBoxEx32/ComboBox/Edit windows. edt1/1152
+        // is the legacy filename field. Never use an unrelated search/address Edit.
+        var current = edit;
+        var name = new StringBuilder(32);
+        for (var depth = 0; current != IntPtr.Zero && current != dialog && depth < 8; depth++)
+        {
+            var id = GetDlgCtrlID(current);
+            if (current == edit && id is FileNameControlId or LegacyFileNameControlId) return true;
+            if (id == FileNameControlId && GetClassName(current, name, name.Capacity) != 0 &&
+                name.ToString() is "ComboBox" or "ComboBoxEx32") return true;
+            current = GetParent(current);
+        }
+        return false;
+    }
+
+    internal static IntPtr FindDialogButton(IntPtr window, int controlId)
+    {
+        var match = IntPtr.Zero;
+        var name = new StringBuilder(32);
+        EnumChildWindows(window, (child, _) =>
+        {
+            if (GetDlgCtrlID(child) == controlId && GetClassName(child, name, name.Capacity) != 0 &&
+                name.ToString() == "Button") match = child;
+            return match == IntPtr.Zero;
+        }, IntPtr.Zero);
+        return match;
     }
 
     static AutomationElement? Find(AutomationElement root, string id, ControlType type) =>
@@ -207,8 +312,8 @@ sealed record WindowsOpenDialog(IntPtr Handle, uint Thread, uint Process, IntPtr
 
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window, int flags);
+    [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr window);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
-    [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr window, int id);
     [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr window);
     delegate bool ChildWindowProc(IntPtr window, IntPtr parameter);
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)]

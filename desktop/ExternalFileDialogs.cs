@@ -22,7 +22,8 @@ sealed class ExternalFileDialogs
     readonly HashSet<(IntPtr Window, uint Thread)> deferredInspection = [];
     CancellationTokenSource? pendingSubmission;
     readonly DispatcherTimer foregroundCheck;
-    Task<WindowsOpenDialog?>? inspectionTask;
+    Task<FileDialogInspection>? inspectionTask;
+    (IntPtr Window, uint Thread, int Generation) inspectionIdentity;
     IntPtr hook;
     IntPtr showHook;
     IntPtr pendingWindow;
@@ -142,13 +143,46 @@ sealed class ExternalFileDialogs
             WindowsOpenDialog.GetDialogCandidateThread(window) == thread) Consider(window);
     }
 
-    async Task<WindowsOpenDialog?> Inspect(IntPtr window, uint thread)
+    async Task<FileDialogInspection> Inspect(IntPtr window, uint thread)
     {
         // Do not accumulate worker threads if a third-party Automation provider stalls.
-        if (inspectionTask is { IsCompleted: false }) return null;
-        inspectionTask = Task.Run(() => WindowsOpenDialog.Inspect(window, thread));
-        try { return await inspectionTask.WaitAsync(TimeSpan.FromSeconds(2)); }
-        catch (TimeoutException) { return null; }
+        if (inspectionTask is { IsCompleted: false }) return new(null, "Windows file-dialog automation is still responding.");
+        WindowsOpenDialog? delayed = null;
+        if (inspectionTask is { } completed && inspectionIdentity == (window, thread, generation))
+        {
+            inspectionTask = null;
+            if (WindowsOpenDialog.IsForegroundWindow(window) && WindowsOpenDialog.GetDialogThread(window) == thread)
+            {
+                var result = await completed;
+                if (result.Dialog == null) return result;
+                delayed = result.Dialog;
+            }
+        }
+        // A reused HWND on the same UI thread is not the same dialog. Validate the cached
+        // runtime/control identity on the bounded worker before the UI can hide anything.
+        var task = Task.Run(() => delayed?.Revalidate() ?? WindowsOpenDialog.InspectWithStatus(window, thread));
+        inspectionIdentity = (window, thread, generation);
+        inspectionTask = task;
+        try
+        {
+            var result = await task.WaitAsync(TimeSpan.FromSeconds(2));
+            if (ReferenceEquals(inspectionTask, task)) inspectionTask = null;
+            return result;
+        }
+        catch (TimeoutException)
+        {
+            ResumeAfterInspection(task);
+            return new(null, "Windows file-dialog automation did not respond in time.");
+        }
+    }
+
+    async void ResumeAfterInspection(Task<FileDialogInspection> task)
+    {
+        try { await task; }
+        catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception or ArgumentException) { }
+        // Keep a late result for the same dialog; inspect the current foreground candidate
+        // if the user moved on. Never hide a window just because an old worker finished.
+        if (IsRunning && ReferenceEquals(inspectionTask, task)) Consider(WindowsOpenDialog.ForegroundWindow);
     }
 
     async void InspectForeground()
@@ -168,30 +202,35 @@ sealed class ExternalFileDialogs
             return;
         }
         var currentGeneration = generation;
+        var applicationName = WindowsOpenDialog.ApplicationName(window);
         processing = true;
         try
         {
-            var dialog = await Inspect(window, thread);
+            var inspection = await Inspect(window, thread);
+            var dialog = inspection.Dialog;
             for (var retry = 0; dialog == null && retry < ReadinessRetryMilliseconds.Length; retry++)
             {
                 await Task.Delay(ReadinessRetryMilliseconds[retry]);
                 if (currentGeneration != generation || !WindowsOpenDialog.IsForegroundWindow(window) ||
                     WindowsOpenDialog.GetDialogCandidateThread(window) != thread) return;
-                dialog = await Inspect(window, thread);
+                inspection = await Inspect(window, thread);
+                dialog = inspection.Dialog;
             }
             if (currentGeneration != generation) return;
             if (dialog == null || !dialog.IsForeground)
             {
-                Status = "Watching. This dialog remains with Windows because it is not a supported file picker or is not accessible.";
+                Status = applicationName + ": " + inspection.Reason + " The original dialog remains available.";
                 return;
             }
             handled.RemoveWhere(item => !WindowsOpenDialog.HasThread(item.Window, item.Thread));
             handled.Add(identity);
-            Status = "Choosing files in Fylr.";
+            Status = applicationName + ": choosing files in Fylr.";
             var files = chooseFiles(dialog);
             if (files is not { Length: > 0 })
             {
-                if (currentGeneration == generation) Status = "Watching for supported Windows file dialogs.";
+                if (currentGeneration == generation)
+                    Status = dialog.FailureReason is { } failure ? applicationName + ": " + failure :
+                        "Watching for supported Windows file dialogs.";
                 return;
             }
             // Return to the confirmed owner as soon as Windows re-enables it.

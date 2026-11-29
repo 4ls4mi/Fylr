@@ -25,6 +25,8 @@ internal static class Program
         if (args.Length > 0 && args[0] == "--restore-hidden-open-dialog")
             return (int)HiddenDialog.GetMethod("RunRestoreGuard", Static)!.Invoke(null, [args])!;
         if (args.Length > 0 && args[0] == "--host") return Host(args);
+        if (args.Length > 0 && args[0] == "--edge-watcher") return EdgePickerSmoke.Host(args);
+        if (args.Length > 0 && args[0] == "--edge") return EdgePickerSmoke.Run();
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("These tests need an interactive Windows desktop.");
         var folder = Path.Combine(Path.GetTempPath(), "Fylr-picker-smoke-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
@@ -36,6 +38,7 @@ internal static class Program
             File.WriteAllText(second, "test fixture");
             Run("localized Open", "open", "فتح", false, [first]);
             Run("renamed Upload", "open", "Upload…", false, [second]);
+            Run("unfiltered native Open", "unfiltered", "Open", false, [first]);
             Run("legacy Open", "legacy", "Open", false, [first]);
             Run("multiple files", "multiple", "Attach", false, [first, second]);
             var newFile = Path.Combine(folder, "new document.txt");
@@ -43,7 +46,8 @@ internal static class Program
             Check(!File.Exists(newFile), "Choosing a save path created a file prematurely.");
             Run("Save overwrite remains native", "save", "Save", true, [first]);
             Run("recovery restores native picker", "guard", "Open", false, [first]);
-            Console.WriteLine("PASS: 7 native file-dialog bridge scenarios.");
+            Run("ordinary OK/Cancel dialog rejected", "ordinary", "OK", false, []);
+            Console.WriteLine("PASS: 9 native file-dialog bridge scenarios.");
             return 0;
         }
         finally { Directory.Delete(folder, true); }
@@ -66,6 +70,17 @@ internal static class Program
                 SetForegroundWindow(window);
                 var thread = GetWindowThreadProcessId(window, out var owner);
                 Check(owner == process.Id, name + ": wrong dialog owner.");
+                if (mode == "ordinary")
+                {
+                    Wait(() => (bool)NativeDialog.GetMethod("IsForegroundWindow", Static)!.Invoke(null, [window])!,
+                        "The ordinary-dialog fixture did not become foreground.");
+                    Check(NativeDialog.GetMethod("Inspect", Static)!.Invoke(null, [window, thread]) == null,
+                        "An ordinary OK/Cancel dialog was mistaken for a file picker.");
+                    PostMessageW(window, 0x0111, (IntPtr)2, GetDlgItem(window, 2));
+                    Check(process.WaitForExit(2000), "The ordinary-dialog fixture did not close.");
+                    Console.WriteLine("PASS: " + name);
+                    return;
+                }
                 object? request = null;
                 Wait(() => (request = NativeDialog.GetMethod("Inspect", Static)!.Invoke(null, [window, thread])) != null,
                     name + ": supported picker was not recognized.");
@@ -118,11 +133,16 @@ internal static class Program
     {
         Application.EnableVisualStyles();
         var mode = args[1];
+        if (mode == "ordinary")
+        {
+            MessageBox.Show("This is not a file dialog.", args[2], MessageBoxButtons.OKCancel);
+            return 0;
+        }
         using FileDialog dialog = mode == "save" ? new SaveFileDialog { OverwritePrompt = true } :
             new OpenFileDialog { Multiselect = mode == "multiple", AutoUpgradeEnabled = mode != "legacy" };
         dialog.Title = args[2];
         dialog.InitialDirectory = args[3];
-        dialog.Filter = "Text files (*.txt)|*.txt|All files (*.*)|*.*";
+        dialog.Filter = mode == "unfiltered" ? "" : "Text files (*.txt)|*.txt|All files (*.*)|*.*";
         dialog.CheckPathExists = true;
         dialog.FileName = "";
         var accepted = dialog.ShowDialog() == DialogResult.OK;
