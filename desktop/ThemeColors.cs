@@ -248,7 +248,7 @@ sealed partial class FylrWindow
     void RefreshTypography()
     {
         var resources = Application.Current.Resources;
-        ThemeColors.CustomText = ThemeColors.NormalizeHex(prefs.FontColor) is { } color ? ThemeColors.Parse(color) : null;
+        ThemeColors.CustomText = ThemeColors.NormalizeHex(prefs.FontColor) is { } color ? ThemeColors.Parse(color) : ThemeColors.Parse(InterfaceLightingPresets.Find(prefs.TextPreset).Bright);
         AppTypography.Apply(prefs.FontScale, resources);
         ThemeColors.Apply(prefs.AccentColor, resources);
         RefreshInteractionBrushes(force: true);

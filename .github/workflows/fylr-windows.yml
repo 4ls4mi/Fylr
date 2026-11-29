@@ -1,6 +1,8 @@
 name: Build Fylr for Windows
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       self_hosted:
@@ -33,8 +35,9 @@ jobs:
     # Only the repository owner can choose the personal Windows runner.
     if: >-
       github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch' &&
-      inputs.source_run == '' && (!inputs.self_hosted || github.actor == github.repository_owner)
-    runs-on: ${{ fromJSON(inputs.self_hosted && '["self-hosted","Windows","X64","fylr"]' || '["windows-2025"]') }}
+      (github.event_name == 'push' || inputs.source_run == '') &&
+      (github.event_name == 'push' || !inputs.self_hosted || github.actor == github.repository_owner)
+    runs-on: ${{ fromJSON(github.event_name == 'push' && '["self-hosted","Windows","X64","fylr"]' || (inputs.self_hosted && '["self-hosted","Windows","X64","fylr"]' || '["windows-2025"]')) }}
     timeout-minutes: 45
     outputs:
       version: ${{ steps.package.outputs.version }}
@@ -113,7 +116,7 @@ jobs:
         env:
           FYLR_UPDATE_BASE_URL: ${{ vars.FYLR_UPDATE_BASE_URL }}
           FYLR_UPDATE_PUBLIC_KEY_PEM: ${{ vars.FYLR_UPDATE_PUBLIC_KEY_PEM }}
-          FYLR_PUBLISH_REQUESTED: ${{ inputs.publish }}
+          FYLR_PUBLISH_REQUESTED: ${{ inputs.publish || github.event_name == 'push' }}
         run: |
           $ErrorActionPreference = 'Stop'
           Set-Location -LiteralPath $env:FYLR_SOURCE
@@ -141,7 +144,7 @@ jobs:
   publish:
     name: Publish the signed update
     if: >-
-      ${{ !cancelled() && inputs.publish && github.ref == 'refs/heads/main' &&
+      ${{ !cancelled() && (inputs.publish || github.event_name == 'push') && github.ref == 'refs/heads/main' &&
       github.event.repository.default_branch == 'main' &&
       ((inputs.source_run == '' && needs.windows.result == 'success') ||
        (inputs.source_run != '' && needs.windows.result == 'skipped')) }}

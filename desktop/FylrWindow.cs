@@ -26,6 +26,24 @@ sealed class Preferences
     public Dictionary<string, string> Workspaces { get; set; } = new();
     public List<string> Favorites { get; set; } = new();
     public List<string> Recent { get; set; } = new();
+    string sidebarPreset = InterfaceLightingPresets.MintLine;
+    public string SidebarPreset
+    {
+        get => sidebarPreset;
+        set => sidebarPreset = InterfaceLightingPresets.Find(value).Id;
+    }
+    string buttonPreset = InterfaceLightingPresets.MintLine;
+    public string ButtonPreset
+    {
+        get => buttonPreset;
+        set => buttonPreset = InterfaceLightingPresets.Find(value).Id;
+    }
+    string textPreset = InterfaceLightingPresets.MintLine;
+    public string TextPreset
+    {
+        get => textPreset;
+        set => textPreset = InterfaceLightingPresets.Find(value).Id;
+    }
     string tileStyle = TileStyles.MintGlass;
     [JsonConverter(typeof(TileStyles.PreferenceConverter))]
     public string TileStyle

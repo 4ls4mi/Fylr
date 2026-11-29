@@ -88,82 +88,285 @@ sealed partial class FylrWindow
 
     FrameworkElement BuildNetworkConnections()
     {
-        var page = new StackPanel();
-        var adapters = new StackPanel();
-        var refresh = ButtonFor("Refresh adapters", RefreshAdapters);
-        refresh.HorizontalAlignment = HorizontalAlignment.Left;
-        refresh.Margin = new Thickness(0, 0, 0, 8);
-        page.Children.Add(refresh);
-        page.Children.Add(adapters);
+        var page = new Grid { Height = 650, MinHeight = 500, Margin = new Thickness(0, 0, 0, 8) };
+        page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        page.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        void RefreshAdapters()
+        var heading = new DockPanel { Margin = new Thickness(0, 0, 0, 12), LastChildFill = true };
+        var headingIcon = Pill(Glyph("\uE968", 24, ThemeBrush("#78E7E2")), CardSurface, 10, new Thickness(12), Edge);
+        headingIcon.Margin = new Thickness(0, 0, 12, 0);
+        Put(heading, headingIcon);
+        var headingText = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        headingText.Children.Add(Text("Adapter Settings", 21, Ink, FontWeights.SemiBold));
+        headingText.Children.Add(Text("View and manage your network adapters and connection details.", 12, Muted));
+        heading.Children.Add(headingText);
+        Grid.SetRow(heading, 0);
+        page.Children.Add(heading);
+
+        var toolbar = new DockPanel { Margin = new Thickness(0, 0, 0, 10), LastChildFill = true };
+        var refresh = ButtonFor("Refresh adapters", RefreshAdapters);
+        refresh.Margin = new Thickness(0, 0, 8, 0);
+        DockPanel.SetDock(refresh, Dock.Right);
+        toolbar.Children.Add(refresh);
+        var filter = new ComboBox
         {
-            adapters.Children.Clear();
-            NetworkInterface[] all;
-            try { all = NetworkInterface.GetAllNetworkInterfaces(); }
-            catch (NetworkInformationException)
+            ItemsSource = new[] { "All adapters", "Connected", "Not connected" },
+            SelectedIndex = 0, MinWidth = 142, Height = 34,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0)
+        };
+        AutomationProperties.SetName(filter, "Filter network adapters");
+        DockPanel.SetDock(filter, Dock.Left);
+        toolbar.Children.Add(filter);
+        var searchBox = new TextBox
+        {
+            Height = 34, MinWidth = 180, Padding = new Thickness(10, 5, 10, 5),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            ToolTip = "Search adapters by name or description"
+        };
+        searchBox.SetResourceReference(Control.BackgroundProperty, "FylrFieldFill");
+        searchBox.SetResourceReference(Control.BorderBrushProperty, "FylrFieldEdge");
+        searchBox.SetResourceReference(Control.ForegroundProperty, "FylrThemeText");
+        AutomationProperties.SetName(searchBox, "Search network adapters");
+        toolbar.Children.Add(searchBox);
+        Grid.SetRow(toolbar, 1);
+        page.Children.Add(toolbar);
+
+        var body = new Grid();
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 320 });
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(300) });
+        var cardPanel = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 8, 0) };
+        var adapterScroll = new ScrollViewer
+        {
+            Content = cardPanel,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Visible,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            PanningMode = PanningMode.VerticalOnly,
+            CanContentScroll = false,
+            Background = Brushes.Transparent,
+            MinHeight = 360
+        };
+        Grid.SetColumn(adapterScroll, 0);
+        body.Children.Add(adapterScroll);
+
+        var detailsHost = new Border
+        {
+            Background = CardSurface, BorderBrush = Edge, BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12), Padding = new Thickness(14),
+            Margin = new Thickness(8, 0, 0, 0), MinWidth = 270
+        };
+        Grid.SetColumn(detailsHost, 1);
+        body.Children.Add(detailsHost);
+        Grid.SetRow(body, 2);
+        page.Children.Add(body);
+
+        var footer = new DockPanel { Margin = new Thickness(2, 9, 2, 0) };
+        var countText = Text("Loading adapters…", 11, Muted);
+        footer.Children.Add(countText);
+        Grid.SetRow(footer, 3);
+        page.Children.Add(footer);
+
+        NetworkInterface[] all = [];
+        string selectedId = "";
+        var cards = new System.Collections.Generic.List<(string Id, Border Card)>();
+
+        (string Status, string Speed, string Addresses, string Gateway, string Dns) Snapshot(NetworkInterface adapter)
+        {
+            var status = adapter.OperationalStatus == OperationalStatus.Up ? "Connected" : "Not connected";
+            var speed = adapter.Speed > 0
+                ? adapter.Speed >= 1_000_000_000 ? $"{adapter.Speed / 1_000_000_000d:0.##} Gbit/s" : $"{adapter.Speed / 1_000_000d:0.##} Mbit/s"
+                : "Unavailable";
+            string addresses = "—", gateway = "—", dns = "—";
+            try
             {
-                adapters.Children.Add(Text("Windows could not enumerate network adapters.", 13, Muted));
+                var properties = adapter.GetIPProperties();
+                var addressValues = properties.UnicastAddresses.Select(item => item.Address.ToString()).Take(3).ToArray();
+                if (addressValues.Length > 0) addresses = string.Join(", ", addressValues);
+                var gatewayValues = properties.GatewayAddresses.Select(item => item.Address.ToString())
+                    .Where(value => value != "0.0.0.0" && value != "::").ToArray();
+                if (gatewayValues.Length > 0) gateway = string.Join(", ", gatewayValues);
+                var dnsValues = properties.DnsAddresses.Select(item => item.ToString()).ToArray();
+                if (dnsValues.Length > 0) dns = string.Join(", ", dnsValues);
+            }
+            catch (NetworkInformationException) { }
+            return (status, speed, addresses, gateway, dns);
+        }
+
+        string AdapterGlyph(NetworkInterface adapter) => adapter.NetworkInterfaceType switch
+        {
+            NetworkInterfaceType.Wireless80211 => "\uE701",
+            NetworkInterfaceType.Ethernet or NetworkInterfaceType.GigabitEthernet => "\uE839",
+            NetworkInterfaceType.Tunnel => "\uE774",
+            NetworkInterfaceType.Ppp => "\uE968",
+            _ => "\uE968"
+        };
+
+        void UpdateCardVisuals()
+        {
+            foreach (var (id, card) in cards)
+            {
+                bool selected = string.Equals(id, selectedId, StringComparison.OrdinalIgnoreCase);
+                card.BorderBrush = selected ? ThemeBrush("#51E4D1") : card.IsMouseOver ? ThemeBrush("#6BCFEA") : Edge;
+                card.Background = selected ? ThemeBrush("#203A3D") : card.IsMouseOver ? ThemeBrush("#202D38") : CardSurface;
+                card.BorderThickness = new Thickness(selected ? 1.6 : 1);
+            }
+        }
+
+        void RenderDetails()
+        {
+            detailsHost.Child = null;
+            var adapter = all.FirstOrDefault(item => string.Equals(item.Id, selectedId, StringComparison.OrdinalIgnoreCase));
+            if (adapter == null)
+            {
+                detailsHost.Child = Text("Select a network adapter to see its details.", 12, Muted);
                 return;
             }
 
-            foreach (var adapter in all.Where(item => item.NetworkInterfaceType != NetworkInterfaceType.Loopback)
-                .OrderByDescending(item => item.OperationalStatus == OperationalStatus.Up)
-                .ThenBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase))
+            var snapshot = Snapshot(adapter);
+            var details = new StackPanel();
+            var icon = Pill(Glyph(AdapterGlyph(adapter), 29, ThemeBrush("#79E7E5")), Surface, 11, new Thickness(15), Edge);
+            icon.HorizontalAlignment = HorizontalAlignment.Left;
+            icon.Margin = new Thickness(0, 0, 0, 12);
+            details.Children.Add(icon);
+            details.Children.Add(Text(adapter.Name, 18, Ink, FontWeights.SemiBold));
+            var description = Text(adapter.Description, 11, Muted);
+            description.TextWrapping = TextWrapping.Wrap;
+            description.Margin = new Thickness(0, 3, 0, 8);
+            details.Children.Add(description);
+            var statusColor = adapter.OperationalStatus == OperationalStatus.Up ? "#35D6A0" : "#A3A7B3";
+            var status = Pill(Text(snapshot.Status, 11, ThemeBrush(statusColor), FontWeights.SemiBold), Surface, 7, new Thickness(9, 5, 9, 5), ThemeBrush(statusColor));
+            status.HorizontalAlignment = HorizontalAlignment.Left;
+            status.Margin = new Thickness(0, 0, 0, 12);
+            details.Children.Add(status);
+            details.Children.Add(AppletFacts(
+                ("Network type", adapter.NetworkInterfaceType.ToString()),
+                ("Operational status", adapter.OperationalStatus.ToString()),
+                ("Link speed", snapshot.Speed),
+                ("IP addresses", snapshot.Addresses),
+                ("Default gateway", snapshot.Gateway),
+                ("DNS servers", snapshot.Dns)));
+            var actions = new WrapPanel { Margin = new Thickness(0, 14, 0, 0) };
+            bool enable = adapter.OperationalStatus != OperationalStatus.Up;
+            actions.Children.Add(Capsule(enable ? "\uE774" : "\uE711", enable ? "Enable adapter" : "Disable adapter", async () =>
             {
-                var details = new StackPanel();
-                var facts = new System.Collections.Generic.List<(string, string?)>
+                if (!ConfirmWindowsChange("Fylr.NetworkConnections", enable ? "Enable network adapter" : "Disable network adapter",
+                    adapter.Name, enable ? "This will enable the selected Windows network adapter." : "This will disconnect the selected Windows network adapter.",
+                    enable ? "Enable" : "Disable")) return;
+                try
                 {
-                    ("Adapter", adapter.Description),
-                    ("Status", AdapterStatus(adapter.OperationalStatus)),
-                    ("Type", adapter.NetworkInterfaceType.ToString())
-                };
-                if (adapter.OperationalStatus == OperationalStatus.Up)
-                {
-                    if (adapter.Speed > 0)
-                        facts.Add(("Link speed", adapter.Speed >= 1_000_000_000
-                            ? $"{adapter.Speed / 1_000_000_000d:0.##} Gbit/s"
-                            : $"{adapter.Speed / 1_000_000d:0.##} Mbit/s"));
-                    try
-                    {
-                        var properties = adapter.GetIPProperties();
-                        var addresses = properties.UnicastAddresses.Select(item => item.Address.ToString()).ToArray();
-                        if (addresses.Length > 0) facts.Add(("IP addresses", string.Join(", ", addresses)));
-                        var gateways = properties.GatewayAddresses.Select(item => item.Address.ToString())
-                            .Where(value => value != "0.0.0.0" && value != "::").ToArray();
-                        if (gateways.Length > 0) facts.Add(("Default gateway", string.Join(", ", gateways)));
-                        var dns = properties.DnsAddresses.Select(item => item.ToString()).ToArray();
-                        if (dns.Length > 0) facts.Add(("DNS servers", string.Join(", ", dns)));
-                    }
-                    catch (NetworkInformationException) { }
+                    var quoted = adapter.Name.Replace("'", "''", StringComparison.Ordinal);
+                    var command = enable
+                        ? $"$ErrorActionPreference='Stop'; Enable-NetAdapter -Name '{quoted}' -Confirm:$false -ErrorAction Stop"
+                        : $"$ErrorActionPreference='Stop'; Disable-NetAdapter -Name '{quoted}' -Confirm:$false -ErrorAction Stop";
+                    var exit = await RunNetworkPowerShell(command);
+                    Notify(exit == 0 ? "Network adapter updated." : "Windows could not update the network adapter.");
+                    RefreshAdapters();
                 }
-                details.Children.Add(AppletFacts(facts.ToArray()));
-                var actions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 9, 0, 0) };
-                var enable = adapter.OperationalStatus != OperationalStatus.Up;
-                var action = Capsule(enable ? "\uE774" : "\uE711", enable ? "Enable adapter" : "Disable adapter", async () =>
-                {
-                    if (!ConfirmWindowsChange("Fylr.NetworkConnections", enable ? "Enable network adapter" : "Disable network adapter",
-                        adapter.Name, enable ? "This will enable the selected Windows network adapter." : "This will disconnect the selected Windows network adapter.",
-                        enable ? "Enable" : "Disable")) return;
-                    try
-                    {
-                        var quoted = adapter.Name.Replace("'", "''", StringComparison.Ordinal);
-                        var command = $"$ErrorActionPreference='Stop'; if ({(enable ? "$true" : "$false")}) {{ Enable-NetAdapter -Name '{quoted}' -Confirm:$false -ErrorAction Stop }} else {{ Disable-NetAdapter -Name '{quoted}' -Confirm:$false -ErrorAction Stop }}";
-                        var exit = await RunNetworkPowerShell(command);
-                        Notify(exit == 0 ? "Network adapter updated." : "Windows could not update the network adapter.");
-                        RefreshAdapters();
-                    }
-                    catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error))
-                    { Notify(ManagementOperationFailure(error)); }
-                });
-                action.Margin = new Thickness(0);
-                actions.Children.Add(action);
-                details.Children.Add(actions);
-                adapters.Children.Add(AppletSection(adapter.Name, details));
-            }
-            if (adapters.Children.Count == 0) adapters.Children.Add(Text("No network adapters were found.", 13, Muted));
+                catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error))
+                { Notify(ManagementOperationFailure(error)); }
+            }));
+            actions.Children.Add(Capsule("\uE8A7", "Network status", () => Navigate(Network)));
+            actions.Children.Add(Capsule("\uE8CB", "Copy IP details", () =>
+            {
+                if (snapshot.Addresses == "—") { Notify("This adapter has no reported IP address."); return; }
+                try { Clipboard.SetText(snapshot.Addresses); Notify("IP details copied."); }
+                catch (Exception error) when (error is System.Runtime.InteropServices.ExternalException or UnauthorizedAccessException)
+                { Notify("Windows could not access the clipboard."); }
+            }));
+            details.Children.Add(actions);
+            detailsHost.Child = details;
         }
 
+        void RenderCards()
+        {
+            cardPanel.Children.Clear();
+            cards.Clear();
+            var query = searchBox.Text.Trim();
+            var mode = filter.SelectedItem as string ?? "All adapters";
+            var visible = all.Where(adapter =>
+                (mode == "All adapters" || (mode == "Connected") == (adapter.OperationalStatus == OperationalStatus.Up)) &&
+                (query.Length == 0 || adapter.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
+                    adapter.Description.Contains(query, StringComparison.CurrentCultureIgnoreCase)))
+                .ToArray();
+            if (!visible.Any(item => string.Equals(item.Id, selectedId, StringComparison.OrdinalIgnoreCase)))
+                selectedId = visible.FirstOrDefault()?.Id ?? "";
+
+            foreach (var adapter in visible)
+            {
+                var snapshot = Snapshot(adapter);
+                var content = new StackPanel();
+                var top = new DockPanel { LastChildFill = true };
+                var icon = Pill(Glyph(AdapterGlyph(adapter), 24, ThemeBrush("#7DE8E5")), Surface, 10, new Thickness(11), Edge);
+                icon.Margin = new Thickness(0, 0, 10, 0);
+                Put(top, icon);
+                var statusColor = adapter.OperationalStatus == OperationalStatus.Up ? "#35D6A0" : "#A3A7B3";
+                var statusText = Text(snapshot.Status, 10, ThemeBrush(statusColor), FontWeights.SemiBold);
+                DockPanel.SetDock(statusText, Dock.Right);
+                top.Children.Add(statusText);
+                content.Children.Add(top);
+                var name = Text(adapter.Name, 15, Ink, FontWeights.SemiBold);
+                name.Margin = new Thickness(0, 9, 0, 2);
+                content.Children.Add(name);
+                var description = Text(adapter.Description, 10, Muted);
+                description.TextWrapping = TextWrapping.Wrap;
+                description.MaxHeight = 34;
+                content.Children.Add(description);
+                var separator = new Border { Height = 1, Background = Edge, Margin = new Thickness(0, 10, 0, 8) };
+                content.Children.Add(separator);
+                content.Children.Add(Text("Link speed  ·  " + snapshot.Speed, 10, Muted));
+                content.Children.Add(Text("IP  ·  " + snapshot.Addresses, 10, Muted));
+                var card = new Border
+                {
+                    Child = content, Width = 276, MinHeight = 154, Padding = new Thickness(13),
+                    Margin = new Thickness(6), CornerRadius = new CornerRadius(11),
+                    Background = CardSurface, BorderBrush = Edge, BorderThickness = new Thickness(1),
+                    Focusable = true, Cursor = System.Windows.Input.Cursors.Hand,
+                    ToolTip = adapter.Name + " · " + snapshot.Status
+                };
+                AutomationProperties.SetName(card, adapter.Name + ", " + snapshot.Status);
+                card.MouseLeftButtonUp += (_, args) => { selectedId = adapter.Id; RenderDetails(); UpdateCardVisuals(); args.Handled = true; };
+                card.KeyDown += (_, args) =>
+                {
+                    if (args.Key is System.Windows.Input.Key.Enter or System.Windows.Input.Key.Space)
+                    { selectedId = adapter.Id; RenderDetails(); UpdateCardVisuals(); args.Handled = true; }
+                };
+                card.MouseEnter += (_, _) => UpdateCardVisuals();
+                card.MouseLeave += (_, _) => UpdateCardVisuals();
+                cards.Add((adapter.Id, card));
+                cardPanel.Children.Add(card);
+            }
+            countText.Text = $"{visible.Length} of {all.Length} adapters";
+            RenderDetails();
+            UpdateCardVisuals();
+        }
+
+        void RefreshAdapters()
+        {
+            try
+            {
+                all = NetworkInterface.GetAllNetworkInterfaces()
+                    .Where(item => item.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+                    .OrderByDescending(item => item.OperationalStatus == OperationalStatus.Up)
+                    .ThenBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase)
+                    .ToArray();
+                if (!all.Any(item => string.Equals(item.Id, selectedId, StringComparison.OrdinalIgnoreCase)))
+                    selectedId = all.FirstOrDefault()?.Id ?? "";
+                RenderCards();
+            }
+            catch (NetworkInformationException)
+            {
+                all = [];
+                selectedId = "";
+                cardPanel.Children.Clear();
+                detailsHost.Child = Text("Windows could not enumerate network adapters.", 13, Muted);
+                countText.Text = "Adapter information unavailable";
+            }
+        }
+
+        searchBox.TextChanged += (_, _) => RenderCards();
+        filter.SelectionChanged += (_, _) => RenderCards();
         RefreshAdapters();
         return page;
     }

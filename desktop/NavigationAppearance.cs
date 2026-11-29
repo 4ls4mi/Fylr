@@ -28,10 +28,10 @@ sealed partial class FylrWindow
     };
 
     // These are brushes, shared by all rendered items. A style change replaces them once.
-    static (string Style, bool Contrast, bool Vivid)? interactionStyle;
+    static (string Style, string Sidebar, string Button, string Text, bool Contrast, bool Vivid)? interactionStyle;
     void RefreshInteractionBrushes(bool force = false)
     {
-        var choice = (prefs.TileStyle, SystemParameters.HighContrast, ThemeColors.Vivid);
+        var choice = (prefs.TileStyle, prefs.SidebarPreset, prefs.ButtonPreset, prefs.TextPreset, SystemParameters.HighContrast, ThemeColors.Vivid);
         if (!force && interactionStyle == choice) return;
         ThemeColors.FileStyle = prefs.TileStyle;
         interactionStyle = choice;
@@ -106,6 +106,52 @@ sealed partial class FylrWindow
                 Tone(Blend(categoryColor, Colors.White, .53, 255));
             resources[$"FylrCategory{id}Icon"] = ControlPanelCategoryArtwork.Create(id);
         }
+
+        var sidebarPreset = InterfaceLightingPresets.Find(prefs.SidebarPreset);
+        var buttonPreset = InterfaceLightingPresets.Find(prefs.ButtonPreset);
+        var textPreset = InterfaceLightingPresets.Find(prefs.TextPreset);
+        Color SidebarAccent() => ThemeColors.Parse(sidebarPreset.Accent);
+        Color ButtonAccent() => ThemeColors.Parse(buttonPreset.Accent);
+        Color TextAccent() => ThemeColors.Parse(textPreset.Accent);
+        DropShadowEffect GlowTone(Color tone, double radius, double opacity)
+        {
+            var effect = new DropShadowEffect
+            {
+                Color = tone, BlurRadius = radius, ShadowDepth = 0,
+                Opacity = contrast || !ThemeColors.Vivid ? 0 : opacity,
+                RenderingBias = RenderingBias.Quality
+            };
+            effect.Freeze();
+            return effect;
+        }
+        if (!contrast && ThemeColors.Vivid)
+        {
+            var sidebarBright = ThemeColors.Parse(sidebarPreset.Bright);
+            var sidebarSecondary = ThemeColors.Parse(sidebarPreset.Secondary);
+            var sidebarGradient = new LinearGradientBrush(SidebarAccent(), sidebarBright, 42);
+            sidebarGradient.GradientStops.Add(new GradientStop(sidebarSecondary, .72));
+            sidebarGradient.Freeze();
+            resources["FylrNavigationGlyph"] = ThemeColors.Vivid ? sidebarGradient : Tone(Color.FromRgb(174, 180, 191));
+            resources["FylrSidebarLetterLight"] = GlowTone(SidebarAccent(), 2.2, .40);
+
+            var buttonBright = ThemeColors.Parse(buttonPreset.Bright);
+            resources["FylrButtonLight"] = GlowTone(ButtonAccent(), 2.1, .42);
+            resources["FylrThemeButtonHover"] = Tone(Blend(dark, ButtonAccent(), .24, 255));
+            resources["FylrThemeButtonHoverEdge"] = Tone(buttonBright);
+            resources["FylrThemeButtonPressed"] = Tone(Blend(dark, ButtonAccent(), .39, 255));
+            resources["FylrThemeButtonTextHighlight"] = Tone(Blend(buttonBright, Colors.White, .12, 255));
+            resources["FylrThemeToggleEnabled"] = Tone(Blend(dark, ButtonAccent(), .52, 255));
+            resources["FylrThemeToggleEnabledEdge"] = Tone(buttonBright);
+            resources["FylrThemeMenuAccent"] = Tone(ButtonAccent());
+            resources["FylrThemeFieldCaret"] = Tone(buttonBright);
+
+            var textBright = ThemeColors.Parse(textPreset.Bright);
+            resources["FylrPaletteTitle"] = Tone(textBright);
+            resources["FylrPaletteLabel"] = Tone(TextAccent());
+            resources["FylrSideHeading"] = Tone(Blend(TextAccent(), textBright, .45, 255));
+            resources["FylrThemeText"] = Tone(Blend(textBright, Colors.White, .10, 255));
+            resources["FylrThemeMenuShortcut"] = Tone(Blend(TextAccent(), textBright, .35, 255));
+        }
     }
 
     static (Color Primary, Color Secondary) ChromeTones(string style)
@@ -128,17 +174,19 @@ sealed partial class FylrWindow
 
     Color SidebarTone(string category, bool active)
     {
-        var (tube, _) = ChromeTones(prefs.TileStyle);
-        bool themed = TileStyles.IsAfterglowVariant(prefs.TileStyle) || TileStyles.IsOriginalDirection(prefs.TileStyle);
-        double categoryWeight = themed ? (active ? .05 : .16) : (active ? .10 : .32);
-        return Blend(tube, ThemeColors.Parse(category), categoryWeight, 255);
+        var preset = InterfaceLightingPresets.Find(prefs.SidebarPreset);
+        var accent = ThemeColors.Parse(preset.Accent);
+        var categoryColor = ThemeColors.Parse(category);
+        if (preset.Id == InterfaceLightingPresets.GraphiteSpectrum)
+            return Blend(categoryColor, Colors.White, active ? .28 : .12, 255);
+        return Blend(accent, categoryColor, active ? .22 : .46, 255);
     }
 
     FrameworkElement SidebarSymbol(string glyph, string destination, string tone, bool active)
     {
         if (SystemParameters.HighContrast) return Glyph(glyph, 20, SystemColors.WindowTextBrush);
         if (!ThemeColors.Vivid) return Glyph(glyph, 20, Muted);
-        var (_, secondary) = ChromeTones(prefs.TileStyle);
+        var secondary = ThemeColors.Parse(InterfaceLightingPresets.Find(prefs.SidebarPreset).Secondary);
         string symbol = destination switch
         {
             Home => "Fylr.Navigation.Home", Favorites => "Fylr.Navigation.Favourites", Recent => "Fylr.Navigation.Recent",
@@ -153,5 +201,31 @@ sealed partial class FylrWindow
         return new Image { Width = 22, Height = 22, IsHitTestVisible = false,
             Source = ControlPanelIcons.SidebarMark(symbol, SidebarTone(tone, active), secondary),
             VerticalAlignment = VerticalAlignment.Center };
+    }
+}
+
+
+static class InterfaceLightingPresets
+{
+    internal const string MintLine = "mint_line";
+    internal const string VioletGlass = "violet_glass";
+    internal const string GraphiteSpectrum = "graphite_spectrum";
+    internal const string ArcticEdge = "arctic_edge";
+
+    internal sealed record Preset(string Id, string Label, string Accent, string Secondary, string Bright);
+
+    internal static readonly Preset[] Choices =
+    [
+        new(MintLine, "Mint Line", "#38E4C6", "#8FFFF0", "#D4FFF8"),
+        new(VioletGlass, "Violet Glass", "#B78BFF", "#68DFF8", "#F0DFFF"),
+        new(GraphiteSpectrum, "Graphite Spectrum", "#70D9F2", "#FF91C8", "#E8F9FF"),
+        new(ArcticEdge, "Arctic Edge", "#55C9FF", "#A2F0FF", "#E0F8FF")
+    ];
+
+    internal static Preset Find(string? id)
+    {
+        foreach (var preset in Choices)
+            if (preset.Id == id) return preset;
+        return Choices[0];
     }
 }

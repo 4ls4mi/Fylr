@@ -105,8 +105,78 @@ sealed partial class FylrWindow
         });
     }
 
+    Border InterfacePresetOptions(string title, string group, string selected, Action<string> change)
+    {
+        var options = new WrapPanel();
+        foreach (var preset in InterfaceLightingPresets.Choices)
+        {
+            var sample = new StackPanel { Orientation = Orientation.Horizontal };
+            foreach (var color in new[] { preset.Accent, preset.Secondary, preset.Bright })
+            {
+                var swatch = new Border
+                {
+                    Width = 13, Height = 13, CornerRadius = new CornerRadius(7),
+                    Background = ThemeBrush(color), BorderBrush = Edge, BorderThickness = new Thickness(1),
+                    Margin = new Thickness(0, 0, 4, 0)
+                };
+                sample.Children.Add(swatch);
+            }
+            var label = Text(preset.Label, 12, Ink, FontWeights.SemiBold);
+            label.Margin = new Thickness(4, 0, 0, 0);
+            label.VerticalAlignment = VerticalAlignment.Center;
+            sample.Children.Add(label);
+            var option = new RadioButton
+            {
+                GroupName = group, Content = sample, IsChecked = selected == preset.Id,
+                VerticalContentAlignment = VerticalAlignment.Center, Padding = Box(7, 5),
+                Margin = new Thickness(0, 0, 9, 7)
+            };
+            AutomationProperties.SetName(option, preset.Label);
+            option.Checked += (_, _) => change(preset.Id);
+            options.Children.Add(option);
+        }
+        return SettingCard(title, "Choose a separate color and lighting treatment for this part of Fylr.", options);
+    }
+
+    void ApplyInterfacePresetChange()
+    {
+        ApplyToBrowsers(window =>
+        {
+            window.ApplyAccentAppearance();
+            window.RenderSidebar();
+            if (window.Location == Settings) window.RenderContent();
+        });
+    }
+
+    void SetSidebarPreset(string preset)
+    {
+        if (prefs.SidebarPreset == preset) return;
+        prefs.SidebarPreset = preset;
+        Save();
+        ApplyInterfacePresetChange();
+    }
+
+    void SetButtonPreset(string preset)
+    {
+        if (prefs.ButtonPreset == preset) return;
+        prefs.ButtonPreset = preset;
+        Save();
+        ApplyInterfacePresetChange();
+    }
+
+    void SetTextPreset(string preset)
+    {
+        if (prefs.TextPreset == preset) return;
+        prefs.TextPreset = preset;
+        Save();
+        ApplyInterfacePresetChange();
+    }
+
     partial void FillAppearanceOptions(StackPanel appearance)
     {
+        appearance.Children.Add(InterfacePresetOptions("Left sidebar", "SidebarAppearance", prefs.SidebarPreset, SetSidebarPreset));
+        appearance.Children.Add(InterfacePresetOptions("Buttons", "ButtonAppearance", prefs.ButtonPreset, SetButtonPreset));
+        appearance.Children.Add(InterfacePresetOptions("Text and labels", "TextAppearance", prefs.TextPreset, SetTextPreset));
         var highlights = new StackPanel();
         highlights.Children.Add(Toggle("Vivid icons and highlights", prefs.VividHighlights, value =>
         {
