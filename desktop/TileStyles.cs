@@ -11,10 +11,6 @@ static class TileStyles
     internal const string SmokedViolet = "smoked_violet";
 
     internal sealed record Colors(string Highlight, string Accent, string Face, string Shadow, string Trim);
-    static readonly Colors Mint = new("#E8F9FF", "#78D6FF", "#344353", "#16232F", "#7597A8");
-    static readonly Colors Enamel = new("#EEFFD0", "#B9F43B", "#262C26", "#101514", "#637745");
-    static readonly Colors Violet = new("#FFE5F1", "#FF719B", "#4B3448", "#281927", "#A06A87");
-
     internal static string Normalize(string? value) => value switch
     {
         InkAndEnamel => InkAndEnamel,
@@ -22,12 +18,7 @@ static class TileStyles
         _ => MintGlass,
     };
 
-    internal static Colors Palette(string style) => style switch
-    {
-        InkAndEnamel => Enamel,
-        SmokedViolet => Violet,
-        _ => Mint,
-    };
+    internal static Colors Palette(string style) => AfterglowFamily.For(style).Material;
 
     internal sealed class PreferenceConverter : JsonConverter<string>
     {

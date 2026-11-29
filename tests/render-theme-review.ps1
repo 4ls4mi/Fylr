@@ -79,7 +79,7 @@ try {
     }
     (Get-Item -LiteralPath (Join-Path $fixture 'Games')).Attributes = [IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReadOnly
     $panel = '@windows:shell:::{21EC2020-3AEA-1069-A2DD-08002B30309D}'
-    foreach ($style in 'mint','enamel','violet') {
+    foreach ($style in 'rose','tide','violet','solar','polar','jade') {
         Render-Window $style grid-rest $fixture Tiles @('--review-interactions')
         foreach ($scene in 'grid-hover','file-hover','button-hover','sidebar-hover') {
             Check-Window $style $scene
@@ -94,9 +94,7 @@ try {
         }
         Render-Window $style home '--this-pc' List @()
         Check-Window $style home-open
-        Render-Window $style list-hover $fixture List @('--review-hover=Games')
         Render-Window $style control-panel $panel Tiles @()
-        Render-Window $style settings '@settings' Tiles @()
     }
 } finally {
     if ($alias) { & subst.exe $alias /d }

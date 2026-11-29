@@ -45,23 +45,19 @@ internal static class ControlPanelCategoryArtwork
             "M28,28 L32,31 L36,28 M32,31 V39")
     };
 
-    static readonly Dictionary<(int Category, string Style), DrawingImage> Cache = new();
+    static readonly Dictionary<(int Category, string Style, bool Alternate), DrawingImage> Cache = new();
 
-    static readonly string[] MintAccents = ["#AEEDFF", "#A4CFFF", "#C6D9FF", "#9FE5F5", "#D2F3FF", "#C4E4EF", "#CEE2FF", "#A8EAF6"];
-    static readonly string[] EnamelAccents = ["#C9F766", "#C0EB77", "#E3F578", "#B7FA56", "#CDFAA4", "#C7FB8B", "#A6EC7A", "#E0F87D"];
-    static readonly string[] VioletAccents = ["#FFABC3", "#FFAFA1", "#EFA9D9", "#FF96B6", "#FFC7A5", "#F3B6CD", "#ECA1BF", "#FFC0AC"];
+    static Color Mix(Color a, Color b, double weight) => Color.FromRgb(
+        (byte)(a.R + (b.R - a.R) * weight),
+        (byte)(a.G + (b.G - a.G) * weight),
+        (byte)(a.B + (b.B - a.B) * weight));
 
     internal static Color Accent(int category)
     {
         if (SystemParameters.HighContrast) return SystemColors.WindowTextColor;
-        int idx = category switch { 1 => 0, 2 => 1, 3 => 2, 5 => 3, 6 => 4, 7 => 5, 8 => 6, 9 => 7, _ => 0 };
-        var colors = ThemeColors.FileStyle switch
-        {
-            TileStyles.InkAndEnamel => EnamelAccents,
-            TileStyles.SmokedViolet => VioletAccents,
-            _ => MintAccents
-        };
-        return ThemeColors.Parse(colors[idx]);
+        var (a, b, core) = AfterglowFamily.Colors(ThemeColors.FileStyle);
+        var weight = category switch { 5 => .12, 9 => .8, 3 => .36, 2 => .68, 1 => .52, 6 => .62, 7 => .28, _ => .44 };
+        return Mix(Mix(a, b, weight), core, .20);
     }
 
     internal static ImageSource Create(int category)
@@ -69,18 +65,15 @@ internal static class ControlPanelCategoryArtwork
         if (!Marks.TryGetValue(category, out var mark)) return ControlPanelIcons.Create("ControlPanel");
         var style = TileStyles.Normalize(ThemeColors.FileStyle);
         bool contrast = SystemParameters.HighContrast;
-        if (!contrast && Cache.TryGetValue((category, style), out var cached)) return cached;
+        if (!contrast && Cache.TryGetValue((category, style, AfterglowFamily.Alternate), out var cached)) return cached;
 
-        bool ink = style == TileStyles.InkAndEnamel, violet = style == TileStyles.SmokedViolet;
+        var (a, b, core) = AfterglowFamily.Colors(style);
         var primary = Accent(category);
-        var secondary = ThemeColors.Parse(ink ? "#EDFFC1" : violet ? "#FFC3A0" : "#E9F8FF");
-        var fill = contrast ? SystemColors.WindowBrush :
-            Gradient(ink ? "#39432B" : violet ? "#492F42" : "#354859", "#1A1E23", 66);
-        var inset = contrast ? SystemColors.WindowBrush :
-            Gradient(ink ? "#536C2E" : violet ? "#724052" : "#456072", "#283034", 60);
-        Brush edge = contrast ? SystemColors.WindowTextBrush : new LinearGradientBrush(primary, secondary, 68);
-        Brush detail = contrast ? SystemColors.WindowTextBrush :
-            new LinearGradientBrush(ThemeColors.Parse(ink ? "#F1FFD5" : violet ? "#FFE7D6" : "#F3FBFF"), primary, 74);
+        var dark = Color.FromRgb(24, 25, 32);
+        var fill = contrast ? SystemColors.WindowBrush : Gradient(Mix(dark, a, .32), dark, 80);
+        var inset = contrast ? SystemColors.WindowBrush : Gradient(Mix(dark, b, .39), Mix(dark, a, .12), 68);
+        Brush edge = contrast ? SystemColors.WindowTextBrush : new LinearGradientBrush(primary, core, 70);
+        Brush detail = contrast ? SystemColors.WindowTextBrush : new LinearGradientBrush(core, b, 70);
         var contour = Geometry.Parse(mark.Outline);
         var group = new DrawingGroup();
         using (var dc = group.Open())
@@ -88,21 +81,21 @@ internal static class ControlPanelCategoryArtwork
             dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, 64, 64));
             if (!contrast)
             {
-                var glow = new SolidColorBrush(Color.FromArgb(36, primary.R, primary.G, primary.B));
-                dc.DrawGeometry(null, Stroke(glow, 7), contour);
+                var glow = new SolidColorBrush(Color.FromArgb(55, a.R, a.G, a.B));
+                dc.DrawGeometry(null, Stroke(glow, 8), contour);
             }
-            dc.DrawGeometry(fill, Stroke(edge, 2.2), contour);
+            dc.DrawGeometry(fill, Stroke(edge, 2.4), contour);
             dc.DrawGeometry(inset, Stroke(edge, contrast ? 1.8 : 1.15), Geometry.Parse(mark.Inset));
             dc.DrawGeometry(null, Stroke(detail, 2.4), Geometry.Parse(mark.Detail));
         }
         var image = new DrawingImage(group);
         image.Freeze();
-        if (!contrast) Cache[(category, style)] = image;
+        if (!contrast) Cache[(category, style, AfterglowFamily.Alternate)] = image;
         return image;
     }
 
-    static Brush Gradient(string light, string shadow, double slope) =>
-        new LinearGradientBrush(ThemeColors.Parse(light), ThemeColors.Parse(shadow), slope);
+    static Brush Gradient(Color light, Color shadow, double slope) =>
+        new LinearGradientBrush(light, shadow, slope);
 
     static Pen Stroke(Brush brush, double width) =>
         new(brush, width) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };

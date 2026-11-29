@@ -43,11 +43,12 @@ sealed partial class FylrWindow
 #endif
         reviewDeleteDialog = Option("--review-dialog=") == "delete";
         reviewContextMenu = Option("--review-dialog=") == "menu";
+        AfterglowFamily.Alternate = style is "tide" or "solar" or "jade";
         prefs.TileStyle = style switch
         {
-            "mint" or "before" => TileStyles.MintGlass,
-            "enamel" => TileStyles.InkAndEnamel,
-            "violet" => TileStyles.SmokedViolet,
+            "rose" or "tide" or "before" => TileStyles.MintGlass,
+            "violet" or "solar" => TileStyles.InkAndEnamel,
+            "polar" or "jade" => TileStyles.SmokedViolet,
             _ => throw new ArgumentException("Unknown review style.")
         };
         prefs.ShowHomeBanner = false;

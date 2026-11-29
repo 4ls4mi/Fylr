@@ -28,16 +28,16 @@ sealed partial class FylrWindow
     };
 
     // These are brushes, shared by all rendered items. A style change replaces them once.
-    static (string Style, bool Contrast, bool Vivid)? interactionStyle;
+    static (string Style, bool Alternate, bool Contrast, bool Vivid)? interactionStyle;
     void RefreshInteractionBrushes(bool force = false)
     {
-        var choice = (prefs.TileStyle, SystemParameters.HighContrast, ThemeColors.Vivid);
+        var choice = (prefs.TileStyle, AfterglowFamily.Alternate, SystemParameters.HighContrast, ThemeColors.Vivid);
         if (!force && interactionStyle == choice) return;
         ThemeColors.FileStyle = prefs.TileStyle;
         interactionStyle = choice;
-        var palette = TileStyles.Palette(prefs.TileStyle);
-        var accent = ThemeColors.Vivid ? ThemeColors.Parse(palette.Accent) : Color.FromRgb(153, 169, 186);
-        var light = ThemeColors.Vivid ? ThemeColors.Parse(palette.Highlight) : Colors.White;
+        var palette = AfterglowFamily.Colors(prefs.TileStyle);
+        var accent = ThemeColors.Vivid ? palette.A : Color.FromRgb(153, 169, 186);
+        var light = ThemeColors.Vivid ? palette.Core : Colors.White;
         var dark = Color.FromRgb(28, 31, 36);
         var (tube, secondary) = ChromeTones(prefs.TileStyle);
         if (!ThemeColors.Vivid) tube = secondary = accent;
@@ -52,13 +52,14 @@ sealed partial class FylrWindow
         resources["FylrLightMode"] = prefs.TileStyle;
         resources["FylrLightTone"] = contrast ? SystemColors.WindowTextColor : tube;
         resources["FylrLightSecondary"] = contrast ? SystemColors.HighlightTextColor : secondary;
-        var glyphBrush = new LinearGradientBrush(Blend(tube, Colors.White, .35, 255), secondary, 68);
+        var glyphBrush = new LinearGradientBrush(Blend(tube, Colors.White, .20, 255), secondary, 64);
+        glyphBrush.GradientStops.Add(new GradientStop(Blend(secondary, light, .44, 255), .50));
         glyphBrush.Freeze();
         resources["FylrNavigationGlyph"] = contrast ? SystemColors.WindowTextBrush : glyphBrush;
-        var glow = new DropShadowEffect { Color = tube, BlurRadius = 1.6, Opacity = contrast || !ThemeColors.Vivid ? 0 : .27, ShadowDepth = 0, RenderingBias = RenderingBias.Quality };
+        var glow = new DropShadowEffect { Color = tube, BlurRadius = 2.6, Opacity = contrast || !ThemeColors.Vivid ? 0 : .53, ShadowDepth = 0, RenderingBias = RenderingBias.Quality };
         glow.Freeze();
         resources["FylrButtonLight"] = glow;
-        var sidebarGlow = new DropShadowEffect { Color = tube, BlurRadius = 1.8, Opacity = contrast || !ThemeColors.Vivid ? 0 : .34, ShadowDepth = 0 };
+        var sidebarGlow = new DropShadowEffect { Color = tube, BlurRadius = 2, Opacity = contrast || !ThemeColors.Vivid ? 0 : .43, ShadowDepth = 0 };
         sidebarGlow.Freeze();
         resources["FylrSidebarLetterLight"] = sidebarGlow;
         var selected = contrast ? SystemColors.HighlightBrush : Tone(Blend(dark, accent, .48, 255));
@@ -98,12 +99,11 @@ sealed partial class FylrWindow
         }
     }
 
-    static (Color Primary, Color Secondary) ChromeTones(string style) => style switch
+    static (Color Primary, Color Secondary) ChromeTones(string style)
     {
-        TileStyles.InkAndEnamel => (Color.FromRgb(190, 251, 65), Color.FromRgb(240, 255, 188)),
-        TileStyles.SmokedViolet => (Color.FromRgb(255, 108, 166), Color.FromRgb(255, 197, 151)),
-        _ => (Color.FromRgb(133, 209, 248), Color.FromRgb(244, 253, 255))
-    };
+        var (primary, secondary, _) = AfterglowFamily.Colors(style);
+        return (primary, secondary);
+    }
 
     Color SidebarTone(string category, bool active)
     {
