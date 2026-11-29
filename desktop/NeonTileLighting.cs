@@ -9,7 +9,7 @@ sealed partial class FylrWindow
 {
     // Vector light follows the actual folder tab or paper fold. Shared drawings have no
     // animation clocks or per-tile blur surfaces, including in large icon views.
-    sealed class NeonTileLighting : FrameworkElement
+    sealed partial class NeonTileLighting : FrameworkElement
     {
         readonly string style;
         readonly bool folder;
@@ -45,7 +45,7 @@ sealed partial class FylrWindow
             var shadow = new DropShadowEffect
             {
                 Color = LightColors(style).A, ShadowDepth = 0,
-                BlurRadius = label ? 2 : 10, Opacity = label ? .40 : .92,
+                BlurRadius = label ? 2 : TileStyles.IsAfterglowVariant(style) ? 15 : 10, Opacity = label ? .40 : .92,
                 RenderingBias = RenderingBias.Performance
             };
             shadow.Freeze();
@@ -56,22 +56,36 @@ sealed partial class FylrWindow
         {
             base.OnRender(dc);
             if (nativeLogo || SystemParameters.HighContrast || ActualWidth <= 0 || ActualHeight <= 0) return;
-            var shape = folder ? style == TileStyles.InkAndEnamel ? InkFolder : SoftFolder : PaperShape;
+            var shape = TileSilhouette(style, folder);
             var bounds = shape.Bounds;
             double xScale = ActualWidth / bounds.Width, yScale = ActualHeight / bounds.Height;
             dc.PushTransform(new MatrixTransform(xScale, 0, 0, yScale, -bounds.X * xScale, -bounds.Y * yScale));
             if (!Cache.TryGetValue((style, folder, level), out var drawing))
-                Cache[(style, folder, level)] = drawing = MakeDrawing(style, folder, level, shape);
+                Cache[(style, folder, level)] = drawing = TileStyles.IsAfterglowVariant(style)
+                    ? DrawAfterglowLighting(style, level, shape)
+                    : TileStyles.IsOriginalDirection(style) ? DrawDirectionLighting(style, folder, level, shape)
+                    : MakeDrawing(style, folder, level, shape);
             dc.DrawDrawing(drawing);
             dc.Pop();
         }
 
-        static (Color A, Color B) LightColors(string style) => style switch
+        static (Color A, Color B) LightColors(string style)
         {
-            TileStyles.InkAndEnamel => (Color.FromRgb(255, 171, 65), Color.FromRgb(255, 86, 52)),
-            TileStyles.SmokedViolet => (Color.FromRgb(189, 113, 255), Color.FromRgb(83, 214, 255)),
-            _ => (Color.FromRgb(45, 255, 222), Color.FromRgb(83, 220, 255))
-        };
+            if (TileStyles.IsAfterglowVariant(style))
+            {
+                var (a, b, _) = AfterglowFamily.Colors(style);
+                return (a, b);
+            }
+            return style switch
+            {
+                TileStyles.Signal => (Color.FromRgb(179, 253, 23), Color.FromRgb(226, 255, 127)),
+                TileStyles.Afterglow => (Color.FromRgb(255, 65, 147), Color.FromRgb(255, 184, 153)),
+                TileStyles.Frostline => (Color.FromRgb(99, 193, 255), Color.FromRgb(206, 247, 255)),
+                TileStyles.InkAndEnamel => (Color.FromRgb(255, 171, 65), Color.FromRgb(255, 86, 52)),
+                TileStyles.SmokedViolet => (Color.FromRgb(189, 113, 255), Color.FromRgb(83, 214, 255)),
+                _ => (Color.FromRgb(45, 255, 222), Color.FromRgb(83, 220, 255))
+            };
+        }
 
         static Color Alpha(Color color, byte opacity) => Color.FromArgb(opacity, color.R, color.G, color.B);
 

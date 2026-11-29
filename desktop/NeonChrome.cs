@@ -62,6 +62,25 @@ public sealed class NeonChrome : FrameworkElement
             return;
         }
 
+        if (TileStyles.IsAfterglowVariant(StyleKey)) DrawAfterglow(dc, area);
+        else if (TileStyles.IsOriginalDirection(StyleKey)) DrawDirection(dc, area);
+        else DrawClassic(dc, area);
+
+        if (focused || pressed)
+        {
+            var ring = new Rect(4.5, 4.5, w - 9, h - 9);
+            var pen = new Pen(Ink(Colors.White, focused ? .86 : .48), .9);
+            if (focused) pen.DashStyle = DashStyles.Dash;
+            dc.DrawRoundedRectangle(null, pen, ring, 2.5, 2.5);
+        }
+    }
+
+    void DrawClassic(DrawingContext dc, Rect area)
+    {
+        double w = ActualWidth, h = ActualHeight;
+        bool idle = State == ChromeLightState.Signature;
+        bool selected = State == ChromeLightState.Selected;
+        bool pressed = State == ChromeLightState.Pressed;
         var a = Tone;
         var b = Secondary;
         var graphite = pressed ? Color.FromRgb(18, 22, 27) : Color.FromRgb(22, 26, 32);
@@ -105,13 +124,177 @@ public sealed class NeonChrome : FrameworkElement
         }
         if (selected)
             Trace(a, new(left, h * .37), new(left, h * .64));
-        if (focused || pressed)
+    }
+
+    void DrawDirection(DrawingContext dc, Rect area)
+    {
+        double w = ActualWidth, h = ActualHeight;
+        bool idle = State == ChromeLightState.Signature;
+        bool selected = State == ChromeLightState.Selected;
+        bool pressed = State == ChromeLightState.Pressed;
+        var a = Tone;
+        var b = Secondary;
+        bool rail = StyleKey == TileStyles.Signal, dusk = StyleKey == TileStyles.Afterglow;
+        double strength = idle ? .50 : selected ? .83 : 1;
+        if (!idle)
         {
-            var ring = new Rect(4.5, 4.5, w - 9, h - 9);
-            var pen = new Pen(Ink(Colors.White, focused ? .86 : .48), .9);
-            if (focused) pen.DashStyle = DashStyles.Dash;
-            dc.DrawRoundedRectangle(null, pen, ring, 2.5, 2.5);
+            var face = rail ? Color.FromRgb(26, 29, 24) :
+                dusk ? Color.FromRgb(35, 28, 37) : Color.FromRgb(29, 36, 43);
+            var shade = rail ? Color.FromRgb(20, 23, 20) :
+                dusk ? Color.FromRgb(65, 37, 47) : Color.FromRgb(20, 24, 29);
+            var fill = new LinearGradientBrush(face, shade, 90) { Opacity = pressed ? .99 : .93 };
+            dc.DrawRoundedRectangle(fill, Stroke(Ink(a, rail ? .14 : .28), 1), area, rail ? 2 : 5, rail ? 2 : 5);
         }
+        if (rail)
+        {
+            // The two ticks measure out the rail. The flat middle stays dark around the glyph.
+            double x = 3, y = Math.Max(4, h * (idle ? .38 : .19));
+            var p = new Point(x, y);
+            var q = new Point(x, h - y);
+            dc.DrawLine(Stroke(Ink(a, .13 * strength), idle ? 3.6 : 6), p, q);
+            dc.DrawLine(Stroke(Ink(a, strength), idle ? 1.4 : pressed ? 3.1 : 2.7), p, q);
+            if (!idle)
+            {
+                dc.DrawLine(Stroke(Ink(b, .86), 1.15), new(x + 1.1, y), new(x + 6, y));
+                dc.DrawLine(Stroke(Ink(a, .52), .85), new(x + 1.1, y + 4), new(x + 3.9, y + 4));
+                dc.DrawLine(Stroke(Ink(b, .86), 1.15), new(x + 1.1, h - y), new(x + 5, h - y));
+            }
+        }
+        else if (dusk)
+        {
+            // A shallow, curved sill carries the reflection up at the ends.
+            double x = idle ? w * .31 : Math.Max(3, w * .055);
+            double floor = h - 3;
+            double depth = idle ? 1.2 : Math.Min(4, h * .13);
+            var curve = new StreamGeometry();
+            using (var path = curve.Open())
+            {
+                path.BeginFigure(new Point(x, floor - depth), false, false);
+                path.BezierTo(new Point(x + (w - 2 * x) * .13, floor + .8), new Point(w - x - (w - 2 * x) * .13, floor + .8), new Point(w - x, floor - depth), true, false);
+            }
+            curve.Freeze();
+            var reflected = new LinearGradientBrush(a, a, 0);
+            reflected.GradientStops.Add(new GradientStop(b, .5));
+            reflected.Opacity = strength;
+            dc.DrawGeometry(null, Stroke(Ink(a, .12 * strength), idle ? 3.3 : 6.5), curve);
+            dc.DrawGeometry(null, Stroke(Ink(a, .29 * strength), idle ? 2 : 3.8), curve);
+            dc.DrawGeometry(null, Stroke(reflected, idle ? 1.2 : pressed ? 2.4 : 1.8), curve);
+        }
+        else
+        {
+            // Two narrow reflections at the top create a frosted upper lip.
+            double x = idle ? w * .29 : Math.Max(3.5, w * .045), y = 3;
+            var start = new Point(x, y); var end = new Point(w - x, y);
+            var lip = new LinearGradientBrush(a, a, 0);
+            lip.GradientStops.Add(new GradientStop(b, .30));
+            lip.GradientStops.Add(new GradientStop(b, .69));
+            lip.Opacity = strength;
+            dc.DrawLine(Stroke(Ink(a, .15 * strength), idle ? 3 : 5), start, end);
+            dc.DrawLine(Stroke(lip, idle ? 1.0 : pressed ? 2 : 1.55), start, end);
+            if (!idle)
+                dc.DrawLine(Stroke(Ink(a, .47), .75), new(x + 2.3, y + 2.9), new(w - x - 2.3, y + 2.9));
+        }
+        if (selected && !rail)
+            dc.DrawEllipse(Ink(b, .9), null, new Point(w - 8, h * .5), 1.7, 1.7);
+    }
+
+    void DrawAfterglow(DrawingContext dc, Rect area)
+    {
+        double w = ActualWidth, h = ActualHeight;
+        bool idle = State == ChromeLightState.Signature;
+        bool selected = State == ChromeLightState.Selected;
+        bool pressed = State == ChromeLightState.Pressed;
+        var a = Tone;
+        var b = Secondary;
+        var core = ThemeColors.Vivid ? AfterglowFamily.Colors(StyleKey).Core : Colors.White;
+        double strength = idle ? .72 : selected ? .92 : 1;
+        var geometry = TileStyles.GeometryKey(StyleKey);
+        bool echo = geometry == TileStyles.InkAndEnamel;
+        bool flare = geometry == TileStyles.SmokedViolet;
+        if (!idle)
+        {
+            var fill = new LinearGradientBrush
+            {
+                StartPoint = new Point(.5, 0), EndPoint = new Point(.5, 1)
+            };
+            fill.GradientStops.Add(new GradientStop(Color.FromRgb(21, 23, 30), 0));
+            fill.GradientStops.Add(new GradientStop(Color.FromRgb(26, 26, 34), .54));
+            fill.GradientStops.Add(new GradientStop(Color.FromRgb((byte)(18 + a.R * .18),
+                (byte)(18 + a.G * .18), (byte)(25 + a.B * .18)), 1));
+            dc.DrawRoundedRectangle(fill, Stroke(Ink(a, .28), 1), area, 6, 6);
+        }
+
+        // Only the lamp is emissive. The glyph and the text are painted independently.
+        double floor = h - (idle ? 2.5 : 3.2);
+        double side = idle ? w * .25 : Math.Max(3, w * .05);
+        double rise = Math.Min(idle ? 2 : 5, h * .19);
+        var lamp = new LinearGradientBrush
+        {
+            StartPoint = new Point(0, 0), EndPoint = new Point(1, 0), Opacity = strength
+        };
+        lamp.GradientStops.Add(new GradientStop(a, 0));
+        lamp.GradientStops.Add(new GradientStop(b, .28));
+        lamp.GradientStops.Add(new GradientStop(core, .52));
+        lamp.GradientStops.Add(new GradientStop(b, .74));
+        lamp.GradientStops.Add(new GradientStop(a, 1));
+        lamp.Freeze();
+
+        void Emit(Geometry path, bool fine = false)
+        {
+            var width = fine ? .74 : 1;
+            dc.DrawGeometry(null, Stroke(Ink(a, .11 * strength), (idle ? 6 : 12) * width), path);
+            dc.DrawGeometry(null, Stroke(Ink(a, .25 * strength), (idle ? 4 : 7.5) * width), path);
+            dc.DrawGeometry(null, Stroke(Ink(a, .64 * strength), (idle ? 2.6 : 4.5) * width), path);
+            dc.DrawGeometry(null, Stroke(lamp, (idle ? 1.1 : pressed ? 2.5 : 1.85) * width), path);
+        }
+
+        static StreamGeometry Bowl(double x0, double x1, double y, double depth)
+        {
+            var path = new StreamGeometry();
+            using (var g = path.Open())
+            {
+                var width = x1 - x0;
+                g.BeginFigure(new Point(x0, y - depth), false, false);
+                g.BezierTo(new Point(x0 + width * .14, y + depth * .32),
+                    new Point(x1 - width * .14, y + depth * .32), new Point(x1, y - depth), true, false);
+            }
+            path.Freeze();
+            return path;
+        }
+
+        if (flare)
+        {
+            double edge = idle ? 5 : 3.8;
+            double reach = idle ? w * .24 : w * .36;
+            double lift = idle ? 2.5 : Math.Min(h * .28, 9);
+            for (int i = 0; i < 2; i++)
+            {
+                double sign = i == 0 ? 1 : -1;
+                double x = i == 0 ? edge : w - edge;
+                var path = new StreamGeometry();
+                using (var g = path.Open())
+                {
+                    g.BeginFigure(new Point(x, floor - lift), false, false);
+                    g.BezierTo(new Point(x, floor), new Point(x + sign * reach * .18, floor),
+                        new Point(x + sign * reach, floor), true, false);
+                }
+                path.Freeze();
+                Emit(path);
+                dc.DrawEllipse(Ink(core, strength * .88), null,
+                    new Point(x + sign * reach * .30, floor - .05), idle ? .9 : 1.4, idle ? .58 : .8);
+            }
+        }
+        else
+        {
+            Emit(Bowl(side, w - side, floor, rise));
+            if (echo)
+            {
+                var inset = Math.Min(w * .08, 6);
+                Emit(Bowl(side + inset, w - side - inset, floor - (idle ? 3.65 : 5), rise * .83), fine: true);
+            }
+        }
+        if (selected)
+            dc.DrawEllipse(Ink(core, .94), null, new Point(w - 8, h * .5), 1.6, 1.6);
     }
 }
 

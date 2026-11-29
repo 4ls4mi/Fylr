@@ -51,12 +51,30 @@ internal static class ControlPanelCategoryArtwork
     static readonly string[] EnamelAccents = ["#FFBA59", "#FF9A72", "#FCA7B9", "#FFC451", "#FFD285", "#FFBA8F", "#FF895D", "#FF9997"];
     static readonly string[] VioletAccents = ["#CB8FFF", "#62EDFF", "#A4A9FF", "#BA9CFF", "#69E9FA", "#C29CFF", "#E09DFF", "#8EDFFF"];
 
+    static readonly string[] FrostlineAccents = ["#AEEDFF", "#A4CFFF", "#C6D9FF", "#9FE5F5", "#D2F3FF", "#C4E4EF", "#CEE2FF", "#A8EAF6"];
+    static readonly string[] SignalAccents = ["#C9F766", "#C0EB77", "#E3F578", "#B7FA56", "#CDFAA4", "#C7FB8B", "#A6EC7A", "#E0F87D"];
+    static readonly string[] AfterglowAccents = ["#FFABC3", "#FFAFA1", "#EFA9D9", "#FF96B6", "#FFC7A5", "#F3B6CD", "#ECA1BF", "#FFC0AC"];
+
+    static Color Mix(Color a, Color b, double weight) => Color.FromRgb(
+        (byte)(a.R + (b.R - a.R) * weight),
+        (byte)(a.G + (b.G - a.G) * weight),
+        (byte)(a.B + (b.B - a.B) * weight));
+
     internal static Color Accent(int category)
     {
         if (SystemParameters.HighContrast) return SystemColors.WindowTextColor;
+        if (TileStyles.IsAfterglowVariant(ThemeColors.FileStyle))
+        {
+            var (a, b, core) = AfterglowFamily.Colors(ThemeColors.FileStyle);
+            var weight = category switch { 5 => .12, 9 => .8, 3 => .36, 2 => .68, 1 => .52, 6 => .62, 7 => .28, _ => .44 };
+            return Mix(Mix(a, b, weight), core, .20);
+        }
         int idx = category switch { 1 => 0, 2 => 1, 3 => 2, 5 => 3, 6 => 4, 7 => 5, 8 => 6, 9 => 7, _ => 0 };
         var colors = ThemeColors.FileStyle switch
         {
+            TileStyles.Frostline => FrostlineAccents,
+            TileStyles.Signal => SignalAccents,
+            TileStyles.Afterglow => AfterglowAccents,
             TileStyles.InkAndEnamel => EnamelAccents,
             TileStyles.SmokedViolet => VioletAccents,
             _ => MintAccents
@@ -71,16 +89,32 @@ internal static class ControlPanelCategoryArtwork
         bool contrast = SystemParameters.HighContrast;
         if (!contrast && Cache.TryGetValue((category, style), out var cached)) return cached;
 
-        bool ink = style == TileStyles.InkAndEnamel, violet = style == TileStyles.SmokedViolet;
-        var primary = Accent(category);
-        var secondary = ThemeColors.Parse(ink ? "#FF7446" : violet ? "#46EEFF" : "#37FFCC");
-        var fill = contrast ? SystemColors.WindowBrush :
-            Gradient(ink ? "#48352D" : violet ? "#42305C" : "#20534B", "#172128", 66);
-        var inset = contrast ? SystemColors.WindowBrush :
-            Gradient(ink ? "#92482F" : violet ? "#4D4979" : "#237775", "#263237", 60);
-        Brush edge = contrast ? SystemColors.WindowTextBrush : new LinearGradientBrush(primary, secondary, 68);
-        Brush detail = contrast ? SystemColors.WindowTextBrush :
-            new LinearGradientBrush(ThemeColors.Parse(ink ? "#FFF0B4" : violet ? "#E5E2FF" : "#DEFFF6"), primary, 74);
+        bool variant = TileStyles.IsAfterglowVariant(style);
+        Brush fill, inset, edge, detail;
+        Color glowColor = Accent(category);
+        if (contrast)
+        {
+            fill = inset = SystemColors.WindowBrush;
+            edge = detail = SystemColors.WindowTextBrush;
+        }
+        else if (variant)
+        {
+            var (a, b, core) = AfterglowFamily.Colors(style);
+            var dark = Color.FromRgb(24, 25, 32);
+            fill = new LinearGradientBrush(Mix(dark, a, .32), dark, 80);
+            inset = new LinearGradientBrush(Mix(dark, b, .39), Mix(dark, a, .12), 68);
+            edge = new LinearGradientBrush(glowColor, core, 70);
+            detail = new LinearGradientBrush(core, b, 70);
+            glowColor = a;
+        }
+        else
+        {
+            var material = CategoryMaterial(style);
+            fill = Gradient(material.Face, material.Shadow, 66);
+            inset = Gradient(material.Inset, material.InsetShadow, 60);
+            edge = new LinearGradientBrush(glowColor, ThemeColors.Parse(material.Edge), 68);
+            detail = new LinearGradientBrush(ThemeColors.Parse(material.Highlight), glowColor, 74);
+        }
         var contour = Geometry.Parse(mark.Outline);
         var group = new DrawingGroup();
         using (var dc = group.Open())
@@ -88,10 +122,10 @@ internal static class ControlPanelCategoryArtwork
             dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, 64, 64));
             if (!contrast)
             {
-                var glow = new SolidColorBrush(Color.FromArgb(36, primary.R, primary.G, primary.B));
-                dc.DrawGeometry(null, Stroke(glow, 7), contour);
+                var glow = new SolidColorBrush(Color.FromArgb((byte)(variant ? 55 : 36), glowColor.R, glowColor.G, glowColor.B));
+                dc.DrawGeometry(null, Stroke(glow, variant ? 8 : 7), contour);
             }
-            dc.DrawGeometry(fill, Stroke(edge, 2.2), contour);
+            dc.DrawGeometry(fill, Stroke(edge, variant ? 2.4 : 2.2), contour);
             dc.DrawGeometry(inset, Stroke(edge, contrast ? 1.8 : 1.15), Geometry.Parse(mark.Inset));
             dc.DrawGeometry(null, Stroke(detail, 2.4), Geometry.Parse(mark.Detail));
         }
@@ -100,6 +134,17 @@ internal static class ControlPanelCategoryArtwork
         if (!contrast) Cache[(category, style)] = image;
         return image;
     }
+
+    static (string Face, string Shadow, string Inset, string InsetShadow, string Edge, string Highlight)
+        CategoryMaterial(string style) => style switch
+        {
+            TileStyles.Frostline => ("#354859", "#1A1E23", "#456072", "#283034", "#E9F8FF", "#F3FBFF"),
+            TileStyles.Signal => ("#39432B", "#1A1E23", "#536C2E", "#283034", "#EDFFC1", "#F1FFD5"),
+            TileStyles.Afterglow => ("#492F42", "#1A1E23", "#724052", "#283034", "#FFC3A0", "#FFE7D6"),
+            TileStyles.InkAndEnamel => ("#48352D", "#172128", "#92482F", "#263237", "#FF7446", "#FFF0B4"),
+            TileStyles.SmokedViolet => ("#42305C", "#172128", "#4D4979", "#263237", "#46EEFF", "#E5E2FF"),
+            _ => ("#20534B", "#172128", "#237775", "#263237", "#37FFCC", "#DEFFF6")
+        };
 
     static Brush Gradient(string light, string shadow, double slope) =>
         new LinearGradientBrush(ThemeColors.Parse(light), ThemeColors.Parse(shadow), slope);

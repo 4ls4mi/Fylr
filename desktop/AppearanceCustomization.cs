@@ -23,27 +23,22 @@ sealed partial class FylrWindow
     Border TileStyleOptions()
     {
         var options = new WrapPanel();
-        foreach (var (style, label) in new[]
-        {
-            (TileStyles.MintGlass, "Edge Light"),
-            (TileStyles.InkAndEnamel, "Corner Light"),
-            (TileStyles.SmokedViolet, "Prism Light"),
-        })
+        foreach (var preset in TileStyles.Choices)
         {
             var sample = new StackPanel { Orientation = Orientation.Horizontal };
-            sample.Children.Add(FolderStylePreview(style, 40, 33));
-            var title = Text(label, 13, Ink, FontWeights.SemiBold);
+            sample.Children.Add(FolderStylePreview(preset.Id, 40, 33));
+            var title = Text(preset.Label, 13, Ink, FontWeights.SemiBold);
             title.Margin = new Thickness(8, 0, 0, 0);
             title.VerticalAlignment = VerticalAlignment.Center;
             sample.Children.Add(title);
             var option = new RadioButton
             {
-                GroupName = "FileTileStyle", Content = sample, IsChecked = prefs.TileStyle == style,
+                GroupName = "FileTileStyle", Content = sample, IsChecked = prefs.TileStyle == preset.Id,
                 VerticalContentAlignment = VerticalAlignment.Center, Padding = Box(6, 3),
-                Margin = new Thickness(0, 0, 17, 6),
+                Margin = new Thickness(0, 0, 10, 6),
             };
-            AutomationProperties.SetName(option, label);
-            option.Checked += (_, _) => SetTileStyle(style);
+            AutomationProperties.SetName(option, preset.Label);
+            option.Checked += (_, _) => SetTileStyle(preset.Id);
             options.Children.Add(option);
         }
         return SettingCard("Interface lighting", "Choose the lighting for tiles, drives, buttons, the sidebar, and Control Panel.", options);

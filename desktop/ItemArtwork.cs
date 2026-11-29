@@ -93,6 +93,18 @@ sealed partial class FylrWindow
     {
         var key = (style, folder, alternate);
         if (MaterialFaces.TryGetValue(key, out var cached)) return cached;
+        var silhouette = TileSilhouette(style, folder);
+        var surface = TileStyles.IsAfterglowVariant(style) ? DrawAfterglowFace(style, folder, alternate, silhouette)
+            : TileStyles.IsOriginalDirection(style) ? DrawDirectionFace(style, folder, alternate, silhouette)
+            : DrawClassicFace(style, folder, alternate, silhouette);
+        var drawing = new DrawingImage(surface);
+        drawing.Freeze();
+        MaterialFaces[key] = drawing;
+        return drawing;
+    }
+
+    static DrawingGroup DrawClassicFace(string style, bool folder, bool alternate, Geometry silhouette)
+    {
         var ink = style == TileStyles.InkAndEnamel;
         var violet = style == TileStyles.SmokedViolet;
         var accent = ThemeColors.Parse(ink ? "#C48043" : violet ? "#926DBF" : "#35B8AB");
@@ -102,7 +114,6 @@ sealed partial class FylrWindow
         var shadow = ThemeColors.Parse(ink ? "#151519" : violet ? "#1E1C31" : "#102B33");
         var light = ThemeColors.Parse(ink ? "#FFC28C" : violet ? "#C2B4FF" : "#86FDEE");
         var trim = ThemeColors.Parse(ink ? "#C58458" : violet ? "#9CA8F0" : "#58D9D0");
-        var silhouette = folder ? ink ? InkFolder : SoftFolder : PaperShape;
         var surface = new DrawingGroup { ClipGeometry = silhouette };
         using (var pen = surface.Open())
         {
@@ -126,15 +137,12 @@ sealed partial class FylrWindow
             }
             pen.DrawGeometry(null, new Pen(new SolidColorBrush(trim), ink ? 1.8 : 1.05), silhouette);
         }
-        var drawing = new DrawingImage(surface);
-        drawing.Freeze();
-        MaterialFaces[key] = drawing;
-        return drawing;
+        return surface;
     }
 
     static void ShowFolderCover(Grid art, string style, ImageSource picture, Stretch stretch)
     {
-        var silhouette = style == TileStyles.InkAndEnamel ? InkFolder : SoftFolder;
+        var silhouette = TileSilhouette(style, true);
         // Paint the decoded artwork directly onto the live folder shape. Transparent ICO pixels
         // reveal the shared material beneath it, including the folder tab.
         art.Children.Add(new System.Windows.Shapes.Path
@@ -150,11 +158,15 @@ sealed partial class FylrWindow
             });
     }
 
-    static Viewbox FolderStylePreview(string style, double width, double height) => new()
+    static Viewbox FolderStylePreview(string style, double width, double height)
     {
-        Width = width, Height = height, Stretch = Stretch.Uniform,
-        Child = new Image { Source = MaterialFace(style, true), Width = 100, Height = 90, Stretch = Stretch.Fill }
-    };
+        var art = new Grid { Width = 100, Height = 90 };
+        art.Children.Add(new Image { Source = MaterialFace(style, true), Stretch = Stretch.Fill });
+        var lighting = new NeonTileLighting(style, true);
+        lighting.SetLevel(1);
+        art.Children.Add(lighting);
+        return new Viewbox { Width = width, Height = height, Stretch = Stretch.Uniform, Child = art };
+    }
 
     void ResolveArtwork(FileEntry entry, FrameworkElement host, bool compact, Action<ImageSource, bool> display)
     {
@@ -216,7 +228,7 @@ sealed partial class FylrWindow
         var host = new Grid { Width = size, Height = size, VerticalAlignment = VerticalAlignment.Center };
         var graphic = new Image { Source = MaterialFace(style, entry.Folder, alternate: AlternateFace(entry)), Stretch = Stretch.Uniform };
         host.Children.Add(graphic);
-        if (!entry.Folder) host.Children.Add(ExtensionMark(entry.Path, size, true));
+        if (!entry.Folder) host.Children.Add(ExtensionMark(entry.Path, size, true, style));
         ResolveArtwork(entry, host, true, (picture, stock) =>
         {
             if (host.Children.Count > 1) host.Children.RemoveAt(1);
@@ -299,24 +311,17 @@ sealed partial class FylrWindow
         var art = new Grid { Margin = new Thickness(5, 7, 5, 6), IsHitTestVisible = false };
         var picture = new Image { Source = MaterialFace(style, entry.Folder, alternate: AlternateFace(entry)), Stretch = Stretch.Fill };
         art.Children.Add(picture);
-        var extension = entry.Folder ? null : ExtensionMark(entry.Path, size, false);
+        var extension = entry.Folder ? null : ExtensionMark(entry.Path, size, false, style);
         if (extension != null) art.Children.Add(extension);
         var lighting = new NeonTileLighting(style, entry.Folder);
         Panel.SetZIndex(lighting, 1);
         art.Children.Add(lighting);
         layers.Children.Add(art);
 
-        var footer = new StackPanel
-        {
-            VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(size * .08, 0, size * .08, Math.Max(8, size * .08)),
-            IsHitTestVisible = false
-        };
-        var labelColor = Blend(Colors.White, ThemeColors.Parse(palette.Highlight), .60, 255).ToString();
-        var hoverColor = style == TileStyles.InkAndEnamel ? "#FFF0D9" :
-            style == TileStyles.SmokedViolet ? "#F1E9FF" : "#E2FFF9";
+        var (margin, labelColor, hoverColor, hoverAccent) = CaptionStyle(style, palette, size);
+        var footer = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom, Margin = margin, IsHitTestVisible = false };
         Brush idleText = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : ThemeColors.TextBrush(labelColor, labelColor);
-        Brush litText = SystemParameters.HighContrast ? SystemColors.HotTrackBrush : ThemeColors.TextBrush(palette.Highlight, hoverColor);
+        Brush litText = SystemParameters.HighContrast ? SystemColors.HotTrackBrush : ThemeColors.TextBrush(hoverAccent, hoverColor);
         var title = Text(entry.Name, 13, idleText, FontWeights.SemiBold);
         title.TextWrapping = TextWrapping.Wrap;
         title.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
@@ -353,7 +358,33 @@ sealed partial class FylrWindow
         return frame;
     }
 
-    static FrameworkElement ExtensionMark(string path, double size, bool compact)
+    static (Thickness Margin, string Idle, string Hover, string Accent) CaptionStyle(string style, TileStyles.Colors palette, double size)
+    {
+        if (TileStyles.IsAfterglowVariant(style))
+        {
+            var (primary, _, core) = AfterglowFamily.Colors(style);
+            var flare = TileStyles.GeometryKey(style) == TileStyles.SmokedViolet;
+            var hover = Blend(Colors.White, primary, .13, 255).ToString();
+            return (new Thickness(size * (flare ? .15 : .11), 0, size * .09, Math.Max(15, size * .135)),
+                Blend(Colors.White, core, .28, 255).ToString(), hover, hover);
+        }
+
+        string idle = Blend(Colors.White, ThemeColors.Parse(palette.Highlight), .60, 255).ToString();
+        var margin = TileStyles.IsOriginalDirection(style)
+            ? new Thickness(size * (style == TileStyles.Signal ? .16 : .10), 0, size * .08, Math.Max(11, size * .10))
+            : new Thickness(size * .08, 0, size * .08, Math.Max(8, size * .08));
+        return (margin, idle, style switch
+        {
+            TileStyles.Signal => "#F1FFD4",
+            TileStyles.Afterglow => "#FFF2F6",
+            TileStyles.Frostline => "#EAF9FF",
+            TileStyles.InkAndEnamel => "#FFF0D9",
+            TileStyles.SmokedViolet => "#F1E9FF",
+            _ => "#E2FFF9"
+        }, palette.Highlight);
+    }
+
+    static FrameworkElement ExtensionMark(string path, double size, bool compact, string style)
     {
         var extension = FileExtensionLabel(path);
         var mark = new TextBlock
@@ -361,6 +392,18 @@ sealed partial class FylrWindow
             Text = extension.Length == 0 ? "···" : "." + extension, FontSize = 24,
             FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, TextAlignment = TextAlignment.Center
         };
+        if (TileStyles.IsOriginalDirection(style))
+        {
+            mark.FontFamily = new FontFamily(style == TileStyles.Signal ? "Consolas" : "Segoe UI");
+            mark.FontWeight = style == TileStyles.Frostline ? FontWeights.Light : FontWeights.SemiBold;
+            mark.Foreground = new SolidColorBrush(ThemeColors.Parse(TileStyles.Palette(style).Highlight));
+        }
+        else if (TileStyles.IsAfterglowVariant(style))
+        {
+            mark.FontFamily = new FontFamily("Segoe UI");
+            mark.Foreground = new SolidColorBrush(Blend(Colors.White, AfterglowFamily.Colors(style).Core, .42, 255));
+        }
+        if (SystemParameters.HighContrast) mark.Foreground = SystemColors.WindowTextBrush;
         return new Viewbox
         {
             Width = size * (compact ? .78 : .69), Height = size * (compact ? .39 : .23),
