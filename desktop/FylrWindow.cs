@@ -33,6 +33,13 @@ sealed class Preferences
         get => tileStyle;
         set => tileStyle = TileStyles.Normalize(value);
     }
+    string partitionStyle = PartitionStyles.Lightpipe;
+    [JsonConverter(typeof(PartitionStyles.PreferenceConverter))]
+    public string PartitionStyle
+    {
+        get => partitionStyle;
+        set => partitionStyle = PartitionStyles.Normalize(value);
+    }
     public string Material { get; set; } = "Graphite";
     public string AccentColor { get; set; } = ThemeColors.NeutralAccent;
     public bool VividHighlights { get; set; } = true;

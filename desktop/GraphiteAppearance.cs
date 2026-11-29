@@ -68,34 +68,4 @@ sealed partial class FylrWindow
         windowGrain ??= new Border { Background = GraphiteGrain(), IsHitTestVisible = false };
         if (!background.Children.Contains(windowGrain)) background.Children.Add(windowGrain);
     }
-
-    Brush PartitionAccent(int index, double ratio)
-    {
-        if (SystemParameters.HighContrast) return SystemColors.HighlightBrush;
-        var palette = TileStyles.Palette(prefs.TileStyle);
-        string hex = index switch
-        {
-            0 when ratio >= .9 => "#FF838B",
-            0 or 1 => palette.Accent,
-            2 => "#E9B27F",
-            3 => "#91AAFF",
-            _ => "#E9A4CB"
-        };
-        return BrushOf(hex);
-    }
-
-    static Grid PartitionLed(double ratio, Brush accent, double width = 5)
-    {
-        ratio = Math.Clamp(ratio, 0, 1);
-        var track = new Grid { Width = width, ClipToBounds = true };
-        track.Children.Add(new Border { Background = BrushOf("#303D4046"), CornerRadius = new CornerRadius(2) });
-        if (ratio <= 0) return track;
-        track.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1 - ratio, GridUnitType.Star) });
-        track.RowDefinitions.Add(new RowDefinition { Height = new GridLength(ratio, GridUnitType.Star) });
-        Grid.SetRowSpan(track.Children[0], 2);
-        var tone = ((SolidColorBrush)accent).Color;
-        var led = new LinearGradientBrush(Blend(tone, Colors.White, .44, 255), tone, 90);
-        At(track, new Border { Background = led }, 1, 0);
-        return track;
-    }
 }

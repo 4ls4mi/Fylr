@@ -41,7 +41,54 @@ sealed partial class FylrWindow
             option.Checked += (_, _) => SetTileStyle(preset.Id);
             options.Children.Add(option);
         }
-        return SettingCard("Interface lighting", "Choose the lighting for tiles, drives, buttons, the sidebar, and Control Panel.", options);
+        return SettingCard("Interface lighting", "Choose the lighting for files, folders, buttons, the sidebar, and Control Panel.", options);
+    }
+
+    Border PartitionStyleOptions()
+    {
+        var options = new WrapPanel();
+        foreach (var preset in PartitionStyles.Choices)
+        {
+            var preview = new PartitionLighting(preset.Id, .88, ThemeColors.Parse(preset.Accent))
+            {
+                Width = 62, Height = 30
+            };
+            var sample = new StackPanel { Orientation = Orientation.Horizontal };
+            var mount = Pill(preview, Clear, 5);
+            mount.SetResourceReference(Border.BackgroundProperty, "HomeDriveFill");
+            sample.Children.Add(mount);
+            var label = Text(preset.Label, 13, Ink, FontWeights.SemiBold);
+            label.Margin = new Thickness(8, 0, 0, 0);
+            label.VerticalAlignment = VerticalAlignment.Center;
+            sample.Children.Add(label);
+            var option = new RadioButton
+            {
+                GroupName = "PartitionLighting", Content = sample, IsChecked = prefs.PartitionStyle == preset.Id,
+                VerticalContentAlignment = VerticalAlignment.Center, Padding = Box(6, 3), Margin = new Thickness(0, 0, 10, 6)
+            };
+            AutomationProperties.SetName(option, preset.Label);
+            void UpdatePreview() => preview.Highlighted = option.IsMouseOver || option.IsKeyboardFocusWithin;
+            option.MouseEnter += (_, _) => UpdatePreview();
+            option.MouseLeave += (_, _) => UpdatePreview();
+            option.IsKeyboardFocusWithinChanged += (_, _) => UpdatePreview();
+            option.Checked += (_, _) => SetPartitionStyle(preset.Id);
+            options.Children.Add(option);
+        }
+        return SettingCard("Partition lighting", "Choose the capacity meter and hover highlight for your drives.", options);
+    }
+
+    void SetPartitionStyle(string style)
+    {
+        if (prefs.PartitionStyle == style) return;
+        prefs.PartitionStyle = style;
+        Save();
+        ApplyToBrowsers(window =>
+        {
+            if (window.Location == Home || (window.Location == Settings && window != this))
+                window.RenderContent(keepCount: true, refreshCommands: false);
+            else if (!window.Location.StartsWith('@'))
+                window.RenderFolderCapacity();
+        });
     }
 
     void SetTileStyle(string style)

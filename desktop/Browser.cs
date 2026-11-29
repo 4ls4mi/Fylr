@@ -408,8 +408,15 @@ sealed partial class FylrWindow
     Border DriveCard(DriveInfo drive)
     {
         var (total, free) = Space(drive);
-        var ratio = total == 0 ? 0 : Math.Clamp((double)(total - free) / total, 0, 1);
-        var details = new Grid { Margin = new Thickness(12, 9, 13, 9), VerticalAlignment = VerticalAlignment.Center };
+        var ratio = total == 0 ? -1 : Math.Clamp((double)(total - free) / total, 0, 1);
+        var accent = PartitionAccent(drive, ratio);
+        var lighting = new PartitionLighting(prefs.PartitionStyle, ratio, accent);
+        var details = new Grid { Margin = new Thickness(20, 9, 13, 9), VerticalAlignment = VerticalAlignment.Center };
+        bool contrast = SystemParameters.HighContrast;
+        Brush neutral = contrast ? SystemColors.WindowTextBrush : Muted;
+        var lit = new SolidColorBrush(Blend(accent, Colors.White, .48, 255));
+        lit.Freeze();
+        Brush active = contrast ? SystemColors.HotTrackBrush : lit;
         details.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, MinWidth = 36 });
         details.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         details.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -419,35 +426,30 @@ sealed partial class FylrWindow
             ? new Image { Source = customIcon, Width = 21, Height = 21, Stretch = Stretch.Uniform }
             : new System.Windows.Shapes.Path
             {
-                Data = (Geometry)FindResource("HomeDriveOutline"), Stroke = Muted, StrokeThickness = 1.7,
+                Data = (Geometry)FindResource("HomeDriveOutline"), Stroke = neutral, StrokeThickness = 1.7,
                 StrokeLineJoin = PenLineJoin.Round, Width = 22, Height = 19, Stretch = Stretch.Uniform,
                 VerticalAlignment = VerticalAlignment.Center
             };
         icon.HorizontalAlignment = HorizontalAlignment.Center;
         At(details, icon, 0, 0);
-        var title = Text($"{DriveTitle(drive)} ({drive.Name.TrimEnd(Path.DirectorySeparatorChar)})", 14, Ink, FontWeights.SemiBold);
+        var title = Text($"{DriveTitle(drive)} ({drive.Name.TrimEnd(Path.DirectorySeparatorChar)})", 14,
+            contrast ? SystemColors.WindowTextBrush : Ink, FontWeights.SemiBold);
         title.Margin = new Thickness(12, 0, 0, 0);
         At(details, title, 0, 1);
-        var percent = Text(total > 0 ? $"{ratio:P0}" : "—", 12, Muted, FontWeights.SemiBold);
+        var percent = Text(total > 0 ? $"{ratio:P0}" : "—", 12, neutral, FontWeights.SemiBold);
         percent.HorizontalAlignment = HorizontalAlignment.Center;
         percent.Margin = new Thickness(0, 4, 0, 0);
         At(details, percent, 1, 0);
-        var caption = Text(total > 0 ? $"{SizeText(free)} free of {SizeText(total)}" : "Storage information unavailable", 12, Muted);
+        var caption = Text(total > 0 ? $"{SizeText(free)} free of {SizeText(total)}" : "Storage information unavailable", 12, neutral);
         caption.Margin = new Thickness(12, 4, 0, 0);
         At(details, caption, 1, 1);
 
         var panel = new Grid { ClipToBounds = true };
-        panel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
-        panel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        if (total > 0)
-        {
-            var accent = PartitionAccent(drives.IndexOf(drive), ratio);
-            var meter = PartitionLed(ratio, accent, 8);
-            At(panel, meter, 0, 0);
-        }
-        At(panel, details, 0, 1);
+        panel.Children.Add(lighting);
+        panel.Children.Add(details);
         var frame = Pill(panel, Clear, 9);
-        frame.SetResourceReference(Border.BackgroundProperty, "HomeDriveFill");
+        if (contrast) frame.Background = SystemColors.WindowBrush;
+        else frame.SetResourceReference(Border.BackgroundProperty, "HomeDriveFill");
         frame.MinHeight = 64;
         frame.SizeChanged += (_, e) =>
             frame.Clip = new RectangleGeometry(new Rect(e.NewSize), frame.CornerRadius.TopLeft, frame.CornerRadius.TopLeft);
@@ -465,12 +467,25 @@ sealed partial class FylrWindow
         frame.ContextMenu = ItemMenu(drive.Name);
         ConfigureDrop(frame, () => drive.IsReady ? drive.Name : null);
         frame.MouseLeftButtonDown += (_, e) => { if (e.OriginalSource is not FrameworkElement f || FindButton(f) == null) Navigate(drive.Name); };
-        void PaintCard() => frame.SetResourceReference(Border.BackgroundProperty,
-            frame.IsMouseOver || frame.IsKeyboardFocusWithin ? "FylrItemHover" : "HomeDriveFill");
+        void PaintCard()
+        {
+            var highlighted = frame.IsMouseOver || frame.IsKeyboardFocusWithin;
+            lighting.Highlighted = highlighted;
+            percent.Foreground = highlighted ? active : neutral;
+            if (icon is System.Windows.Shapes.Path glyph) glyph.Stroke = highlighted ? active : neutral;
+        }
         frame.MouseEnter += (_, _) => PaintCard();
         frame.MouseLeave += (_, _) => PaintCard();
         frame.IsKeyboardFocusWithinChanged += (_, _) => PaintCard();
         return frame;
+    }
+
+    Color PartitionAccent(DriveInfo drive, double ratio)
+    {
+        if (SystemParameters.HighContrast) return SystemColors.HighlightColor;
+        if (!prefs.VividHighlights) return Color.FromRgb(145, 165, 185);
+        bool systemDrive = string.Equals(drive.Name, Path.GetPathRoot(Environment.SystemDirectory), StringComparison.OrdinalIgnoreCase);
+        return ThemeColors.Parse(PartitionStyles.DriveAccent(prefs.PartitionStyle, drive.Name, ratio, systemDrive));
     }
 
     void RenderFolderCapacity()
@@ -495,9 +510,10 @@ sealed partial class FylrWindow
         if (total > 0)
         {
             var ratio = Math.Clamp((double)(total - free) / total, 0, 1);
-            var accent = PartitionAccent(drives.IndexOf(drive), ratio);
-            var led = PartitionLed(ratio, accent);
-            led.Height = 24;
+            var led = new PartitionLighting(prefs.PartitionStyle, ratio, PartitionAccent(drive, ratio), compact: true)
+            {
+                Width = 13, Height = 24
+            };
             At(readout, led, 0, 0);
             percentage = $"{ratio:P0}";
             folderCapacityDetail.Text = "· " + SizeText(free) + " free";

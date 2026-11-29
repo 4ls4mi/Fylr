@@ -84,6 +84,7 @@ sealed partial class FylrWindow
         appearanceHeading.Margin = new Thickness(0, 13, 0, 11);
         appearance.Children.Add(appearanceHeading);
         appearance.Children.Add(TileStyleOptions());
+        appearance.Children.Add(PartitionStyleOptions());
         FillThemeColors(appearance);
 
         var materials = new WrapPanel();
