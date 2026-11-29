@@ -84,36 +84,18 @@ sealed partial class FylrWindow
         return BrushOf(hex);
     }
 
-    static Grid PartitionLed(double ratio, Brush accent)
+    static Grid PartitionLed(double ratio, Brush accent, double width = 5)
     {
         ratio = Math.Clamp(ratio, 0, 1);
-        var track = new Grid { Width = 4, ClipToBounds = true };
+        var track = new Grid { Width = width, ClipToBounds = true };
         track.Children.Add(new Border { Background = BrushOf("#303D4046"), CornerRadius = new CornerRadius(2) });
-        if (Math.Round(ratio * 100) == 0) return track;
+        if (ratio <= 0) return track;
         track.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1 - ratio, GridUnitType.Star) });
         track.RowDefinitions.Add(new RowDefinition { Height = new GridLength(ratio, GridUnitType.Star) });
         Grid.SetRowSpan(track.Children[0], 2);
         var tone = ((SolidColorBrush)accent).Color;
         var led = new LinearGradientBrush(Blend(tone, Colors.White, .44, 255), tone, 90);
-        At(track, new Border { Background = led, CornerRadius = new CornerRadius(2) }, 1, 0);
+        At(track, new Border { Background = led }, 1, 0);
         return track;
-    }
-
-    static FrameworkElement PartitionLight(Brush accent, double width, double height)
-    {
-        // Place the half-ellipse only to the right of the LED, on the same line as its name.
-        var color = ((SolidColorBrush)accent).Color;
-        var wash = new RadialGradientBrush
-        {
-            Center = new Point(0, .5), GradientOrigin = new Point(0, .5), RadiusX = 1, RadiusY = .5
-        };
-        wash.GradientStops.Add(new GradientStop(Color.FromArgb(91, color.R, color.G, color.B), 0));
-        wash.GradientStops.Add(new GradientStop(Color.FromArgb(40, color.R, color.G, color.B), .43));
-        wash.GradientStops.Add(new GradientStop(Color.FromArgb(0, color.R, color.G, color.B), 1));
-        return new Border
-        {
-            Background = wash, Width = width, Height = height, IsHitTestVisible = false,
-            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center
-        };
     }
 }

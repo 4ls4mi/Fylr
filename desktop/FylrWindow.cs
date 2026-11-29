@@ -37,6 +37,7 @@ sealed class Preferences
     public string AccentColor { get; set; } = ThemeColors.NeutralAccent;
     public bool VividHighlights { get; set; } = true;
     public bool AnimatedHighlights { get; set; } = true;
+    public bool InterfaceSounds { get; set; } = true;
     public string ControlPanelView { get; set; } = "Category";
     public string Background { get; set; } = "";
     public string BackgroundFit { get; set; } = "Cover";
@@ -243,6 +244,7 @@ sealed partial class FylrWindow : Window
                 window.ShowInTaskbar = false;
             }
             window.ApplyBrowserActivation(activation);
+            if (window.reviewFixture != null && window.Location == Home) window.RenderContent();
             if (location == null && viewOption >= 0) window.RenderContent();
             window.Show();
             return application.Run();
@@ -276,6 +278,7 @@ sealed partial class FylrWindow : Window
         browserSession = session;
         visualTest = screenshot != null;
         prefs = visualTest ? new() : session?.Preferences ?? LoadPreferences();
+        ConfigureReviewCapture();
         if (pickerOnly) RefreshAccentPalette();
         else InitializeThemeColors();
         if (!pickerOnly && restoreTabs && prefs.RestoreTabs && prefs.PreviousTabs.Count > 0)
@@ -309,8 +312,10 @@ sealed partial class FylrWindow : Window
             CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false
         });
         RefreshDrives();
+        SeedReviewDrives();
         InitializeTooltipOptions();
         BuildFrame();
+        AttachInteractionFeedback(this);
         InitializeBrowserScrollTracking();
         InitializeViewportWork();
         InitializeWindowDocking();
@@ -878,7 +883,8 @@ sealed partial class FylrWindow : Window
                 : SidebarSymbol(icon, textColor, active);
             mark.Margin = new Thickness(2, 0, 9, 0);
             Put(content, mark);
-            text.Foreground = ThemeColors.TextBrush(active ? ThemeColors.DefaultAccent : "#E0DFE4", active ? textColor : null);
+            text.Foreground = SystemParameters.HighContrast ? SystemColors.WindowTextBrush :
+                ThemeColors.TextBrush(active ? ThemeColors.DefaultAccent : "#E0DFE4", textColor);
             text.FontWeight = active ? FontWeights.SemiBold : FontWeights.Medium;
             Put(content, text);
             if (active)
@@ -1166,6 +1172,13 @@ sealed partial class FylrWindow : Window
             timer.Stop();
             try
             {
+                root.UpdateLayout();
+                if (reviewDeleteDialog)
+                {
+                    Application.Current.Shutdown(CaptureDeleteConfirmation(Path.GetFullPath(output), "session.rig") ? 0 : 1);
+                    return;
+                }
+                ApplyReviewHover();
                 root.UpdateLayout();
                 var bitmap = new RenderTargetBitmap((int)Math.Ceiling(root.ActualWidth), (int)Math.Ceiling(root.ActualHeight), 96, 96, PixelFormats.Pbgra32);
                 bitmap.Render(root);

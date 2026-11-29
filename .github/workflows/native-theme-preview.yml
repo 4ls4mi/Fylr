@@ -1,5 +1,12 @@
 name: Capture native Fylr theme previews
-on: workflow_dispatch
+on:
+  push:
+    branches: [preview/native-theme-review]
+    paths:
+      - 'tests/render-theme-review.ps1'
+      - 'tests/prepare-theme-baseline.ps1'
+      - 'desktop/**'
+      - '.github/workflows/native-theme-preview.yml'
 permissions:
   contents: read
 jobs:

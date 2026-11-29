@@ -76,7 +76,12 @@ sealed partial class FylrWindow
             prefs.AnimatedHighlights = value;
             Application.Current.Resources["FylrAnimateHighlights"] = value;
         }));
-        appearance.Children.Add(SettingCard("Highlights and motion", "", highlights));
+        highlights.Children.Add(Toggle("Interface sounds", prefs.InterfaceSounds, value =>
+        {
+            prefs.InterfaceSounds = value;
+            if (value) PlayFeedback(FeedbackCue.Click);
+        }));
+        appearance.Children.Add(SettingCard("Highlights, motion and sound", "", highlights));
         appearance.Children.Add(BackgroundEffectsOptions());
         appearance.Children.Add(HomeBannerOptions());
         FillIconAndPreviewOptions(appearance);

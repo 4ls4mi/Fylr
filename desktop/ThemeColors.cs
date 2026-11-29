@@ -239,6 +239,7 @@ sealed partial class FylrWindow
     void RefreshAccentPalette()
     {
         ThemeColors.Vivid = prefs.VividHighlights;
+        RefreshInteractionBrushes();
         var resources = Application.Current.Resources;
         resources["FylrAnimateHighlights"] = prefs.AnimatedHighlights;
         RefreshTypography();

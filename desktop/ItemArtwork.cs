@@ -253,6 +253,7 @@ sealed partial class FylrWindow
         internal required Brush IdleText { get; init; }
         internal required Brush LitText { get; init; }
         bool selected, hovered, pressed;
+        Border? tint;
 
         internal void Highlight(bool isSelected, bool isHovered)
         {
@@ -261,7 +262,22 @@ sealed partial class FylrWindow
                 NameLabel.TextDecorations = isSelected ? TextDecorations.Underline : null;
             selected = isSelected;
             hovered = isHovered;
-            NameLabel.Foreground = selected || hovered ? LitText : IdleText;
+            NameLabel.Foreground = selected && SystemParameters.HighContrast
+                ? SystemColors.HighlightTextBrush : selected || hovered ? LitText : IdleText;
+            if (Child is Grid layers)
+            {
+                if (selected || hovered)
+                {
+                    if (tint == null)
+                    {
+                        tint = new Border { IsHitTestVisible = false, CornerRadius = new CornerRadius(8) };
+                        layers.Children.Insert(1, tint); // Keep captions above the tint.
+                    }
+                    tint.SetResourceReference(BackgroundProperty, selected ? "FylrItemSelectedTint" : "FylrItemHoverTint");
+                    tint.Visibility = Visibility.Visible;
+                }
+                else if (tint != null) tint.Visibility = Visibility.Collapsed;
+            }
             if (!hovered) pressed = false;
             UpdateScale();
         }
@@ -335,7 +351,8 @@ sealed partial class FylrWindow
         var frame = new MaterialTile
         {
             Child = layers, Artwork = art, NameLabel = title,
-            IdleText = idleText, LitText = litText, Background = Brushes.Transparent
+            IdleText = idleText, LitText = litText, Background = Brushes.Transparent,
+            BorderBrush = Brushes.Transparent, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(9)
         };
         ResolveArtwork(entry, frame, false, (source, _) =>
         {

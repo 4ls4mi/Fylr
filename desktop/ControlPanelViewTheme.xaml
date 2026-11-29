@@ -5,7 +5,7 @@
         <Setter Property="fylr:VividMotion.Enabled" Value="{DynamicResource FylrAnimateHighlights}"/>
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="BorderBrush" Value="Transparent"/>
-        <Setter Property="Foreground" Value="{DynamicResource FylrThemeText}"/>
+        <Setter Property="Foreground" Value="{DynamicResource FylrPaletteLabel}"/>
         <Setter Property="Padding" Value="7,4"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="HorizontalAlignment" Value="Stretch"/>
@@ -29,18 +29,18 @@
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="FocusArea" Property="Background" Value="{DynamicResource FylrThemeButtonHover}"/>
-                            <Setter TargetName="FocusArea" Property="BorderBrush" Value="{DynamicResource FylrThemeButtonHoverEdge}"/>
-                            <Setter TargetName="Label" Property="TextElement.Foreground" Value="{DynamicResource FylrThemeButtonTextHighlight}"/>
+                            <Setter TargetName="FocusArea" Property="Background" Value="{DynamicResource FylrItemHover}"/>
+                            <Setter TargetName="FocusArea" Property="BorderBrush" Value="{DynamicResource FylrItemHoverEdge}"/>
+                            <Setter TargetName="Label" Property="TextElement.Foreground" Value="{DynamicResource FylrPaletteActiveText}"/>
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="FocusArea" Property="Background" Value="{DynamicResource FylrThemeButtonHover}"/>
-                            <Setter TargetName="FocusArea" Property="BorderBrush" Value="{DynamicResource FylrThemeWindowFocus}"/>
-                            <Setter TargetName="Label" Property="TextElement.Foreground" Value="{DynamicResource FylrThemeButtonTextHighlight}"/>
+                            <Setter TargetName="FocusArea" Property="Background" Value="{DynamicResource FylrItemHover}"/>
+                            <Setter TargetName="FocusArea" Property="BorderBrush" Value="{DynamicResource FylrItemSelectedEdge}"/>
+                            <Setter TargetName="Label" Property="TextElement.Foreground" Value="{DynamicResource FylrPaletteActiveText}"/>
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="FocusArea" Property="Background" Value="{DynamicResource FylrThemeButtonPressed}"/>
-                            <Setter TargetName="Label" Property="TextElement.Foreground" Value="{DynamicResource FylrThemeButtonTextHighlight}"/>
+                            <Setter TargetName="FocusArea" Property="Background" Value="{DynamicResource FylrItemSelected}"/>
+                            <Setter TargetName="Label" Property="TextElement.Foreground" Value="{DynamicResource FylrPaletteActiveText}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -60,8 +60,13 @@
         </Setter>
     </Style>
 
+    <Style x:Key="FylrControlPanelApplet" TargetType="Button" BasedOn="{StaticResource FylrControlPanelCategoryHeading}">
+        <Setter Property="ContentTemplate" Value="{x:Null}"/>
+        <Setter Property="Foreground" Value="{DynamicResource FylrPaletteTitle}"/>
+    </Style>
+
     <Style x:Key="FylrControlPanelViewPicker" TargetType="ComboBox">
-        <Setter Property="Foreground" Value="{DynamicResource FylrThemeText}"/>
+        <Setter Property="Foreground" Value="{DynamicResource FylrPaletteLabel}"/>
         <Setter Property="Background" Value="{DynamicResource FylrThemeMenuFill}"/>
         <Setter Property="BorderBrush" Value="{DynamicResource FylrThemeMenuEdge}"/>
         <Setter Property="BorderThickness" Value="1"/>
@@ -69,7 +74,7 @@
         <Setter Property="ItemContainerStyle">
             <Setter.Value>
                 <Style TargetType="ComboBoxItem">
-                    <Setter Property="Foreground" Value="{DynamicResource FylrThemeText}"/>
+                    <Setter Property="Foreground" Value="{DynamicResource FylrPaletteLabel}"/>
                     <Setter Property="Padding" Value="9,6"/>
                     <Setter Property="Template">
                         <Setter.Value>
@@ -79,10 +84,10 @@
                                 </Border>
                                 <ControlTemplate.Triggers>
                                     <Trigger Property="IsSelected" Value="True">
-                                        <Setter TargetName="Item" Property="Background" Value="{DynamicResource FylrThemeButtonPressed}"/>
+                                        <Setter TargetName="Item" Property="Background" Value="{DynamicResource FylrItemSelected}"/>
                                     </Trigger>
                                     <Trigger Property="IsHighlighted" Value="True">
-                                        <Setter TargetName="Item" Property="Background" Value="{DynamicResource FylrThemeButtonHover}"/>
+                                        <Setter TargetName="Item" Property="Background" Value="{DynamicResource FylrItemHover}"/>
                                     </Trigger>
                                 </ControlTemplate.Triggers>
                             </ControlTemplate>
@@ -109,7 +114,7 @@
                         <ContentPresenter Margin="{TemplateBinding Padding}" VerticalAlignment="Center" IsHitTestVisible="False"
                                           Content="{TemplateBinding SelectionBoxItem}"
                                           ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"/>
-                        <Path Data="M 1,1 L 5,5 L 9,1" Stroke="{DynamicResource FylrThemeMenuAccent}" StrokeThickness="1.5"
+                        <Path Data="M 1,1 L 5,5 L 9,1" Stroke="{DynamicResource FylrItemSelectedEdge}" StrokeThickness="1.5"
                               Margin="0,0,9,0" HorizontalAlignment="Right" VerticalAlignment="Center" IsHitTestVisible="False"/>
                         <Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}" Focusable="False"
                                Placement="Bottom" PlacementTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}"
@@ -125,10 +130,10 @@
                     </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="OpenList" Property="BorderBrush" Value="{DynamicResource FylrThemeButtonHoverEdge}"/>
+                            <Setter TargetName="OpenList" Property="BorderBrush" Value="{DynamicResource FylrItemHoverEdge}"/>
                         </Trigger>
                         <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                            <Setter TargetName="OpenList" Property="BorderBrush" Value="{DynamicResource FylrThemeWindowFocus}"/>
+                            <Setter TargetName="OpenList" Property="BorderBrush" Value="{DynamicResource FylrItemSelectedEdge}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
