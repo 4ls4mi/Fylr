@@ -247,7 +247,8 @@ internal static class Program
     }
 
     static object Field(object target, string name) => Browser.GetField(name, Instance)!.GetValue(target)!;
-    static void Invoke(object target, string name) => Browser.GetMethod(name, Instance)!.Invoke(target, null);
+    static void Invoke(object target, string name) => Browser.GetMethod(name, Instance, null,
+        [typeof(bool), typeof(bool)], null)!.Invoke(target, [false, true]);
     static T Find<T>(DependencyObject root, string name) where T : DependencyObject => Descendants<T>(root)
         .Single(element => AutomationProperties.GetName(element) == name);
     static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject

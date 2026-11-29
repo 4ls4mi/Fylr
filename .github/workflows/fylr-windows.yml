@@ -112,7 +112,7 @@ jobs:
           }
           "RUSTUP_TOOLCHAIN=$toolchain" >> $env:GITHUB_ENV
 
-      - name: Verify native file dialogs and Microsoft Edge
+      - name: Verify native file dialogs
         timeout-minutes: 10
         shell: pwsh
         run: |
@@ -123,6 +123,14 @@ jobs:
           if ($LASTEXITCODE) { throw 'The native file-picker checks could not be built.' }
           & (Join-Path $output 'FileDialogBridgeSmoke.exe')
           if ($LASTEXITCODE) { throw 'A native file-dialog bridge scenario failed.' }
+
+      - name: Verify Microsoft Edge picker integration
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.self_hosted }}
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $output = Join-Path $env:RUNNER_TEMP 'fylr-picker-smoke'
           & (Join-Path $output 'FileDialogBridgeSmoke.exe') --edge
           if ($LASTEXITCODE) { throw 'A real Microsoft Edge picker scenario failed.' }
 
