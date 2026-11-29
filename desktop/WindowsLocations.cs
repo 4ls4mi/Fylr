@@ -274,9 +274,7 @@ sealed partial class FylrWindow
 
     void OpenWindowsItem(string path, WindowsNamespaceItem? item)
     {
-        var recycleBin = path.Equals("shell:RecycleBinFolder", StringComparison.OrdinalIgnoreCase) ||
-            path.Equals("shell:::{645FF040-5081-101B-9F08-00AA002F954E}", StringComparison.OrdinalIgnoreCase);
-        if (item is { IsFolder: true } && !recycleBin)
+        if (item is { IsFolder: true })
         {
             if (item.FileSystemPath is { } folder && Directory.Exists(folder)) { Navigate(folder); return; }
             if (NavigateWindowsLocation(item.ParsingName)) return;

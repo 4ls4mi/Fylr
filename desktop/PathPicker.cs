@@ -122,7 +122,7 @@ sealed partial class FylrWindow
         items.SizeChanged += (_, _) => ScheduleViewportWork();
         items.IsVisibleChanged += (_, _) => ScheduleViewportWork();
         AutomationProperties.SetName(items, chooseFolder ? "Folders" : "Files and folders");
-        var list = new DockPanel { Margin = new Thickness(14, 11, 14, 0) };
+        var list = new DockPanel { Margin = new Thickness(10, 11, 14, 0) };
         var headings = FileDetailsHeading(sortable: false);
         Put(list, headings, Dock.Top);
         var more = ButtonFor("Show more items", () => { });
@@ -135,7 +135,6 @@ sealed partial class FylrWindow
         more.Visibility = Visibility.Collapsed;
         Put(list, more, Dock.Bottom);
         Put(list, items);
-        Put(content, list);
 
         var dialog = PickerWindow(title, content, 780, 550, owner ?? (saving || externalOwner.HasValue ? null : this),
             nativeOwner: externalOwner.GetValueOrDefault());
@@ -224,6 +223,44 @@ sealed partial class FylrWindow
             SetFilterMenu();
             Put(footer, filterButton);
         }
+
+        var pickerBody = new Grid { Margin = new Thickness(8, 8, 0, 0) };
+        pickerBody.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
+        pickerBody.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1) });
+        pickerBody.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var places = new StackPanel { Margin = new Thickness(5, 0, 7, 0) };
+        places.Children.Add(Text("PLACES", 10, Faint, FontWeights.SemiBold));
+        var desktop = PickerAction("\uE8FC", "Desktop", () => _ = Browse(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)));
+        desktop.HorizontalContentAlignment = HorizontalAlignment.Left;
+        desktop.Padding = new Thickness(9, 7, 5, 7);
+        desktop.Margin = new Thickness(0, 7, 0, 10);
+        places.Children.Add(desktop);
+        places.Children.Add(Text("PARTITIONS", 10, Faint, FontWeights.SemiBold));
+        foreach (var drive in DriveInfo.GetDrives())
+        {
+            var drivePath = drive.Name;
+            string label;
+            try { label = LabelFor(drivePath); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                label = drivePath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            }
+            var driveButton = PickerAction("\uEDA2", label, () => _ = Browse(drivePath));
+            driveButton.HorizontalContentAlignment = HorizontalAlignment.Left;
+            driveButton.Padding = new Thickness(9, 7, 5, 7);
+            driveButton.Margin = new Thickness(0, 5, 0, 0);
+            places.Children.Add(driveButton);
+        }
+        var placesScroll = new ScrollViewer
+        {
+            Content = places, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
+        AutomationProperties.SetName(placesScroll, "Desktop and partitions");
+        At(pickerBody, placesScroll, 0, 0);
+        At(pickerBody, new Border { Background = Edge }, 0, 1);
+        At(pickerBody, list, 0, 2);
+        Put(content, pickerBody);
 
         path.PreviewKeyDown += (_, args) =>
         {

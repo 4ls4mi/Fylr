@@ -42,7 +42,8 @@ sealed partial class FylrWindow
     }
 
     sealed record InstalledProgram(string RegistryId, string Name, string? Publisher, DateTime? InstallDate,
-        long? SizeBytes, string? Version, ProgramAction? Uninstall, ProgramAction? Change, ProgramAction? Repair)
+        long? SizeBytes, string? Version, System.Windows.Media.Imaging.BitmapSource? Icon,
+        ProgramAction? Uninstall, ProgramAction? Change, ProgramAction? Repair)
     {
         public string? FormattedSize => SizeBytes is long size ? SizeText(size) : null;
     }
@@ -339,7 +340,7 @@ sealed partial class FylrWindow
         header.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(10, 0, 10, 0)));
         header.Setters.Add(new Setter(Control.FontWeightProperty, FontWeights.SemiBold));
         grid.ColumnHeaderStyle = header;
-        grid.Columns.Add(ProgramColumn("Name", nameof(InstalledProgram.Name), 2.5, 160));
+        grid.Columns.Add(ProgramNameColumn());
         grid.Columns.Add(ProgramColumn("Publisher", nameof(InstalledProgram.Publisher), 1.5, 100));
         grid.Columns.Add(ProgramColumn("Install date", nameof(InstalledProgram.InstallDate), 1, 106, format: "{0:d}"));
         grid.Columns.Add(ProgramColumn("Size", nameof(InstalledProgram.FormattedSize), .75, 82, sort: nameof(InstalledProgram.SizeBytes)));
@@ -349,6 +350,32 @@ sealed partial class FylrWindow
 
     static Binding ProgramTableBrush(string property) =>
         new(property) { RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor, typeof(DataGrid), 1) };
+
+    static DataGridTemplateColumn ProgramNameColumn()
+    {
+        var content = new FrameworkElementFactory(typeof(DockPanel));
+        content.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+        var icon = new FrameworkElementFactory(typeof(Image));
+        icon.SetValue(FrameworkElement.WidthProperty, 25d);
+        icon.SetValue(FrameworkElement.HeightProperty, 25d);
+        icon.SetValue(FrameworkElement.MarginProperty, new Thickness(1, 0, 9, 0));
+        icon.SetValue(Image.StretchProperty, System.Windows.Media.Stretch.Uniform);
+        icon.SetBinding(Image.SourceProperty, new Binding(nameof(InstalledProgram.Icon)));
+        icon.SetValue(DockPanel.DockProperty, Dock.Left);
+        content.AppendChild(icon);
+        var name = new FrameworkElementFactory(typeof(TextBlock));
+        name.SetBinding(TextBlock.TextProperty, new Binding(nameof(InstalledProgram.Name)));
+        name.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
+        name.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+        name.SetBinding(FrameworkElement.ToolTipProperty, new Binding(nameof(InstalledProgram.Name)));
+        content.AppendChild(name);
+        return new DataGridTemplateColumn
+        {
+            Header = "Name", CellTemplate = new DataTemplate { VisualTree = content },
+            Width = new DataGridLength(2.5, DataGridLengthUnitType.Star), MinWidth = 220,
+            SortMemberPath = nameof(InstalledProgram.Name)
+        };
+    }
 
     static DataGridTextColumn ProgramColumn(string title, string property, double width, double minimum,
         string? format = null, string? sort = null)
@@ -389,7 +416,8 @@ sealed partial class FylrWindow
             }
             catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException) { }
         }
-        return programs.DistinctBy(program => program with { RegistryId = program.RegistryId[..program.RegistryId.LastIndexOf('|')] })
+        return programs.DistinctBy(program => program with
+            { RegistryId = program.RegistryId[..program.RegistryId.LastIndexOf('|')], Icon = null })
             .OrderBy(program => program.Name, StringComparer.CurrentCultureIgnoreCase)
             .ThenBy(program => program.Version, StringComparer.CurrentCultureIgnoreCase)
             .ToArray();
@@ -416,8 +444,26 @@ sealed partial class FylrWindow
             if (entry.GetValue("NoRemove") is not 1) uninstall = ParseProgramAction(entry.GetValue("UninstallString") as string);
             if (entry.GetValue("NoModify") is not 1) change = ParseProgramAction(entry.GetValue("ModifyPath") as string);
         }
+        var icon = ReadProgramIcon(entry, uninstall, change);
         return new($"{hive}|{name.ToUpperInvariant()}|{view}", displayName.Trim(), entry.GetValue("Publisher") as string,
-            installDate, size, entry.GetValue("DisplayVersion") as string, uninstall, change, repair);
+            installDate, size, entry.GetValue("DisplayVersion") as string, icon, uninstall, change, repair);
+    }
+
+    static System.Windows.Media.Imaging.BitmapSource? ReadProgramIcon(RegistryKey entry, ProgramAction? uninstall, ProgramAction? change)
+    {
+        var value = entry.GetValue("DisplayIcon") as string;
+        if (string.IsNullOrWhiteSpace(value)) value = uninstall?.Executable ?? change?.Executable;
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        value = Environment.ExpandEnvironmentVariables(value.Trim());
+        var index = 0;
+        var comma = value.LastIndexOf(',');
+        if (comma > 0 && int.TryParse(value[(comma + 1)..].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var registeredIndex))
+        {
+            index = registeredIndex;
+            value = value[..comma].Trim();
+        }
+        if (value.Length >= 2 && value[0] == '"' && value[^1] == '"') value = value[1..^1];
+        return File.Exists(value) ? Native.ProgramIcon(value, index) : null;
     }
 
     static ProgramAction WindowsInstallerAction(string option, string target) =>

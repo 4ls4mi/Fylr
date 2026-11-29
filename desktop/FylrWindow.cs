@@ -51,7 +51,7 @@ sealed class Preferences
     public bool RestoreTabs { get; set; } = true;
     public bool StartHidden { get; set; } = true;
     public bool StartInTray { get; set; }
-    public bool UseFylrForOpenDialogs { get; set; }
+    public bool UseFylrForOpenDialogs { get; set; } = true;
     public bool AutomaticUpdates { get; set; }
     public UpdateNotificationMode UpdateNotifications { get; set; }
     public string LastNotifiedUpdate { get; set; } = "";
@@ -105,7 +105,7 @@ sealed partial class FylrWindow : Window
 {
     const string Home = "@home", Favorites = "@favorites", Recent = "@recent", Tags = "@tags", Network = "@network", Settings = "@settings", Search = "@search";
     static readonly string[] Views = ["Extra large icons", "Large icons", "Medium icons", "Small icons", "List", "Details", "Tiles", "Content"];
-    static readonly string[] Materials = ["Solid", "Translucent", "Mica", "Mica light", "Mica dark", "Mica Alt", "Mica Alt light", "Mica Alt dark", "Acrylic", "Acrylic light", "Acrylic dark", "Blur", "Glass"];
+    static readonly string[] Materials = ["Solid", "Translucent", "Mica", "Mica light", "Mica dark", "Mica Alt", "Mica Alt light", "Mica Alt dark", "Acrylic", "Acrylic light", "Acrylic dark", "Frosted", "Blur", "Glass"];
     static readonly string[] Accents = ["#B594FB", "#75D7CE", "#F6B382", "#83ABFF", "#F196BB"];
     static readonly string DataDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Fylr");
     static readonly string SettingsFile = Path.Combine(DataDirectory, "preferences.json");
@@ -323,7 +323,11 @@ sealed partial class FylrWindow : Window
     {
         try
         {
-            var settings = JsonSerializer.Deserialize<Preferences>(File.ReadAllText(SettingsFile)) ?? new();
+            var json = File.ReadAllText(SettingsFile);
+            var settings = JsonSerializer.Deserialize<Preferences>(json) ?? new();
+            using var document = JsonDocument.Parse(json);
+            if (!document.RootElement.TryGetProperty(nameof(Preferences.UseFylrForOpenDialogs), out _))
+                settings.UseFylrForOpenDialogs = true;
             settings.Icons = new(settings.Icons, StringComparer.OrdinalIgnoreCase);
             settings.Tags = new(settings.Tags, StringComparer.OrdinalIgnoreCase);
             return settings;

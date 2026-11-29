@@ -25,6 +25,7 @@
   "RestoreTabs": true,
   "StartHidden": true,
   "StartInTray": false,
+  "UseFylrForOpenDialogs": true,
   "AutomaticUpdates": true,
   "UpdateNotifications": 2,
   "WiderItems": true,

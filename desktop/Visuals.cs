@@ -16,7 +16,7 @@ sealed partial class FylrWindow
     DispatcherOperation? pendingMaterialRefresh;
     bool windowBackdropApplied;
 
-    bool IsAcrylic => prefs.Material.StartsWith("Acrylic", StringComparison.Ordinal);
+    bool IsAcrylic => prefs.Material.StartsWith("Acrylic", StringComparison.Ordinal) || prefs.Material == "Frosted";
     static bool DesktopEffectsEnabled => !SystemParameters.HighContrast && Native.TransparencyEnabled;
     bool CanBlend => !SystemParameters.HighContrast && (backgroundMedia != null || windowBackdropApplied);
 
@@ -91,6 +91,7 @@ sealed partial class FylrWindow
         "Translucent" => WithMaterialAlpha(tint, .68),
         "Glass" => WithMaterialAlpha(tint, .81),
         "Blur" => WithMaterialAlpha(tint, 1.20),
+        "Frosted" => WithMaterialAlpha(tint, .86),
         _ => tint
     });
 
@@ -113,6 +114,7 @@ sealed partial class FylrWindow
         "Mica Alt light" => "#A83D3053",
         "Mica Alt dark" => "#953A274A",
         "Acrylic" => Native.UsesLightBackdrop(prefs.Material) ? "#98433755" : "#66221A39",
+        "Frosted" => "#A0344C5E",
         "Acrylic light" => "#A8352946",
         "Acrylic dark" => "#9F140F25",
         _ => "#00151328"
@@ -165,7 +167,7 @@ sealed partial class FylrWindow
     {
         if (!IsAcrylic || !Native.TransparencyEnabled || SystemParameters.HighContrast) return ThemeBrush("#241D35");
         if (PresentationSource.FromVisual(popup) is HwndSource source && Native.SetPopupAcrylic(source.Handle, prefs.Material))
-            return ThemeBrush(Native.UsesLightBackdrop(prefs.Material) ? "#812B2540" : "#7517112B");
+            return ThemeBrush(prefs.Material == "Frosted" ? "#75415A6B" : Native.UsesLightBackdrop(prefs.Material) ? "#812B2540" : "#7517112B");
         return ThemeBrush("#EB241D35");
     }
 }

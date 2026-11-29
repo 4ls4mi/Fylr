@@ -103,7 +103,7 @@ sealed partial class FylrWindow
             materials.Children.Add(button);
         }
         var materialHelp = !DesktopEffectsEnabled ? "Windows transparency effects are currently unavailable."
-            : "Acrylic, Translucent, Blur, and Glass blend with the desktop. Mica uses your wallpaper. Lower media opacity to blend a custom background.";
+            : "Frosted adds a cool, translucent glass finish. Acrylic, Translucent, Blur, and Glass blend with the desktop. Mica uses your wallpaper.";
         appearance.Children.Add(SettingCard("Window material", materialHelp, materials));
         var backgroundRow = new WrapPanel();
         backgroundRow.Children.Add(Capsule("\uEB9F", "Choose image or video", ChooseBackground));

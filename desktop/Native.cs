@@ -114,7 +114,7 @@ static class Native
         {
             "Mica" or "Mica light" or "Mica dark" => mica,
             "Mica Alt" or "Mica Alt light" or "Mica Alt dark" => micaAlt,
-            "Acrylic" or "Acrylic light" or "Acrylic dark" or "Translucent" or "Blur" or "Glass" => desktopAcrylic,
+            "Acrylic" or "Acrylic light" or "Acrylic dark" or "Frosted" or "Translucent" or "Blur" or "Glass" => desktopAcrylic,
             _ => none
         };
         var glass = backdrop != none && SetGlassFrame(hwnd, true);
@@ -131,7 +131,7 @@ static class Native
     public static bool TransparencyEnabled => Registry.GetValue(PersonalizationKey, "EnableTransparency", 1) is not 0;
 
     public static bool UsesLightBackdrop(string style) => style.EndsWith(" light", StringComparison.Ordinal) ||
-        ((style is "Mica" or "Mica Alt" or "Acrylic" or "Translucent" or "Blur" or "Glass") &&
+        ((style is "Mica" or "Mica Alt" or "Acrylic" or "Frosted" or "Translucent" or "Blur" or "Glass") &&
             Registry.GetValue(PersonalizationKey, "AppsUseLightTheme", 0) is 1);
 
     public static bool SetPopupAcrylic(IntPtr hwnd, string style)
@@ -149,7 +149,8 @@ static class Native
             SetSystemBackdrop(hwnd, 1);
         }
 
-        return SetAccent(hwnd, 4, ThemeColors.TintAbgr(dark == 0 ? 0xA34D3B55u : 0x922B1A23u));
+        var tint = style == "Frosted" ? 0xA34D6C7Eu : dark == 0 ? 0xA34D3B55u : 0x922B1A23u;
+        return SetAccent(hwnd, 4, ThemeColors.TintAbgr(tint));
     }
 
     static bool SetSystemBackdrop(IntPtr hwnd, int backdrop) =>
@@ -228,6 +229,20 @@ static class Native
     public static BitmapSource? Thumbnail(string path, int width) => ShellBitmap(path, width, ShellMayReturnLargerImage | ShellThumbnailOnly);
 
     public static BitmapSource? SystemIcon(string path, int width) => ShellBitmap(path, width, ShellMayReturnLargerImage | ShellIconOnly);
+
+    public static BitmapSource? ProgramIcon(string path, int index)
+    {
+        IntPtr icon = IntPtr.Zero;
+        try
+        {
+            if (ExtractIconEx(path, index, out icon, IntPtr.Zero, 1) == 0 || icon == IntPtr.Zero) return null;
+            var image = Imaging.CreateBitmapSourceFromHIcon(icon, Int32Rect.Empty, BitmapSizeOptions.FromWidthAndHeight(48, 48));
+            image.Freeze();
+            return image;
+        }
+        catch (Exception error) when (error is ArgumentException or ExternalException or InvalidOperationException) { return null; }
+        finally { if (icon != IntPtr.Zero) DestroyIcon(icon); }
+    }
 
     public static bool HasGenericFileIcon(string path) => genericFileIconIndex.Value is int index && FileIconIndex(path, 0) == index;
 

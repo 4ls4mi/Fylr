@@ -128,6 +128,9 @@ sealed partial class FylrWindow
                 _ => Location
             };
             var body = PageBody();
+            if (!Location.StartsWith('@') && Directory.Exists(Location) && Path.GetPathRoot(Location) is { } root &&
+                drives.FirstOrDefault(drive => drive.Name.Equals(root, StringComparison.OrdinalIgnoreCase)) is { } volume)
+                body.Children.Add(DriveCapacityHeader(volume));
             if (Location.StartsWith('@'))
                 RenderHeading(Location == Search ? "Search results" : LabelFor(Location), subtitle);
             else
@@ -405,6 +408,38 @@ sealed partial class FylrWindow
         frame.MouseEnter += (_, _) => { frame.Background = Hover; frame.BorderBrush = accent; };
         frame.MouseLeave += (_, _) => { frame.Background = CardSurface; frame.BorderBrush = ColoredWash(accent, 72); };
         return frame;
+    }
+
+    FrameworkElement DriveCapacityHeader(DriveInfo drive)
+    {
+        var index = Math.Max(0, drives.FindIndex(item => item.Name.Equals(drive.Name, StringComparison.OrdinalIgnoreCase)));
+        var accent = DriveAccent(index);
+        var (total, free) = Space(drive);
+        var content = new StackPanel();
+        var heading = new DockPanel { LastChildFill = false };
+        Put(heading, ItemIcon("\uEDA2", 29, accent, false));
+        var identity = new StackPanel { Margin = new Thickness(11, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        identity.Children.Add(Text(DriveTitle(drive), 15, Ink, FontWeights.SemiBold));
+        identity.Children.Add(Text(drive.Name.TrimEnd('\\'), 11.5, Muted));
+        Put(heading, identity);
+        Put(heading, Text(total > 0 ? $"{(double)(total - free) / total:P0} used" : "Storage information unavailable", 12, Muted), Dock.Right);
+        content.Children.Add(heading);
+        if (total > 0)
+        {
+            var ratio = Math.Clamp((double)(total - free) / total, 0, 1);
+            var bar = CapacityBar(ratio, accent, 10);
+            bar.Margin = new Thickness(1, 13, 1, 6);
+            content.Children.Add(bar);
+            var details = Horizontal();
+            Put(details, Text($"{SizeText(total - free)} used of {SizeText(total)}", 11, Muted));
+            Put(details, Text($"{SizeText(free)} free", 11, accent, FontWeights.SemiBold), Dock.Right);
+            content.Children.Add(details);
+        }
+        var card = Pill(content, SurfaceBrush("#211E35", "#4B435B69"), 13, new Thickness(15, 12, 15, 11), ThemeBrush("#526C8191"));
+        card.MaxWidth = 1040;
+        card.HorizontalAlignment = HorizontalAlignment.Stretch;
+        card.Margin = new Thickness(0, 0, 0, 14);
+        return card;
     }
 
     static Button? FindButton(DependencyObject? current)
@@ -712,7 +747,7 @@ sealed partial class FylrWindow
             name.HorizontalAlignment = HorizontalAlignment.Center;
             name.Margin = new Thickness(5, 5, 5, 3);
             column.Children.Add(name);
-            if (entry.Folder) column.Children.Add(FolderMeter(entry, accent, isDrive, true));
+            if (isDrive) column.Children.Add(FolderMeter(entry, accent, true, true));
             content = column;
         }
         else
@@ -723,7 +758,7 @@ sealed partial class FylrWindow
             {
                 var column = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
                 column.Children.Add(name);
-                if (entry.Folder) column.Children.Add(FolderMeter(entry, accent, isDrive, layout == "Details"));
+                if (isDrive) column.Children.Add(FolderMeter(entry, accent, true, layout == "Details"));
                 else if (layout != "Details")
                 {
                     var info = Text($"{entry.Kind}  ·  {SizeText(entry.Bytes)}", 11, Muted);
@@ -736,7 +771,8 @@ sealed partial class FylrWindow
             {
                 var column = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
                 column.Children.Add(name);
-                if (entry.Folder) column.Children.Add(FolderMeter(entry, accent, isDrive, true));
+                if (isDrive) column.Children.Add(FolderMeter(entry, accent, true, true));
+                else if (!entry.Folder) column.Children.Add(Text(SizeText(entry.Bytes), 9.5, Muted));
                 Put(namePanel, column);
             }
             if (layout == "Details")
@@ -817,38 +853,8 @@ sealed partial class FylrWindow
         title.Margin = new Thickness(0, 0, 0, 4);
         footer.Children.Add(title);
 
-        var owner = drives.FirstOrDefault(drive => entry.Path.StartsWith(drive.Name, StringComparison.OrdinalIgnoreCase));
-        var (total, free) = Space(owner);
-        var line = new Grid();
-        line.ColumnDefinitions.Add(new ColumnDefinition());
-        line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var track = new ContentControl
-        {
-            VerticalAlignment = VerticalAlignment.Center, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Margin = new Thickness(0, 0, 8, 0)
-        };
-        var note = Text("Calculating…", 11, ThemeColors.TextBrush("#E6DBF0"));
-        At(line, track, 0, 0);
-        At(line, note, 0, 1);
-        footer.Children.Add(line);
-
-        void ShowSize(long bytes)
-        {
-            note.Text = SizeText(bytes);
-            if (owner != null && total > 0) note.ToolTip = $"{note.Text} · {SizeText(free)} free on {owner.Name[..2]}";
-            track.Content = CapacityBar(total == 0 ? 0 : (double)bytes / total, Violet, 5);
-        }
-
-        if (entry.Folder)
-        {
-            track.Content = CapacityBar(0, Violet, 5);
-            LoadItemInViewport(footer, async () =>
-            {
-                var bytes = await FolderSize(entry.Path);
-                if (footer.IsLoaded) ShowSize(bytes);
-            });
-        }
-        else ShowSize(entry.Bytes);
+        footer.Children.Add(Text(entry.Folder ? "Folder" : SizeText(entry.Bytes), 11,
+            ThemeColors.TextBrush("#E6DBF0")));
         return footer;
     }
 
