@@ -105,6 +105,14 @@ internal static class Program
             Pump(100);
             page = (FrameworkElement)scroll.Content;
 
+            var addressCommand = Browser.GetMethod("AddressCommandExecutable", BindingFlags.Static | BindingFlags.NonPublic)!;
+            Check((string?)addressCommand.Invoke(null, ["cmd"]) == "cmd.exe", "Typing cmd in the address field does not resolve to Command Prompt.");
+            Check((string?)addressCommand.Invoke(null, ["CMD.EXE"]) == "cmd.exe", "The cmd.exe address alias is not case-insensitive.");
+            Check((string?)addressCommand.Invoke(null, ["powershell"]) == "powershell.exe", "PowerShell address launch is not supported.");
+            Check((string?)addressCommand.Invoke(null, ["pwsh"]) == "pwsh.exe", "PowerShell 7 address launch is not supported.");
+            Check((string?)addressCommand.Invoke(null, ["wt"]) == "wt.exe", "Windows Terminal address launch is not supported.");
+            Check(addressCommand.Invoke(null, ["not-a-command"]) == null, "An unknown address was incorrectly treated as a terminal command.");
+
             var sections = new[]
             {
                 ("Appearance", "Whole-app design"), ("Files & folders", "File display"),
@@ -223,7 +231,7 @@ internal static class Program
             finally { Directory.Delete(folder, true); }
 
             Check(before == JsonSerializer.Serialize(preferences, preferences.GetType()), "Browsing settings changed existing preferences.");
-            Console.WriteLine("PASS: all three whole-app presets, shared theme resources, six settings categories, lazy editors, search, dark controls, keyboard handlers, scaled layout bounds, empty-space file context menu and unchanged preferences.");
+            Console.WriteLine("PASS: terminal commands in the address bar, all three whole-app presets, shared theme resources, six settings categories, lazy editors, search, dark controls, keyboard handlers, scaled layout bounds, empty-space file context menu and unchanged preferences.");
             Console.WriteLine("Actual WPF captures: " + output);
             return 0;
         }

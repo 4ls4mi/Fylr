@@ -1153,7 +1153,8 @@ sealed partial class FylrWindow : Window
             if (!path.EndsWith(".library-ms", StringComparison.OrdinalIgnoreCase) || !NavigateWindowsLocation(path))
                 OpenPath(path);
         }
-        else if (path.Length != 0) Notify("Windows could not find that location.");
+        else if (!TryOpenAddressCommand(path) && path.Length != 0)
+            Notify("Windows could not find that location.");
     }
 
     void PasteAddress()

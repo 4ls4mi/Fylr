@@ -716,6 +716,40 @@ sealed partial class FylrWindow
         });
     }
 
+    static string? AddressCommandExecutable(string value) => value.Trim().Trim('"').ToLowerInvariant() switch
+    {
+        "cmd" or "cmd.exe" => "cmd.exe",
+        "powershell" or "powershell.exe" => "powershell.exe",
+        "pwsh" or "pwsh.exe" => "pwsh.exe",
+        "wt" or "wt.exe" or "terminal" => "wt.exe",
+        _ => null
+    };
+
+    bool TryOpenAddressCommand(string value)
+    {
+        var executable = AddressCommandExecutable(value);
+        if (executable == null) return false;
+        var workingDirectory = Directory.Exists(Location)
+            ? Path.GetFullPath(Location)
+            : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        try
+        {
+            Process.Start(new ProcessStartInfo(executable)
+            {
+                WorkingDirectory = workingDirectory,
+                UseShellExecute = true
+            });
+            PlayFeedback(FeedbackCue.Open);
+            Notify($"Opened {executable} in {workingDirectory}.");
+        }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        {
+            PlayFeedback(FeedbackCue.Error);
+            Notify($"Could not launch {executable}: {error.Message}");
+        }
+        return true;
+    }
+
     void OpenTerminal(string path)
     {
         try { Process.Start(new ProcessStartInfo("cmd.exe") { WorkingDirectory = path, UseShellExecute = true }); }
