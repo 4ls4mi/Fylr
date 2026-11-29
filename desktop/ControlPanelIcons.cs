@@ -121,6 +121,24 @@ internal static class ControlPanelIcons
         ["NetworkAndSharingCenter"] = (
             "M 16,12 V 17 M 9,21 V 17 H 23 V 21",
             "M 13,6.5 H 19 V 12 H 13 Z M 6,21 H 12 V 26 H 6 Z M 20,21 H 26 V 26 H 20 Z"),
+        ["Fylr.NetworkConnections"] = (
+            "M 6,10 H 26 V 22 H 6 Z M 9,7 H 23 M 10,25 H 22",
+            "M 10,14 H 13 M 16,14 H 19 M 10,18 H 22"),
+        ["Fylr.AdvancedSharingSettings"] = (
+            "M 7,9 H 25 V 23 H 7 Z M 11,13 H 21 M 11,19 H 21",
+            "M 16,11 V 15 M 13,17 L 11,19 L 13,21 M 19,17 L 21,19 L 19,21"),
+        ["Fylr.MediaStreamingOptions"] = (
+            "M 7,8 H 25 V 22 H 7 Z M 11,25 H 21",
+            "M 14,12 L 20,15 L 14,18 Z"),
+        ["Fylr.InternetOptions"] = (
+            "M 16,6 A 10,10 0 1 0 16,26 A 10,10 0 1 0 16,6 M 7,16 H 25",
+            "M 16,7 C 11,12 11,20 16,25 M 16,7 C 21,12 21,20 16,25"),
+        ["Fylr.WindowsDefenderFirewall"] = (
+            "M 16,6 L 25,10 V 17 C 25,22 20,25 16,27 C 12,25 7,22 7,17 V 10 Z",
+            "M 11,16 H 21 M 16,11 V 21"),
+        ["Fylr.PowerOptions"] = (
+            "M 7,10 H 23 V 22 H 7 Z M 23,13 H 26 V 19 H 23",
+            "M 16,12 L 12.5,17 H 17.5 L 14,20"),
         ["NotificationAreaIcons"] = (
             "M 7,10 H 25 V 23 H 7 Z M 7,19 H 25",
             "M 18,21 H 18.2 M 21,21 H 21.2 M 23,21 H 23.2 M 18,13 L 21,16 L 24,13"),

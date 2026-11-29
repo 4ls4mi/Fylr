@@ -32,7 +32,11 @@ sealed class ControlPanelView : DockPanel
             new("Security and maintenance", "ActionCenter", "SecurityAndMaintenance"),
             new("File History", "FileHistory"),
             new("Backup and Restore", "BackupAndRestore")]),
-        new(3, "Network and Internet", [new("View network status", "NetworkAndSharingCenter")]),
+        new(3, "Network and Internet", [
+            new("View network status", "NetworkAndSharingCenter"),
+            new("Change adapter settings", "Fylr.NetworkConnections"),
+            new("Change advanced sharing settings", "Fylr.AdvancedSharingSettings"),
+            new("Media streaming options", "Fylr.MediaStreamingOptions")]),
         new(2, "Hardware and Sound", [new("View devices and printers", "DevicesAndPrinters")]),
         new(8, "Programs", [new("Uninstall a program", "ProgramsAndFeatures")]),
         new(9, "User Accounts", []),
@@ -272,7 +276,8 @@ sealed class ControlPanelView : DockPanel
         Grid.SetRow(links, 1);
         foreach (var task in category.Tasks)
         {
-            var applet = items.FirstOrDefault(item => item.Canonical.Equals("Microsoft." + task.Applet, StringComparison.OrdinalIgnoreCase) ||
+            var canonical = task.Applet.Contains('.') ? task.Applet : "Microsoft." + task.Applet;
+            var applet = items.FirstOrDefault(item => item.Canonical.Equals(canonical, StringComparison.OrdinalIgnoreCase) ||
                 (task.AlternateApplet != null && item.Canonical.Equals("Microsoft." + task.AlternateApplet, StringComparison.OrdinalIgnoreCase)));
             if (applet != null)
             {
@@ -360,8 +365,7 @@ sealed class ControlPanelView : DockPanel
         var items = new List<Applet>();
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         using var index = Registry.LocalMachine.OpenSubKey(NamespaceKey);
-        if (index == null) return items;
-        foreach (var key in index.GetSubKeyNames())
+        if (index != null) foreach (var key in index.GetSubKeyNames())
         {
             if (!Guid.TryParseExact(key, "B", out _)) continue;
             using var applet = Registry.LocalMachine.OpenSubKey(ClassKey + key);
@@ -375,7 +379,22 @@ sealed class ControlPanelView : DockPanel
                 CategoryIds = AppletCategories(applet.GetValue("System.ControlPanel.Category"), canonical)
             });
         }
+        AddInternalApplet(items, names, "Fylr.NetworkConnections", "Change adapter settings", [3]);
+        AddInternalApplet(items, names, "Fylr.AdvancedSharingSettings", "Change advanced sharing settings", [3]);
+        AddInternalApplet(items, names, "Fylr.MediaStreamingOptions", "Media streaming options", [3]);
+        if (!names.Contains("Microsoft.InternetOptions"))
+            AddInternalApplet(items, names, "Fylr.InternetOptions", "Internet Options", [3]);
+        if (!names.Contains("Microsoft.WindowsDefenderFirewall") && !names.Contains("Microsoft.WindowsFirewall"))
+            AddInternalApplet(items, names, "Fylr.WindowsDefenderFirewall", "Windows Defender Firewall", [5]);
+        if (!names.Contains("Microsoft.PowerOptions"))
+            AddInternalApplet(items, names, "Fylr.PowerOptions", "Power Options", [2]);
         return items.OrderBy(item => item.Label, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
+
+    static void AddInternalApplet(List<Applet> items, HashSet<string> names, string canonical, string label, int[] categories)
+    {
+        if (!names.Add(canonical)) return;
+        items.Add(new Applet(canonical, label, canonical) { CategoryIds = categories });
     }
 
     static int[] AppletCategories(object? registration, string canonical)

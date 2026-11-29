@@ -396,6 +396,7 @@ internal static class Setup
                 Fylr.ControlPanelStartShortcut.SetEnabled(Launcher, DataRoot, false);
                 Fylr.ControlPanelStartShortcut.SetExplorerEnabled(Launcher, DataRoot, false);
                 Fylr.ControlPanelStartShortcut.SetBrowserHotkey(Launcher, false);
+                Fylr.ControlPanelStartShortcut.SetDesktopRecycleBin(Launcher, DataRoot, false);
                 Fylr.FolderAssociation.SetEnabled(Launcher, false);
                 Fylr.WindowsStartupIntegration.SetEnabled(Launcher, false);
                 Fylr.WindowsDefaultApps.Unregister(Launcher);

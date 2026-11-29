@@ -17,7 +17,8 @@ sealed partial class FylrWindow
     FrameworkElement BuildControlPanelApplet(ControlPanelView.Applet applet)
     {
         var canonical = applet.Canonical.ToUpperInvariant();
-        var fullHeight = canonical is "MICROSOFT.PROGRAMSANDFEATURES" or "MICROSOFT.DEVICEMANAGER" or "MICROSOFT.BITLOCKERDRIVEENCRYPTION";
+        var fullHeight = canonical is "MICROSOFT.PROGRAMSANDFEATURES" or "MICROSOFT.DEVICEMANAGER" or "MICROSOFT.BITLOCKERDRIVEENCRYPTION" or
+            "MICROSOFT.NETWORKANDSHARINGCENTER" or "FYLR.NETWORKCONNECTIONS" or "FYLR.ADVANCEDSHARINGSETTINGS" or "FYLR.MEDIASTREAMINGOPTIONS";
         var identity = Horizontal();
         identity.Margin = new Thickness(0, 0, 0, 16);
         Put(identity, new Image
@@ -33,6 +34,13 @@ sealed partial class FylrWindow
             "MICROSOFT.KEYBOARD" => BuildKeyboardApplet(),
             "MICROSOFT.SOUND" => BuildSoundApplet(),
             "MICROSOFT.POWEROPTIONS" => BuildPowerApplet(),
+            "FYLR.POWEROPTIONS" => BuildPowerApplet(),
+            "FYLR.INTERNETOPTIONS" => BuildInternetOptionsApplet(),
+            "FYLR.WINDOWSDEFENDERFIREWALL" => BuildFirewallApplet(),
+            "MICROSOFT.NETWORKANDSHARINGCENTER" => BuildNetworkSharingCenter(),
+            "FYLR.NETWORKCONNECTIONS" => BuildNetworkConnections(),
+            "FYLR.ADVANCEDSHARINGSETTINGS" => BuildAdvancedSharingSettings(),
+            "FYLR.MEDIASTREAMINGOPTIONS" => BuildMediaStreamingOptions(),
             "MICROSOFT.FOLDEROPTIONS" => BuildFolderOptionsApplet(),
             "MICROSOFT.DEVICESANDPRINTERS" => BuildPrintersApplet(),
             "MICROSOFT.DEFAULTPROGRAMS" => BuildFylrDefaultsApplet(),
@@ -54,7 +62,9 @@ sealed partial class FylrWindow
         {
             var pageLayout = new DockPanel { Margin = new Thickness(30, 0, 30, 14) };
             Put(pageLayout, identity, Dock.Top);
-            if (canonical != "MICROSOFT.PROGRAMSANDFEATURES") Put(pageLayout, windows, Dock.Bottom);
+            if (canonical is not ("MICROSOFT.PROGRAMSANDFEATURES" or "MICROSOFT.NETWORKANDSHARINGCENTER" or
+                "FYLR.NETWORKCONNECTIONS" or "FYLR.ADVANCEDSHARINGSETTINGS" or "FYLR.MEDIASTREAMINGOPTIONS" or
+                "FYLR.INTERNETOPTIONS" or "FYLR.WINDOWSDEFENDERFIREWALL")) Put(pageLayout, windows, Dock.Bottom);
             Put(pageLayout, controls);
             return pageLayout;
         }
@@ -62,7 +72,9 @@ sealed partial class FylrWindow
         var page = PageBody();
         page.Children.Add(identity);
         if (controls != null) page.Children.Add(controls);
-        if (canonical != "MICROSOFT.MOUSE") page.Children.Add(windows);
+        if (canonical is not ("MICROSOFT.MOUSE" or "MICROSOFT.NETWORKANDSHARINGCENTER" or "FYLR.NETWORKCONNECTIONS" or
+            "FYLR.ADVANCEDSHARINGSETTINGS" or "FYLR.MEDIASTREAMINGOPTIONS" or "FYLR.INTERNETOPTIONS" or
+            "FYLR.WINDOWSDEFENDERFIREWALL")) page.Children.Add(windows);
         return new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     }
 

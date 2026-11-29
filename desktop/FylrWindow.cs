@@ -52,6 +52,7 @@ sealed class Preferences
     public bool StartHidden { get; set; } = true;
     public bool StartInTray { get; set; }
     public bool UseFylrForOpenDialogs { get; set; } = true;
+    public bool OpenDesktopRecycleBinInFylr { get; set; } = true;
     public bool AutomaticUpdates { get; set; }
     public UpdateNotificationMode UpdateNotifications { get; set; }
     public string LastNotifiedUpdate { get; set; } = "";
@@ -328,6 +329,8 @@ sealed partial class FylrWindow : Window
             using var document = JsonDocument.Parse(json);
             if (!document.RootElement.TryGetProperty(nameof(Preferences.UseFylrForOpenDialogs), out _))
                 settings.UseFylrForOpenDialogs = true;
+            if (!document.RootElement.TryGetProperty(nameof(Preferences.OpenDesktopRecycleBinInFylr), out _))
+                settings.OpenDesktopRecycleBinInFylr = true;
             settings.Icons = new(settings.Icons, StringComparer.OrdinalIgnoreCase);
             settings.Tags = new(settings.Tags, StringComparer.OrdinalIgnoreCase);
             return settings;

@@ -304,7 +304,7 @@ sealed partial class FylrWindow
         if (drives.Count == 0) body.Children.Add(EmptyState("\uEDA2", "No drives are available", ""));
         else if (CurrentView == "Tiles")
         {
-            var columns = new System.Windows.Controls.Primitives.UniformGrid { Columns = drives.Count == 1 ? 1 : drives.Count == 2 ? 2 : 3, HorizontalAlignment = drives.Count == 1 ? HorizontalAlignment.Left : HorizontalAlignment.Stretch };
+            var columns = new System.Windows.Controls.Primitives.UniformGrid { Columns = drives.Count == 1 ? 1 : 2, HorizontalAlignment = drives.Count == 1 ? HorizontalAlignment.Left : HorizontalAlignment.Stretch };
             if (drives.Count == 1) columns.Width = 354;
             for (int i = 0; i < drives.Count; i++) columns.Children.Add(DriveCard(drives[i], i));
             body.Children.Add(columns);
@@ -370,43 +370,63 @@ sealed partial class FylrWindow
     Border DriveCard(DriveInfo drive, int index)
     {
         var accent = DriveAccent(index);
-        var panel = new StackPanel();
-        var top = Horizontal();
-        var iconPanel = ItemIcon("\uEDA2", 40, accent, false, FindPresetIcon(drive.Name, false));
-        iconPanel.Margin = new Thickness(0, 0, 11, 0);
-        Put(top, iconPanel);
-        var open = IconButton("\uE72A", "Open " + drive.Name[..2], () => Navigate(drive.Name), accent);
-        open.VerticalAlignment = VerticalAlignment.Center;
-        Put(top, open, Dock.Right);
-        var title = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        title.Children.Add(Text(DriveTitle(drive), 15, Ink, FontWeights.SemiBold));
-        var letter = Text(drive.Name[..2], 12, accent, FontWeights.SemiBold);
-        letter.Margin = new Thickness(0, 3, 0, 0);
-        title.Children.Add(letter);
-        Put(top, title);
-        panel.Children.Add(top);
         var (total, free) = Space(drive);
-        var ratio = total == 0 ? 0 : (double)(total - free) / total;
-        var track = CapacityBar(ratio, accent, 7);
-        track.Margin = new Thickness(0, 13, 0, 8);
-        panel.Children.Add(track);
-        var captions = Horizontal();
-        if (total > 0)
-        {
-            Put(captions, Text($"{ratio:P0} used", 11, accent, FontWeights.SemiBold), Dock.Right);
-            Put(captions, Text($"{SizeText(free)} free of {SizeText(total)}", 11.5, Muted));
-        }
-        else Put(captions, Text("Storage information unavailable", 11.5, Muted));
-        panel.Children.Add(captions);
-        var frame = Pill(panel, CardSurface, 13, new Thickness(13), ColoredWash(accent, 72));
+        var ratio = total == 0 ? 0 : Math.Clamp((double)(total - free) / total, 0, 1);
+        var layout = new Grid();
+        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34) });
+        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(5) });
+        var icon = ItemIcon("\uEDA2", 26, accent, false, FindPresetIcon(drive.Name, false));
+        icon.Width = 32;
+        icon.Height = 32;
+        icon.Margin = new Thickness(0, 0, 9, 0);
+        Grid.SetRowSpan(icon, 2);
+        layout.Children.Add(icon);
+        var identity = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        identity.Children.Add(Text(DriveTitle(drive), 13.2, Ink, FontWeights.SemiBold));
+        var caption = Text(total > 0 ? $"{SizeText(free)} free of {SizeText(total)}" : "Storage information unavailable", 10.5, Muted);
+        caption.Margin = new Thickness(0, 3, 0, 0);
+        identity.Children.Add(caption);
+        Grid.SetColumn(identity, 1);
+        Grid.SetRowSpan(identity, 2);
+        layout.Children.Add(identity);
+        var percent = Pill(Text(total > 0 ? $"{ratio:P0}" : "—", 10.5, accent, FontWeights.SemiBold),
+            SurfaceBrush("#1D2634", "#62334250"), 8, new Thickness(8, 4, 8, 4), ThemeBrush("#667DABBA"));
+        percent.VerticalAlignment = VerticalAlignment.Top;
+        Grid.SetColumn(percent, 2);
+        layout.Children.Add(percent);
+        var track = CapacityBar(ratio, accent, 5);
+        Grid.SetRow(track, 2);
+        Grid.SetColumnSpan(track, 3);
+        track.Margin = new Thickness(0, 9, 0, 0);
+        layout.Children.Add(track);
+
+        var panel = new Grid();
+        panel.Children.Add(layout);
+        var edge = ColoredWash(accent, 85);
+        var frame = FrameSurface(panel, "#1A2430", "#64242E3B", 12, new Thickness(12, 10, 12, 10), edge);
+        frame.MinHeight = 77;
+        frame.MaxWidth = 420;
+        frame.HorizontalAlignment = HorizontalAlignment.Stretch;
         frame.Margin = new Thickness(0, 0, 9, 8);
         frame.Cursor = Cursors.Hand;
-        frame.ToolTip = drive.Name;
+        frame.ToolTip = "Open " + drive.Name;
         frame.ContextMenu = ItemMenu(drive.Name);
         ConfigureDrop(frame, () => drive.IsReady ? drive.Name : null);
         frame.MouseLeftButtonDown += (_, e) => { if (e.OriginalSource is not FrameworkElement f || FindButton(f) == null) Navigate(drive.Name); };
-        frame.MouseEnter += (_, _) => { frame.Background = Hover; frame.BorderBrush = accent; };
-        frame.MouseLeave += (_, _) => { frame.Background = CardSurface; frame.BorderBrush = ColoredWash(accent, 72); };
+        frame.MouseEnter += (_, _) =>
+        {
+            frame.Background = SurfaceBrush("#263744", "#8A304756");
+            frame.BorderBrush = ThemeBrush("#B6A2E7E9");
+        };
+        frame.MouseLeave += (_, _) =>
+        {
+            frame.Background = SurfaceBrush("#1A2430", "#64242E3B");
+            frame.BorderBrush = edge;
+        };
         return frame;
     }
 
@@ -458,25 +478,31 @@ sealed partial class FylrWindow
         return new SolidColorBrush(Color.FromArgb(alpha, color.R, color.G, color.B));
     }
 
-    static FrameworkElement CapacityBar(double ratio, Brush accent, double height)
+    FrameworkElement CapacityBar(double ratio, Brush accent, double height)
     {
-        var track = new Grid { Height = height };
-        track.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Clamp(ratio, 0, 1), GridUnitType.Star) });
-        track.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1 - Math.Clamp(ratio, 0, 1), GridUnitType.Star) });
+        ratio = Math.Clamp(ratio, 0, 1);
+        var track = new Grid { Height = height, ClipToBounds = true };
+        track.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(ratio, GridUnitType.Star) });
+        track.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1 - ratio, GridUnitType.Star) });
         var baseCoat = new Border
         {
-            Background = VerticalGradient(ThemeColors.Tint(Color.FromArgb(55, 186, 177, 218)), ThemeColors.Tint(Color.FromArgb(23, 109, 94, 144))),
-            BorderBrush = ThemeBrush("#329A89BB"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(height / 2)
+            Background = SurfaceBrush("#323846", "#9B253544"),
+            BorderBrush = ThemeBrush("#6E8D9AA8"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(height / 2)
         };
         Grid.SetColumnSpan(baseCoat, 2);
         At(track, baseCoat, 0, 0);
         if (ratio > 0)
         {
             var tone = ((SolidColorBrush)accent).Color;
-            var shine = Blend(tone, Colors.White, .31, 255);
+            var shine = Blend(tone, ThemeColors.Tint(Color.FromRgb(210, 255, 255)), .43, 255);
+            var aurora = Blend(tone, ThemeColors.Tint(Color.FromRgb(79, 236, 220)), .38, 255);
+            var gradient = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 0) };
+            gradient.GradientStops.Add(new GradientStop(shine, 0));
+            gradient.GradientStops.Add(new GradientStop(tone, .43));
+            gradient.GradientStops.Add(new GradientStop(aurora, 1));
             At(track, new Border
             {
-                Background = VerticalGradient(shine, Color.FromArgb(157, tone.R, tone.G, tone.B)),
+                Background = gradient,
                 CornerRadius = new CornerRadius(height / 2), MinWidth = 2
             }, 0, 0);
         }

@@ -26,6 +26,7 @@
   "StartHidden": true,
   "StartInTray": false,
   "UseFylrForOpenDialogs": true,
+  "OpenDesktopRecycleBinInFylr": true,
   "AutomaticUpdates": true,
   "UpdateNotifications": 2,
   "WiderItems": true,

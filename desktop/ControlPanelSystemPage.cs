@@ -24,7 +24,7 @@ sealed partial class FylrWindow
         "MICROSOFT.SYSTEM" => BuildSystemInformation(),
         "MICROSOFT.DATEANDTIME" => BuildDateAndTime(),
         "MICROSOFT.REGIONANDLANGUAGE" or "MICROSOFT.REGION" => BuildRegionInformation(),
-        "MICROSOFT.NETWORKANDSHARINGCENTER" => BuildNetworkInformation(),
+        "MICROSOFT.NETWORKANDSHARINGCENTER" => BuildNetworkSharingCenter(),
         "MICROSOFT.FONTS" => BuildInstalledFonts(),
         _ => null
     };
