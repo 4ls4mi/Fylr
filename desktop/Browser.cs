@@ -98,6 +98,7 @@ sealed partial class FylrWindow
         previewPaneSetting = null;
         scroll.Content = null;
         RenderFolderCommands();
+        RenderFolderCapacity();
         if (WindowsLocationPath(Location) is { } shellPath)
         {
             RenderWindowsLocation(shellPath);
@@ -128,9 +129,6 @@ sealed partial class FylrWindow
                 _ => Location
             };
             var body = PageBody();
-            if (!Location.StartsWith('@') && Directory.Exists(Location) && Path.GetPathRoot(Location) is { } root &&
-                drives.FirstOrDefault(drive => drive.Name.Equals(root, StringComparison.OrdinalIgnoreCase)) is { } volume)
-                body.Children.Add(DriveCapacityHeader(volume));
             if (Location.StartsWith('@'))
                 RenderHeading(Location == Search ? "Search results" : LabelFor(Location), subtitle);
             else
@@ -304,10 +302,17 @@ sealed partial class FylrWindow
         if (drives.Count == 0) body.Children.Add(EmptyState("\uEDA2", "No drives are available", ""));
         else if (CurrentView == "Tiles")
         {
-            var columns = new System.Windows.Controls.Primitives.UniformGrid { Columns = drives.Count == 1 ? 1 : 2, HorizontalAlignment = drives.Count == 1 ? HorizontalAlignment.Left : HorizontalAlignment.Stretch };
-            if (drives.Count == 1) columns.Width = 354;
-            for (int i = 0; i < drives.Count; i++) columns.Children.Add(DriveCard(drives[i], i));
-            body.Children.Add(columns);
+            const double preferredSlot = 352;
+            const double minimumSlot = 270;
+            var cards = new WrapPanel { ItemWidth = preferredSlot };
+            cards.SizeChanged += (_, e) =>
+            {
+                if (!e.WidthChanged || e.NewSize.Width <= 0) return;
+                int perRow = Math.Max(1, Math.Min(drives.Count, (int)(e.NewSize.Width / minimumSlot)));
+                cards.ItemWidth = Math.Min(preferredSlot, Math.Floor(e.NewSize.Width / perRow));
+            };
+            foreach (var drive in drives) cards.Children.Add(DriveCard(drive));
+            body.Children.Add(cards);
         }
         else
         {
@@ -367,99 +372,97 @@ sealed partial class FylrWindow
             Environment.GetFolderPath(Environment.SpecialFolder.MyVideos) }.Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase);
     }
 
-    Border DriveCard(DriveInfo drive, int index)
+    static Brush DriveCapacityAccent(double ratio) => BrushOf(ratio >= .90 ? "#C7777F" : "#57BDAE");
+
+    Border DriveCard(DriveInfo drive)
     {
-        var accent = DriveAccent(index);
         var (total, free) = Space(drive);
         var ratio = total == 0 ? 0 : Math.Clamp((double)(total - free) / total, 0, 1);
-        var layout = new Grid();
-        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34) });
-        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(5) });
-        var icon = ItemIcon("\uEDA2", 26, accent, false, FindPresetIcon(drive.Name, false));
-        icon.Width = 32;
-        icon.Height = 32;
-        icon.Margin = new Thickness(0, 0, 9, 0);
-        Grid.SetRowSpan(icon, 2);
-        layout.Children.Add(icon);
-        var identity = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        identity.Children.Add(Text(DriveTitle(drive), 13.2, Ink, FontWeights.SemiBold));
-        var caption = Text(total > 0 ? $"{SizeText(free)} free of {SizeText(total)}" : "Storage information unavailable", 10.5, Muted);
-        caption.Margin = new Thickness(0, 3, 0, 0);
-        identity.Children.Add(caption);
-        Grid.SetColumn(identity, 1);
-        Grid.SetRowSpan(identity, 2);
-        layout.Children.Add(identity);
-        var percent = Pill(Text(total > 0 ? $"{ratio:P0}" : "—", 10.5, accent, FontWeights.SemiBold),
-            SurfaceBrush("#1D2634", "#62334250"), 8, new Thickness(8, 4, 8, 4), ThemeBrush("#667DABBA"));
-        percent.VerticalAlignment = VerticalAlignment.Top;
-        Grid.SetColumn(percent, 2);
-        layout.Children.Add(percent);
-        var track = CapacityBar(ratio, accent, 5);
-        Grid.SetRow(track, 2);
-        Grid.SetColumnSpan(track, 3);
-        track.Margin = new Thickness(0, 9, 0, 0);
-        layout.Children.Add(track);
+        var details = new Grid { Margin = new Thickness(12, 9, 13, 9), VerticalAlignment = VerticalAlignment.Center };
+        details.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, MinWidth = 36 });
+        details.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        details.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        details.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        FrameworkElement icon = FindPresetIcon(drive.Name, false, 48) is { } customIcon
+            ? new Image { Source = customIcon, Width = 21, Height = 21, Stretch = Stretch.Uniform }
+            : new System.Windows.Shapes.Path
+            {
+                Data = (Geometry)FindResource("HomeDriveOutline"), Stroke = Muted, StrokeThickness = 1.7,
+                StrokeLineJoin = PenLineJoin.Round, Width = 22, Height = 19, Stretch = Stretch.Uniform,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+        icon.HorizontalAlignment = HorizontalAlignment.Center;
+        At(details, icon, 0, 0);
+        var title = Text($"{DriveTitle(drive)} ({drive.Name.TrimEnd(Path.DirectorySeparatorChar)})", 14, Ink, FontWeights.SemiBold);
+        title.Margin = new Thickness(12, 0, 0, 0);
+        At(details, title, 0, 1);
+        var percent = Text(total > 0 ? $"{ratio:P0}" : "—", 12, Muted, FontWeights.SemiBold);
+        percent.HorizontalAlignment = HorizontalAlignment.Center;
+        percent.Margin = new Thickness(0, 4, 0, 0);
+        At(details, percent, 1, 0);
+        var caption = Text(total > 0 ? $"{SizeText(free)} free of {SizeText(total)}" : "Storage information unavailable", 12, Muted);
+        caption.Margin = new Thickness(12, 4, 0, 0);
+        At(details, caption, 1, 1);
 
         var panel = new Grid();
-        panel.Children.Add(layout);
-        var edge = ColoredWash(accent, 85);
-        var frame = FrameSurface(panel, "#1A2430", "#64242E3B", 12, new Thickness(12, 10, 12, 10), edge);
-        frame.MinHeight = 77;
-        frame.MaxWidth = 420;
-        frame.HorizontalAlignment = HorizontalAlignment.Stretch;
-        frame.Margin = new Thickness(0, 0, 9, 8);
+        panel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(4) });
+        panel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        if (total > 0)
+        {
+            var meter = CapacityBar(ratio, DriveCapacityAccent(ratio), 4);
+            meter.LayoutTransform = new RotateTransform(-90);
+            meter.Margin = new Thickness(0, 3, 0, 3);
+            At(panel, meter, 0, 0);
+        }
+        At(panel, details, 0, 1);
+        var frame = Pill(panel, Clear, 9);
+        frame.SetResourceReference(Border.BackgroundProperty, "HomeDriveFill");
+        frame.MinHeight = 68;
+        frame.Margin = new Thickness(0, 0, 12, 9);
         frame.Cursor = Cursors.Hand;
         frame.ToolTip = "Open " + drive.Name;
         frame.ContextMenu = ItemMenu(drive.Name);
         ConfigureDrop(frame, () => drive.IsReady ? drive.Name : null);
         frame.MouseLeftButtonDown += (_, e) => { if (e.OriginalSource is not FrameworkElement f || FindButton(f) == null) Navigate(drive.Name); };
-        frame.MouseEnter += (_, _) =>
-        {
-            frame.Background = SurfaceBrush("#263744", "#8A304756");
-            frame.BorderBrush = ThemeBrush("#B6A2E7E9");
-        };
-        frame.MouseLeave += (_, _) =>
-        {
-            frame.Background = SurfaceBrush("#1A2430", "#64242E3B");
-            frame.BorderBrush = edge;
-        };
+        frame.MouseEnter += (_, _) => frame.SetResourceReference(Border.BackgroundProperty, "HomeDriveHoverFill");
+        frame.MouseLeave += (_, _) => frame.SetResourceReference(Border.BackgroundProperty, "HomeDriveFill");
         return frame;
     }
 
-    FrameworkElement DriveCapacityHeader(DriveInfo drive)
+    void RenderFolderCapacity()
     {
-        var index = Math.Max(0, drives.FindIndex(item => item.Name.Equals(drive.Name, StringComparison.OrdinalIgnoreCase)));
-        var accent = DriveAccent(index);
+        folderCapacity.Children.Clear();
+        var root = Location.StartsWith('@') ? null : Path.GetPathRoot(Location);
+        var drive = drives.FirstOrDefault(volume => volume.Name.Equals(root, StringComparison.OrdinalIgnoreCase));
+        if (drive == null || !Directory.Exists(Location))
+        {
+            folderCapacity.Visibility = Visibility.Collapsed;
+            return;
+        }
+
         var (total, free) = Space(drive);
-        var content = new StackPanel();
-        var heading = new DockPanel { LastChildFill = false };
-        Put(heading, ItemIcon("\uEDA2", 29, accent, false));
-        var identity = new StackPanel { Margin = new Thickness(11, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-        identity.Children.Add(Text(DriveTitle(drive), 15, Ink, FontWeights.SemiBold));
-        identity.Children.Add(Text(drive.Name.TrimEnd('\\'), 11.5, Muted));
-        Put(heading, identity);
-        Put(heading, Text(total > 0 ? $"{(double)(total - free) / total:P0} used" : "Storage information unavailable", 12, Muted), Dock.Right);
-        content.Children.Add(heading);
+        var percentage = "—";
+        var details = drive.Name + " · Storage unavailable";
+        folderCapacityDetail.Text = "Storage unavailable";
         if (total > 0)
         {
             var ratio = Math.Clamp((double)(total - free) / total, 0, 1);
-            var bar = CapacityBar(ratio, accent, 10);
-            bar.Margin = new Thickness(1, 13, 1, 6);
-            content.Children.Add(bar);
-            var details = Horizontal();
-            Put(details, Text($"{SizeText(total - free)} used of {SizeText(total)}", 11, Muted));
-            Put(details, Text($"{SizeText(free)} free", 11, accent, FontWeights.SemiBold), Dock.Right);
-            content.Children.Add(details);
+            var meter = CapacityBar(ratio, DriveCapacityAccent(ratio), 4);
+            meter.Width = 36;
+            meter.VerticalAlignment = VerticalAlignment.Center;
+            meter.Margin = new Thickness(0, 0, 6, 0);
+            Put(folderCapacity, meter);
+            percentage = $"{ratio:P0}";
+            folderCapacityDetail.Text = $"used · {SizeText(free)} free";
+            details = $"{DriveTitle(drive)} ({drive.Name.TrimEnd('\\')}) · {SizeText(total - free)} used · {SizeText(free)} free of {SizeText(total)}";
         }
-        var card = Pill(content, SurfaceBrush("#211E35", "#4B435B69"), 13, new Thickness(15, 12, 15, 11), ThemeBrush("#526C8191"));
-        card.MaxWidth = 1040;
-        card.HorizontalAlignment = HorizontalAlignment.Stretch;
-        card.Margin = new Thickness(0, 0, 0, 14);
-        return card;
+        Put(folderCapacity, Text(percentage, 11, Ink));
+        folderCapacityDetail.Margin = new Thickness(4, 0, 0, 0);
+        folderCapacity.Children.Add(folderCapacityDetail);
+        folderCapacity.ToolTip = details;
+        AutomationProperties.SetName(folderCapacity, details);
+        folderCapacity.Visibility = address.IsKeyboardFocusWithin ? Visibility.Collapsed : Visibility.Visible;
     }
 
     static Button? FindButton(DependencyObject? current)

@@ -134,6 +134,12 @@ sealed partial class FylrWindow : Window
     readonly ScrollViewer scroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     readonly TextBox search = new();
     readonly TextBox address = new();
+    readonly DockPanel folderCapacity = new()
+    {
+        Visibility = Visibility.Collapsed, Background = Brushes.Transparent, Margin = Box(8, 0),
+        VerticalAlignment = VerticalAlignment.Center, MinHeight = 30
+    };
+    readonly TextBlock folderCapacityDetail = Text("", 11, Muted);
     readonly ImageSource browserIcon;
     Button? copyAddressButton;
     readonly TextBlock status = new();
@@ -572,18 +578,32 @@ sealed partial class FylrWindow : Window
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        address.Height = 39;
-        address.Foreground = Muted;
+        address.Template = (ControlTemplate)FindResource("AddressFieldTemplate");
+        address.MinHeight = 39;
+        address.VerticalAlignment = VerticalAlignment.Center;
+        address.VerticalContentAlignment = VerticalAlignment.Center;
+        address.Padding = Box(10, 0);
+        address.Foreground = Ink;
+        address.CaretBrush = Ink;
+        address.SetResourceReference(TextBox.SelectionBrushProperty, SystemColors.HighlightBrushKey);
+        address.SetResourceReference(TextBox.SelectionTextBrushProperty, SystemColors.HighlightTextBrushKey);
+        address.SelectionOpacity = 1;
         address.HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden;
+        address.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
         System.Windows.Automation.AutomationProperties.SetName(address, "Address");
         System.Windows.Automation.AutomationProperties.SetHelpText(address, "Type a path and press Enter (Ctrl+L)");
         address.GotKeyboardFocus += (_, _) =>
         {
+            folderCapacity.Visibility = Visibility.Collapsed;
             address.IsReadOnly = false;
             address.Text = WindowsLocationPath(Location) ?? (Location.StartsWith('@') ? "" : Location);
             address.SelectAll();
         };
-        address.LostKeyboardFocus += (_, _) => ResetAddress();
+        address.LostKeyboardFocus += (_, _) =>
+        {
+            ResetAddress();
+            if (folderCapacity.Children.Count > 0) folderCapacity.Visibility = Visibility.Visible;
+        };
         address.KeyDown += (_, e) =>
         {
             if (e.Key != Key.Enter) return;
@@ -592,7 +612,15 @@ sealed partial class FylrWindow : Window
             ResetAddress();
             e.Handled = true;
         };
-        At(bar, address, 0, 0);
+        var fieldAndCapacity = new DockPanel { LastChildFill = true };
+        Put(fieldAndCapacity, folderCapacity, Dock.Right);
+        fieldAndCapacity.Children.Add(address);
+        fieldAndCapacity.SizeChanged += (_, e) =>
+        {
+            if (e.WidthChanged)
+                folderCapacityDetail.Visibility = e.NewSize.Width >= 500 ? Visibility.Visible : Visibility.Collapsed;
+        };
+        At(bar, fieldAndCapacity, 0, 0);
 
         copyAddressButton = IconButton("\uE8C8", "Copy full path", () => CopyText(WindowsLocationPath(Location) ?? Location));
         var pasteAddressButton = IconButton("\uE77F", "Paste path", PasteAddress);
