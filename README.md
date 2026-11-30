@@ -59,6 +59,12 @@ Fresh installs are configured to start Fylr in the background after Setup and at
 - **Workspaces:** save a named collection of tabs and return to it later.
 - **Remembered layout:** window placement, maximized state, sidebar width, and preview visibility/width can be restored. Saved folder and archive layouts keep frequently used locations familiar.
 
+### Split workspaces
+
+Use **Split**, beside Sort and View, to divide the workspace horizontally or vertically. Split an existing pane again to work with up to **10 independent panes**. Each pane has its own folder path and view selection. Click a pane to target the shared file commands, or use its own path, View and context menus. Drag the dividers to resize panes, and drag a pane’s header handle to move that task into a separate window for another display.
+
+Pane locations, view choices and divider ratios are saved and restored on a normal launch. Use the pane’s Split menu to close it or return to one pane.
+
 ### Breadcrumbs and editable paths
 
 Click any breadcrumb segment to navigate to that folder. Click blank space inside the address field to switch to editable text, or press `Ctrl+L`. Type, paste, edit or delete the path, then press Enter to navigate. Leaving the field restores clickable breadcrumbs.
@@ -117,6 +123,8 @@ Right-click blank space for **New folder**, **New text document**, **Paste**, **
 ![Fylr’s actual themed picker with two sample folders selected](docs/media/file-picker.png)
 
 Enable **Settings → Integrations → Default file manager → Use Fylr for supported Windows file dialogs**. While Fylr is running, it can provide its own interface for compatible native Windows **Open** and **Save** dialogs.
+
+The picker remembers view choices separately for Open, Save and folder requests. Resizing or maximizing the picker is saved and restored the next time that request type opens.
 
 The picker includes quick-access locations and drives, view choices, clickable/editable paths, location and history dropdowns, context menus, Ctrl/Shift selection, repeated-letter cycling, and visible drag selection for multi-file requests. A single-file caller remains a single-file request.
 
@@ -208,7 +216,8 @@ Transparency depends on Windows transparency settings and compositor support. Th
 - Use a custom icon for one item or a file type, reset an override, or choose Windows fallback icons. Generic file artwork includes its extension.
 - Set a background image or looping video and a separate Home banner. Adjust fit, opacity, dimming, blur, banner height and inactive-media behavior.
 - Select an installed font or import a TrueType/OpenType font; adjust text size and color.
-- Configure interface sounds, animated highlights, vivid file effects and tooltip delay.
+- Configure animated highlights, vivid file effects and tooltip delay.
+- Under **Feedback → Interface sounds**, choose Soft, Glass, Digital, Warm, Wood or Arcade. Set a master volume, then enable/mute each available event independently and give it a separate sound set and relative volume. Preview buttons let you compare the choices. Events include hover, click, open, selection, navigation, tabs, copy, paste, trash, permanent delete, questions, cancellation, completion, errors, resizing, update notifications and splitting panes.
 
 ## Preferences, backups and updates
 

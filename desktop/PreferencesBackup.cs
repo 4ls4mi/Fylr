@@ -36,7 +36,7 @@ static class PreferencesBackup
             {
                 if (type.Properties[i].Name is nameof(Preferences.Recent) or nameof(Preferences.PreviousTabs)
                     or nameof(Preferences.PreviousActiveTab) or nameof(Preferences.WindowLayouts) or nameof(Preferences.LastNotifiedUpdate)
-                    or nameof(Preferences.LastUpdateAttempt)) type.Properties.RemoveAt(i);
+                    or nameof(Preferences.LastUpdateAttempt) or nameof(Preferences.SplitWorkspace) or nameof(Preferences.PickerWindows)) type.Properties.RemoveAt(i);
             }
         });
         return new JsonSerializerOptions

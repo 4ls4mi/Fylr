@@ -251,6 +251,7 @@ sealed partial class FylrWindow
 
     void SelectItem(string path, ModifierKeys modifiers)
     {
+        PlayFeedback(FeedbackCue.Selection);
         keyboardRangeBase = null;
         SelectFileWithModifiers(path, modifiers);
     }

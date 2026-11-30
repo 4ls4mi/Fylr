@@ -40,6 +40,7 @@ sealed partial class FylrWindow
     Window PickerWindow(string title, FrameworkElement content, double width, double height, Window? owner,
         bool resizable = true, IntPtr nativeOwner = default)
     {
+        if (owner is FylrWindow browser) owner = browser.BrowserOwner;
         const double titleHeight = 53;
         var owned = owner != null || nativeOwner != IntPtr.Zero;
         var dialog = new Window

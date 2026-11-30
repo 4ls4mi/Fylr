@@ -144,6 +144,8 @@ sealed partial class FylrWindow
     {
         if (browserSession == null || !windowLayoutTracking || windowMovingOrResizing || joinedIntoAnotherWindow ||
             ReadWindowLayout() is not { } layout || layout == observedWindowLayout) return;
+        if (!initial && observedWindowLayout is { } old && (old.Width != layout.Width || old.Height != layout.Height))
+            PlayFeedback(FeedbackCue.Resize);
         observedWindowLayout = layout;
         if (!initial || (prefs.LastWindowLayout is not { IsUsable: true } ||
             (windowLayoutTarget != null && WindowLayoutSnapshot.ForTarget(prefs, windowLayoutTarget) == null)))

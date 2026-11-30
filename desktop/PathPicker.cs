@@ -82,7 +82,9 @@ sealed partial class FylrWindow
         string? folder = null;
         string[]? result = null;
         var useWindowsPicker = false;
-        var selectedView = prefs.Layouts.TryGetValue("folders", out var savedView) && Views.Contains(savedView) ? savedView : "Details";
+        var pickerKey = saving ? "save" : chooseFolder ? "folder" : "open";
+        var savedView = prefs.PickerViews.GetValueOrDefault(pickerKey) ?? prefs.Layouts.GetValueOrDefault("folders");
+        var selectedView = savedView != null && Views.Contains(savedView) ? savedView : "Details";
         FileEntry[] entries = [];
         ObservableCollection<FileEntry> displayed = [];
         var content = new DockPanel();
@@ -145,6 +147,7 @@ sealed partial class FylrWindow
             HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(0),
             SelectionMode = allowMultiple ? SelectionMode.Extended : SelectionMode.Single
         };
+        items.SelectionChanged += (_, _) => { if (!loading) PlayFeedback(FeedbackCue.Selection); };
         items.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(ViewportScrolled));
         items.SizeChanged += (_, _) => ViewportChanged();
         items.IsVisibleChanged += (_, _) => ViewportChanged();
@@ -185,6 +188,7 @@ sealed partial class FylrWindow
         }
         dialog.MinWidth = externalOwner.HasValue ? 520 : 430;
         dialog.MinHeight = 330;
+        RememberPickerWindow(dialog, pickerKey);
         var confirm = PickerAction(externalOwner.HasValue ? "\uE8E5" : saving ? "\uE74E" : chooseFolder ? "\uE8B7" : "\uE8E5",
             nativeActionLabel ?? (saving ? "Save" : chooseFolder ? "Choose folder" : allowMultiple ? "Open selected files" : "Open"), () => { });
         confirm.SetResourceReference(BackgroundProperty, "FylrPickerPrimaryFill");
@@ -322,6 +326,8 @@ sealed partial class FylrWindow
                 view.Items.Add(CheckedMenu(value, selectedView == value, () =>
                 {
                     selectedView = value;
+                    prefs.PickerViews[pickerKey] = value;
+                    Save();
                     UpdateViewMenu();
                     ShowEntries(items.SelectedItems.OfType<FileEntry>().ToArray());
                 }));
@@ -520,6 +526,7 @@ sealed partial class FylrWindow
             {
                 var nextEntries = await Task.Run(() => PickerEntries(destination, chooseFolder, extensions, prefs.Hidden, prefs.Sort));
                 if (generation != request) return;
+                if (!string.Equals(folder, destination, StringComparison.OrdinalIgnoreCase)) PlayFeedback(FeedbackCue.Navigation);
                 folder = destination;
                 path.Text = folder ?? "";
                 RefreshPickerBreadcrumbs();
@@ -652,6 +659,8 @@ sealed partial class FylrWindow
                 {
                     var selected = items.SelectedItems.OfType<FileEntry>().ToArray();
                     selectedView = candidate;
+                    prefs.PickerViews[pickerKey] = candidate;
+                    Save();
                     UpdateViewMenu();
                     ShowEntries(selected);
                 }));

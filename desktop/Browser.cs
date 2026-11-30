@@ -83,7 +83,16 @@ sealed partial class FylrWindow
     }
 
     string ViewKey => Location == Home ? Home : "folders";
-    string CurrentView => prefs.Layouts.GetValueOrDefault(ViewKey, Location == Home ? "Tiles" : "Details");
+    string CurrentView => splitView ?? prefs.Layouts.GetValueOrDefault(ViewKey, Location == Home ? "Tiles" : "Details");
+    void SetBrowserView(string view)
+    {
+        if ((splitOwner ?? this).splitTree != null) splitView = view;
+        else prefs.Layouts[ViewKey] = view;
+        Save();
+        RenderContent();
+        (splitOwner ?? this).SaveSplitWorkspace();
+        if (splitOwner != null) splitOwner.RenderFolderCommands();
+    }
 
     void RenderContent(bool keepCount = false, bool refreshCommands = true)
     {
@@ -224,25 +233,27 @@ sealed partial class FylrWindow
     void RenderFolderCommands()
     {
         fileCommands.Children.Clear();
-        var show = Location != Settings && WindowsLocationPath(Location) == null;
-        fileCommands.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        if (!show) return;
+        var browser = ActiveSplitBrowser;
+        var show = browser.Location != Settings && WindowsLocationPath(browser.Location) == null;
+        fileCommands.Visibility = Visibility.Visible;
+        if (!show) { fileCommands.Children.Add(browser.BuildSplitButton()); ResizeFolderCommands(); return; }
 
-        if (!Location.StartsWith('@'))
+        if (!browser.Location.StartsWith('@'))
         {
             var create = Capsule("\uE710", "New", () => { });
-            create.Click += (_, _) => NewMenu(create);
+            create.Click += (_, _) => browser.NewMenu(create);
             fileCommands.Children.Add(create);
-            fileCommands.Children.Add(Capsule("\uE77F", "Paste", () => Paste(Location)));
+            fileCommands.Children.Add(Capsule("\uE77F", "Paste", () => browser.Paste(browser.Location)));
         }
 
         var sort = Capsule("\uE8CB", "Sort", () => { });
-        SetDropdown(sort, new[] { "Name", "Modified", "Size", "Type" }.Select(v => CheckedMenu(v, prefs.Sort == v, () => { prefs.Sort = v; Save(); RenderContent(); })).Append(
-            CheckedMenu("Group by type", prefs.Group, () => { prefs.Group = !prefs.Group; Save(); RenderContent(); })));
+        SetDropdown(sort, new[] { "Name", "Modified", "Size", "Type" }.Select(v => CheckedMenu(v, prefs.Sort == v, () => { prefs.Sort = v; Save(); browser.RenderContent(); })).Append(
+            CheckedMenu("Group by type", prefs.Group, () => { prefs.Group = !prefs.Group; Save(); browser.RenderContent(); })));
         fileCommands.Children.Add(sort);
         var view = Capsule("\uE80A", "View", () => { });
-        SetDropdown(view, Views.Select(v => CheckedMenu(v, CurrentView == v, () => { prefs.Layouts[ViewKey] = v; Save(); RenderContent(); })));
+        SetDropdown(view, Views.Select(v => CheckedMenu(v, browser.CurrentView == v, () => browser.SetBrowserView(v))));
         fileCommands.Children.Add(view);
+        fileCommands.Children.Add(browser.BuildSplitButton());
         ResizeFolderCommands();
     }
 
@@ -736,9 +747,7 @@ sealed partial class FylrWindow
             foreach (var value in Views)
                 view.Items.Add(CheckedMenu(value, CurrentView == value, () =>
                 {
-                    prefs.Layouts[ViewKey] = value;
-                    Save();
-                    RenderContent(keepCount: true);
+                    SetBrowserView(value);
                 }));
             menu.Items.Add(view);
             menu.Items.Add(new Separator());
@@ -943,7 +952,7 @@ sealed partial class FylrWindow
                     (itemSelectionModifiers == ModifierKeys.Control ||
                      itemSelectionModifiers == ModifierKeys.None && selection.Count > 1);
                 if (!deferItemSelection) SelectItem(entry.Path, itemSelectionModifiers);
-                dragStart = e.GetPosition(this);
+                dragStart = e.GetPosition(root);
                 dragItem = entry.Path;
                 panel.CaptureMouse();
             }

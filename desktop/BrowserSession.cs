@@ -158,6 +158,8 @@ sealed partial class FylrWindow
             window.InitializeWindowLayout(target, windows.Count - 1, target != null &&
                 windows.Any(open => open != window && string.Equals(open.windowLayoutTarget, target, StringComparison.OrdinalIgnoreCase)));
             window.ApplyBrowserActivation(activation);
+            if (windows.Count == 1 && activation.Location == null && activation.Archive == null)
+                window.RestoreSplitWorkspace();
         }
 
         public void Closed(FylrWindow window)
@@ -192,11 +194,15 @@ sealed partial class FylrWindow
             UpdateHost?.TryInstallUpdateInBackground();
         }
 
-        public IEnumerable<FylrWindow> OpenSearches() => windows.Where(window => window.Location == Search);
+        public IEnumerable<FylrWindow> OpenSearches() => windows.SelectMany(window => window.splitTree == null ? new[] { window } : SplitLeaves(window.splitTree).Select(node => node.Browser!)).Where(window => window.Location == Search);
 
         public void Apply(Action<FylrWindow> apply)
         {
-            foreach (var window in windows.ToArray()) apply(window);
+            foreach (var window in windows.ToArray())
+            {
+                apply(window);
+                if (window.splitTree != null) foreach (var pane in SplitLeaves(window.splitTree).Select(node => node.Browser!).Where(pane => pane != window).ToArray()) apply(pane);
+            }
         }
 
         public void BeginFileAction() => pendingFileActions++;

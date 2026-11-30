@@ -83,6 +83,12 @@ sealed class Preferences
     public bool VividHighlights { get; set; } = true;
     public bool AnimatedHighlights { get; set; } = true;
     public bool InterfaceSounds { get; set; } = true;
+    public string FeedbackSoundSet { get; set; } = "Soft";
+    public double FeedbackVolume { get; set; } = 65;
+    public Dictionary<string, FeedbackSoundSetting> FeedbackSounds { get; set; } = new();
+    public Dictionary<string, string> PickerViews { get; set; } = new();
+    public Dictionary<string, PickerWindowState> PickerWindows { get; set; } = new();
+    public SplitPaneState? SplitWorkspace { get; set; }
     public string ControlPanelView { get; set; } = "Category";
     public string Background { get; set; } = "";
     public string BackgroundFit { get; set; } = "Cover";
@@ -369,8 +375,10 @@ sealed partial class FylrWindow : Window
         InitializeMaterial();
         InitializeFolderDefaultStatus();
         if (screenshot != null) Loaded += (_, _) => QueueScreenshot(screenshot);
+        Closing += (_, _) => SaveSplitWorkspace();
         Closed += (_, _) =>
         {
+            DisposeSplitChildren();
             InvalidateBrowserListing();
             ClearViewportWork();
             ClearWindowsLocation();
@@ -648,7 +656,8 @@ sealed partial class FylrWindow : Window
         At(contentGrid, layoutPreviewDivider, 0, 1);
         contentGrid.SizeChanged += (_, args) => { if (args.WidthChanged) RefreshPreviewWidth(); };
         main.Children.Add(contentGrid);
-        At(workspace, main, 2, 1);
+        splitWorkspaceHost.Children.Add(main);
+        At(workspace, splitWorkspaceHost, 2, 1);
         var divider = new GridSplitter
         {
             Width = 7, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Stretch,
@@ -1110,6 +1119,7 @@ sealed partial class FylrWindow : Window
 
     void BrowserLocationChanged(bool preserveSearch = false, bool tabsChanged = false)
     {
+        PlayFeedback(FeedbackCue.Navigation);
         selection.Clear();
         firstSelection = null;
         if (!preserveSearch)
@@ -1128,6 +1138,7 @@ sealed partial class FylrWindow : Window
         }
         UpdateSidebarSelection();
         RenderBrowserPage();
+        (splitOwner ?? this).SaveSplitWorkspace();
     }
 
     void History(bool forward)
@@ -1164,6 +1175,7 @@ sealed partial class FylrWindow : Window
 
     void SwitchTab(int index)
     {
+        PlayFeedback(FeedbackCue.Tab);
         matching?.Cancel();
         searchResults.Clear();
         previousQuery = "";

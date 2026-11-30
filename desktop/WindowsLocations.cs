@@ -279,7 +279,7 @@ sealed partial class FylrWindow
             if (item.FileSystemPath is { } folder && Directory.Exists(folder)) { Navigate(folder); return; }
             if (NavigateWindowsLocation(item.ParsingName)) return;
         }
-        var owner = new WindowInteropHelper(this).Handle;
+        var owner = new WindowInteropHelper(BrowserOwner).Handle;
         var opened = item == null ? WindowsNamespaceItems.Open(path, owner) : WindowsNamespaceItems.Open(item, owner);
         if (!opened) Notify("Windows could not open that item.");
     }
@@ -302,7 +302,7 @@ sealed partial class FylrWindow
     void ShowWindowsItemMenu(FrameworkElement element, string path, WindowsNamespaceItem? item)
     {
         var menu = AcrylicMenu();
-        var owner = new WindowInteropHelper(this).Handle;
+        var owner = new WindowInteropHelper(BrowserOwner).Handle;
         var native = item == null ? ShellMenu.Open(owner, path) : ShellMenu.Open(owner, item.IdList);
         menu.Items.Add(MenuAction("Open", () => OpenWindowsItem(path, item), null, "\uE8E5"));
         if (native?.Actions.Count > 0)

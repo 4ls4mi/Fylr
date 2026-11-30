@@ -330,6 +330,7 @@ sealed partial class FylrWindow
 
     void ShowDesktopUpdateNotification(string version)
     {
+        PlayFeedback(FeedbackCue.Notification);
         var icon = trayIcon;
         if (icon == null)
         {

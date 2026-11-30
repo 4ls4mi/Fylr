@@ -502,15 +502,31 @@ sealed partial class FylrWindow
         return controls;
     }
 
+    static readonly string[] FeedbackSoundSets = ["Soft", "Glass", "Digital", "Warm", "Wood", "Arcade"];
     FrameworkElement InterfaceSoundOptions()
     {
-        var controls = new WrapPanel();
-        controls.Children.Add(Toggle("Interface sounds", prefs.InterfaceSounds, value =>
+        var controls = new StackPanel();
+        controls.Children.Add(Toggle("Interface sounds", prefs.InterfaceSounds, value => { prefs.InterfaceSounds = value; Save(); }));
+        var master = new ComboBox { ItemsSource = FeedbackSoundSets, SelectedItem = prefs.FeedbackSoundSet, MinWidth = 160, HorizontalAlignment = HorizontalAlignment.Left };
+        AutomationProperties.SetName(master, "Default feedback sound set");
+        master.SelectionChanged += (_, _) => { prefs.FeedbackSoundSet = master.SelectedItem as string ?? "Soft"; Save(); };
+        controls.Children.Add(Text("Default sound set", 12, Ink)); controls.Children.Add(master);
+        controls.Children.Add(AppearanceRange("Master sound volume", (int)Math.Clamp(prefs.FeedbackVolume, 0, 100), 0, 100, "%", value => { prefs.FeedbackVolume = value; Save(); }));
+        foreach (var cue in Enum.GetValues<FeedbackCue>())
         {
-            prefs.InterfaceSounds = value;
-            if (value) PlayFeedback(FeedbackCue.Click);
-        }));
-        controls.Children.Add(Capsule("\uE768", "Test sound", () => PlayFeedback(FeedbackCue.Click)));
+            if (!prefs.FeedbackSounds.TryGetValue(cue.ToString(), out var setting)) setting = new FeedbackSoundSetting();
+            var options = setting;
+            void Store() { prefs.FeedbackSounds[cue.ToString()] = options; Save(); }
+            var row = new StackPanel { Margin = new Thickness(0, 10, 0, 10) };
+            row.Children.Add(Toggle(cue.ToString(), options.Enabled, enabled => { options.Enabled = enabled; Store(); }));
+            var sound = new ComboBox { ItemsSource = new[] { "Default" }.Concat(FeedbackSoundSets).ToArray(), SelectedItem = options.SoundSet, MinWidth = 150, HorizontalAlignment = HorizontalAlignment.Left };
+            AutomationProperties.SetName(sound, cue + " sound set");
+            sound.SelectionChanged += (_, _) => { options.SoundSet = sound.SelectedItem as string ?? "Default"; Store(); };
+            row.Children.Add(sound);
+            row.Children.Add(AppearanceRange(cue + " volume", (int)Math.Clamp(options.Volume, 0, 100), 0, 100, "%", value => { options.Volume = value; Store(); }));
+            row.Children.Add(Capsule("\uE768", "Preview " + cue, () => PlayFeedback(cue, preview: true)));
+            controls.Children.Add(row);
+        }
         return controls;
     }
 

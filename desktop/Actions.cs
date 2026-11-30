@@ -268,7 +268,7 @@ sealed partial class FylrWindow
         {
             if (string.Equals(verb, "properties", StringComparison.OrdinalIgnoreCase))
             {
-                if (SHObjectProperties(new WindowInteropHelper(this).Handle, 0x2, path, null)) return true;
+                if (SHObjectProperties(new WindowInteropHelper(BrowserOwner).Handle, 0x2, path, null)) return true;
                 var error = Marshal.GetLastWin32Error();
                 throw error != 0
                     ? new System.ComponentModel.Win32Exception(error)
@@ -346,7 +346,7 @@ sealed partial class FylrWindow
     {
         var dialog = new Window
         {
-            Owner = this, Title = title, Width = width, Height = height,
+            Owner = BrowserOwner, Title = title, Width = width, Height = height,
             Background = SurfaceBrush("#1F1B32", "#78201A33"), Foreground = Ink, FontFamily = FontFamily,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ShowInTaskbar = false, Icon = Icon, ResizeMode = ResizeMode.CanResize
@@ -438,7 +438,7 @@ sealed partial class FylrWindow
     {
         if (e.LeftButton != MouseButtonState.Pressed) { dragItem = null; return; }
         if (dragItem != path) return;
-        var point = e.GetPosition(this);
+        var point = e.GetPosition(root);
         if (Math.Abs(point.X - dragStart.X) < SystemParameters.MinimumHorizontalDragDistance &&
             Math.Abs(point.Y - dragStart.Y) < SystemParameters.MinimumVerticalDragDistance) return;
         dragItem = null;
@@ -600,7 +600,7 @@ sealed partial class FylrWindow
             {
                 if (paths.Any(p => new DriveInfo(Path.GetPathRoot(p)!).DriveType != DriveType.Fixed))
                     throw new IOException("This drive does not support moving items to Trash.");
-                if (!Dispatcher.Invoke(() => Native.SendToTrash(new WindowInteropHelper(this).Handle, paths)))
+                if (!Dispatcher.Invoke(() => Native.SendToTrash(new WindowInteropHelper(BrowserOwner).Handle, paths)))
                     throw new IOException("Windows could not move the selected items to Trash.");
             }
             else foreach (var path in paths) DeleteItem(path);
@@ -935,6 +935,11 @@ sealed partial class FylrWindow
 
     void HandleKeyboard(object sender, KeyEventArgs e)
     {
+        if (splitOwner == null && splitTree != null && !(Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && e.Key is Key.K or Key.F))
+        {
+            var pane = SplitLeaves(splitTree).Select(node => node.Browser!).FirstOrDefault(browser => browser != this && browser.root.IsKeyboardFocusWithin);
+            if (pane != null) { pane.HandleKeyboard(sender, e); return; }
+        }
         var ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
         var shift = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
         var alt = Keyboard.Modifiers.HasFlag(ModifierKeys.Alt);
@@ -956,7 +961,11 @@ sealed partial class FylrWindow
             return;
         }
         if (ctrl && key is Key.K or Key.F) { search.Focus(); search.SelectAll(); }
-        else if (ctrl && key == Key.L) BeginAddressEdit(selectAll: true);
+        else if (ctrl && key == Key.L)
+        {
+            if (splitPath != null) { splitPath.Focus(); splitPath.SelectAll(); }
+            else BeginAddressEdit(selectAll: true);
+        }
         else if (ctrl && key == Key.T) NewTab(Home);
         else if (ctrl && !shift && key == Key.N) OpenBrowserWindow(Location == Search ? tabs[currentTab].SearchFrom : Location);
         else if (ctrl && key == Key.W) CloseTab(currentTab);

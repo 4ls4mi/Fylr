@@ -10,27 +10,38 @@ using System.Windows.Media;
 
 namespace Fylr;
 
-enum FeedbackCue { Hover, Click, Open, Copy, Paste, Trash, Delete, Question, Cancel, Done, Error }
+sealed class FeedbackSoundSetting { public bool Enabled { get; set; } = true; public double Volume { get; set; } = 100; public string SoundSet { get; set; } = "Default"; }
+
+enum FeedbackCue { Hover, Click, Open, Copy, Paste, Trash, Delete, Question, Cancel, Done, Error, Selection, Navigation, Tab, Resize, Notification, Split }
 
 sealed partial class FylrWindow
 {
     // Each short PCM sound is generated and loaded once. Playback is asynchronous.
-    static readonly Dictionary<FeedbackCue, SoundPlayer> interfaceSounds = [];
+    static readonly Dictionary<(FeedbackCue Cue, string Set, int Volume), SoundPlayer> interfaceSounds = [];
     long nextHoverSound;
 
-    void PlayFeedback(FeedbackCue cue)
+    void PlayFeedback(FeedbackCue cue, bool preview = false)
     {
-        if (visualTest || !prefs.InterfaceSounds) return;
+        if (visualTest || (!preview && !prefs.InterfaceSounds)) return;
+        var setting = prefs.FeedbackSounds.GetValueOrDefault(cue.ToString());
+        if (!preview && setting?.Enabled == false) return;
+        var set = setting?.SoundSet is { } chosen && chosen != "Default" ? chosen : prefs.FeedbackSoundSet;
+        var master = double.IsFinite(prefs.FeedbackVolume) ? prefs.FeedbackVolume : 65;
+        var relative = setting != null && double.IsFinite(setting.Volume) ? setting.Volume : 100;
+        var volume = (int)Math.Clamp(master * relative / 100, 0, 100);
+        if (volume == 0) return;
+        var key = (cue, set, volume);
         var now = Environment.TickCount64;
         if (cue == FeedbackCue.Hover && now < nextHoverSound) return;
         nextHoverSound = now + (cue == FeedbackCue.Hover ? 110 : 260);
         try
         {
-            if (!interfaceSounds.TryGetValue(cue, out var player))
+            if (!interfaceSounds.TryGetValue(key, out var player))
             {
-                player = new SoundPlayer(FeedbackWave(cue));
+                if (interfaceSounds.Count >= 128) { foreach (var cached in interfaceSounds.Values) cached.Dispose(); interfaceSounds.Clear(); }
+                player = new SoundPlayer(FeedbackWave(cue, set, volume));
                 player.Load();
-                interfaceSounds[cue] = player;
+                interfaceSounds[key] = player;
             }
             player.Play();
         }
@@ -38,7 +49,7 @@ sealed partial class FylrWindow
             System.ComponentModel.Win32Exception or TimeoutException) { }
     }
 
-    static MemoryStream FeedbackWave(FeedbackCue cue)
+    static MemoryStream FeedbackWave(FeedbackCue cue, string set, int volume)
     {
         (int first, int second, int ms) = cue switch
         {
@@ -47,8 +58,14 @@ sealed partial class FylrWindow
             FeedbackCue.Paste => (770, 550, 65), FeedbackCue.Trash => (445, 330, 63),
             FeedbackCue.Delete => (360, 205, 89), FeedbackCue.Question => (390, 480, 95),
             FeedbackCue.Cancel => (410, 0, 68), FeedbackCue.Error => (230, 215, 83),
+            FeedbackCue.Selection => (640, 0, 30), FeedbackCue.Navigation => (480, 710, 42),
+            FeedbackCue.Tab => (680, 920, 35), FeedbackCue.Resize => (340, 0, 32),
+            FeedbackCue.Notification => (880, 1140, 70), FeedbackCue.Split => (430, 860, 48),
             _ => (530, 660, 60)
         };
+        var pitch = set switch { "Glass" => 1.65, "Digital" => 1.18, "Warm" => .65, "Wood" => .48, "Arcade" => 1.4, _ => 1.0 };
+        first = (int)(first * pitch); second = (int)(second * pitch);
+        if (set == "Wood") ms = Math.Max(15, ms / 2);
         const int rate = 22050, pause = rate / 70;
         int length = ms * rate / 1000, samples = second == 0 ? length : 2 * length + pause;
         var stream = new MemoryStream(44 + 2 * samples);
@@ -60,12 +77,20 @@ sealed partial class FylrWindow
             wav.Write("data"u8); wav.Write(2 * samples);
             void Tone(int frequency)
             {
-                double amplitude = cue == FeedbackCue.Hover ? 1200 : 3200;
+                double amplitude = (cue == FeedbackCue.Hover ? 1200 : 3200) * volume / 100d;
                 for (int i = 0; i < length; i++)
                 {
                     double t = (double)i / rate;
                     double envelope = Math.Min(i / 70d, 1) * Math.Pow(1 - (double)i / length, 2);
-                    wav.Write((short)(amplitude * envelope * Math.Sin(2 * Math.PI * frequency * t)));
+                    var phase = 2 * Math.PI * frequency * t;
+                    var wave = set switch {
+                        "Glass" => .75 * Math.Sin(phase) + .25 * Math.Sin(phase * 2.76),
+                        "Digital" => .75 * Math.Sin(phase) + .25 * Math.Sin(phase * 3),
+                        "Wood" => Math.Sin(phase) * Math.Exp(-t * 60),
+                        "Arcade" => Math.Tanh(2 * Math.Sin(phase)) * .8,
+                        _ => Math.Sin(phase)
+                    };
+                    wav.Write((short)(amplitude * envelope * wave));
                 }
             }
             Tone(first);

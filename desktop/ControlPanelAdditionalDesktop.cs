@@ -399,7 +399,7 @@ sealed partial class FylrWindow
     TaskbarAppBarData TaskbarDataForThisWindow() => new()
     {
         Size = (uint)Marshal.SizeOf<TaskbarAppBarData>(),
-        Window = new WindowInteropHelper(this).Handle
+        Window = new WindowInteropHelper(BrowserOwner).Handle
     };
 
     uint? ReadTaskbarState()
