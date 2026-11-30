@@ -7,7 +7,10 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.Win32;
 namespace Fylr;
-sealed record MediaPlayerChoice(string Id, string Name, string? Executable = null, string? AppId = null);
+sealed record MediaPlayerChoice(string Id, string Name, string? Executable = null, string? AppId = null)
+{
+    public override string ToString() => Name;
+}
 static class MediaPlayers
 {
     internal static List<MediaPlayerChoice> Installed(IEnumerable<MediaPlayerChoice> custom)
