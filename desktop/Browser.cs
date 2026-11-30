@@ -813,13 +813,18 @@ sealed partial class FylrWindow
         return button;
     }
 
-    static (double width, double height, double iconSize) FileTileDimensions(string layout, bool folder) => layout switch
+    static (double width, double height, double iconSize) FileTileDimensions(string layout, bool folder)
     {
-        "Extra large icons" => (188d, 140d, 76d), "Large icons" => (148d, 112d, 59d),
-        "Medium icons" => (112d, 91d, 42d), "Small icons" => (140d, 38d, 19d),
-        "List" => (222d, 36d, 20d), "Tiles" => (128d, 112d, 43d),
-        "Content" => (double.NaN, 67d, 44d), _ => (double.NaN, folder ? 44d : 33d, 20d)
-    };
+        var dimensions = layout switch
+        {
+            "Extra large icons" => (188d, 140d, 76d), "Large icons" => (148d, 112d, 59d),
+            "Medium icons" => (112d, 91d, 42d), "Small icons" => (140d, 38d, 19d),
+            "List" => (222d, 36d, 20d), "Tiles" => (128d, 112d, 43d),
+            "Content" => (double.NaN, 67d, 44d), _ => (double.NaN, folder ? 44d : 33d, 20d)
+        };
+        static double Scale(double value) => double.IsNaN(value) ? value : Math.Round(value * .8, 1);
+        return (Scale(dimensions.Item1), Scale(dimensions.Item2), Scale(dimensions.Item3));
+    }
 
     static bool UsesArtworkTiles(string layout, bool isDrive) =>
         !isDrive && layout is ("Extra large icons" or "Large icons" or "Medium icons" or "Tiles");
@@ -909,7 +914,8 @@ sealed partial class FylrWindow
 
     FrameworkElement FileTileContent(FileEntry entry, string layout, bool isDrive, string glyph, double iconSize, Brush accent)
     {
-        var graphic = isDrive ? (FrameworkElement)Glyph(glyph, iconSize, accent) : CompactEntryGraphic(entry, iconSize);
+        var graphic = isDrive ? (FrameworkElement)Glyph(glyph, iconSize, accent) :
+            CompactEntryGraphic(entry, iconSize, themeConsistentSmallView: layout == "Small icons");
         var name = Text(entry.Name, layout is "Small icons" or "List" ? 11.5 : 12.5, Ink, FontWeights.SemiBold);
         name.Margin = Box(8, 0);
         FrameworkElement content;

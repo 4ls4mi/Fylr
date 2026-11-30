@@ -123,9 +123,11 @@ sealed partial class FylrWindow
             var available = CanManageFolderDefault && ControlPanelStartShortcut.IsDesktopRecycleBinAvailable(FolderLauncher);
             recycleBin.IsEnabled = available;
             recycleBin.IsChecked = available && prefs.OpenDesktopRecycleBinInFylr;
-            recycleBinHelp.Text = !CanManageFolderDefault ? "Install Fylr to redirect the Desktop Recycle Bin."
-                : available ? "The Windows icon is backed up and restored when you turn this off or uninstall Fylr."
-                : "A different shortcut named Recycle Bin already exists on the Desktop; Fylr leaves it untouched.";
+            recycleBinHelp.Text = !CanManageFolderDefault ? "Install Fylr to open the Desktop Recycle Bin in Fylr."
+                : available ? recycleBin.IsChecked == true
+                    ? "The native Windows icon and context menu stay in place; Open launches Fylr."
+                    : "Windows opens the Recycle Bin normally."
+                : "Windows could not find the Desktop folder or Fylr launcher.";
         }
         RefreshRecycleBinOption();
         recycleBin.Click += (_, _) =>

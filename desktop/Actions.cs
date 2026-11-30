@@ -266,6 +266,14 @@ sealed partial class FylrWindow
     {
         try
         {
+            if (string.Equals(verb, "properties", StringComparison.OrdinalIgnoreCase))
+            {
+                if (SHObjectProperties(new WindowInteropHelper(this).Handle, 0x2, path, null)) return true;
+                var error = Marshal.GetLastWin32Error();
+                throw error != 0
+                    ? new System.ComponentModel.Win32Exception(error)
+                    : new InvalidOperationException("Windows could not open Properties for this item.");
+            }
             Process.Start(new ProcessStartInfo(path) { UseShellExecute = true, Verb = verb ?? "" });
             return true;
         }
@@ -275,6 +283,11 @@ sealed partial class FylrWindow
             return false;
         }
     }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    static extern bool SHObjectProperties(IntPtr owner, uint objectType,
+        [MarshalAs(UnmanagedType.LPWStr)] string objectName,
+        [MarshalAs(UnmanagedType.LPWStr)] string? propertyPage);
 
     void TrackRecent(string path, bool refreshView = true)
     {

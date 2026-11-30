@@ -41,7 +41,7 @@ sealed partial class FylrWindow
         {
             Background = SystemParameters.HighContrast ? SystemColors.WindowBrush : BrushOf("#18212935"),
             BorderBrush = Muted, BorderThickness = new Thickness(0, 0, 0, .35),
-            Padding = new Thickness(11, 4, 11, 4), Child = row
+            Padding = new Thickness(9, 3, 9, 3), Child = row
         };
     }
 
@@ -49,8 +49,8 @@ sealed partial class FylrWindow
     {
         var row = BrowserListColumns();
         var title = Horizontal();
-        FrameworkElement icon = drive ? Glyph("\uEDA2", 17, Muted) : CompactEntryGraphic(entry, 18);
-        icon.Margin = new Thickness(0, 0, 10, 0);
+        FrameworkElement icon = drive ? Glyph("\uEDA2", 13.6, Muted) : CompactEntryGraphic(entry, 14.4);
+        icon.Margin = new Thickness(0, 0, 8, 0);
         icon.VerticalAlignment = VerticalAlignment.Center;
         Put(title, icon);
         Put(title, BrowserListText(entry.Name, true));
@@ -72,12 +72,12 @@ sealed partial class FylrWindow
         var line = new Border
         {
             BorderThickness = new Thickness(0, 0, 0, .5), BorderBrush = BrushOf("#253F4950"),
-            Child = row, Padding = new Thickness(11, 4, 11, 4)
+            Child = row, Padding = new Thickness(9, 3, 9, 3)
         };
         return new BrowserListItem
         {
             Child = line, Background = Brushes.Transparent, BorderBrush = Brushes.Transparent,
-            BorderThickness = new Thickness(2, 0, 0, 0), MinHeight = 31,
+            BorderThickness = new Thickness(2, 0, 0, 0), MinHeight = 25,
             SnapsToDevicePixels = true
         };
     }

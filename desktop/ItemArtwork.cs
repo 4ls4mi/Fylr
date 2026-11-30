@@ -168,14 +168,15 @@ sealed partial class FylrWindow
         return new Viewbox { Width = width, Height = height, Stretch = Stretch.Uniform, Child = art };
     }
 
-    void ResolveArtwork(FileEntry entry, FrameworkElement host, bool compact, Action<ImageSource, bool> display)
+    void ResolveArtwork(FileEntry entry, FrameworkElement host, bool compact, Action<ImageSource, bool> display,
+        bool allowStockFallback = true, bool allowSystemArtwork = true)
     {
         // Read the mutable preferences on the dispatcher, then resolve icons only for visible items.
         prefs.Icons.TryGetValue(entry.Path, out var overridePath);
         string? extensionOverride = null;
         if (!entry.Folder)
             prefs.Icons.TryGetValue("ext:" + Path.GetExtension(entry.Path).ToLowerInvariant(), out extensionOverride);
-        var stockFallback = compact && (entry.Folder ? prefs.WindowsFolderIcons : prefs.WindowsFileIcons);
+        var stockFallback = compact && allowStockFallback && (entry.Folder ? prefs.WindowsFolderIcons : prefs.WindowsFileIcons);
 
         LoadItemInViewport(host, async () =>
         {
@@ -185,8 +186,9 @@ sealed partial class FylrWindow
             ImageSource? picture = null;
             if (!string.IsNullOrEmpty(overridePath)) picture = await CachedFileImage(overridePath);
             if (picture == null && !string.IsNullOrEmpty(extensionOverride)) picture = await CachedFileImage(extensionOverride);
-            if (picture == null && !entry.Folder && HasExtension(entry.Path, ".ico")) picture = await CachedFileImage(entry.Path);
-            if (picture == null)
+            if (picture == null && allowSystemArtwork && !entry.Folder && HasExtension(entry.Path, ".ico"))
+                picture = await CachedFileImage(entry.Path);
+            if (picture == null && allowSystemArtwork)
             {
                 var cache = entry.Folder ? folderIcons : systemIcons;
                 picture = await cache.Get(entry.Path, () => PreviewWork(() => entry.Folder
@@ -222,7 +224,7 @@ sealed partial class FylrWindow
         return Native.HasGenericFileIcon(path) ? null : Native.SystemIcon(path, 256);
     }
 
-    FrameworkElement CompactEntryGraphic(FileEntry entry, double size)
+    FrameworkElement CompactEntryGraphic(FileEntry entry, double size, bool themeConsistentSmallView = false)
     {
         var style = prefs.TileStyle;
         var host = new Grid { Width = size, Height = size, VerticalAlignment = VerticalAlignment.Center };
@@ -234,7 +236,7 @@ sealed partial class FylrWindow
             if (host.Children.Count > 1) host.Children.RemoveAt(1);
             if (entry.Folder && !stock) ShowFolderCover(host, style, picture, Stretch.Uniform);
             else graphic.Source = picture;
-        });
+        }, allowStockFallback: !themeConsistentSmallView, allowSystemArtwork: !themeConsistentSmallView);
         return host;
     }
 
