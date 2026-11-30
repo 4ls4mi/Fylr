@@ -159,7 +159,7 @@ sealed partial class FylrWindow : Window
 {
     const string Home = "@home", Favorites = "@favorites", Recent = "@recent", Tags = "@tags", Network = "@network", Settings = "@settings", Search = "@search";
     static readonly string[] Views = ["Extra large icons", "Large icons", "Medium icons", "Small icons", "List", "Details", "Tiles", "Content"];
-    static readonly string[] Materials = ["Graphite", "Solid", "Translucent", "Mica", "Mica light", "Mica dark", "Mica Alt", "Mica Alt light", "Mica Alt dark", "Acrylic", "Acrylic light", "Acrylic dark", "Frosted", "Blur", "Glass"];
+    static readonly string[] Materials = ["Carbon Satin", "Midnight Glass", "Ocean Glass", "Copper Glass", "Graphite", "Solid", "Translucent", "Mica", "Mica light", "Mica dark", "Mica Alt", "Mica Alt light", "Mica Alt dark", "Acrylic", "Acrylic light", "Acrylic dark", "Frosted", "Blur", "Glass"];
     static readonly string[] Accents = ["#B594FB", "#75D7CE", "#F6B382", "#83ABFF", "#F196BB"];
     static readonly string DataDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Fylr");
     static readonly string SettingsFile = Path.Combine(DataDirectory, "preferences.json");
@@ -422,7 +422,11 @@ sealed partial class FylrWindow : Window
             settings.Tags = new(settings.Tags, StringComparer.OrdinalIgnoreCase);
             return settings;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return new(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            using var defaults = typeof(FylrWindow).Assembly.GetManifestResourceStream("Fylr.DefaultPreferences");
+            return defaults == null ? new() : JsonSerializer.Deserialize<Preferences>(defaults) ?? new();
+        }
     }
 
     void Save()

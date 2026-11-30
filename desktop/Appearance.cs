@@ -107,7 +107,7 @@ sealed partial class FylrWindow
         }
         var options = new StackPanel();
         var materialHelp = Text(!DesktopEffectsEnabled ? "Windows transparency effects are currently unavailable."
-            : "Graphite adds fine grain over smoky charcoal. Frosted adds a cool, translucent glass finish. Acrylic, Translucent, Blur, and Glass blend with the desktop. Mica uses your wallpaper.", 12, Muted);
+            : "Carbon Satin adds a smooth neutral finish. Midnight Glass, Ocean Glass and Copper Glass add indigo, teal and warm copper translucent surfaces. Graphite adds fine grain over smoky charcoal. Frosted adds a cool, translucent glass finish. Acrylic, Translucent, Blur, and Glass blend with the desktop. Mica uses your wallpaper.", 12, Muted);
         materialHelp.TextWrapping = TextWrapping.Wrap;
         materialHelp.Margin = new Thickness(0, 0, 0, 10);
         options.Children.Add(materialHelp);
@@ -216,6 +216,7 @@ sealed partial class FylrWindow
 
     Brush AppearanceBackgroundFill(bool blend, bool media = false)
     {
+        if (WindowMaterials.IsNew(prefs.Material) && !SystemParameters.HighContrast) return WindowMaterials.Surface(prefs.Material, blend);
         if (ModernDesign.Active) return new SolidColorBrush(ModernDesign.Base);
         if (RGBFill() is Color fill)
         {

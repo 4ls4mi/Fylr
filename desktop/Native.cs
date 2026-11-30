@@ -119,7 +119,7 @@ static class Native
         {
             "Mica" or "Mica light" or "Mica dark" => mica,
             "Mica Alt" or "Mica Alt light" or "Mica Alt dark" => micaAlt,
-            "Acrylic" or "Acrylic light" or "Acrylic dark" or "Frosted" or "Translucent" or "Blur" or "Glass" => desktopAcrylic,
+            "Midnight Glass" or "Ocean Glass" or "Copper Glass" or "Acrylic" or "Acrylic light" or "Acrylic dark" or "Frosted" or "Translucent" or "Blur" or "Glass" => desktopAcrylic,
             _ => none
         };
         var glass = backdrop != none && SetGlassFrame(hwnd, true);

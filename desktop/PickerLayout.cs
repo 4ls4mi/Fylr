@@ -8,7 +8,7 @@ namespace Fylr;
 
 sealed partial class FylrWindow
 {
-    sealed class PickerListBox : ListBox
+    sealed partial class PickerListBox : ListBox
     {
         static readonly ControlTemplate RowTemplate = CreateRowTemplate();
         readonly Func<FileEntry, string, bool, Border> createTile;
@@ -38,6 +38,7 @@ sealed partial class FylrWindow
             SetValue(ScrollViewer.HorizontalScrollBarVisibilityProperty, ScrollBarVisibility.Disabled);
             SetValue(ScrollViewer.VerticalScrollBarVisibilityProperty, ScrollBarVisibility.Auto);
             VirtualizingPanel.SetVirtualizationMode(this, VirtualizationMode.Recycling);
+            VirtualizingPanel.SetScrollUnit(this, ScrollUnit.Pixel);
         }
 
         protected override DependencyObject GetContainerForItemOverride() => new PickerListItem { Template = RowTemplate };

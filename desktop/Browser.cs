@@ -1054,7 +1054,7 @@ sealed partial class FylrWindow
         if (panel is MaterialTile tile)
         {
             tile.Highlight(selected, hovered);
-            if (!SystemParameters.HighContrast) return; // The artwork paints its own contour.
+            // Keep the full item fill and border visible as well as the artwork contour.
         }
         if (!selected && !hovered)
         {

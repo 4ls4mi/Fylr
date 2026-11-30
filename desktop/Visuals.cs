@@ -16,7 +16,7 @@ sealed partial class FylrWindow
     DispatcherOperation? pendingMaterialRefresh;
     bool windowBackdropApplied;
 
-    bool IsAcrylic => prefs.Material.StartsWith("Acrylic", StringComparison.Ordinal) || prefs.Material == "Frosted";
+    bool IsAcrylic => WindowMaterials.IsGlass(prefs.Material) || prefs.Material.StartsWith("Acrylic", StringComparison.Ordinal) || prefs.Material == "Frosted";
     static bool DesktopEffectsEnabled => !SystemParameters.HighContrast && Native.TransparencyEnabled;
     bool CanBlend => !SystemParameters.HighContrast && (backgroundMedia != null || windowBackdropApplied);
 
@@ -90,7 +90,7 @@ sealed partial class FylrWindow
 
     Brush SurfaceBrush(string solid, string tint) => SurfaceBrush(solid, tint, CanBlend);
 
-    Brush SurfaceBrush(string solid, string tint, bool blend) => ModernDesign.Active ? ModernDesign.SurfaceBrush(solid) : GraphiteChrome ? GraphiteFrame(solid, tint) : ThemeBrush(!blend ? solid : prefs.Material switch
+    Brush SurfaceBrush(string solid, string tint, bool blend) => WindowMaterials.IsNew(prefs.Material) && !SystemParameters.HighContrast ? WindowMaterials.Surface(prefs.Material, blend, true) : ModernDesign.Active ? ModernDesign.SurfaceBrush(solid) : GraphiteChrome ? GraphiteFrame(solid, tint) : ThemeBrush(!blend ? solid : prefs.Material switch
     {
         "Translucent" => WithMaterialAlpha(tint, .68),
         "Glass" => WithMaterialAlpha(tint, .81),

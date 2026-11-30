@@ -13,6 +13,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="Fylr.ico" />
+    <EmbeddedResource Include="../installer/default-preferences.json" LogicalName="Fylr.DefaultPreferences" />
     <EmbeddedResource Include="$(FylrUpdateChannel)" LogicalName="Fylr.UpdateChannel" Condition="'$(FylrUpdateChannel)' != ''" />
   </ItemGroup>
 </Project>
