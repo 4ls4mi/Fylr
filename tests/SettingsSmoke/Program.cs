@@ -57,53 +57,26 @@ internal static class Program
 
             var scroll = (ScrollViewer)Field(window, "scroll");
             var page = (FrameworkElement)scroll.Content;
-            Check(Find<Expander>(page, "Whole-app design").IsExpanded, "The whole-app design gallery is not expanded by default.");
-            Check(Find<Expander>(page, "Advanced appearance").Content == null, "Advanced customization was built eagerly.");
-            Check(Find<Button>(page, "Apply Mint Line whole-app design") != null, "Mint Line is missing from the whole-app gallery.");
-            Check(Find<Button>(page, "Apply Graphite Spectrum whole-app design") != null, "Graphite Spectrum is missing from the whole-app gallery.");
-            Check(Find<Button>(page, "Apply Graphite Mint whole-app design") != null, "Graphite Mint is missing from the whole-app gallery.");
-            Check(Descendants<ComboBox>(page).Count(control => control.IsVisible) == 0, "The preset gallery unexpectedly exposes advanced color dropdowns.");
+            var entries = (IEnumerable)Browser.GetMethod("SettingsEntries", Instance)!.Invoke(window, null)!;
+            var titles = entries.Cast<object>().Select(entry => (string)entry.GetType().GetProperty("Title", Instance)!.GetValue(entry)!).ToHashSet();
+            foreach (var removed in new[] { "Whole-app design", "Advanced appearance", "Accent color", "Window material" })
+                Check(!titles.Contains(removed), removed + " is still available in Settings.");
+            Check((string)preferences.GetType().GetProperty("WholeAppPreset")!.GetValue(preferences)! == "foundry",
+                "The fixed Foundry design is not active.");
+            Check((int)preferences.GetType().GetProperty("AppearanceDesignVersion")!.GetValue(preferences)! == 2,
+                "The Foundry preference migration is not active.");
+            Check((string)preferences.GetType().GetProperty("AccentColor")!.GetValue(preferences)! == "#D6A15E",
+                "The fixed Foundry copper accent is not active.");
+            var menuAccent = (SolidColorBrush)app.Resources["FylrThemeMenuAccent"];
+            Check(menuAccent.Color.Equals((Color)ColorConverter.ConvertFromString("#D6A15E")),
+                "The Foundry accent is not applied to menus.");
+            Check(((CornerRadius)app.Resources["FylrButtonCornerRadius"]).Equals(new CornerRadius(5)),
+                "The Foundry button geometry is not active.");
+            Check(app.Resources["FylrCategory5Icon"] is ImageSource,
+                "Foundry Control Panel category artwork is missing.");
+            Check(Descendants<ComboBox>(page).Count(control => control.IsVisible) == 0,
+                "Removed appearance preset controls are still visible.");
             Capture(window, Path.Combine(output, "appearance-100.png"));
-
-            var originalPreferences = JsonSerializer.Deserialize(before, preferences.GetType())!;
-            var applyPreset = Browser.GetMethod("ApplyWholeAppPreset", Instance)!;
-            var presetCases = new[]
-            {
-                ("mint_line", "frostline", "tideglass", "#38E4C6"),
-                ("graphite_spectrum", "polar_flare", "lightpipe", "#63D8F0"),
-                ("graphite_mint", "tidal_arc", "tideglass", "#45DCC4")
-            };
-            foreach (var (id, tile, partition, accent) in presetCases)
-            {
-                applyPreset.Invoke(window, [id]);
-                Pump(100);
-                Check((string)preferences.GetType().GetProperty("WholeAppPreset")!.GetValue(preferences)! == id,
-                    id + " was not saved as the active whole-app preset.");
-                Check((string)preferences.GetType().GetProperty("TileStyle")!.GetValue(preferences)! == tile,
-                    id + " did not update file and folder artwork.");
-                Check((string)preferences.GetType().GetProperty("PartitionStyle")!.GetValue(preferences)! == partition,
-                    id + " did not update partition lighting.");
-                Check((string)preferences.GetType().GetProperty("Material")!.GetValue(preferences)! == "Graphite",
-                    id + " did not apply the graphite window material.");
-                Check((string)preferences.GetType().GetProperty("AccentColor")!.GetValue(preferences)! == accent,
-                    id + " did not apply its accent palette.");
-                var menuAccent = (SolidColorBrush)app.Resources["FylrThemeMenuAccent"];
-                var expectedAccent = (Color)ColorConverter.ConvertFromString(accent);
-                Check(menuAccent.Color.Equals(expectedAccent),
-                    id + " did not reach shared menus and controls.");
-                Check(((CornerRadius)app.Resources["FylrButtonCornerRadius"]).Equals(new CornerRadius(6)),
-                    id + " did not apply the shared button geometry.");
-                Check(app.Resources["FylrCategory5Icon"] is ImageSource,
-                    id + " did not refresh Control Panel category artwork.");
-                page = (FrameworkElement)scroll.Content;
-                Capture(window, Path.Combine(output, "preset-" + id + ".png"));
-            }
-
-            foreach (var property in preferences.GetType().GetProperties(Instance).Where(property => property.CanWrite))
-                property.SetValue(preferences, property.GetValue(originalPreferences));
-            Invoke(window, "ApplyAccentAppearance");
-            Pump(100);
-            page = (FrameworkElement)scroll.Content;
 
             var addressCommand = Browser.GetMethod("AddressCommandExecutable", BindingFlags.Static | BindingFlags.NonPublic)!;
             Check((string?)addressCommand.Invoke(null, ["cmd"]) == "cmd.exe", "Typing cmd in the address field does not resolve to Command Prompt.");
@@ -113,9 +86,17 @@ internal static class Program
             Check((string?)addressCommand.Invoke(null, ["wt"]) == "wt.exe", "Windows Terminal address launch is not supported.");
             Check(addressCommand.Invoke(null, ["not-a-command"]) == null, "An unknown address was incorrectly treated as a terminal command.");
 
+            Click(Find<Button>(page, "Appearance settings"));
+            Check(Find<Expander>(page, "App font") is { IsExpanded: false }, "App font is not available in Appearance settings.");
+            Check(Find<Expander>(page, "Background") != null, "Background settings are missing.");
+            Check(Find<Expander>(page, "Background effects") != null, "Background effects are missing.");
+            Check(Find<Expander>(page, "Home banner") != null, "Home banner settings are missing.");
+            CheckWidths(page);
+            Capture(window, Path.Combine(output, "appearance-100.png"));
+
             var sections = new[]
             {
-                ("Appearance", "Whole-app design"), ("Files & folders", "File display"),
+                ("Files & folders", "File display"),
                 ("Navigation", "Startup and system tray"), ("Integrations", "Default file manager"),
                 ("Feedback", "Interface sounds"), ("Updates & backup", "Updates")
             };
@@ -128,16 +109,11 @@ internal static class Program
             }
 
             Click(Find<Button>(page, "Appearance settings"));
-            Find<Expander>(page, "Advanced appearance").IsExpanded = true;
-            Pump();
-            var details = Find<Expander>(page, "Colors and effects");
-            Check(!details.IsExpanded, "Advanced color controls are expanded by default.");
             var search = Find<TextBox>(page, "Search settings");
             search.Text = "sidebar color";
-            Wait(() => Descendants<Expander>(page).Any(control => AutomationProperties.GetName(control) == "Colors and effects" && control.IsExpanded), "Sidebar color search did not complete.");
-            Check(Find<Expander>(page, "Advanced appearance").IsExpanded, "Sidebar color search did not find advanced customization.");
-            Check(Find<Expander>(page, "Colors and effects").IsExpanded, "Search did not reveal matching advanced controls.");
-            Capture(window, Path.Combine(output, "search-sidebar-color.png"));
+            Wait(() => !Descendants<Expander>(page).Any(), "Removed sidebar color settings still appear in search.");
+            Check(!Descendants<Expander>(page).Any(), "Removed sidebar color settings are still searchable.");
+            Capture(window, Path.Combine(output, "search-removed-appearance.png"));
             search.Text = "Edge";
             Wait(() => Descendants<Expander>(page).Any(control => AutomationProperties.GetName(control) == "Default file manager"), "Edge search did not complete.");
             Check(Find<Expander>(page, "Default file manager").IsExpanded, "Edge search did not find the integration settings.");
@@ -145,30 +121,10 @@ internal static class Program
             Wait(() => !Descendants<Expander>(page).Any(), "Empty search did not complete.");
             Check(!Descendants<Expander>(page).Any(), "Empty search shows unrelated settings.");
             search.Clear();
-            Wait(() => Descendants<Expander>(page).Any(control => AutomationProperties.GetName(control) == "Advanced appearance"), "Clearing search did not restore Appearance.");
-            var advanced = Find<Expander>(page, "Advanced appearance");
-            Check(advanced.IsExpanded, "Clearing search did not restore the remembered advanced-settings expansion state.");
+            Wait(() => Descendants<Expander>(page).Any(control => AutomationProperties.GetName(control) == "App font"), "Clearing search did not restore Appearance.");
             Pump();
-            Check(!Find<Expander>(page, "Colors and effects").IsExpanded, "Searching changed the remembered color-controls expansion state.");
-
-            var selector = Find<ComboBox>(page, "Left sidebar design");
-            Check(ReferenceEquals(selector.Style, app.FindResource("FylrSettingsComboBox")), "The selector is using the native white template.");
-            selector.BringIntoView();
-            Pump();
-            selector.Focus();
-            SendKey(selector, Key.F4);
-            Pump();
-            Check(selector.IsDropDownOpen, "F4 did not open the preset selector.");
-            var popup = (Popup)selector.Template.FindName("PART_Popup", selector);
-            Check(popup.IsOpen && popup.Child is Border, "The selector popup did not open.");
-            var popupBorder = (Border)popup.Child;
-            Check(popupBorder.Background is SolidColorBrush fill && Math.Max(fill.Color.R, Math.Max(fill.Color.G, fill.Color.B)) < 180,
-                "The selector popup is not dark.");
-            Check(popupBorder.ActualWidth + 1 >= selector.ActualWidth, "The selector popup is narrower than its selected text field.");
-            Capture(popupBorder, Path.Combine(output, "preset-dropdown.png"));
-            SendKey(selector, Key.Escape);
-            Pump();
-            Check(!selector.IsDropDownOpen, "Escape did not close the preset selector.");
+            Check(!Descendants<Expander>(page).Any(control => AutomationProperties.GetName(control) == "Advanced appearance"),
+                "Removed advanced appearance settings returned after search.");
 
             // The 150% fixture scales the real UI while retaining a 1280-pixel host.
             // It checks the reduced logical viewport; it is not an OS DPI-setting test.
@@ -182,6 +138,9 @@ internal static class Program
                 Capture(window, Path.Combine(output, Slug(label) + "-150.png"));
             }
             Click(Find<Button>(page, "Appearance settings"));
+            Check(Find<Expander>(page, "App font") is { IsExpanded: false }, "Appearance settings were inaccessible at 150% scale.");
+            CheckWidths(page);
+            Capture(window, Path.Combine(output, "appearance-150.png"));
             var font = Find<Expander>(page, "App font");
             font.IsExpanded = true;
             Pump();
@@ -230,7 +189,7 @@ internal static class Program
             finally { Directory.Delete(folder, true); }
 
             Check(before == JsonSerializer.Serialize(preferences, preferences.GetType()), "Browsing settings changed existing preferences.");
-            Console.WriteLine("PASS: terminal commands in the address bar, all three whole-app presets, shared theme resources, six settings categories, lazy editors, search, dark controls, keyboard handlers, scaled layout bounds, empty-space file context menu and unchanged preferences.");
+            Console.WriteLine("PASS: Foundry defaults, removed appearance editors, six settings categories, lazy editors, search, dark controls, keyboard handlers, scaled layout bounds, empty-space file context menu and unchanged preferences.");
             Console.WriteLine("Actual WPF captures: " + output);
             return 0;
         }
