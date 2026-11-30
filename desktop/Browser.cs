@@ -815,10 +815,10 @@ sealed partial class FylrWindow
 
     static (double width, double height, double iconSize) FileTileDimensions(string layout, bool folder) => layout switch
     {
-        "Extra large icons" => (236d, 172d, 95d), "Large icons" => (186d, 141d, 73d),
-        "Medium icons" => (141d, 114d, 52d), "Small icons" => (170d, 49d, 25d),
-        "List" => (259d, 48d, 27d), "Tiles" => (158d, 142d, 56d),
-        "Content" => (double.NaN, 83d, 57d), _ => (double.NaN, folder ? 54d : 39d, 26d)
+        "Extra large icons" => (188d, 140d, 76d), "Large icons" => (148d, 112d, 59d),
+        "Medium icons" => (112d, 91d, 42d), "Small icons" => (140d, 38d, 19d),
+        "List" => (222d, 36d, 20d), "Tiles" => (128d, 112d, 43d),
+        "Content" => (double.NaN, 67d, 44d), _ => (double.NaN, folder ? 44d : 33d, 20d)
     };
 
     static bool UsesArtworkTiles(string layout, bool isDrive) =>

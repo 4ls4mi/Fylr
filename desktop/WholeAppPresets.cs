@@ -13,16 +13,24 @@ static class WholeAppPresets
     internal const string MintLine = "mint_line";
     internal const string GraphiteSpectrum = "graphite_spectrum";
     internal const string GraphiteMint = "graphite_mint";
+    internal const string Aurora = "aurora";
 
     internal sealed record Preset(
         string Id, string Label, string Description, string Accent,
         string SidebarPreset, string ButtonPreset, string TextPreset,
         string SidebarIconColor, string SidebarTextColor, string SidebarHoverColor, string SidebarSelectedColor,
         string ButtonHoverColor, string ButtonPressedColor, string TextHighlightColor,
-        string TileStyle, string PartitionStyle, string Material);
+        string TileStyle, string PartitionStyle, string Material,
+        bool SidebarGlow = true, bool ButtonGlow = true, bool TextShadow = true,
+        string ButtonShape = "Rounded", bool PreserveFileLighting = false);
 
     internal static readonly Preset[] Choices =
     [
+        new(Aurora, "Aurora",
+            "Cool slate surfaces, clear mint accents, compact file views and quiet controls.",
+            "#70D1C1", InterfaceLightingPresets.Aurora, InterfaceLightingPresets.Aurora, InterfaceLightingPresets.Aurora,
+            "#70D1C1", "#C5CDD7", "#64B6AC", "#64B6AC", "#64B6AC", "#2B8C82", "#DDF7F3",
+            "", "", "Graphite", false, false, false, "Rounded", true),
         new(MintLine, "Mint Line",
             "Satin graphite, mint line icons, a fine selection rail and precise mint hover lighting.",
             "#38E4C6", InterfaceLightingPresets.MintLine, InterfaceLightingPresets.MintLine, InterfaceLightingPresets.MintLine,
@@ -49,6 +57,29 @@ static class WholeAppPresets
 
     internal static string Normalize(string? id) =>
         id == Custom || Choices.Any(preset => preset.Id == id) ? id! : Custom;
+
+    internal static void ApplyAuroraDefaults(Preferences prefs)
+    {
+        prefs.WholeAppPreset = Aurora;
+        prefs.SidebarPreset = InterfaceLightingPresets.Aurora;
+        prefs.ButtonPreset = InterfaceLightingPresets.Aurora;
+        prefs.TextPreset = InterfaceLightingPresets.Aurora;
+        prefs.SidebarIconColor = "#70D1C1";
+        prefs.SidebarTextColor = "#C5CDD7";
+        prefs.SidebarHoverColor = "#64B6AC";
+        prefs.SidebarSelectedColor = "#64B6AC";
+        prefs.SidebarGlow = false;
+        prefs.ButtonHoverColor = "#64B6AC";
+        prefs.ButtonPressedColor = "#2B8C82";
+        prefs.ButtonGlow = false;
+        prefs.ButtonShape = "Rounded";
+        prefs.TextHighlightColor = "#70D1C1";
+        prefs.TextShadow = false;
+        prefs.Material = "Graphite";
+        prefs.AccentColor = "#70D1C1";
+        prefs.FontColor = "";
+        prefs.AppearanceDesignVersion = 1;
+    }
 }
 
 sealed partial class FylrWindow
@@ -86,7 +117,7 @@ sealed partial class FylrWindow
             choose.MinHeight = 174;
             choose.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             choose.VerticalContentAlignment = VerticalAlignment.Top;
-            choose.Background = selected ? BrushOf("#25343A") : CardSurface;
+            choose.Background = selected ? BrushOf(preset.Id == WholeAppPresets.Aurora ? "#243843" : "#25343A") : CardSurface;
             choose.BorderBrush = selected ? accent : Edge;
             choose.BorderThickness = new Thickness(selected ? 1.6 : 1);
             choose.ToolTip = preset.Description;
@@ -104,7 +135,10 @@ sealed partial class FylrWindow
             BrushOf(WholeAppPresets.Find(prefs.WholeAppPreset).Accent), FontWeights.SemiBold);
         summary.Margin = new Thickness(0, 2, 0, 5);
         content.Children.Add(summary);
-        var note = Text("A preset updates the file view, Control Panel, Recycle Bin, Settings, Fylr-hosted pickers, menus, side panels, buttons, icons, text, drive lighting and window materials together. Your files, tabs, wallpaper, custom icons and chosen font remain unchanged.", 11, Muted);
+        var noteText = prefs.WholeAppPreset == WholeAppPresets.Aurora
+            ? "Aurora updates the file view, Control Panel, Recycle Bin, Settings, Fylr-hosted pickers, menus, side panels, buttons, icons, text and window materials. Your folder lighting and partition meters stay as they are."
+            : "A preset updates the file view, Control Panel, Recycle Bin, Settings, Fylr-hosted pickers, menus, side panels, buttons, icons, text, drive lighting and window materials together.";
+        var note = Text(noteText + " Your files, tabs, wallpaper, custom icons and chosen font remain unchanged.", 11, Muted);
         note.TextWrapping = TextWrapping.Wrap;
         content.Children.Add(note);
         return SettingCard("Whole-app design", "Choose one coordinated appearance for every Fylr-owned window. You can fine-tune individual parts afterward.", content);
@@ -117,7 +151,7 @@ sealed partial class FylrWindow
         var frame = new Grid { Height = 68, ClipToBounds = true };
         frame.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(36) });
         frame.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        frame.Background = BrushOf("#131A21");
+        frame.Background = BrushOf(preset.Id == WholeAppPresets.Aurora ? "#1B2029" : "#131A21");
 
         var nav = new StackPanel { Margin = new Thickness(5, 7, 4, 5) };
         foreach (var item in new[] { true, false, false, false })
@@ -126,7 +160,7 @@ sealed partial class FylrWindow
             {
                 Height = 5, Margin = new Thickness(0, 2, 0, 3),
                 CornerRadius = new CornerRadius(2),
-                Background = item ? accent : BrushOf("#48535D"),
+                Background = item ? accent : BrushOf(preset.Id == WholeAppPresets.Aurora ? "#53616F" : "#48535D"),
                 Opacity = item ? 1 : .72
             };
             nav.Children.Add(marker);
@@ -135,7 +169,7 @@ sealed partial class FylrWindow
         frame.Children.Add(nav);
 
         var page = new StackPanel { Margin = new Thickness(7, 7, 7, 5) };
-        var title = Text("Control Panel", 8.5, BrushOf("#F0F5F8"), FontWeights.SemiBold);
+        var title = Text("Control Panel", 8.5, BrushOf(preset.Id == WholeAppPresets.Aurora ? "#E8EDF4" : "#F0F5F8"), FontWeights.SemiBold);
         page.Children.Add(title);
         var divider = new Border { Height = 2, Background = accent, Margin = new Thickness(0, 4, 0, 5), HorizontalAlignment = HorizontalAlignment.Stretch };
         page.Children.Add(divider);
@@ -145,7 +179,7 @@ sealed partial class FylrWindow
             rows.Children.Add(new Border
             {
                 Width = 31, Height = 19, Margin = new Thickness(0, 0, 5, 0),
-                Background = BrushOf("#222D36"), BorderBrush = color, BorderThickness = new Thickness(1),
+                Background = BrushOf(preset.Id == WholeAppPresets.Aurora ? "#222B36" : "#222D36"), BorderBrush = color, BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(4),
                 Child = new Border { Height = 2, Background = color, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(3) }
             });
@@ -172,20 +206,23 @@ sealed partial class FylrWindow
         prefs.SidebarTextColor = preset.SidebarTextColor;
         prefs.SidebarHoverColor = preset.SidebarHoverColor;
         prefs.SidebarSelectedColor = preset.SidebarSelectedColor;
-        prefs.SidebarGlow = true;
+        prefs.SidebarGlow = preset.SidebarGlow;
         prefs.ButtonHoverColor = preset.ButtonHoverColor;
         prefs.ButtonPressedColor = preset.ButtonPressedColor;
-        prefs.ButtonGlow = true;
-        prefs.ButtonShape = "Rounded";
+        prefs.ButtonGlow = preset.ButtonGlow;
+        prefs.ButtonShape = preset.ButtonShape;
         prefs.TextHighlightColor = preset.TextHighlightColor;
-        prefs.TextShadow = true;
-        prefs.TileStyle = preset.TileStyle;
-        prefs.PartitionStyle = preset.PartitionStyle;
+        prefs.TextShadow = preset.TextShadow;
+        if (!preset.PreserveFileLighting)
+        {
+            prefs.TileStyle = preset.TileStyle;
+            prefs.PartitionStyle = preset.PartitionStyle;
+            prefs.VividHighlights = true;
+            prefs.AnimatedHighlights = true;
+        }
         prefs.Material = preset.Material;
         prefs.AccentColor = preset.Accent;
         prefs.FontColor = "";
-        prefs.VividHighlights = true;
-        prefs.AnimatedHighlights = true;
         Save();
         ApplyToBrowsers(window => window.ApplyAccentAppearance());
     }

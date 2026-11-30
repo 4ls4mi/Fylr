@@ -20,9 +20,10 @@ Fresh installations start Fylr in the background after setup, with no window or 
 
 ## Files and windows
 
-- **Home and navigation.** See drives, storage usage, user folders, favourites, and recent items. Use the editable address field to jump to a folder, copy its full path, or paste a path from the clipboard. The main folder toolbar holds New, Paste, Sort, and View.
+- **Home and navigation.** See drives, storage usage, user folders, favourites, and recent items. Use clickable address breadcrumbs, the locations menu, or recent-path menu to navigate; edit the address field to jump to a typed path. Copy or paste a path beside the address field. The main folder toolbar holds New, Paste, Sort, and View.
 - **Eight file views.** Switch between Extra large icons, Large icons, Medium icons, Small icons, List, Details, Tiles, and Content. Icon rows use the available width. Use the Details view to compare file names and metadata in columns.
-- **File actions.** Drag across empty space to select multiple items, or use Ctrl and Shift to adjust the selection. Copy, move, rename, recycle, or delete items. **Copy path** is beside **Copy** in the first group of the file context menu. The menu also offers shortcuts, tags, favourites, Terminal for folders, and available Windows shell commands.
+- **File actions.** Drag across empty space to select multiple items, or use Ctrl and Shift to adjust the selection. Right-click empty space for folder, paste, sort, view, refresh, and selection actions. Copy, move, rename, recycle, or delete items. **Copy path** is beside **Copy** in the first group of the file context menu. The menu also offers shortcuts, tags, favourites, Terminal for folders, and available Windows shell commands.
+- **Fylr file picker.** Browse Home, Desktop, user folders, favourites, recent folders, and drives in the side panel. Use breadcrumb navigation, location and recent-path dropdowns, Ctrl/Shift multi-selection, and the empty-space context menu for quick folder, sort, view, paste, and refresh actions.
 - **Tabs and workspaces.** Keep locations in separate tabs or browser windows, save named workspaces, and optionally reopen the last tabs at launch. To join two windows, drag the Fylr title onto the other window’s tab strip and release when **Drop to join windows** appears.
 - **Window layout.** Fylr remembers window size, position, maximized state, sidebar width, and preview pane visibility and width. Reopen a known folder or archive to recover its saved layout. A plain launch uses the last edited layout, including after an update.
 - **Quick View and archives.** Press Space to open Quick View for a selected item. Browse ZIP contents in Fylr, create ZIP archives, and extract ZIP, TAR, TAR.GZ, and TGZ files. Use the available Windows print commands to print files.
@@ -64,6 +65,8 @@ Enable **Use Fylr for supported Windows file dialogs** under **Settings → Defa
 ## Appearance and preferences
 
 ![Fylr Settings showing Export preferences and Import preferences](docs/media/preferences.png)
+
+The Aurora whole-app design uses cool slate surfaces, mint accents, restrained highlights, and smaller file rows. It leaves folder artwork and partition-meter styles unchanged.
 
 - **Materials and accent.** Choose Solid, Translucent, Mica, Acrylic, Blur, Glass, or an available variant. Set a custom accent or choose a neutral one. Transparent materials depend on Windows transparency settings and compositor support.
 - **Media and typography.** Choose a separate image or looping video for the background and Home banner. Adjust media fit, background opacity, dimming, and blur. Choose an installed font or import a TrueType or OpenType font, then adjust text size and color.

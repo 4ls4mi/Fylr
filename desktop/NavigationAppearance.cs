@@ -45,7 +45,8 @@ sealed partial class FylrWindow
 
         var resources = Application.Current.Resources;
         var contrast = SystemParameters.HighContrast;
-        var dark = Color.FromRgb(22, 25, 31);
+        var aurora = prefs.WholeAppPreset == WholeAppPresets.Aurora;
+        var dark = aurora ? Color.FromRgb(21, 28, 37) : Color.FromRgb(22, 25, 31);
 
         SolidColorBrush Tone(Color color)
         {
@@ -205,7 +206,8 @@ sealed partial class FylrWindow
         var bright = PreferenceColor(prefs.SidebarTextColor, ThemeColors.Parse(preset.Bright));
         var hover = PreferenceColor(prefs.SidebarHoverColor, accent);
         var selected = PreferenceColor(prefs.SidebarSelectedColor, accent);
-        var dark = Color.FromRgb(22, 25, 31);
+        var dark = prefs.WholeAppPreset == WholeAppPresets.Aurora
+            ? Color.FromRgb(21, 28, 37) : Color.FromRgb(22, 25, 31);
         SolidColorBrush Tone(Color color)
         {
             var brush = new SolidColorBrush(color);
@@ -278,6 +280,7 @@ sealed partial class FylrWindow
 
 static class InterfaceLightingPresets
 {
+    internal const string Aurora = "aurora";
     internal const string MintLine = "mint_line";
     internal const string VioletGlass = "violet_glass";
     internal const string GraphiteSpectrum = "graphite_spectrum";
@@ -288,6 +291,7 @@ static class InterfaceLightingPresets
 
     internal static readonly Preset[] Choices =
     [
+        new(Aurora, "Aurora", "#70D1C1", "#A3D2D0", "#DDF7F3", TileStyles.TidalArc),
         new(MintLine, "Mint Line", "#38E4C6", "#8FFFF0", "#D4FFF8", TileStyles.MintGlass),
         new(VioletGlass, "Violet Glass", "#B78BFF", "#68DFF8", "#F0DFFF", TileStyles.SmokedViolet),
         new(GraphiteSpectrum, "Graphite Spectrum", "#70D9F2", "#FF91C8", "#E8F9FF", TileStyles.InkAndEnamel),

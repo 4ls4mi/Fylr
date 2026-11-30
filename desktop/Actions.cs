@@ -939,7 +939,7 @@ sealed partial class FylrWindow
             return;
         }
         if (ctrl && key is Key.K or Key.F) { search.Focus(); search.SelectAll(); }
-        else if (ctrl && key == Key.L) { address.Focus(); address.SelectAll(); }
+        else if (ctrl && key == Key.L) BeginAddressEdit(selectAll: true);
         else if (ctrl && key == Key.T) NewTab(Home);
         else if (ctrl && !shift && key == Key.N) OpenBrowserWindow(Location == Search ? tabs[currentTab].SearchFrom : Location);
         else if (ctrl && key == Key.W) CloseTab(currentTab);

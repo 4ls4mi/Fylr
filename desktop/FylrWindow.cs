@@ -26,25 +26,26 @@ sealed class Preferences
     public Dictionary<string, string> Workspaces { get; set; } = new();
     public List<string> Favorites { get; set; } = new();
     public List<string> Recent { get; set; } = new();
-    string sidebarPreset = InterfaceLightingPresets.MintLine;
+    public List<string> PathHistory { get; set; } = new();
+    string sidebarPreset = InterfaceLightingPresets.Aurora;
     public string SidebarPreset
     {
         get => sidebarPreset;
         set => sidebarPreset = InterfaceLightingPresets.Find(value).Id;
     }
-    string buttonPreset = InterfaceLightingPresets.MintLine;
+    string buttonPreset = InterfaceLightingPresets.Aurora;
     public string ButtonPreset
     {
         get => buttonPreset;
         set => buttonPreset = InterfaceLightingPresets.Find(value).Id;
     }
-    string textPreset = InterfaceLightingPresets.MintLine;
+    string textPreset = InterfaceLightingPresets.Aurora;
     public string TextPreset
     {
         get => textPreset;
         set => textPreset = InterfaceLightingPresets.Find(value).Id;
     }
-    string wholeAppPreset = WholeAppPresets.Custom;
+    string wholeAppPreset = WholeAppPresets.Aurora;
     public string WholeAppPreset
     {
         get => wholeAppPreset;
@@ -54,13 +55,13 @@ sealed class Preferences
     public string SidebarTextColor { get; set; } = "";
     public string SidebarHoverColor { get; set; } = "";
     public string SidebarSelectedColor { get; set; } = "";
-    public bool SidebarGlow { get; set; } = true;
+    public bool SidebarGlow { get; set; }
     public string ButtonHoverColor { get; set; } = "";
     public string ButtonPressedColor { get; set; } = "";
-    public bool ButtonGlow { get; set; } = true;
+    public bool ButtonGlow { get; set; }
     public string ButtonShape { get; set; } = "Rounded";
     public string TextHighlightColor { get; set; } = "";
-    public bool TextShadow { get; set; } = true;
+    public bool TextShadow { get; set; }
     string tileStyle = TileStyles.MintGlass;
     [JsonConverter(typeof(TileStyles.PreferenceConverter))]
     public string TileStyle
@@ -76,7 +77,8 @@ sealed class Preferences
         set => partitionStyle = PartitionStyles.Normalize(value);
     }
     public string Material { get; set; } = "Graphite";
-    public string AccentColor { get; set; } = ThemeColors.NeutralAccent;
+    public string AccentColor { get; set; } = "#70D1C1";
+    public int AppearanceDesignVersion { get; set; } = 1;
     public bool VividHighlights { get; set; } = true;
     public bool AnimatedHighlights { get; set; } = true;
     public bool InterfaceSounds { get; set; } = true;
@@ -197,6 +199,7 @@ sealed partial class FylrWindow : Window
     double addressBarWidth;
     readonly ImageSource browserIcon;
     Button? copyAddressButton;
+    Button? pasteAddressButton;
     readonly TextBlock status = new();
     readonly ContentControl preview = new();
     readonly DispatcherTimer queryTimer = new() { Interval = TimeSpan.FromMilliseconds(140) };
@@ -407,6 +410,13 @@ sealed partial class FylrWindow : Window
                 settings.UseFylrForOpenDialogs = true;
             if (!document.RootElement.TryGetProperty(nameof(Preferences.OpenDesktopRecycleBinInFylr), out _))
                 settings.OpenDesktopRecycleBinInFylr = true;
+            if (!document.RootElement.TryGetProperty(nameof(Preferences.AppearanceDesignVersion), out _))
+            {
+                WholeAppPresets.ApplyAuroraDefaults(settings);
+                settings.AppearanceDesignVersion = 1;
+                try { WritePreferences(settings); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            }
             settings.Icons = new(settings.Icons, StringComparer.OrdinalIgnoreCase);
             settings.Tags = new(settings.Tags, StringComparer.OrdinalIgnoreCase);
             return settings;
@@ -662,7 +672,9 @@ sealed partial class FylrWindow : Window
     Grid BuildAddressBar()
     {
         var bar = new Grid { Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         bar.ColumnDefinitions.Add(new ColumnDefinition());
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -684,9 +696,12 @@ sealed partial class FylrWindow : Window
         address.GotKeyboardFocus += (_, _) =>
         {
             folderCapacity.Visibility = Visibility.Collapsed;
-            address.IsReadOnly = false;
-            address.Text = WindowsLocationPath(Location) ?? (Location.StartsWith('@') ? "" : Location);
-            address.SelectAll();
+            if (address.IsReadOnly)
+            {
+                address.IsReadOnly = false;
+                address.Text = WindowsLocationPath(Location) ?? (Location.StartsWith('@') ? "" : Location);
+                address.SelectAll();
+            }
         };
         address.LostKeyboardFocus += (_, _) =>
         {
@@ -701,7 +716,28 @@ sealed partial class FylrWindow : Window
             ResetAddress();
             e.Handled = true;
         };
-        At(bar, address, 0, 0);
+        addressHost = new Grid { VerticalAlignment = VerticalAlignment.Center, Background = Brushes.Transparent, ClipToBounds = true };
+        addressHost.Children.Add(address);
+        addressCrumbs.Margin = new Thickness(3, 0, 3, 0);
+        addressBreadcrumbView = new ScrollViewer
+        {
+            Content = addressCrumbs, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalAlignment = VerticalAlignment.Center,
+            Background = Brushes.Transparent
+        };
+        AutomationProperties.SetName(addressBreadcrumbView, "Clickable folder path");
+        addressHost.Children.Add(addressBreadcrumbView);
+        addressHost.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            if (e.OriginalSource == addressHost || e.OriginalSource == addressBreadcrumbView || e.OriginalSource == addressCrumbs)
+            {
+                BeginAddressEdit(selectAll: false);
+                e.Handled = true;
+            }
+        };
+        At(bar, AddressLocationButton(), 0, 0);
+        At(bar, addressHost, 0, 1);
+        At(bar, AddressHistoryButton(), 0, 2);
         bar.SizeChanged += (_, e) =>
         {
             if (e.WidthChanged)
@@ -712,7 +748,7 @@ sealed partial class FylrWindow : Window
         };
 
         copyAddressButton = IconButton("\uE8C8", "Copy full path", () => CopyText(WindowsLocationPath(Location) ?? Location));
-        var pasteAddressButton = IconButton("\uE77F", "Paste path", PasteAddress);
+        pasteAddressButton = IconButton("\uE77F", "Paste path", PasteAddress);
         foreach (var button in new[] { copyAddressButton, pasteAddressButton })
         {
             button.Width = 34;
@@ -720,17 +756,16 @@ sealed partial class FylrWindow : Window
             button.Margin = new Thickness(4, 0, 0, 0);
             button.Padding = new Thickness(0);
         }
-        At(bar, copyAddressButton, 0, 1);
-        At(bar, pasteAddressButton, 0, 2);
-        At(bar, folderCapacity, 0, 3);
+        At(bar, copyAddressButton, 0, 3);
+        At(bar, pasteAddressButton, 0, 4);
+        At(bar, folderCapacity, 0, 5);
         return bar;
     }
 
     void RefreshAddressCapacityLayout()
     {
-        // Keep the two path actions beside the field. Storage is secondary: reserve
-        // 180 DIP for the path, 76 DIP for its buttons, and 16 DIP for storage margins.
-        var capacityWidth = Math.Max(0, addressBarWidth - 272);
+        // Keep the location controls and path actions visible before showing storage details.
+        var capacityWidth = Math.Max(0, addressBarWidth - 354);
         folderCapacity.MaxWidth = Math.Min(360, capacityWidth);
         folderCapacityDetail.Visibility = capacityWidth >= 310 ? Visibility.Visible : Visibility.Collapsed;
         folderCapacity.Visibility = !address.IsKeyboardFocusWithin && folderCapacity.Children.Count > 0 && capacityWidth >= 220
@@ -763,12 +798,18 @@ sealed partial class FylrWindow : Window
         var hasPath = !Location.StartsWith('@');
         var shellPath = WindowsLocationPath(Location);
         address.IsReadOnly = true;
+        address.Visibility = Visibility.Collapsed;
         address.Text = hasPath ? Location : LabelFor(Location);
         address.CaretIndex = 0;
         address.ScrollToHorizontalOffset(0);
         address.ToolTip = hasPath
             ? new TextBlock { Text = Location, TextWrapping = TextWrapping.Wrap, MaxWidth = 620 }
             : "Type a path and press Enter (Ctrl+L)";
+        if (addressBreadcrumbView != null)
+        {
+            RefreshAddressBreadcrumbs();
+            addressBreadcrumbView.Visibility = Visibility.Visible;
+        }
         if (copyAddressButton != null) copyAddressButton.IsEnabled = hasPath || shellPath != null;
     }
 
@@ -1034,6 +1075,7 @@ sealed partial class FylrWindow : Window
 
     void Navigate(string destination, bool preserveSearch = false)
     {
+        RememberPath(destination);
         if (Location == destination) return;
         var tab = tabs[currentTab];
         tab.Back.Push(tab.Location == Search
@@ -1178,8 +1220,7 @@ sealed partial class FylrWindow : Window
             Notify("The clipboard does not contain a single path.");
             return;
         }
-        address.Focus();
-        address.IsReadOnly = false;
+        BeginAddressEdit(selectAll: false);
         address.Text = path;
         address.CaretIndex = path.Length;
     }

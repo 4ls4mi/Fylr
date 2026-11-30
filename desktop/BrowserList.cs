@@ -77,7 +77,7 @@ sealed partial class FylrWindow
         return new BrowserListItem
         {
             Child = line, Background = Brushes.Transparent, BorderBrush = Brushes.Transparent,
-            BorderThickness = new Thickness(2, 0, 0, 0), MinHeight = 35,
+            BorderThickness = new Thickness(2, 0, 0, 0), MinHeight = 31,
             SnapsToDevicePixels = true
         };
     }

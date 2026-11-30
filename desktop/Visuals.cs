@@ -142,9 +142,10 @@ sealed partial class FylrWindow
     static void ApplyFieldTheme(ResourceDictionary resources, bool blend)
     {
         // WPF can freeze resource dictionary brushes, so keep the shared visual brushes outside the dictionary.
-        resources["FylrFieldFill"] = ThemeBrush(blend ? "#3F242039" : "#211E35").Clone();
-        resources["FylrFieldEdge"] = ThemeBrush(blend ? "#629186A9" : "#3A344E").Clone();
-        resources["FylrScrollTrack"] = ThemeBrush(blend ? "#161F1731" : "#1426203A").Clone();
+        var aurora = prefs.WholeAppPreset == WholeAppPresets.Aurora;
+        resources["FylrFieldFill"] = ThemeBrush(aurora ? "#151C25" : blend ? "#3F242039" : "#211E35").Clone();
+        resources["FylrFieldEdge"] = ThemeBrush(aurora ? "#343F4A" : blend ? "#629186A9" : "#3A344E").Clone();
+        resources["FylrScrollTrack"] = ThemeBrush(aurora ? "#111720" : blend ? "#161F1731" : "#1426203A").Clone();
     }
 
     ContextMenu AcrylicMenu()
@@ -171,9 +172,10 @@ sealed partial class FylrWindow
 
     Brush PopupSurface(Visual popup)
     {
-        if (!IsAcrylic || !Native.TransparencyEnabled || SystemParameters.HighContrast) return ThemeBrush("#241D35");
+        var baseSurface = prefs.WholeAppPreset == WholeAppPresets.Aurora ? "#1B2430" : "#241D35";
+        if (!IsAcrylic || !Native.TransparencyEnabled || SystemParameters.HighContrast) return ThemeBrush(baseSurface);
         if (PresentationSource.FromVisual(popup) is HwndSource source && Native.SetPopupAcrylic(source.Handle, prefs.Material))
             return ThemeBrush(prefs.Material == "Frosted" ? "#75415A6B" : Native.UsesLightBackdrop(prefs.Material) ? "#812B2540" : "#7517112B");
-        return ThemeBrush("#EB241D35");
+        return ThemeBrush(prefs.WholeAppPreset == WholeAppPresets.Aurora ? "#EB1B2430" : "#EB241D35");
     }
 }

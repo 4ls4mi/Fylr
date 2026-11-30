@@ -8,6 +8,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 
 namespace Fylr;
@@ -94,6 +95,29 @@ sealed partial class FylrWindow
         AutomationProperties.SetAutomationId(path, "FylrPickerPath");
         path.MinWidth = 90;
         path.Margin = new Thickness(6, 0, 7, 0);
+        path.Visibility = Visibility.Collapsed;
+        var pathCrumbs = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var pathView = new ScrollViewer
+        {
+            Content = pathCrumbs, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalAlignment = VerticalAlignment.Center,
+            Background = Brushes.Transparent
+        };
+        var pathHost = new Grid { Background = Brushes.Transparent, ClipToBounds = true, VerticalAlignment = VerticalAlignment.Center };
+        pathHost.Children.Add(pathView);
+        pathHost.Children.Add(path);
+        pathHost.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            if (e.OriginalSource == pathHost || e.OriginalSource == pathView || e.OriginalSource == pathCrumbs)
+            {
+                BeginPickerPathEdit(selectAll: false);
+                e.Handled = true;
+            }
+        };
+        path.LostKeyboardFocus += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Background,
+            new Action(() => { if (!path.IsKeyboardFocusWithin) RefreshPickerBreadcrumbs(); }));
+        Button? locationMenuButton = null;
+        Button? historyMenuButton = null;
         var up = IconButton("\uE74A", "Up one folder", () => { });
         Button? newFolder = null;
 
@@ -122,7 +146,7 @@ sealed partial class FylrWindow
             Put(content, nameRow, Dock.Bottom);
         }
 
-        var items = new PickerListBox(FileTileVisual)
+        var items = new PickerListBox(PickerFileTileVisual)
         {
             Foreground = Ink, Background = Clear, BorderThickness = new Thickness(0),
             HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(0),
@@ -133,6 +157,40 @@ sealed partial class FylrWindow
         items.IsVisibleChanged += (_, _) => ViewportChanged();
         AutomationProperties.SetName(items, chooseFolder ? "Folders" : "Files and folders");
         AutomationProperties.SetAutomationId(items, "FylrPickerItems");
+        items.ContextMenu = AcrylicMenu();
+        items.ContextMenu.Opened += (_, _) =>
+        {
+            var menu = items.ContextMenu;
+            menu.Items.Clear();
+            var create = MenuAction("New folder", () => CreatePickerFolder(dialog, folder, child => _ = Browse(child)), null, "\uE8F4");
+            create.IsEnabled = folder != null;
+            menu.Items.Add(create);
+            var paste = MenuAction("Paste", () => { if (folder != null) Paste(folder); }, "Ctrl+V", "\uE77F");
+            paste.IsEnabled = folder != null && HasFileClipboard();
+            menu.Items.Add(paste);
+            menu.Items.Add(new Separator());
+            var selectAll = MenuAction("Select all", items.SelectAll, "Ctrl+A", "\uE8B3");
+            selectAll.IsEnabled = displayed.Count > 0;
+            menu.Items.Add(selectAll);
+            var sort = MenuEntry("Sort by");
+            foreach (var value in new[] { "Name", "Modified", "Size", "Type" })
+                sort.Items.Add(CheckedMenu(value, prefs.Sort == value, () => { prefs.Sort = value; Save(); _ = Browse(folder); }));
+            menu.Items.Add(sort);
+            var view = MenuEntry("View");
+            foreach (var value in Views)
+                view.Items.Add(CheckedMenu(value, selectedView == value, () =>
+                {
+                    selectedView = value;
+                    UpdateViewMenu();
+                    ShowEntries(items.SelectedItems.OfType<FileEntry>().ToArray());
+                }));
+            menu.Items.Add(view);
+            menu.Items.Add(new Separator());
+            var copyPath = MenuAction("Copy folder path", () => { if (folder != null) CopyText(folder); }, null, "\uE8C8");
+            copyPath.IsEnabled = folder != null;
+            menu.Items.Add(copyPath);
+            menu.Items.Add(MenuAction("Refresh", () => _ = Browse(folder), "F5", "\uE72C"));
+        };
         var list = new DockPanel { Margin = new Thickness(10, 11, 14, 0) };
         var headings = FileDetailsHeading(sortable: false);
         Put(list, headings, Dock.Top);
@@ -197,8 +255,17 @@ sealed partial class FylrWindow
             if (folder != null) _ = Browse(Directory.GetParent(folder)?.FullName);
         };
         Put(navigation, up);
-        Put(navigation, IconButton("\uE80F", "Home folder", () => _ = Browse(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile))));
-        Put(navigation, IconButton("\uEDA2", "Drives", () => _ = Browse(null)));
+        locationMenuButton = PickerAction("\uE8B7", "Browse locations", () => { });
+        var locationGlyphs = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        locationGlyphs.Children.Add(Glyph("\uE8B7", 14, ThemeBrush("#70D1C1")));
+        locationGlyphs.Children.Add(Glyph("\uE70D", 8, Muted));
+        locationMenuButton.Content = locationGlyphs;
+        locationMenuButton.Width = 42;
+        locationMenuButton.Height = 39;
+        locationMenuButton.Padding = new Thickness(4, 0, 4, 0);
+        AutomationProperties.SetName(locationMenuButton, "Browse locations");
+        SetDropdown(locationMenuButton, PickerLocationMenuItems());
+        Put(navigation, locationMenuButton);
         var viewButton = PickerAction("\uE80A", "View", () => { });
         SetDropdown(viewButton, []);
         UpdateViewMenu();
@@ -207,7 +274,16 @@ sealed partial class FylrWindow
         AutomationProperties.SetAutomationId(go, "FylrPickerGo");
         go.Margin = new Thickness(0, 0, 7, 0);
         Put(navigation, go, Dock.Right);
-        Put(navigation, path);
+        historyMenuButton = PickerAction("\uE70D", "Recent paths", () => { });
+        historyMenuButton.Content = Glyph("\uE70D", 9, Muted);
+        historyMenuButton.Width = 28;
+        historyMenuButton.Height = 34;
+        historyMenuButton.Padding = new Thickness(3, 0, 3, 0);
+        AutomationProperties.SetName(historyMenuButton, "Show recent paths");
+        SetDropdown(historyMenuButton, []);
+        historyMenuButton.ContextMenu!.Opened += (_, _) => PopulateAddressHistoryMenu(historyMenuButton.ContextMenu, destination => _ = Browse(destination));
+        Put(navigation, historyMenuButton, Dock.Right);
+        Put(navigation, pathHost);
         confirm.Click += (_, _) => OpenPath(navigateOnly: false);
         if (chooseFolder || saving)
         {
@@ -245,12 +321,27 @@ sealed partial class FylrWindow
         pickerBody.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1) });
         pickerBody.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var places = new StackPanel { Margin = new Thickness(5, 0, 7, 0) };
-        places.Children.Add(Text("PLACES", 10, Faint, FontWeights.SemiBold));
-        var desktop = PickerAction("\uE8FC", "Desktop", () => _ = Browse(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)));
-        desktop.HorizontalContentAlignment = HorizontalAlignment.Left;
-        desktop.Padding = new Thickness(9, 7, 5, 7);
-        desktop.Margin = new Thickness(0, 7, 0, 10);
-        places.Children.Add(desktop);
+        places.Children.Add(Text("QUICK ACCESS", 10, Faint, FontWeights.SemiBold));
+        AddPlace("Home", "\uE80F", Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        AddPlace("Desktop", "\uE8FC", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
+        AddPlace("Documents", "\uE8A5", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
+        AddPlace("Downloads", "\uE896", Native.KnownFolder("374DE290-123F-4565-9164-39C4925E467B"));
+        AddPlace("Pictures", "\uEB9F", Environment.GetFolderPath(Environment.SpecialFolder.MyPictures));
+        AddPlace("Music", "\uE8D6", Environment.GetFolderPath(Environment.SpecialFolder.MyMusic));
+        AddPlace("Videos", "\uE714", Environment.GetFolderPath(Environment.SpecialFolder.MyVideos));
+        AddPlace("This PC", "\uEDA2", null);
+        var favouriteFolders = prefs.Favorites.Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase).Take(6).ToArray();
+        if (favouriteFolders.Length > 0)
+        {
+            places.Children.Add(Text("FAVOURITES", 10, Faint, FontWeights.SemiBold));
+            foreach (var favourite in favouriteFolders) AddPlace(Path.GetFileName(favourite.TrimEnd(Path.DirectorySeparatorChar)) is { Length: > 0 } name ? name : favourite, "\uE734", favourite);
+        }
+        var recentFolders = prefs.PathHistory.Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase).Take(6).ToArray();
+        if (recentFolders.Length > 0)
+        {
+            places.Children.Add(Text("RECENT", 10, Faint, FontWeights.SemiBold));
+            foreach (var recent in recentFolders) AddPlace(recent, "\uE823", recent);
+        }
         places.Children.Add(Text("PARTITIONS", 10, Faint, FontWeights.SemiBold));
         foreach (var drive in DriveInfo.GetDrives())
         {
@@ -272,7 +363,7 @@ sealed partial class FylrWindow
             Content = places, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
-        AutomationProperties.SetName(placesScroll, "Desktop and partitions");
+        AutomationProperties.SetName(placesScroll, "Quick access, favourites, recent folders, and partitions");
         At(pickerBody, placesScroll, 0, 0);
         At(pickerBody, new Border { Background = Edge }, 0, 1);
         At(pickerBody, list, 0, 2);
@@ -287,8 +378,7 @@ sealed partial class FylrWindow
         dialog.PreviewKeyDown += (_, args) =>
         {
             if (args.Key != Key.L || Keyboard.Modifiers != ModifierKeys.Control) return;
-            path.Focus();
-            path.SelectAll();
+            BeginPickerPathEdit(selectAll: true);
             args.Handled = true;
         };
         if (externalOwner.HasValue && filename != null)
@@ -362,6 +452,8 @@ sealed partial class FylrWindow
                 if (generation != request) return;
                 folder = destination;
                 path.Text = folder ?? "";
+                RefreshPickerBreadcrumbs();
+                RememberPath(folder);
                 up.IsEnabled = folder != null;
                 if (newFolder != null) newFolder.IsEnabled = folder != null;
                 entries = nextEntries;
@@ -380,6 +472,104 @@ sealed partial class FylrWindow
                     confirm.IsEnabled = true;
                 }
             }
+        }
+
+        void AddPlace(string label, string glyph, string? destination)
+        {
+            var button = PickerAction(glyph, label, () => _ = Browse(destination));
+            button.HorizontalContentAlignment = HorizontalAlignment.Left;
+            button.Padding = new Thickness(9, 6, 5, 6);
+            button.Margin = new Thickness(0, 2, 0, 0);
+            button.ToolTip = destination ?? "Browse all drives";
+            AutomationProperties.SetName(button, label);
+            places.Children.Add(button);
+        }
+
+        IEnumerable<MenuItem> PickerLocationMenuItems()
+        {
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            var items = new List<MenuItem>
+            {
+                MenuAction("Home", () => _ = Browse(home), null, "\uE80F"),
+                MenuAction("Desktop", () => _ = Browse(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)), null, "\uE8FC"),
+                MenuAction("Documents", () => _ = Browse(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)), null, "\uE8A5"),
+                MenuAction("Downloads", () => _ = Browse(Native.KnownFolder("374DE290-123F-4565-9164-39C4925E467B")), null, "\uE896"),
+                MenuAction("Pictures", () => _ = Browse(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures)), null, "\uEB9F"),
+                MenuAction("Music", () => _ = Browse(Environment.GetFolderPath(Environment.SpecialFolder.MyMusic)), null, "\uE8D6"),
+                MenuAction("Videos", () => _ = Browse(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos)), null, "\uE714"),
+                MenuAction("This PC", () => _ = Browse(null), null, "\uEDA2")
+            };
+            foreach (var drive in DriveInfo.GetDrives())
+            {
+                var root = drive.Name;
+                items.Add(MenuAction(LabelFor(root), () => _ = Browse(root), null, "\uEDA2"));
+            }
+            return items;
+        }
+
+        void BeginPickerPathEdit(bool selectAll)
+        {
+            pathView.Visibility = Visibility.Collapsed;
+            path.Visibility = Visibility.Visible;
+            path.Text = folder ?? "";
+            path.Focus();
+            if (selectAll) path.SelectAll();
+            else path.CaretIndex = path.Text.Length;
+        }
+
+        void RefreshPickerBreadcrumbs()
+        {
+            pathCrumbs.Children.Clear();
+            path.Visibility = Visibility.Collapsed;
+            pathView.Visibility = Visibility.Visible;
+            if (folder == null)
+            {
+                AddPickerCrumb("This PC", null);
+                return;
+            }
+            try
+            {
+                var fullPath = Path.GetFullPath(folder);
+                var root = Path.GetPathRoot(fullPath);
+                AddPickerCrumb("This PC", null);
+                if (string.IsNullOrEmpty(root)) return;
+                AddPickerSeparator();
+                AddPickerCrumb(LabelFor(root), root);
+                var current = root;
+                foreach (var part in fullPath[root.Length..].Split(
+                    [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
+                {
+                    current = Path.Combine(current, part);
+                    AddPickerSeparator();
+                    AddPickerCrumb(part, current);
+                }
+            }
+            catch (Exception error) when (error is ArgumentException or IOException or NotSupportedException or UnauthorizedAccessException)
+            {
+                pathCrumbs.Children.Clear();
+                AddPickerCrumb(folder, folder);
+            }
+
+            void AddPickerSeparator() => pathCrumbs.Children.Add(Text("›", 13, Muted));
+            void AddPickerCrumb(string label, string? destination)
+            {
+                var button = ButtonFor(Text(label, 12, Ink, FontWeights.SemiBold), () => _ = Browse(destination), "Go to " + label);
+                button.Padding = new Thickness(5, 2, 5, 2);
+                button.Margin = new Thickness(0);
+                button.MinHeight = 27;
+                button.MinWidth = 0;
+                button.Background = Brushes.Transparent;
+                button.BorderBrush = Brushes.Transparent;
+                pathCrumbs.Children.Add(button);
+            }
+        }
+
+        Border PickerFileTileVisual(FileEntry entry, string layout, bool isDrive)
+        {
+            var tile = FileTileVisual(entry, layout, isDrive);
+            tile.ToolTip = entry.Path;
+            AutomationProperties.SetName(tile, entry.Name);
+            return tile;
         }
 
         void UpdateViewMenu()

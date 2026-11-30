@@ -2,7 +2,7 @@
 
 ## Status
 
-The owner selected all three directions for inclusion as selectable whole-app presets. Mint Line, Graphite Spectrum and Graphite Mint are implemented in the Appearance settings gallery. Selecting one applies a coordinated palette and material to the shared Fylr resources, sidebar, buttons, typography, menus, Control Panel artwork, file/folder tiles, partition meters, Recycle Bin, Settings and Fylr-hosted pickers. Existing advanced sidebar/button/text controls remain available; changing one marks the active whole-app preset as customized.
+The owner selected the first whole-app design direction, Aurora, for the release. Aurora is implemented alongside Mint Line, Graphite Spectrum and Graphite Mint in the Appearance settings gallery. It applies a coordinated palette and material to shared Fylr resources, sidebar, buttons, typography, menus, Control Panel, Recycle Bin, Settings and Fylr-hosted pickers. Aurora preserves the user’s existing folder artwork and partition-meter styles. Existing advanced sidebar/button/text controls remain available; changing one marks the active whole-app preset as customized.
 
 ## Scope
 
@@ -20,6 +20,7 @@ This scope covers Fylr's own components. Windows-owned or third-party dialogs wh
 
 | Design | Material and lighting | Selection treatment |
 | --- | --- | --- |
+| Aurora | Cool slate surfaces, clear mint accents, soft rounded controls, smaller file and folder rows | Quiet slate selection with a precise mint edge; retains existing folder artwork and partition meters |
 | Mint Line | Fine-grain charcoal, mint line icons, ice-blue secondary artwork, narrow local neon emission | Thin leading rail in navigation; mint rim on hover; restrained dark pressed fill |
 | Graphite Spectrum | Graphite, crisp cyan/ice illumination, representative multicolor navigation icons | Colored lower-edge selection; cyan button outlines; distinct semantic accents |
 | Graphite Mint | Satin graphite, mint/cyan/lavender icon palette, softly rounded geometry | Fine illuminated rim and subtle interior tint; less intense steady glow |
@@ -28,12 +29,13 @@ The approved image is the visual target for geometry, icon treatment, typography
 
 ## Shared behavior
 
-- One preset selection resolves material, geometry, spacing, icon family, text roles, file artwork, drive styling, lighting and interaction states together.
+- One preset selection resolves material, geometry, spacing, icon family, text roles and interaction states together. Aurora preserves existing folder artwork and partition-meter appearance.
 - Preserve independent sidebar customization and advanced overrides. Applying an override marks the appearance as customized; preset defaults can be restored.
 - Window controls retain amber minimize, mint maximize/restore and coral close states.
 - Function windows use representative icons: Control Panel, Recycle Bin, Settings, and pickers each have their own identity.
 - Folder tiles use the folder silhouette as the whole tile, with name and size inside. Custom folder artwork follows the same silhouette. Files with application logos use the logo itself, rather than placing it inside another generic tile. Unknown types have a full file-shaped fallback with the extension.
 - Copy path and Paste path remain adjacent to the address field. Compact partition information must not obscure the address or displace the folder view.
+- Main and picker address bars expose clickable breadcrumbs, a locations menu and recent-path menu. Picker layouts keep Ctrl/Shift multi-selection and an empty-space context menu.
 - Every interactive control has legible idle, hover, pressed, selected, keyboard-focus and disabled states. Destructive commands keep a distinct meaning.
 - Local outlines and bounded shadows provide light and depth. Avoid broad haze over labels, opaque hover floods, and diffuse text glow that reduces readability.
 - Keep sound controls and test sound available independently of theme selection. Keep native validation, cancellation, overwrite confirmation and recovery behavior intact.

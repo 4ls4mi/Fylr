@@ -34,16 +34,25 @@ sealed partial class FylrWindow
         return graphiteGrain = brush;
     }
 
-    static Brush GraphiteBase(bool blend)
+    static Brush GraphiteBase(bool blend, bool aurora)
     {
         var brush = new RadialGradientBrush
         {
             Center = new Point(.49, .34), GradientOrigin = new Point(.48, .32), RadiusX = .70, RadiusY = 1.04,
             Opacity = blend ? .84 : 1
         };
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(50, 55, 60), 0));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(40, 42, 47), .55));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(37, 34, 41), 1));
+        if (aurora)
+        {
+            brush.GradientStops.Add(new GradientStop(Color.FromRgb(42, 52, 63), 0));
+            brush.GradientStops.Add(new GradientStop(Color.FromRgb(27, 32, 41), .55));
+            brush.GradientStops.Add(new GradientStop(Color.FromRgb(23, 29, 38), 1));
+        }
+        else
+        {
+            brush.GradientStops.Add(new GradientStop(Color.FromRgb(50, 55, 60), 0));
+            brush.GradientStops.Add(new GradientStop(Color.FromRgb(40, 42, 47), .55));
+            brush.GradientStops.Add(new GradientStop(Color.FromRgb(37, 34, 41), 1));
+        }
         brush.Freeze();
         return brush;
     }
@@ -54,7 +63,11 @@ sealed partial class FylrWindow
         var baseColor = ThemeColors.Parse(solid);
         byte level = (byte)Math.Clamp((baseColor.R + baseColor.G + baseColor.B) / 3, 27, 75);
         // Subtle glass strips on the continuous background remain visible throughout the window.
-        var color = Color.FromArgb((byte)Math.Clamp((int)overlay, 34, 166), level, level, (byte)(level + 4));
+        var aurora = prefs.WholeAppPreset == WholeAppPresets.Aurora;
+        var color = aurora
+            ? Color.FromArgb((byte)Math.Clamp((int)overlay, 48, 184),
+                (byte)Math.Clamp(level - 4, 17, 72), (byte)Math.Clamp(level, 27, 82), (byte)Math.Clamp(level + 9, 35, 96))
+            : Color.FromArgb((byte)Math.Clamp((int)overlay, 34, 166), level, level, (byte)(level + 4));
         return new SolidColorBrush(color);
     }
 

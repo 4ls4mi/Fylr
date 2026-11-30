@@ -221,13 +221,14 @@ sealed partial class FylrWindow
             fill.A = blend ? MaterialTint().Color.A : (byte)255;
             return new SolidColorBrush(fill);
         }
-        if (GraphiteChrome && !media) return GraphiteBase(blend);
+        if (GraphiteChrome && !media) return GraphiteBase(blend, prefs.WholeAppPreset == WholeAppPresets.Aurora);
         if (blend) return MaterialTint();
         if (media) return ThemeBrush("#161428");
+        var aurora = prefs.WholeAppPreset == WholeAppPresets.Aurora;
         var gradient = new LinearGradientBrush { StartPoint = new Point(.12, 0), EndPoint = new Point(1, .94) };
-        gradient.GradientStops.Add(new GradientStop(ThemeColors.Tint(Color.FromRgb(31, 27, 48)), 0));
-        gradient.GradientStops.Add(new GradientStop(ThemeColors.Tint(Color.FromRgb(24, 22, 41)), .6));
-        gradient.GradientStops.Add(new GradientStop(ThemeColors.Tint(Color.FromRgb(24, 28, 48)), 1));
+        gradient.GradientStops.Add(new GradientStop(ThemeColors.Tint(aurora ? Color.FromRgb(31, 40, 50) : Color.FromRgb(31, 27, 48)), 0));
+        gradient.GradientStops.Add(new GradientStop(ThemeColors.Tint(aurora ? Color.FromRgb(24, 32, 42) : Color.FromRgb(24, 22, 41)), .6));
+        gradient.GradientStops.Add(new GradientStop(ThemeColors.Tint(aurora ? Color.FromRgb(23, 29, 38) : Color.FromRgb(24, 28, 48)), 1));
         return gradient;
     }
 

@@ -146,7 +146,7 @@ sealed partial class FylrWindow
 {
     static readonly (string Name, string Hex)[] AccentPresets =
     [
-        ("Lavender", ThemeColors.DefaultAccent), ("Teal", "#73DACA"), ("Blue", "#8BAEFF"),
+        ("Lavender", ThemeColors.DefaultAccent), ("Aurora Mint", "#70D1C1"), ("Blue", "#8BAEFF"),
         ("Rose", "#F497BD"), ("Gold", "#F5BC74"), ("Neutral", ThemeColors.NeutralAccent)
     ];
 
@@ -261,7 +261,9 @@ sealed partial class FylrWindow
         var resources = Application.Current.Resources;
         var customText = ThemeColors.NormalizeHex(prefs.FontColor);
         ThemeColors.CustomTextIsTint = customText == null;
-        ThemeColors.CustomText = customText is { } color ? ThemeColors.Parse(color) : ThemeColors.Parse(InterfaceLightingPresets.Find(prefs.TextPreset).Accent);
+        var textTint = prefs.WholeAppPreset == WholeAppPresets.Aurora
+            ? "#C5CDD7" : InterfaceLightingPresets.Find(prefs.TextPreset).Accent;
+        ThemeColors.CustomText = customText is { } color ? ThemeColors.Parse(color) : ThemeColors.Parse(textTint);
         AppTypography.Apply(prefs.FontScale, resources);
         ThemeColors.Apply(prefs.AccentColor, resources);
         RefreshInteractionBrushes(force: true);
