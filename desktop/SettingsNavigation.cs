@@ -22,7 +22,7 @@ sealed partial class FylrWindow
 
     static readonly SettingsSection[] SettingsSections =
     [
-        new("appearance", "Appearance", "\uE790", "Font and optional backgrounds."),
+        new("appearance", "Appearance", "\uE790", "Accent, materials, font and optional backgrounds."),
         new("files", "Files & folders", "\uE8B7", "File display, artwork, drive lighting and previews."),
         new("navigation", "Navigation", "\uE8A7", "Startup, tabs, workspaces and search."),
         new("integrations", "Integrations", "\uE774", "Windows integration and file-picker replacement."),
@@ -32,6 +32,8 @@ sealed partial class FylrWindow
 
     SettingsEntry[] SettingsEntries() =>
     [
+        new("appearance", "accent", "Accent color", "Choose the accent used for buttons, highlights and menus.", "theme accent color interface highlight", () => SettingsGroup(FillThemeColors)),
+        new("appearance", "material", "Window material", "Choose the window surface and transparency effect.", "window material mica acrylic blur glass graphite transparency surface", WindowMaterialOptions),
         new("appearance", "font", "App font", "Font family and size.", "typography font size import scale", AppFontSetting),
         new("appearance", "background", "Background", "Choose a still image or looping video.", "wallpaper media image video", BackgroundSettingsOptions),
         new("appearance", "effects", "Background effects", "Opacity, dimming, blur and background fit.", "media opacity darken blur fit fill pause video", BackgroundEffectsOptions),

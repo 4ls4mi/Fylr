@@ -142,7 +142,7 @@
                     </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="fylr:NeonChrome.Signed" Value="True">
-                            <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource FylrThemeButtonHoverEdge}"/>
+                            <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource FylrThemeMenuEdge}"/>
                         </Trigger>
                         <Trigger Property="fylr:NeonChrome.Selected" Value="True">
                             <Setter TargetName="Face" Property="Background" Value="{DynamicResource FylrThemeButtonSelected}"/>

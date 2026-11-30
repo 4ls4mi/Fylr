@@ -59,8 +59,10 @@ internal static class Program
             var page = (FrameworkElement)scroll.Content;
             var entries = (IEnumerable)Browser.GetMethod("SettingsEntries", Instance)!.Invoke(window, null)!;
             var titles = entries.Cast<object>().Select(entry => (string)entry.GetType().GetProperty("Title", Instance)!.GetValue(entry)!).ToHashSet();
-            foreach (var removed in new[] { "Whole-app design", "Advanced appearance", "Accent color", "Window material" })
+            foreach (var removed in new[] { "Whole-app design", "Advanced appearance" })
                 Check(!titles.Contains(removed), removed + " is still available in Settings.");
+            Check(titles.Contains("Accent color"), "Accent color customization is missing from Settings.");
+            Check(titles.Contains("Window material"), "Window material customization is missing from Settings.");
             Check((string)preferences.GetType().GetProperty("WholeAppPreset")!.GetValue(preferences)! == "foundry",
                 "The fixed Foundry design is not active.");
             Check((int)preferences.GetType().GetProperty("AppearanceDesignVersion")!.GetValue(preferences)! == 2,
@@ -87,6 +89,8 @@ internal static class Program
             Check(addressCommand.Invoke(null, ["not-a-command"]) == null, "An unknown address was incorrectly treated as a terminal command.");
 
             Click(Find<Button>(page, "Appearance settings"));
+            Check(Find<Expander>(page, "Accent color") != null, "Accent color settings are missing.");
+            Check(Find<Expander>(page, "Window material") != null, "Window material settings are missing.");
             Check(Find<Expander>(page, "App font") is { IsExpanded: false }, "App font is not available in Appearance settings.");
             Check(Find<Expander>(page, "Background") != null, "Background settings are missing.");
             Check(Find<Expander>(page, "Background effects") != null, "Background effects are missing.");

@@ -23,6 +23,10 @@ sealed partial class FylrWindow
         SolidColorBrush Tone(string color) => contrast
             ? new SolidColorBrush(SystemColors.WindowTextColor)
             : new SolidColorBrush(ThemeColors.Parse(color));
+        Brush Accent(string color) => contrast ? SystemColors.HighlightTextBrush : ThemeBrush(color);
+        Color AccentColor(string color) => contrast
+            ? SystemColors.HighlightTextColor
+            : ThemeColors.Tint(ThemeColors.Parse(color));
 
         var tilePalette = TileStyles.Palette(prefs.TileStyle);
         var tileAccent = ThemeColors.Vivid ? ThemeColors.Parse(tilePalette.Accent) : Color.FromRgb(153, 169, 186);
@@ -44,20 +48,20 @@ sealed partial class FylrWindow
         resources["FylrPaletteTitle"] = Resource(FoundryTheme.Text);
         resources["FylrPaletteLabel"] = Resource(FoundryTheme.Text);
         resources["FylrPaletteActiveText"] = contrast ? SystemColors.HighlightTextBrush : Tone(FoundryTheme.Text);
-        resources["FylrButtonGlyph"] = contrast ? SystemColors.WindowTextBrush : Tone(FoundryTheme.Copper);
-        resources["FylrNavigationGlyph"] = contrast ? SystemColors.WindowTextBrush : Tone(FoundryTheme.Copper);
+        resources["FylrButtonGlyph"] = Accent(FoundryTheme.Copper);
+        resources["FylrNavigationGlyph"] = Accent(FoundryTheme.Copper);
         resources["FylrThemeText"] = contrast ? SystemColors.WindowTextBrush : Tone(FoundryTheme.Text);
-        resources["FylrThemeWindowFocus"] = contrast ? SystemColors.HighlightTextBrush : Tone(FoundryTheme.CopperBright);
+        resources["FylrThemeWindowFocus"] = Accent(FoundryTheme.CopperBright);
         resources["FylrThemeButtonHover"] = contrast ? SystemColors.ControlBrush : Tone(FoundryTheme.Hover);
-        resources["FylrThemeButtonHoverEdge"] = contrast ? SystemColors.ControlTextBrush : Tone(FoundryTheme.Copper);
-        resources["FylrThemeButtonPressed"] = contrast ? SystemColors.HighlightBrush : Tone(FoundryTheme.CopperPressed);
-        resources["FylrThemeButtonSelected"] = contrast ? SystemColors.HighlightBrush : Tone(FoundryTheme.CopperWash);
-        resources["FylrThemeButtonTextHighlight"] = contrast ? SystemColors.HighlightTextBrush : Tone(FoundryTheme.CopperBright);
-        resources["FylrThemeFieldCaret"] = contrast ? SystemColors.WindowTextBrush : Tone(FoundryTheme.CopperBright);
-        resources["FylrThemeFieldSelection"] = contrast ? SystemColors.HighlightBrush : Tone("#51402D");
+        resources["FylrThemeButtonHoverEdge"] = Accent(FoundryTheme.Copper);
+        resources["FylrThemeButtonPressed"] = contrast ? SystemColors.HighlightBrush : ThemeBrush(FoundryTheme.CopperPressed);
+        resources["FylrThemeButtonSelected"] = contrast ? SystemColors.HighlightBrush : ThemeBrush(FoundryTheme.CopperWash);
+        resources["FylrThemeButtonTextHighlight"] = Accent(FoundryTheme.CopperBright);
+        resources["FylrThemeFieldCaret"] = Accent(FoundryTheme.CopperBright);
+        resources["FylrThemeFieldSelection"] = contrast ? SystemColors.HighlightBrush : ThemeBrush("#51402D");
         resources["FylrThemeMenuFill"] = contrast ? SystemColors.WindowBrush : Tone(FoundryTheme.Surface);
         resources["FylrThemeMenuEdge"] = contrast ? SystemColors.WindowTextBrush : Tone(FoundryTheme.Edge);
-        resources["FylrThemeMenuAccent"] = contrast ? SystemColors.HighlightTextBrush : Tone(FoundryTheme.Copper);
+        resources["FylrThemeMenuAccent"] = Accent(FoundryTheme.Copper);
         resources["FylrThemeMenuShortcut"] = contrast ? SystemColors.WindowTextBrush : Tone(FoundryTheme.Muted);
         resources["FylrThemeMenuArrow"] = contrast ? SystemColors.HighlightTextBrush : Tone(FoundryTheme.Muted);
         resources["FylrThemeMenuSeparator"] = contrast ? SystemColors.ControlDarkBrush : Tone(FoundryTheme.Edge);
@@ -66,31 +70,31 @@ sealed partial class FylrWindow
         resources["FylrThemeToggleFill"] = contrast ? SystemColors.WindowBrush : Tone(FoundryTheme.Elevated);
         resources["FylrThemeToggleEdge"] = contrast ? SystemColors.WindowTextBrush : Tone("#454C53");
         resources["FylrThemeToggleKnob"] = contrast ? SystemColors.WindowTextBrush : Tone(FoundryTheme.Muted);
-        resources["FylrThemeToggleEnabled"] = contrast ? SystemColors.HighlightBrush : Tone(FoundryTheme.CopperWash);
-        resources["FylrThemeToggleEnabledEdge"] = contrast ? SystemColors.HighlightTextBrush : Tone(FoundryTheme.Copper);
-        resources["FylrThemeToggleEnabledKnob"] = contrast ? SystemColors.HighlightTextBrush : Tone(FoundryTheme.CopperBright);
-        resources["FylrThemeToggleHoverEdge"] = contrast ? SystemColors.ControlTextBrush : Tone(FoundryTheme.CopperBright);
+        resources["FylrThemeToggleEnabled"] = contrast ? SystemColors.HighlightBrush : ThemeBrush(FoundryTheme.CopperWash);
+        resources["FylrThemeToggleEnabledEdge"] = Accent(FoundryTheme.Copper);
+        resources["FylrThemeToggleEnabledKnob"] = Accent(FoundryTheme.CopperBright);
+        resources["FylrThemeToggleHoverEdge"] = Accent(FoundryTheme.CopperBright);
         resources["FylrThemeScrollThumbEdge"] = contrast ? SystemColors.ControlTextBrush : Tone(FoundryTheme.Edge);
-        resources["FylrThemeScrollThumbHover"] = contrast ? SystemColors.HighlightBrush : Tone(FoundryTheme.Copper);
+        resources["FylrThemeScrollThumbHover"] = Accent(FoundryTheme.Copper);
         resources["FylrThemeScrollThumbLight"] = contrast ? SystemColors.HighlightColor : ThemeColors.Parse("#5D5141");
         resources["FylrThemeScrollThumbDark"] = contrast ? SystemColors.ControlDarkColor : ThemeColors.Parse("#37332D");
         resources["FylrThemeSidebarDivider"] = contrast ? SystemColors.ControlDarkBrush : Tone(FoundryTheme.Edge);
-        resources["FylrThemeSidebarDividerHover"] = contrast ? SystemColors.HighlightBrush : Tone(FoundryTheme.Copper);
-        resources["FylrThemeSidebarDividerFocus"] = contrast ? SystemColors.HighlightTextBrush : Tone(FoundryTheme.CopperBright);
+        resources["FylrThemeSidebarDividerHover"] = contrast ? SystemColors.HighlightBrush : ThemeBrush(FoundryTheme.Copper);
+        resources["FylrThemeSidebarDividerFocus"] = Accent(FoundryTheme.CopperBright);
         resources["FylrThemeProgressTrackEdge"] = contrast ? SystemColors.ControlTextBrush : Tone(FoundryTheme.Edge);
         resources["FylrThemeProgressTrackLight"] = contrast ? SystemColors.ControlColor : ThemeColors.Parse("#282D32");
         resources["FylrThemeProgressTrackDark"] = contrast ? SystemColors.WindowColor : ThemeColors.Parse(FoundryTheme.Background);
-        resources["FylrThemeProgressLight"] = contrast ? SystemColors.HighlightTextColor : ThemeColors.Parse(FoundryTheme.CopperBright);
-        resources["FylrThemeProgressHighlight"] = contrast ? SystemColors.HighlightColor : ThemeColors.Parse(FoundryTheme.Copper);
-        resources["FylrThemeProgressDark"] = contrast ? SystemColors.HighlightColor : ThemeColors.Parse("#A97942");
+        resources["FylrThemeProgressLight"] = AccentColor(FoundryTheme.CopperBright);
+        resources["FylrThemeProgressHighlight"] = AccentColor(FoundryTheme.Copper);
+        resources["FylrThemeProgressDark"] = AccentColor("#A97942");
         resources["FylrFieldFill"] = contrast ? SystemColors.WindowBrush : Tone(FoundryTheme.Field);
         resources["FylrFieldEdge"] = contrast ? SystemColors.WindowTextBrush : Tone(FoundryTheme.Edge);
         resources["FylrScrollTrack"] = contrast ? SystemColors.ControlBrush : Tone("#171B1F");
         resources["FylrChromeSurface"] = contrast ? SystemColors.WindowBrush : Tone(FoundryTheme.Chrome);
         resources["FylrToolbarSurface"] = contrast ? SystemColors.ControlBrush : Tone(FoundryTheme.Surface);
         resources["FylrTabSurface"] = contrast ? SystemColors.ControlBrush : Tone(FoundryTheme.Chrome);
-        resources["FylrTabSelected"] = contrast ? SystemColors.HighlightBrush : Tone(FoundryTheme.CopperWash);
-        resources["FylrTabEdge"] = contrast ? SystemColors.HighlightTextBrush : Tone(FoundryTheme.Copper);
+        resources["FylrTabSelected"] = contrast ? SystemColors.HighlightBrush : ThemeBrush(FoundryTheme.CopperWash);
+        resources["FylrTabEdge"] = Accent(FoundryTheme.Copper);
         resources["FylrChromeEdge"] = contrast ? SystemColors.ControlTextBrush : Tone(FoundryTheme.Edge);
         resources["FylrPanelEdge"] = contrast ? SystemColors.ControlTextBrush : Tone(FoundryTheme.Edge);
         resources["FylrAnimateHighlights"] = prefs.AnimatedHighlights;
@@ -117,8 +121,9 @@ sealed partial class FylrWindow
         button.Foreground = active ? bright : muted;
     }
 
-    static Color SidebarTone(string category, bool active) =>
-        ThemeColors.Parse(active ? FoundryTheme.Copper : FoundryTheme.Muted);
+    Color SidebarTone(string category, bool active) => active
+        ? ThemeColors.Tint(ThemeColors.Parse(FoundryTheme.Copper))
+        : ThemeColors.Parse(FoundryTheme.Muted);
 
     FrameworkElement SidebarSymbol(string glyph, string destination, string tone, bool active)
     {

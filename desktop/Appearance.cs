@@ -100,8 +100,8 @@ sealed partial class FylrWindow
                 RenderContent();
             });
             button.Margin = new Thickness(0, 0, 7, 7);
-            button.Background = active ? ThemeBrush("#41305F") : CardSurface;
-            button.BorderBrush = active ? ThemeBrush("#8F70BA") : Edge;
+            button.Background = active ? ThemeBrush(FoundryTheme.CopperWash) : CardSurface;
+            button.BorderBrush = active ? ThemeBrush(FoundryTheme.Copper) : Edge;
             button.Padding = Box(12, 7);
             materials.Children.Add(button);
         }

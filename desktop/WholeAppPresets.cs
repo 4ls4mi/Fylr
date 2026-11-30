@@ -26,8 +26,6 @@ static class WholeAppPresets
         prefs.ButtonShape = "Rounded";
         prefs.TextHighlightColor = "";
         prefs.TextShadow = false;
-        prefs.Material = "Graphite";
-        prefs.AccentColor = FoundryTheme.Copper;
         prefs.FontColor = "";
         prefs.BackgroundFill = "";
         prefs.OpenDesktopRecycleBinInFylr = false;

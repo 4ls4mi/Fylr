@@ -146,7 +146,7 @@ sealed partial class FylrWindow
 {
     static readonly (string Name, string Hex)[] AccentPresets =
     [
-        ("Lavender", ThemeColors.DefaultAccent), ("Aurora Mint", "#70D1C1"), ("Blue", "#8BAEFF"),
+        ("Foundry Copper", ThemeColors.DefaultAccent), ("Aurora Mint", "#70D1C1"), ("Blue", "#8BAEFF"),
         ("Rose", "#F497BD"), ("Gold", "#F5BC74"), ("Neutral", ThemeColors.NeutralAccent)
     ];
 
@@ -175,8 +175,8 @@ sealed partial class FylrWindow
             current.Text = $"{name} · {hex}";
             foreach (var (itemColor, button) in buttons)
             {
-                button.Background = itemColor == hex ? ThemeBrush("#41305F") : CardSurface;
-                button.BorderBrush = itemColor == hex ? Violet : Edge;
+                button.Background = itemColor == hex ? ThemeBrush(FoundryTheme.CopperWash) : CardSurface;
+                button.BorderBrush = itemColor == hex ? ThemeBrush(FoundryTheme.Copper) : Edge;
             }
         }
 
@@ -262,7 +262,7 @@ sealed partial class FylrWindow
         ThemeColors.CustomTextIsTint = false;
         ThemeColors.CustomText = ThemeColors.Parse(FoundryTheme.Text);
         AppTypography.Apply(prefs.FontScale, resources);
-        ThemeColors.Apply(FoundryTheme.Copper, resources);
+        ThemeColors.Apply(prefs.AccentColor, resources);
         RefreshInteractionBrushes(force: true);
     }
 }

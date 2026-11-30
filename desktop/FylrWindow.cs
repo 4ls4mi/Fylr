@@ -416,8 +416,8 @@ sealed partial class FylrWindow : Window
                 WholeAppPresets.ApplyFoundryDefaults(settings);
                 settings.OpenDesktopRecycleBinInFylr = false;
             }
-            // The Foundry appearance is fixed. Keep file lighting and partition meters as saved,
-            // while removing old whole-app, accent, material, and text-color overrides.
+            // Foundry supplies the interface defaults while keeping the user's material,
+            // accent, file lighting, and partition meter choices.
             WholeAppPresets.ApplyFoundryDefaults(settings);
             if (needsFoundryMigration)
             {
@@ -733,9 +733,17 @@ sealed partial class FylrWindow : Window
             Background = Brushes.Transparent
         };
         AutomationProperties.SetName(addressBreadcrumbView, "Clickable folder path");
+        AutomationProperties.SetHelpText(addressBreadcrumbView, "Click a path segment to navigate. Double-click the path or press Ctrl+L to edit it.");
+        addressBreadcrumbView.ToolTip = "Click a folder segment to navigate. Double-click here or press Ctrl+L to type a path.";
         addressHost.Children.Add(addressBreadcrumbView);
         addressHost.PreviewMouseLeftButtonDown += (_, e) =>
         {
+            if (e.ClickCount > 1)
+            {
+                BeginAddressEdit(selectAll: true);
+                e.Handled = true;
+                return;
+            }
             if (e.OriginalSource == addressHost || e.OriginalSource == addressBreadcrumbView || e.OriginalSource == addressCrumbs)
             {
                 BeginAddressEdit(selectAll: false);
