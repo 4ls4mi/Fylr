@@ -15,7 +15,6 @@ sealed partial class FylrWindow
     readonly StackPanel addressCrumbs = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
     Grid? addressHost;
     ScrollViewer? addressBreadcrumbView;
-    Button? addressEditButton;
     Button? addressLocationButton;
     Button? addressHistoryButton;
 
@@ -23,7 +22,6 @@ sealed partial class FylrWindow
     {
         folderCapacity.Visibility = Visibility.Collapsed;
         if (addressBreadcrumbView != null) addressBreadcrumbView.Visibility = Visibility.Collapsed;
-        if (addressEditButton != null) addressEditButton.Visibility = Visibility.Collapsed;
         address.Visibility = Visibility.Visible;
         if (address.IsReadOnly)
         {
@@ -33,6 +31,16 @@ sealed partial class FylrWindow
         address.Focus();
         if (selectAll) address.SelectAll();
         else address.CaretIndex = address.Text.Length;
+    }
+
+    bool IsAddressBreadcrumbButton(DependencyObject? element)
+    {
+        while (element != null && element != addressCrumbs)
+        {
+            if (element is Button button && addressCrumbs.Children.Contains(button)) return true;
+            element = VisualTreeHelper.GetParent(element);
+        }
+        return false;
     }
 
     void RefreshAddressBreadcrumbs()

@@ -41,11 +41,14 @@ sealed partial class FylrWindow
     void InitializeFolderDefaultStatus()
     {
         if (!CanManageFolderDefault) return;
-        // Leave the native Windows desktop object in place so it keeps its genuine Recycle Bin
-        // icon and shell menu (including Empty Recycle Bin). Fylr has its own in-app Recycle Bin.
-        try { ControlPanelStartShortcut.SetDesktopRecycleBin(FolderLauncher, DataDirectory, false); }
+        // Keep Windows' native icon and context menu, but route its Open verb into Fylr's shell view.
+        try
+        {
+            ControlPanelStartShortcut.SetDesktopRecycleBin(FolderLauncher, DataDirectory, false);
+            ControlPanelStartShortcut.SetDesktopRecycleBinOpenInFylr(FolderLauncher, prefs.OpenDesktopRecycleBinInFylr);
+        }
         catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException or COMException)
-        { Notify("Fylr could not restore the Windows Desktop Recycle Bin. " + error.Message); }
+        { Notify("Fylr could not set up the Desktop Recycle Bin. " + error.Message); }
         var monitor = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
         {
             Interval = TimeSpan.FromSeconds(4)

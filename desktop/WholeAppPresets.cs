@@ -28,7 +28,7 @@ static class WholeAppPresets
         prefs.TextShadow = false;
         prefs.FontColor = "";
         prefs.BackgroundFill = "";
-        prefs.OpenDesktopRecycleBinInFylr = false;
+        prefs.OpenDesktopRecycleBinInFylr = true;
         prefs.AppearanceDesignVersion = 2;
     }
 }

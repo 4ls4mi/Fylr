@@ -108,20 +108,10 @@ sealed partial class FylrWindow
             Background = Brushes.Transparent
         };
         var pathHost = new Grid { Background = Brushes.Transparent, ClipToBounds = true, VerticalAlignment = VerticalAlignment.Center };
-        pathHost.ColumnDefinitions.Add(new ColumnDefinition());
-        pathHost.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        pathHost.ToolTip = "Click a path segment to navigate. Use Edit path or press Ctrl+L to type a path.";
-        AutomationProperties.SetHelpText(pathHost, "Click a path segment to navigate. Use Edit path or press Ctrl+L to edit the path.");
+        pathHost.ToolTip = "Click a path segment to navigate. Click empty space in the path bar to type a path.";
+        AutomationProperties.SetHelpText(pathHost, "Click a path segment to navigate. Click empty space in the path bar to edit the path.");
         pathHost.Children.Add(pathView);
         pathHost.Children.Add(path);
-        Grid.SetColumn(pathView, 0);
-        Grid.SetColumn(path, 0);
-        var pathEditButton = IconButton("\uE70F", "Edit path", () => BeginPickerPathEdit(selectAll: true));
-        pathEditButton.Width = 30;
-        pathEditButton.Height = 30;
-        pathEditButton.Margin = new Thickness(0, 0, 3, 0);
-        Grid.SetColumn(pathEditButton, 1);
-        pathHost.Children.Add(pathEditButton);
         Button? locationMenuButton = null;
         Button? historyMenuButton = null;
         var up = IconButton("\uE74A", "Up one folder", () => { });
@@ -393,18 +383,20 @@ sealed partial class FylrWindow
 
         pathHost.PreviewMouseLeftButtonDown += (_, e) =>
         {
-            if (e.ClickCount > 1)
-            {
-                BeginPickerPathEdit(selectAll: true);
-                e.Handled = true;
-                return;
-            }
-            if (e.OriginalSource == pathHost || e.OriginalSource == pathView || e.OriginalSource == pathCrumbs)
-            {
-                BeginPickerPathEdit(selectAll: false);
-                e.Handled = true;
-            }
+            if (pathView.Visibility != Visibility.Visible ||
+                IsPickerBreadcrumbButton(e.OriginalSource as DependencyObject)) return;
+            BeginPickerPathEdit(selectAll: true);
+            e.Handled = true;
         };
+        bool IsPickerBreadcrumbButton(DependencyObject? element)
+        {
+            while (element != null && element != pathCrumbs)
+            {
+                if (element is Button button && pathCrumbs.Children.Contains(button)) return true;
+                element = VisualTreeHelper.GetParent(element);
+            }
+            return false;
+        }
         path.LostKeyboardFocus += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Background,
             new Action(() => { if (!path.IsKeyboardFocusWithin) RefreshPickerBreadcrumbs(); }));
         items.ContextMenu = AcrylicMenu();
@@ -668,7 +660,6 @@ sealed partial class FylrWindow
         void BeginPickerPathEdit(bool selectAll)
         {
             pathView.Visibility = Visibility.Collapsed;
-            pathEditButton.Visibility = Visibility.Collapsed;
             path.Visibility = Visibility.Visible;
             path.Text = folder ?? "";
             path.Focus();
@@ -681,7 +672,6 @@ sealed partial class FylrWindow
             pathCrumbs.Children.Clear();
             path.Visibility = Visibility.Collapsed;
             pathView.Visibility = Visibility.Visible;
-            pathEditButton.Visibility = Visibility.Visible;
             if (folder == null)
             {
                 AddPickerCrumb("This PC", null);

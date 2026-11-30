@@ -105,7 +105,7 @@ sealed class Preferences
     public bool StartHidden { get; set; } = true;
     public bool StartInTray { get; set; }
     public bool UseFylrForOpenDialogs { get; set; } = true;
-    public bool OpenDesktopRecycleBinInFylr { get; set; }
+    public bool OpenDesktopRecycleBinInFylr { get; set; } = true;
     public bool AutomaticUpdates { get; set; }
     public UpdateNotificationMode UpdateNotifications { get; set; }
     public string LastNotifiedUpdate { get; set; } = "";
@@ -414,7 +414,7 @@ sealed partial class FylrWindow : Window
             if (needsFoundryMigration)
             {
                 WholeAppPresets.ApplyFoundryDefaults(settings);
-                settings.OpenDesktopRecycleBinInFylr = false;
+                settings.OpenDesktopRecycleBinInFylr = true;
             }
             // Foundry supplies the interface defaults while keeping the user's material,
             // accent, file lighting, and partition meter choices.
@@ -724,8 +724,6 @@ sealed partial class FylrWindow : Window
             e.Handled = true;
         };
         addressHost = new Grid { VerticalAlignment = VerticalAlignment.Center, Background = Brushes.Transparent, ClipToBounds = true };
-        addressHost.ColumnDefinitions.Add(new ColumnDefinition());
-        addressHost.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         addressHost.Children.Add(address);
         addressCrumbs.Margin = new Thickness(3, 0, 3, 0);
         addressBreadcrumbView = new ScrollViewer
@@ -735,30 +733,15 @@ sealed partial class FylrWindow : Window
             Background = Brushes.Transparent
         };
         AutomationProperties.SetName(addressBreadcrumbView, "Clickable folder path");
-        AutomationProperties.SetHelpText(addressBreadcrumbView, "Click a path segment to navigate. Use Edit path or press Ctrl+L to type a path.");
-        addressBreadcrumbView.ToolTip = "Click a folder segment to navigate. Use Edit path or press Ctrl+L to type a path.";
+        AutomationProperties.SetHelpText(addressBreadcrumbView, "Click a path segment to navigate. Click empty space in the path bar to type a path.");
+        addressBreadcrumbView.ToolTip = "Click a folder segment to navigate. Click empty space in the path bar to type a path.";
         addressHost.Children.Add(addressBreadcrumbView);
-        Grid.SetColumn(address, 0);
-        Grid.SetColumn(addressBreadcrumbView, 0);
-        addressEditButton = IconButton("\uE70F", "Edit path", () => BeginAddressEdit(selectAll: true));
-        addressEditButton.Width = 30;
-        addressEditButton.Height = 30;
-        addressEditButton.Margin = new Thickness(0, 0, 3, 0);
-        Grid.SetColumn(addressEditButton, 1);
-        addressHost.Children.Add(addressEditButton);
         addressHost.PreviewMouseLeftButtonDown += (_, e) =>
         {
-            if (e.ClickCount > 1)
-            {
-                BeginAddressEdit(selectAll: true);
-                e.Handled = true;
-                return;
-            }
-            if (e.OriginalSource == addressHost || e.OriginalSource == addressBreadcrumbView || e.OriginalSource == addressCrumbs)
-            {
-                BeginAddressEdit(selectAll: false);
-                e.Handled = true;
-            }
+            if (addressBreadcrumbView?.Visibility != Visibility.Visible ||
+                IsAddressBreadcrumbButton(e.OriginalSource as DependencyObject)) return;
+            BeginAddressEdit(selectAll: true);
+            e.Handled = true;
         };
         At(bar, AddressLocationButton(), 0, 0);
         At(bar, addressHost, 0, 1);
@@ -835,7 +818,6 @@ sealed partial class FylrWindow : Window
             RefreshAddressBreadcrumbs();
             addressBreadcrumbView.Visibility = Visibility.Visible;
         }
-        if (addressEditButton != null) addressEditButton.Visibility = Visibility.Visible;
         if (copyAddressButton != null) copyAddressButton.IsEnabled = hasPath || shellPath != null;
     }
 
