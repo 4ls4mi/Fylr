@@ -818,7 +818,7 @@ sealed partial class FylrWindow
         var dimensions = layout switch
         {
             "Extra large icons" => (188d, 140d, 76d), "Large icons" => (148d, 112d, 59d),
-            "Medium icons" => (112d, 91d, 42d), "Small icons" => (140d, 38d, 19d),
+            "Medium icons" => (112d, 91d, 42d), "Small icons" => (154d, 50d, 22d),
             "List" => (222d, 36d, 20d), "Tiles" => (128d, 112d, 43d),
             "Content" => (double.NaN, 67d, 44d), _ => (double.NaN, folder ? 44d : 33d, 20d)
         };
@@ -836,7 +836,8 @@ sealed partial class FylrWindow
         var (width, height, iconSize) = FileTileDimensions(layout, entry.Folder);
         var glyph = isDrive ? "\uEDA2" : entry.Folder ? "\uE8B7" : entry.Kind == "ZIP file" ? "\uF012" : "\uE7C3";
         var useBackdrop = UsesArtworkTiles(layout, isDrive);
-        var panel = useBackdrop ? FileBackdrop(entry, width) :
+        var panel = layout == "Small icons" && !isDrive ? SmallIconMaterialTile(entry, width, height, iconSize) :
+            useBackdrop ? FileBackdrop(entry, width) :
             Pill(FileTileContent(entry, layout, isDrive, glyph, iconSize, accent), Clear, layout == "Details" ? 6 : 9,
                 Box(layout == "Details" ? 10 : 7, 3), Clear);
         panel.Width = width;
@@ -844,6 +845,73 @@ sealed partial class FylrWindow
         var spacing = prefs.WiderItems ? 7 : 3;
         panel.Margin = new Thickness(0, spacing, double.IsNaN(width) ? 0 : spacing + 4, spacing);
         return panel;
+    }
+
+    Border SmallIconMaterialTile(FileEntry entry, double width, double height, double iconSize)
+    {
+        var style = prefs.TileStyle;
+        var palette = TileStyles.Palette(style);
+        var (_, idleColor, hoverColor, hoverAccent) = CaptionStyle(style, palette, iconSize);
+        Brush idleText = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : ThemeColors.TextBrush(idleColor, idleColor);
+        Brush litText = SystemParameters.HighContrast ? SystemColors.HotTrackBrush : ThemeColors.TextBrush(hoverAccent, hoverColor);
+        var row = new Grid { VerticalAlignment = VerticalAlignment.Center };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var art = new Grid
+        {
+            Width = iconSize, Height = iconSize, Margin = new Thickness(1, 0, 9, 0),
+            IsHitTestVisible = false
+        };
+        var picture = new Image
+        {
+            Source = MaterialFace(style, entry.Folder, alternate: AlternateFace(entry)),
+            Stretch = Stretch.Uniform
+        };
+        art.Children.Add(picture);
+        var extension = entry.Folder ? null : ExtensionMark(entry.Path, iconSize, true, style);
+        if (extension != null) art.Children.Add(extension);
+        var lighting = new NeonTileLighting(style, entry.Folder);
+        Panel.SetZIndex(lighting, 1);
+        art.Children.Add(lighting);
+        Grid.SetColumn(art, 0);
+        row.Children.Add(art);
+
+        var details = new StackPanel { VerticalAlignment = VerticalAlignment.Center, MinWidth = 0 };
+        var title = Text(entry.Name, 11.5, idleText, FontWeights.SemiBold);
+        title.TextTrimming = TextTrimming.CharacterEllipsis;
+        title.Margin = new Thickness(0);
+        title.ToolTip = entry.Name;
+        var note = Text(entry.Folder ? "…" : SizeText(entry.Bytes), 9.5, ThemeColors.TextBrush("#D5DCE3"));
+        note.TextTrimming = TextTrimming.CharacterEllipsis;
+        note.Margin = new Thickness(0, 1, 0, 0);
+        if (entry.Folder) BindFolderMetrics(note, entry, note);
+        details.Children.Add(title);
+        details.Children.Add(note);
+        Grid.SetColumn(details, 1);
+        row.Children.Add(details);
+
+        var frame = new MaterialTile
+        {
+            Child = row, Artwork = art, Picture = picture, Lighting = lighting, NameLabel = title,
+            IdleText = idleText, LitText = litText, UnderlineSelection = false,
+            Background = Brushes.Transparent, BorderBrush = Brushes.Transparent,
+            BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(7, 3, 7, 3), Width = width, Height = height
+        };
+        ResolveArtwork(entry, frame, true, (source, _) =>
+        {
+            if (entry.Folder)
+            {
+                ShowFolderCover(art, style, source, Stretch.Uniform);
+                return;
+            }
+            if (extension != null) art.Children.Remove(extension);
+            lighting.UseLogo();
+            picture.Source = source;
+            frame.RefreshLight();
+        }, allowStockFallback: false, allowSystemArtwork: false);
+        frame.SetResourceReference(VividMotion.EnabledProperty, "FylrAnimateHighlights");
+        return frame;
     }
 
     Border FileTile(FileEntry entry, string layout, bool isDrive)

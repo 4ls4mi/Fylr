@@ -248,12 +248,13 @@ sealed partial class FylrWindow
         internal required TextBlock NameLabel { get; init; }
         internal required Brush IdleText { get; init; }
         internal required Brush LitText { get; init; }
+        internal bool UnderlineSelection { get; init; } = true;
         bool selected, hovered, pressed;
 
         internal void Highlight(bool isSelected, bool isHovered)
         {
             if (selected == isSelected && hovered == isHovered) return;
-            if (selected != isSelected)
+            if (UnderlineSelection && selected != isSelected)
                 NameLabel.TextDecorations = isSelected ? TextDecorations.Underline : null;
             selected = isSelected;
             hovered = isHovered;
