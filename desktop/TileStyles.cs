@@ -26,6 +26,9 @@ static class TileStyles
     internal sealed record Preset(string Id, string Label, string Geometry, Colors Material, string? Secondary = null);
 
     internal static readonly IReadOnlyList<Preset> Choices = Array.AsReadOnly<Preset>([
+        new(WholeAppPresets.Obsidian, "Obsidian Ivory", MintGlass, new("#FFF8ED", "#EAE4DA", "#D9D1C6", "#8D857A", "#F6F0E6")),
+        new(WholeAppPresets.Porcelain, "Orbit Blue", MintGlass, new("#E7F5FF", "#348AF5", "#93C7FF", "#4385C5", "#D0EAFF")),
+        new(WholeAppPresets.Chromatic, "Chromatic Glass", SmokedViolet, new("#F2E1FF", "#59DEFF", "#514CA4", "#242153", "#B5A0FF")),
         new(MintGlass, "Edge Light", MintGlass, new("#BCFFF1", "#36DAC0", "#148B77", "#103E3D", "#81F6DE")),
         new(InkAndEnamel, "Corner Light", InkAndEnamel, new("#FEE4CF", "#FF735B", "#41474A", "#24272A", "#ED5E44")),
         new(SmokedViolet, "Prism Light", SmokedViolet, new("#EDDDFF", "#BA89F6", "#7650A4", "#392A54", "#CDABF7")),
@@ -47,7 +50,7 @@ static class TileStyles
     internal static Colors Palette(string style) => Find(style).Material;
     internal static string GeometryKey(string style) => Find(style).Geometry;
     internal static bool IsAfterglowVariant(string style) => Find(style).Secondary != null;
-    internal static bool IsOriginalDirection(string style) => style is Frostline or Signal or Afterglow;
+    internal static bool IsOriginalDirection(string style) => WholeAppPresets.IsModern(style) || style is Frostline or Signal or Afterglow;
 
     internal sealed class PreferenceConverter : JsonConverter<string>
     {

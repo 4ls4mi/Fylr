@@ -45,8 +45,9 @@ sealed partial class FylrWindow
 
         var resources = Application.Current.Resources;
         var contrast = SystemParameters.HighContrast;
+        resources["FylrButtonBase"] = ModernDesign.Active ? new SolidColorBrush(ModernDesign.Surface) : Brushes.Transparent;
         var aurora = prefs.WholeAppPreset == WholeAppPresets.Aurora;
-        var dark = aurora ? Color.FromRgb(21, 28, 37) : Color.FromRgb(22, 25, 31);
+        var dark = ModernDesign.Active ? ModernDesign.Base : aurora ? Color.FromRgb(21, 28, 37) : Color.FromRgb(22, 25, 31);
 
         SolidColorBrush Tone(Color color)
         {
@@ -106,7 +107,7 @@ sealed partial class FylrWindow
         resources["FylrButtonLight"] = Glow(buttonAccent, 2.2, .43, prefs.ButtonGlow);
         resources["FylrButtonCornerRadius"] = prefs.ButtonShape switch
         {
-            "Square" => new CornerRadius(2),
+            "Square" => new CornerRadius(4),
             "Pill" => new CornerRadius(18),
             _ => new CornerRadius(6)
         };
@@ -168,6 +169,13 @@ sealed partial class FylrWindow
         resources["FylrSidebarHover"] = contrast ? SystemColors.ControlBrush : Tone(BlendSafe(dark, sidebarHover, .23));
         resources["FylrSidebarSelected"] = contrast ? SystemColors.HighlightBrush : Tone(BlendSafe(dark, sidebarSelected, .34));
 
+        if (ModernDesign.Active && !contrast)
+        {
+            resources["FylrButtonGlyph"] = ModernDesign.IconBrush;
+            resources["FylrNavigationGlyph"] = ModernDesign.IconBrush;
+            resources["FylrSidebarSurface"] = Tone(ModernDesign.Surface);
+            resources["FylrSidebarSelected"] = Tone(ModernDesign.Selection);
+        }
         // Text styling has its own palette and does not feed back into the other three systems.
         var textPreset = InterfaceLightingPresets.Find(prefs.TextPreset);
         var textAccent = PreferenceColor(prefs.TextHighlightColor, ThemeColors.Parse(textPreset.Accent));
@@ -188,6 +196,17 @@ sealed partial class FylrWindow
         textShadow.Freeze();
         resources["FylrTextShadow"] = textShadow;
 
+        if (ModernDesign.Active && !contrast)
+        {
+            foreach (var key in new[] { "FylrThemeText", "FylrPaletteLabel", "FylrPaletteTitle", "FylrSideHeading", "FylrThemeMenuShortcut" })
+                resources[key] = Tone(ModernDesign.Text);
+            resources["FylrThemeMenuFill"] = Tone(ModernDesign.Surface);
+            resources["FylrChromeSurface"] = Tone(ModernDesign.Surface);
+            resources["FylrToolbarSurface"] = Tone(ModernDesign.Surface);
+            resources["FylrTabSurface"] = Tone(ModernDesign.Surface);
+            resources["FylrTabSelected"] = Tone(ModernDesign.Selection);
+            resources["FylrPaletteActiveText"] = Tone(ModernDesign.Text);
+        }
         foreach (int id in new[] { 1, 2, 3, 5, 6, 7, 8, 9 })
         {
             var categoryColor = ControlPanelCategoryArtwork.Accent(id);
@@ -206,7 +225,7 @@ sealed partial class FylrWindow
         var bright = PreferenceColor(prefs.SidebarTextColor, ThemeColors.Parse(preset.Bright));
         var hover = PreferenceColor(prefs.SidebarHoverColor, accent);
         var selected = PreferenceColor(prefs.SidebarSelectedColor, accent);
-        var dark = prefs.WholeAppPreset == WholeAppPresets.Aurora
+        var dark = ModernDesign.Active ? ModernDesign.Base : prefs.WholeAppPreset == WholeAppPresets.Aurora
             ? Color.FromRgb(21, 28, 37) : Color.FromRgb(22, 25, 31);
         SolidColorBrush Tone(Color color)
         {
@@ -259,6 +278,7 @@ sealed partial class FylrWindow
     FrameworkElement SidebarSymbol(string glyph, string destination, string tone, bool active)
     {
         if (SystemParameters.HighContrast) return Glyph(glyph, 20, SystemColors.WindowTextBrush);
+        if (ModernDesign.Active) return ModernDesign.Symbol(glyph, 22);
         var secondary = ThemeColors.Parse(InterfaceLightingPresets.Find(prefs.SidebarPreset).Secondary);
         string symbol = destination switch
         {
@@ -291,6 +311,9 @@ static class InterfaceLightingPresets
 
     internal static readonly Preset[] Choices =
     [
+        new(WholeAppPresets.Obsidian, "Obsidian Studio", "#F58232", "#EAE4DA", "#FAF6EE", WholeAppPresets.Obsidian),
+        new(WholeAppPresets.Porcelain, "Porcelain Orbit", "#2674E8", "#75B6FF", "#233650", WholeAppPresets.Porcelain),
+        new(WholeAppPresets.Chromatic, "Chromatic Glass", "#66DFFF", "#AC86FF", "#EFF0FF", WholeAppPresets.Chromatic),
         new(Aurora, "Aurora", "#70D1C1", "#A3D2D0", "#DDF7F3", TileStyles.TidalArc),
         new(MintLine, "Mint Line", "#38E4C6", "#8FFFF0", "#D4FFF8", TileStyles.MintGlass),
         new(VioletGlass, "Violet Glass", "#B78BFF", "#68DFF8", "#F0DFFF", TileStyles.SmokedViolet),
@@ -303,6 +326,6 @@ static class InterfaceLightingPresets
     {
         foreach (var preset in Choices)
             if (preset.Id == id) return preset;
-        return Choices[0];
+        return Choices[3];
     }
 }

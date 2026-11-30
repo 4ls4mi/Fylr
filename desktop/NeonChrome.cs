@@ -62,6 +62,18 @@ public sealed class NeonChrome : FrameworkElement
             return;
         }
 
+        if (WholeAppPresets.IsModern(StyleKey))
+        {
+            if (!idle)
+            {
+                var radius = StyleKey == WholeAppPresets.Obsidian ? 4 : StyleKey == WholeAppPresets.Porcelain ? h / 2 : 9;
+                if (StyleKey == WholeAppPresets.Chromatic && !pressed)
+                    dc.DrawRoundedRectangle(Ink(Tone, .09), Stroke(Ink(Tone, .13), 4), area, radius, radius);
+                dc.DrawRoundedRectangle(Ink(Tone, pressed ? .42 : selected ? .32 : .21),
+                    Stroke(Ink(Tone, focused ? .95 : .40), focused ? 2 : 1), area, radius, radius);
+            }
+            return;
+        }
         if (TileStyles.IsAfterglowVariant(StyleKey)) DrawAfterglow(dc, area);
         else if (TileStyles.IsOriginalDirection(StyleKey)) DrawDirection(dc, area);
         else DrawClassic(dc, area);

@@ -90,7 +90,7 @@ sealed partial class FylrWindow
 
     Brush SurfaceBrush(string solid, string tint) => SurfaceBrush(solid, tint, CanBlend);
 
-    Brush SurfaceBrush(string solid, string tint, bool blend) => GraphiteChrome ? GraphiteFrame(solid, tint) : ThemeBrush(!blend ? solid : prefs.Material switch
+    Brush SurfaceBrush(string solid, string tint, bool blend) => ModernDesign.Active ? ModernDesign.SurfaceBrush(solid) : GraphiteChrome ? GraphiteFrame(solid, tint) : ThemeBrush(!blend ? solid : prefs.Material switch
     {
         "Translucent" => WithMaterialAlpha(tint, .68),
         "Glass" => WithMaterialAlpha(tint, .81),
@@ -142,6 +142,13 @@ sealed partial class FylrWindow
     void ApplyFieldTheme(ResourceDictionary resources, bool blend)
     {
         // WPF can freeze resource dictionary brushes, so keep the shared visual brushes outside the dictionary.
+        if (ModernDesign.Active && !SystemParameters.HighContrast)
+        {
+            resources["FylrFieldFill"] = new SolidColorBrush(ModernDesign.Base);
+            resources["FylrFieldEdge"] = new SolidColorBrush(ModernDesign.Edge);
+            resources["FylrScrollTrack"] = new SolidColorBrush(ModernDesign.Base);
+            return;
+        }
         var aurora = prefs.WholeAppPreset == WholeAppPresets.Aurora;
         resources["FylrFieldFill"] = ThemeBrush(aurora ? "#151C25" : blend ? "#3F242039" : "#211E35").Clone();
         resources["FylrFieldEdge"] = ThemeBrush(aurora ? "#343F4A" : blend ? "#629186A9" : "#3A344E").Clone();
@@ -172,6 +179,7 @@ sealed partial class FylrWindow
 
     Brush PopupSurface(Visual popup)
     {
+        if (ModernDesign.Active) return new SolidColorBrush(ModernDesign.Surface);
         var baseSurface = prefs.WholeAppPreset == WholeAppPresets.Aurora ? "#1B2430" : "#241D35";
         if (!IsAcrylic || !Native.TransparencyEnabled || SystemParameters.HighContrast) return ThemeBrush(baseSurface);
         if (PresentationSource.FromVisual(popup) is HwndSource source && Native.SetPopupAcrylic(source.Handle, prefs.Material))

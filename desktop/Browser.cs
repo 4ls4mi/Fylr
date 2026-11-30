@@ -818,7 +818,7 @@ sealed partial class FylrWindow
         var dimensions = layout switch
         {
             "Extra large icons" => (188d, 140d, 76d), "Large icons" => (148d, 112d, 59d),
-            "Medium icons" => (112d, 91d, 42d), "Small icons" => (184.8d, 120d, 26.4d),
+            "Medium icons" => (112d, 91d, 42d), "Small icons" => (140d, 118d, 45d),
             "List" => (222d, 36d, 20d), "Tiles" => (128d, 112d, 43d),
             "Content" => (double.NaN, 67d, 44d), _ => (double.NaN, folder ? 44d : 33d, 20d)
         };
@@ -842,7 +842,7 @@ sealed partial class FylrWindow
                 Box(layout == "Details" ? 10 : 7, 3), Clear);
         panel.Width = width;
         panel.Height = useBackdrop ? width + 57 : height;
-        var spacing = prefs.WiderItems ? 7 : 3;
+        var spacing = layout == "Small icons" ? 2 : prefs.WiderItems ? 7 : 3;
         panel.Margin = new Thickness(0, spacing, double.IsNaN(width) ? 0 : spacing + 4, spacing);
         return panel;
     }

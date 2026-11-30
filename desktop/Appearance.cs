@@ -216,6 +216,7 @@ sealed partial class FylrWindow
 
     Brush AppearanceBackgroundFill(bool blend, bool media = false)
     {
+        if (ModernDesign.Active) return new SolidColorBrush(ModernDesign.Base);
         if (RGBFill() is Color fill)
         {
             fill.A = blend ? MaterialTint().Color.A : (byte)255;

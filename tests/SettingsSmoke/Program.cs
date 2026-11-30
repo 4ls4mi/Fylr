@@ -65,6 +65,17 @@ internal static class Program
             Check(Descendants<ComboBox>(page).Count(control => control.IsVisible) == 0, "The preset gallery unexpectedly exposes advanced color dropdowns.");
             Capture(window, Path.Combine(output, "appearance-100.png"));
 
+            foreach (var modernId in new[] { "obsidian_studio", "porcelain_orbit", "chromatic_glass" })
+            {
+                Browser.GetMethod("ApplyWholeAppPreset", Instance)!.Invoke(window, [modernId]);
+                Pump(100);
+                Check((string)preferences.GetType().GetProperty("WholeAppPreset")!.GetValue(preferences)! == modernId,
+                    modernId + " did not remain selected.");
+                Check((string)app.Resources["FylrButtonLightMode"] == modernId, modernId + " retained legacy chrome.");
+                var foreground = ((SolidColorBrush)app.Resources["FylrThemeText"]).Color;
+                if (modernId == "porcelain_orbit") Check(foreground.R < 80, "Porcelain needs dark text on light surfaces.");
+                Capture(window, Path.Combine(output, "preset-" + modernId + ".png"));
+            }
             var originalPreferences = JsonSerializer.Deserialize(before, preferences.GetType())!;
             var applyPreset = Browser.GetMethod("ApplyWholeAppPreset", Instance)!;
             var presetCases = new[]

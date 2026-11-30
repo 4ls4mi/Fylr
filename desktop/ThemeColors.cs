@@ -87,6 +87,7 @@ static class ThemeColors
     static Color BrushColor(Color original, Color? vivid, bool isText)
     {
         if (SystemParameters.HighContrast) return original;
+        if (ModernDesign.Active) return ModernDesign.Map(original, isText);
         if (isText && CustomText is Color custom) return CustomTextIsTint ? TintText(original, custom) : custom;
         return Vivid && vivid is Color color ? color : Tint(original);
     }
@@ -263,6 +264,7 @@ sealed partial class FylrWindow
         ThemeColors.CustomTextIsTint = customText == null;
         var textTint = prefs.WholeAppPreset == WholeAppPresets.Aurora
             ? "#C5CDD7" : InterfaceLightingPresets.Find(prefs.TextPreset).Accent;
+        ModernDesign.Current = prefs.WholeAppPreset;
         ThemeColors.CustomText = customText is { } color ? ThemeColors.Parse(color) : ThemeColors.Parse(textTint);
         AppTypography.Apply(prefs.FontScale, resources);
         ThemeColors.Apply(prefs.AccentColor, resources);

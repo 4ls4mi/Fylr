@@ -56,6 +56,7 @@ sealed partial class FylrWindow
         {
             base.OnRender(dc);
             if (nativeLogo || SystemParameters.HighContrast || ActualWidth <= 0 || ActualHeight <= 0) return;
+            if (WholeAppPresets.IsModern(style) && style != WholeAppPresets.Chromatic) return;
             var shape = TileSilhouette(style, folder);
             var bounds = shape.Bounds;
             double xScale = ActualWidth / bounds.Width, yScale = ActualHeight / bounds.Height;

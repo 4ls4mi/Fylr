@@ -9,6 +9,10 @@ namespace Fylr;
 
 static class WholeAppPresets
 {
+    internal const string Obsidian = "obsidian_studio";
+    internal const string Porcelain = "porcelain_orbit";
+    internal const string Chromatic = "chromatic_glass";
+    internal static bool IsModern(string? id) => id is Obsidian or Porcelain or Chromatic;
     internal const string Custom = "custom";
     internal const string MintLine = "mint_line";
     internal const string GraphiteSpectrum = "graphite_spectrum";
@@ -26,6 +30,15 @@ static class WholeAppPresets
 
     internal static readonly Preset[] Choices =
     [
+        new(Obsidian, "Obsidian Studio", "Matte obsidian, sculpted ivory icons, orange filled controls and quiet shading.",
+            "#F58232", Obsidian, Obsidian, Obsidian, "#EAE4DA", "#EAE4DA", "#F58232", "#F58232", "#F58232", "#BF5017", "#EAE4DA",
+            Obsidian, PartitionStyles.Tideglass, "Graphite", false, false, false, "Square"),
+        new(Porcelain, "Porcelain Orbit", "Warm porcelain surfaces, blue dimensional icons, soft shadows and pill controls.",
+            "#2674E8", Porcelain, Porcelain, Porcelain, "#2674E8", "#233650", "#2674E8", "#2674E8", "#2674E8", "#1457BD", "#233650",
+            Porcelain, PartitionStyles.Tideglass, "Graphite", false, false, false, "Pill"),
+        new(Chromatic, "Chromatic Glass", "Smoked indigo glass, cyan-violet icons and softly illuminated filled controls.",
+            "#66DFFF", Chromatic, Chromatic, Chromatic, "#82DFFF", "#EFF0FF", "#8880F5", "#8880F5", "#8880F5", "#6652CE", "#E5DEFF",
+            Chromatic, PartitionStyles.Lightpipe, "Glass", true, true, false, "Rounded"),
         new(Aurora, "Aurora",
             "Cool slate surfaces, clear mint accents, compact file views and quiet controls.",
             "#70D1C1", InterfaceLightingPresets.Aurora, InterfaceLightingPresets.Aurora, InterfaceLightingPresets.Aurora,
@@ -52,7 +65,7 @@ static class WholeAppPresets
     {
         foreach (var preset in Choices)
             if (string.Equals(preset.Id, id, StringComparison.Ordinal)) return preset;
-        return Choices[0];
+        return Choices.First(preset => preset.Id == Aurora);
     }
 
     internal static string Normalize(string? id) =>
@@ -87,9 +100,7 @@ sealed partial class FylrWindow
     FrameworkElement WholeAppPresetOptions()
     {
         var content = new StackPanel();
-        var gallery = new Grid { Margin = new Thickness(0, 2, 0, 10) };
-        for (var index = 0; index < WholeAppPresets.Choices.Length; index++)
-            gallery.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var gallery = new WrapPanel { Margin = new Thickness(0, 2, 0, 10) };
 
         for (var index = 0; index < WholeAppPresets.Choices.Length; index++)
         {
@@ -114,7 +125,9 @@ sealed partial class FylrWindow
             var choose = ButtonFor(card, () => ApplyWholeAppPreset(preset.Id));
             choose.Margin = new Thickness(index == 0 ? 0 : 5, 0, index == WholeAppPresets.Choices.Length - 1 ? 0 : 5, 0);
             choose.Padding = new Thickness(10);
-            choose.MinHeight = 174;
+            choose.MinHeight = 220;
+            choose.Width = 235;
+            choose.Margin = new Thickness(0, 0, 10, 10);
             choose.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             choose.VerticalContentAlignment = VerticalAlignment.Top;
             choose.Background = selected ? BrushOf(preset.Id == WholeAppPresets.Aurora ? "#243843" : "#25343A") : CardSurface;
@@ -151,7 +164,7 @@ sealed partial class FylrWindow
         var frame = new Grid { Height = 68, ClipToBounds = true };
         frame.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(36) });
         frame.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        frame.Background = BrushOf(preset.Id == WholeAppPresets.Aurora ? "#1B2029" : "#131A21");
+        frame.Background = BrushOf(preset.Id == WholeAppPresets.Porcelain ? "#F7F5F1" : preset.Id == WholeAppPresets.Chromatic ? "#171B3C" : preset.Id == WholeAppPresets.Obsidian ? "#171717" : preset.Id == WholeAppPresets.Aurora ? "#1B2029" : "#131A21");
 
         var nav = new StackPanel { Margin = new Thickness(5, 7, 4, 5) };
         foreach (var item in new[] { true, false, false, false })
@@ -222,7 +235,11 @@ sealed partial class FylrWindow
         }
         prefs.Material = preset.Material;
         prefs.AccentColor = preset.Accent;
-        prefs.FontColor = "";
+        prefs.FontColor = preset.Id == WholeAppPresets.Porcelain ? "#233650" : "";
+        if (WholeAppPresets.IsModern(preset.Id))
+        {
+            prefs.Background = "";
+        }
         Save();
         ApplyToBrowsers(window => window.ApplyAccentAppearance());
     }

@@ -124,11 +124,11 @@ sealed partial class FylrWindow
         DockPanel.SetDock(message, Dock.Bottom);
 
         var install = Capsule("\uE896", "Install from file…", () => { });
-        var uninstall = Capsule("\uE74D", "Uninstall", () => { });
-        var change = Capsule("\uE70F", "Change", () => { });
-        var repair = Capsule("\uE90F", "Repair", () => { });
+        var uninstall = MenuAction("Uninstall…", () => { }, glyph: "\uE74D");
+        var change = MenuAction("Change…", () => { }, glyph: "\uE70F");
+        var repair = MenuAction("Repair…", () => { }, glyph: "\uE90F");
         var refresh = Capsule("\uE72C", "Refresh", () => { });
-        foreach (var button in new[] { install, uninstall, change, repair, refresh })
+        foreach (var button in new[] { install, refresh })
         {
             button.Margin = new Thickness(0, 0, 7, 4);
             commands.Children.Add(button);
@@ -141,9 +141,32 @@ sealed partial class FylrWindow
         var loading = false;
         var loaded = false;
         install.Click += (_, _) => _ = Install();
-        uninstall.Click += (_, _) => _ = RunSelected(program => program.Uninstall, "Uninstall");
+        uninstall.Click += (_, _) =>
+        {
+            if (grid.SelectedItem is not InstalledProgram program || program.Uninstall == null) return;
+            if (ConfirmAction("Uninstall program", $"Uninstall {program.Name}?",
+                "The program’s uninstaller will open after confirmation.", "Uninstall", "\uE74D", destructive: true))
+                _ = RunSelected(item => item.Uninstall, "Uninstall");
+        };
         change.Click += (_, _) => _ = RunSelected(program => program.Change, "Change");
         repair.Click += (_, _) => _ = RunSelected(program => program.Repair, "Repair");
+        var appMenu = new ContextMenu();
+        appMenu.Items.Add(uninstall);
+        appMenu.Items.Add(change);
+        appMenu.Items.Add(repair);
+        grid.ContextMenu = appMenu;
+        grid.PreviewMouseRightButtonDown += (_, args) =>
+        {
+            if (args.OriginalSource is DependencyObject source &&
+                ItemsControl.ContainerFromElement(grid, source) is DataGridRow row)
+            {
+                grid.SelectedItem = row.Item;
+                row.Focus();
+            }
+            else grid.SelectedItem = null;
+            UpdateCommands();
+        };
+        appMenu.Opened += (_, _) => UpdateCommands();
         refresh.Click += (_, _) => _ = Reload();
         grid.SelectionChanged += (_, _) => UpdateCommands();
         search.TextChanged += (_, _) => Filter();

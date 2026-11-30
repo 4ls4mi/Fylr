@@ -463,7 +463,7 @@ sealed partial class FylrWindow : Window
     }
     static TextBlock Glyph(string code, double size = 16, Brush? color = null) => new()
     {
-        Text = code, FontSize = size, Effect = null, Foreground = color ?? ThemeBrush("#A6A3BE"), FontFamily = IconFont, VerticalAlignment = VerticalAlignment.Center,
+        Text = code, FontSize = size, Effect = null, Foreground = color ?? ThemeBrush("#A6A3BE"), FontFamily = IconFont, FontWeight = ModernDesign.Active ? FontWeights.SemiBold : FontWeights.Normal, VerticalAlignment = VerticalAlignment.Center,
         HorizontalAlignment = HorizontalAlignment.Center, IsHitTestVisible = false
     };
     static Border Pill(UIElement child, Brush fill, double radius = 8, Thickness? padding = null, Brush? outline = null) => new()
@@ -493,8 +493,10 @@ sealed partial class FylrWindow : Window
     static Button IconButton(string glyph, string label, Action action, Brush? color = null) =>
         ButtonFor(NavigationGlyph(glyph, color), action, label);
 
-    static TextBlock NavigationGlyph(string glyph, Brush? color)
+    static FrameworkElement NavigationGlyph(string glyph, Brush? color)
     {
+        if (ModernDesign.Active && glyph is not ("\uE921" or "\uE922" or "\uE923" or "\uE8BB"))
+            return ModernDesign.Symbol(glyph, 19);
         var mark = Glyph(glyph, 15, color);
         if (color == null) mark.SetResourceReference(TextBlock.ForegroundProperty, "FylrButtonGlyph");
         return mark;
@@ -941,7 +943,7 @@ sealed partial class FylrWindow : Window
             RenderingBias = System.Windows.Media.Effects.RenderingBias.Quality
         };
         glow.Freeze();
-        button.Resources["FylrButtonLightMode"] = TileStyles.MintGlass;
+        button.Resources["FylrButtonLightMode"] = ModernDesign.Active ? ModernDesign.Current : TileStyles.MintGlass;
         button.Resources["FylrButtonLightTone"] = accent;
         button.Resources["FylrButtonLightSecondary"] = highlight;
         button.Resources["FylrButtonGlyph"] = glyph;
@@ -956,6 +958,17 @@ sealed partial class FylrWindow : Window
         button.BorderThickness = new Thickness(1);
         button.Foreground = glyph;
         if (button.Content is TextBlock mark) mark.Effect = glow;
+        if (ModernDesign.Active)
+        {
+            var closing = label.Contains("Close", StringComparison.OrdinalIgnoreCase);
+            button.Background = new SolidColorBrush(ModernDesign.Surface);
+            button.BorderBrush = Brushes.Transparent;
+            button.Resources["FylrButtonGlyph"] = closing ? new SolidColorBrush(Color.FromRgb(235, 91, 105)) : ModernDesign.IconBrush;
+            button.Resources["FylrButtonLightTone"] = closing ? Color.FromRgb(235, 91, 105) : ModernDesign.Accent;
+            if (ModernDesign.Current != WholeAppPresets.Chromatic)
+                button.Resources["FylrButtonLight"] = new System.Windows.Media.Effects.DropShadowEffect { Opacity = 0 };
+            if (button.Content is TextBlock modernMark) modernMark.Effect = null;
+        }
         button.Width = 45;
         button.Height = 40;
         WindowChrome.SetIsHitTestVisibleInChrome(button, true);
