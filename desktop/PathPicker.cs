@@ -86,6 +86,7 @@ sealed partial class FylrWindow
         var savedView = prefs.PickerViews.GetValueOrDefault(pickerKey) ?? prefs.Layouts.GetValueOrDefault("folders");
         var selectedView = savedView != null && Views.Contains(savedView) ? savedView : "Details";
         FileEntry[] entries = [];
+        FileEntry[] folderEntries = [];
         ObservableCollection<FileEntry> displayed = [];
         var content = new DockPanel();
         var navigation = Horizontal();
@@ -93,6 +94,17 @@ sealed partial class FylrWindow
         var toolbar = PickerBand(navigation, "FylrPickerToolFill", new Thickness(0, 0, 0, 1), Box(14, 0));
         toolbar.MinHeight = 61;
         Put(content, toolbar, Dock.Top);
+        var searchField = PickerField("Search this folder");
+        AutomationProperties.SetAutomationId(searchField, "FylrPickerSearch");
+        AutomationProperties.SetHelpText(searchField, "Filter file and folder names in the current folder. Ctrl+F focuses search; Escape clears it.");
+        var searchRow = new DockPanel();
+        var searchLabel = new Label { Content = "_Search", Target = searchField, Foreground = Muted, VerticalAlignment = VerticalAlignment.Center };
+        Put(searchRow, searchLabel);
+        var clearSearch = IconButton("\uE711", "Clear picker search", () => searchField.Clear());
+        Put(searchRow, clearSearch, Dock.Right);
+        searchRow.Children.Add(searchField);
+        Put(content, PickerBand(searchRow, "FylrPickerToolFill", new Thickness(0,0,0,1), Box(14,5)), Dock.Top);
+        var searchDelay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
 
         var path = PickerField(chooseFolder || saving ? "Folder path" : "File or folder path");
         AutomationProperties.SetAutomationId(path, "FylrPickerPath");
@@ -382,7 +394,8 @@ sealed partial class FylrWindow
         AddPlace("Pictures", "\uEB9F", Environment.GetFolderPath(Environment.SpecialFolder.MyPictures));
         AddPlace("Music", "\uE8D6", Environment.GetFolderPath(Environment.SpecialFolder.MyMusic));
         AddPlace("Videos", "\uE714", Environment.GetFolderPath(Environment.SpecialFolder.MyVideos));
-        AddPlace("This PC", "\uEDA2", null);
+        var navigationLifetime = new System.Threading.CancellationTokenSource();
+        places.Children.Add(BuildPickerFolderTree(true, destination => _ = Browse(destination), navigationLifetime.Token));
         var favouriteFolders = prefs.Favorites.Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase).Take(6).ToArray();
         if (favouriteFolders.Length > 0)
         {
@@ -396,31 +409,24 @@ sealed partial class FylrWindow
             foreach (var recent in recentFolders) AddPlace(recent, "\uE823", recent);
         }
         places.Children.Add(Text("PARTITIONS", 10, Faint, FontWeights.SemiBold));
-        foreach (var drive in DriveInfo.GetDrives())
-        {
-            var drivePath = drive.Name;
-            string label;
-            try { label = LabelFor(drivePath); }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-            {
-                label = drivePath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            }
-            var driveButton = PickerAction("\uEDA2", label, () => _ = Browse(drivePath));
-            driveButton.HorizontalContentAlignment = HorizontalAlignment.Left;
-            driveButton.Padding = new Thickness(9, 7, 5, 7);
-            driveButton.Margin = new Thickness(0, 5, 0, 0);
-            places.Children.Add(driveButton);
-        }
+        places.Children.Add(BuildPickerFolderTree(false, destination => _ = Browse(destination), navigationLifetime.Token));
         var placesScroll = new ScrollViewer
         {
             Content = places, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto
         };
         AutomationProperties.SetName(placesScroll, "Quick access, favourites, recent folders, and partitions");
         At(pickerBody, placesScroll, 0, 0);
         At(pickerBody, new Border { Background = Edge }, 0, 1);
         At(pickerBody, list, 0, 2);
         Put(content, pickerBody);
+        searchDelay.Tick += (_, _) => { searchDelay.Stop(); ApplyPickerSearch(); };
+        searchField.TextChanged += (_, _) => { searchDelay.Stop(); searchDelay.Start(); };
+        searchField.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape && searchField.Text.Length > 0) { searchField.Clear(); e.Handled = true; }
+            else if (e.Key == Key.Enter) { searchDelay.Stop(); ApplyPickerSearch(); e.Handled = true; }
+        };
 
         path.PreviewKeyDown += (_, args) =>
         {
@@ -430,6 +436,8 @@ sealed partial class FylrWindow
         };
         dialog.PreviewKeyDown += (_, args) =>
         {
+            if (args.Key is Key.F or Key.K && Keyboard.Modifiers == ModifierKeys.Control)
+            { searchField.Focus(); searchField.SelectAll(); args.Handled = true; return; }
             if (args.Key != Key.L || Keyboard.Modifiers != ModifierKeys.Control) return;
             BeginPickerPathEdit(selectAll: true);
             args.Handled = true;
@@ -475,6 +483,9 @@ sealed partial class FylrWindow
         dialog.Closed += (_, _) =>
         {
             request++;
+            searchDelay.Stop();
+            navigationLifetime.Cancel();
+            navigationLifetime.Dispose();
             ClearPickerViewportWork(items);
         };
         var previousDirectory = filePickerDirectory;
@@ -527,15 +538,15 @@ sealed partial class FylrWindow
                 var nextEntries = await Task.Run(() => PickerEntries(destination, chooseFolder, extensions, prefs.Hidden, prefs.Sort));
                 if (generation != request) return;
                 if (!string.Equals(folder, destination, StringComparison.OrdinalIgnoreCase)) PlayFeedback(FeedbackCue.Navigation);
+                if (!string.Equals(folder, destination, StringComparison.OrdinalIgnoreCase)) searchField.Clear();
                 folder = destination;
                 path.Text = folder ?? "";
                 RefreshPickerBreadcrumbs();
                 RememberPath(folder);
                 up.IsEnabled = folder != null;
                 if (newFolder != null) newFolder.IsEnabled = folder != null;
-                entries = nextEntries;
-                ShowEntries();
-                message.Text = entries.Length == 0 ? chooseFolder ? "No subfolders" : "No matching files or folders" : "";
+                folderEntries = nextEntries;
+                ApplyPickerSearch();
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
@@ -549,6 +560,14 @@ sealed partial class FylrWindow
                     confirm.IsEnabled = true;
                 }
             }
+        }
+
+        void ApplyPickerSearch()
+        {
+            entries = FilterPickerEntries(folderEntries, searchField.Text);
+            ShowEntries();
+            message.Text = entries.Length == 0 ? "No matching files or folders"
+                : searchField.Text.Length > 0 ? $"{entries.Length:N0} matching items in this folder" : "";
         }
 
         void AddPlace(string label, string glyph, string? destination)
@@ -833,6 +852,12 @@ sealed partial class FylrWindow
 
     static bool PickerMatches(string path, string[] extensions) =>
         extensions.Length == 0 || extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
+
+    static FileEntry[] FilterPickerEntries(FileEntry[] entries, string query)
+    {
+        var terms = query.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return terms.Length == 0 ? entries : entries.Where(entry => terms.All(term => entry.Name.Contains(term, StringComparison.CurrentCultureIgnoreCase))).ToArray();
+    }
 
     FileEntry[] PickerEntries(string? folder, bool chooseFolder, string[] extensions, bool showHidden, string sort)
     {

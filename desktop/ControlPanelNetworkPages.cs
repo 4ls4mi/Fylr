@@ -13,11 +13,14 @@ namespace Fylr;
 
 sealed partial class FylrWindow
 {
-    internal static bool IsAdapterFilter(string description) => new[] { "Npcap", "Packet Scheduler", "NDIS Light", "Lightweight Filter", "Light-Weight Filter", "WFP", "Miniport", "Hyper-V", "VirtualBox", "Virtual Ethernet", "Loopback", "VMware", "WireGuard", "TAP-Windows", "TUN Adapter", "VPN" }
+    internal static bool IsAdapterFilter(string description) => new[] { "Npcap", "Packet Scheduler", "NDIS Light", "Lightweight Filter", "Light-Weight Filter", "WFP", "Loopback" }
         .Any(part => description.Contains(part, StringComparison.OrdinalIgnoreCase));
+    static bool IsVirtualAdapter(NetworkInterface adapter) => adapter is NetworkConnectionInventory.Connection connection ? !connection.Physical
+        : new[] { "Hyper-V", "VirtualBox", "Virtual Ethernet", "VMware", "WireGuard", "TAP-Windows", "TUN Adapter", "VPN", "Wi-Fi Direct" }
+            .Any(part => adapter.Description.Contains(part,StringComparison.OrdinalIgnoreCase));
     static bool IsConnectedPhysicalAdapter(NetworkInterface adapter)
     {
-        if (adapter.OperationalStatus != OperationalStatus.Up || IsAdapterFilter(adapter.Description) ||
+        if (adapter.OperationalStatus != OperationalStatus.Up || IsAdapterFilter(adapter.Description) || IsVirtualAdapter(adapter) ||
             adapter.NetworkInterfaceType is not (NetworkInterfaceType.Ethernet or NetworkInterfaceType.Wireless80211 or NetworkInterfaceType.GigabitEthernet or NetworkInterfaceType.FastEthernetFx or NetworkInterfaceType.FastEthernetT)) return false;
         try { return adapter.GetIPProperties().UnicastAddresses.Any(address => !System.Net.IPAddress.IsLoopback(address.Address)); }
         catch (NetworkInformationException) { return false; }
@@ -120,8 +123,8 @@ sealed partial class FylrWindow
         toolbar.Children.Add(refresh);
         var filter = new ComboBox
         {
-            ItemsSource = new[] { "Connected physical adapters" },
-            SelectedIndex = 0, MinWidth = 142, Height = 34,
+            ItemsSource = new[] { "All connections", "Connected", "Disconnected", "Connected physical adapters" },
+            SelectedItem = prefs.NetworkAdapterFilter, MinWidth = 142, Height = 34,
             VerticalContentAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 8, 0)
         };
@@ -182,7 +185,8 @@ sealed partial class FylrWindow
 
         (string Status, string Speed, string Addresses, string Gateway, string Dns) Snapshot(NetworkInterface adapter)
         {
-            var status = adapter.OperationalStatus == OperationalStatus.Up ? "Connected" : "Not connected";
+            var status = adapter is NetworkConnectionInventory.Connection { Enabled:false } ? "Disabled"
+                : adapter.OperationalStatus == OperationalStatus.Up ? "Connected" : "Not connected";
             var speed = adapter.Speed > 0
                 ? adapter.Speed >= 1_000_000_000 ? $"{adapter.Speed / 1_000_000_000d:0.##} Gbit/s" : $"{adapter.Speed / 1_000_000d:0.##} Mbit/s"
                 : "Unavailable";
@@ -401,9 +405,11 @@ sealed partial class FylrWindow
             cardPanel.Children.Clear();
             cards.Clear();
             var query = searchBox.Text.Trim();
-            var mode = filter.SelectedItem as string ?? "All adapters";
+            var mode = filter.SelectedItem as string ?? "All connections";
             var visible = all.Where(adapter =>
-                IsConnectedPhysicalAdapter(adapter) &&
+                (mode == "All connections" || mode == "Connected" && adapter.OperationalStatus == OperationalStatus.Up ||
+                 mode == "Disconnected" && adapter.OperationalStatus != OperationalStatus.Up ||
+                 mode == "Connected physical adapters" && IsConnectedPhysicalAdapter(adapter)) &&
                 (query.Length == 0 || adapter.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
                     adapter.Description.Contains(query, StringComparison.CurrentCultureIgnoreCase)))
                 .ToArray();
@@ -466,12 +472,16 @@ sealed partial class FylrWindow
             UpdateCardVisuals();
         }
 
-        void RefreshAdapters()
+        int inventoryRequest = 0;
+        async void RefreshAdapters()
         {
+            var generation = ++inventoryRequest;
+            refresh.IsEnabled = false;
             try
             {
-                all = NetworkInterface.GetAllNetworkInterfaces()
-                    .Where(IsConnectedPhysicalAdapter)
+                var inventory = await Task.Run(NetworkConnectionInventory.Read);
+                if (generation != inventoryRequest) return;
+                all = inventory
                     .OrderByDescending(item => item.OperationalStatus == OperationalStatus.Up)
                     .ThenBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase)
                     .ToArray();
@@ -481,16 +491,19 @@ sealed partial class FylrWindow
             }
             catch (NetworkInformationException)
             {
+                if (generation != inventoryRequest) return;
                 all = [];
                 selectedId = "";
                 cardPanel.Children.Clear();
                 detailsHost.Child = Text("Windows could not enumerate network adapters.", 13, Muted);
                 countText.Text = "Adapter information unavailable";
             }
+            finally { if (generation == inventoryRequest) refresh.IsEnabled = true; }
         }
 
         searchBox.TextChanged += (_, _) => RenderCards();
-        filter.SelectionChanged += (_, _) => RenderCards();
+        filter.SelectionChanged += (_, _) => { prefs.NetworkAdapterFilter = filter.SelectedItem as string ?? "All connections"; Save(); RenderCards(); };
+        page.Unloaded += (_, _) => inventoryRequest++;
         refresh.Click += (_, _) => RefreshAdapters();
         RefreshAdapters();
         return page;

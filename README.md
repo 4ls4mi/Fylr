@@ -214,7 +214,9 @@ Enable **Settings → Integrations → Default file manager → Use Fylr for sup
 
 The picker remembers view choices separately for Open, Save and folder requests. Resizing or maximizing the picker is saved and restored the next time that request type opens.
 
-The picker includes quick-access locations and drives, view choices, clickable/editable paths, location and history dropdowns, context menus, Ctrl/Shift selection, repeated-letter cycling, and visible drag selection for multi-file requests. A single-file caller remains a single-file request.
+The picker includes a **Search** field that filters names in the current folder, including items beyond the first displayed page. Use **Ctrl+F** or **Ctrl+K** to focus search, and clear it to restore the listing. Expand or collapse **This PC**, drives and nested folders in the navigation tree; subfolders load when expanded.
+
+It also includes quick-access locations, view choices, clickable/editable paths, location and history dropdowns, context menus, Ctrl/Shift selection, repeated-letter cycling, and visible drag selection for multi-file requests. A single-file caller remains a single-file request.
 
 For Open, select files and confirm. For Save, choose a folder and enter a filename. The originating application remains responsible for validation and overwrite confirmation. **Cancel**, Esc or closing the picker cancels the request and returns control to the caller. **Use Windows picker** returns to the native chooser when its additional options are needed.
 
@@ -248,7 +250,7 @@ The left navigation panel offers **Full**, **Icons only** and **Hidden** modes; 
 
 The desktop **Recycle Bin** can keep its native Windows icon and shell context menu—including **Empty Recycle Bin**—while its Open action launches Fylr’s Recycle Bin interface. The sidebar also provides Printers, Windows Network and Windows Libraries. ZIP and Windows library associations can be managed through the available Windows defaults settings.
 
-Supported **Network Connections** shell Open actions can be routed to Fylr, with a **View network connections (Fylr)** Start shortcut. Its adapter page shows connected physical interfaces and filters driver/filter entries and common virtual adapters. The integration is reversible in Settings. Direct `control.exe` / `ncpa.cpl` launches remain Windows dialogs.
+Supported **Network Connections** shell Open actions can be routed to Fylr, with a **View network connections (Fylr)** Start shortcut. Its adapter page defaults to **All connections**, including disabled, disconnected and virtual connections, while hiding driver/filter duplicates. Choose Connected, Disconnected or Connected physical adapters to narrow the list; the choice is remembered. The integration is reversible in Settings. Direct `control.exe` / `ncpa.cpl` launches remain Windows dialogs.
 
 ### Programs and Features
 
