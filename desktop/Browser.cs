@@ -1254,11 +1254,17 @@ sealed partial class FylrWindow
         title.TextWrapping = TextWrapping.Wrap;
         pane.Children.Add(title);
         pane.Children.Add(Text(entry.Kind + (entry.Folder ? "" : "  ·  " + SizeText(entry.Bytes)), 11.5, Muted));
-        var open = Capsule("\uE8A7", "Quick view", () => QuickView(entry.Path));
+        StackPanel? infoHost = null;
+        var open = Capsule("\uE8A7", "Quick view", () =>
+        {
+            if (!IsVideo(entry.Path)) { QuickView(entry.Path); return; }
+            if (infoHost == null) { infoHost = new StackPanel(); pane.Children.Add(infoHost); }
+            PlayInfoMedia(entry.Path, infoHost, true);
+        });
         open.HorizontalAlignment = HorizontalAlignment.Left;
         open.Margin = new Thickness(0, 12, 0, 4);
         pane.Children.Add(open);
         preview.Content = pane;
-        AddInfoPreview(entry, pane);
+        infoHost = AddInfoPreview(entry, pane);
     }
 }

@@ -47,6 +47,7 @@ sealed partial class FylrWindow
         new("files", "display", "File display", "Choose what appears in folders and on Home.", "hidden grouping group type directories preview cards space", FileDisplayOptions, true),
         new("files", "tiles", "File & folder lighting", "Choose artwork for file and folder tiles.", "design icon tile folder style neon artwork", TileStyleOptions),
         new("files", "partitions", "Partition lighting", "Choose drive meters and their hover highlight.", "drive storage capacity percentage bar partition neon", PartitionStyleOptions),
+        new("files", "media-player", "Media player", "Choose an installed player and thumbnail sound.", "video player windows media vlc potplayer thumbnail sound quick view", MediaPlayerOptions),
         new("files", "preview", "Icons & previews", "Fallback icons, preview formats and loading limits.", "image video audio pdf text folder archive resolution autoplay mute info panel windows icons",
             () => SettingsGroup(FillIconAndPreviewOptions)),
         new("navigation", "startup", "Startup and system tray", "Choose how Fylr starts and stays available.", "launch sign in login startup tray background hidden", StartupAndTrayOptions, true),

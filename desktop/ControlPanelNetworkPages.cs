@@ -13,6 +13,15 @@ namespace Fylr;
 
 sealed partial class FylrWindow
 {
+    internal static bool IsAdapterFilter(string description) => new[] { "Npcap", "Packet Scheduler", "NDIS Light", "Lightweight Filter", "Light-Weight Filter", "WFP", "Miniport", "Hyper-V", "VirtualBox", "Virtual Ethernet", "Loopback", "VMware", "WireGuard", "TAP-Windows", "TUN Adapter", "VPN" }
+        .Any(part => description.Contains(part, StringComparison.OrdinalIgnoreCase));
+    static bool IsConnectedPhysicalAdapter(NetworkInterface adapter)
+    {
+        if (adapter.OperationalStatus != OperationalStatus.Up || IsAdapterFilter(adapter.Description) ||
+            adapter.NetworkInterfaceType is not (NetworkInterfaceType.Ethernet or NetworkInterfaceType.Wireless80211 or NetworkInterfaceType.GigabitEthernet or NetworkInterfaceType.FastEthernetFx or NetworkInterfaceType.FastEthernetT)) return false;
+        try { return adapter.GetIPProperties().UnicastAddresses.Any(address => !System.Net.IPAddress.IsLoopback(address.Address)); }
+        catch (NetworkInformationException) { return false; }
+    }
     static readonly string[] SharingStates = ["Leave unchanged", "Turn on", "Turn off"];
 
     FrameworkElement BuildNetworkSharingCenter()
@@ -42,8 +51,7 @@ sealed partial class FylrWindow
             try
             {
                 var adapters = NetworkInterface.GetAllNetworkInterfaces()
-                    .Where(adapter => adapter.NetworkInterfaceType != NetworkInterfaceType.Loopback &&
-                        adapter.OperationalStatus == OperationalStatus.Up)
+                    .Where(adapter => IsConnectedPhysicalAdapter(adapter))
                     .OrderBy(adapter => adapter.Name, StringComparer.CurrentCultureIgnoreCase)
                     .ToArray();
                 foreach (var adapter in adapters)
@@ -112,7 +120,7 @@ sealed partial class FylrWindow
         toolbar.Children.Add(refresh);
         var filter = new ComboBox
         {
-            ItemsSource = new[] { "All adapters", "Connected", "Not connected" },
+            ItemsSource = new[] { "Connected physical adapters" },
             SelectedIndex = 0, MinWidth = 142, Height = 34,
             VerticalContentAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 8, 0)
@@ -395,7 +403,7 @@ sealed partial class FylrWindow
             var query = searchBox.Text.Trim();
             var mode = filter.SelectedItem as string ?? "All adapters";
             var visible = all.Where(adapter =>
-                (mode == "All adapters" || (mode == "Connected") == (adapter.OperationalStatus == OperationalStatus.Up)) &&
+                IsConnectedPhysicalAdapter(adapter) &&
                 (query.Length == 0 || adapter.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
                     adapter.Description.Contains(query, StringComparison.CurrentCultureIgnoreCase)))
                 .ToArray();
@@ -463,7 +471,7 @@ sealed partial class FylrWindow
             try
             {
                 all = NetworkInterface.GetAllNetworkInterfaces()
-                    .Where(item => item.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+                    .Where(IsConnectedPhysicalAdapter)
                     .OrderByDescending(item => item.OperationalStatus == OperationalStatus.Up)
                     .ThenBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase)
                     .ToArray();

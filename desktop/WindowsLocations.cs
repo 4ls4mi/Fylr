@@ -127,11 +127,15 @@ sealed partial class FylrWindow
     static ControlPanelView.Applet? ControlPanelAppletAt(string location)
     {
         var prefix = WindowsLocationPrefix + ControlPanelAppletPrefix;
-        return location.StartsWith(prefix, StringComparison.Ordinal) ? ControlPanelView.FindApplet(location[prefix.Length..]) : null;
+        return location.StartsWith(prefix, StringComparison.Ordinal) ? ControlPanelView.FindApplet(location[prefix.Length..])
+            : location.StartsWith(WindowsLocationPrefix, StringComparison.Ordinal) ? ControlPanelAppletFromShell(location[WindowsLocationPrefix.Length..]) : null;
     }
 
     static ControlPanelView.Applet? ControlPanelAppletFromShell(string parsingName)
     {
+        if (parsingName.Equals("shell:ConnectionsFolder", StringComparison.OrdinalIgnoreCase) ||
+            parsingName.EndsWith("::{7007ACC7-3202-11D1-AAD2-00805FC1270E}", StringComparison.OrdinalIgnoreCase))
+            return ControlPanelView.FindApplet("Fylr.NetworkConnections");
         var marker = parsingName.LastIndexOf("::{", StringComparison.Ordinal);
         if (marker < 0) return null;
         var classId = parsingName[(marker + 2)..];

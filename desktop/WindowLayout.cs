@@ -87,7 +87,8 @@ sealed partial class FylrWindow
 
         previewPaneEnabled = savedLayout?.PreviewVisible ?? prefs.Preview;
         preferredPreviewWidth = savedLayout?.PreviewWidth ?? preferredPreviewWidth;
-        if (savedLayout != null) layoutSidebarColumn.Width = new GridLength(savedLayout.SidebarWidth);
+        if (savedLayout != null) prefs.SidebarWidth = savedLayout.SidebarWidth;
+        ApplyNavigationPanelMode();
         if (previewPaneSetting != null) previewPaneSetting.IsChecked = previewPaneEnabled;
         UpdatePreview();
 
@@ -164,7 +165,7 @@ sealed partial class FylrWindow
         var maximized = placement.ShowCommand == 3 || (placement.ShowCommand == 2 && (placement.Flags & 0x0002) != 0);
         var layout = new WindowLayoutSnapshot(windowLayoutTarget, monitor.DeviceName,
             bounds.Left - monitor.Bounds.Left, bounds.Top - monitor.Bounds.Top, bounds.Right - bounds.Left,
-            bounds.Bottom - bounds.Top, MonitorDpi(handle), maximized, layoutSidebarColumn.Width.Value,
+            bounds.Bottom - bounds.Top, MonitorDpi(handle), maximized, prefs.NavigationPanelMode == "Full" ? layoutSidebarColumn.Width.Value : prefs.SidebarWidth,
             previewPaneEnabled, preferredPreviewWidth);
         return layout.IsUsable ? layout : null;
     }

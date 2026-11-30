@@ -39,6 +39,89 @@ namespace Fylr
         static readonly Guid ShellLinkClass = new Guid("00021401-0000-0000-C000-000000000046");
         enum Entry { ControlPanel, FileExplorer }
 
+        const string NetworkCommandKey = @"Software\Classes\CLSID\{7007ACC7-3202-11D1-AAD2-00805FC1270E}\shell\open\command";
+        const string NetworkBackupKey = @"Software\Fylr\NetworkConnections";
+        const string NetworkArguments = "--show \"@windows:control:Fylr.NetworkConnections\"";
+        const string NetworkDescription = "Network Connections in Fylr";
+
+        internal static bool IsNetworkConnectionsEnabled(string launcher)
+        {
+            return TryInspect(() => {
+                using (var command = Registry.CurrentUser.OpenSubKey(NetworkCommandKey))
+                    return command != null && string.Equals(command.GetValue("") as string,
+                        "\"" + Path.GetFullPath(launcher) + "\" " + NetworkArguments, StringComparison.OrdinalIgnoreCase);
+            });
+        }
+
+        // Only Open is redirected. Windows retains its other connection-folder shell actions.
+        internal static void SetNetworkConnections(string launcher, bool enabled)
+        {
+            var shortcut = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "View network connections (Fylr).lnk");
+            Func<bool> ownsShortcut = () => IsPlainFile(shortcut) && ReadShellLink(shortcut,
+                link => MatchesTarget(link, launcher, NetworkArguments, NetworkDescription));
+            if (enabled)
+            {
+                if (!File.Exists(launcher)) throw new IOException("Install Fylr before enabling Network Connections integration.");
+                using (var backup = Registry.CurrentUser.CreateSubKey(NetworkBackupKey))
+                {
+                    if (backup == null) throw new IOException("Could not preserve Network Connections settings.");
+                    if (!Equals(backup.GetValue("Ready"), 1))
+                    {
+                        using (var original = Registry.CurrentUser.OpenSubKey(NetworkCommandKey))
+                        {
+                            foreach (var name in new[] { "", "DelegateExecute" })
+                            {
+                                var slot = name.Length == 0 ? "Default" : name;
+                                var present = original != null && original.GetValueNames().Contains(name);
+                                backup.SetValue(slot + "Present", present ? 1 : 0);
+                                if (present && original != null)
+                                {
+                                    var kind = original.GetValueKind(name);
+                                    backup.SetValue(slot + "Kind", (int)kind);
+                                    backup.SetValue(slot, original.GetValue(name, "", RegistryValueOptions.DoNotExpandEnvironmentNames), kind);
+                                }
+                            }
+                        }
+                        backup.SetValue("Ready", 1);
+                    }
+                    using (var command = Registry.CurrentUser.CreateSubKey(NetworkCommandKey))
+                    {
+                        if (command == null) throw new IOException("Could not redirect Network Connections.");
+                        command.SetValue("", "\"" + Path.GetFullPath(launcher) + "\" " + NetworkArguments);
+                        command.SetValue("DelegateExecute", "");
+                    }
+                }
+                if (!File.Exists(shortcut) || ownsShortcut())
+                {
+                    Directory.CreateDirectory(ParentDirectory(shortcut));
+                    EditLink(shortcut, launcher, NetworkArguments, NetworkDescription, true, null);
+                }
+            }
+            else
+            {
+                if (IsNetworkConnectionsEnabled(launcher))
+                {
+                    using (var backup = Registry.CurrentUser.OpenSubKey(NetworkBackupKey))
+                    using (var command = Registry.CurrentUser.OpenSubKey(NetworkCommandKey, true))
+                    {
+                        if (backup == null || command == null || !Equals(backup.GetValue("Ready"), 1)) return;
+                        foreach (var name in new[] { "", "DelegateExecute" })
+                        {
+                            var slot = name.Length == 0 ? "Default" : name;
+                            // Preserve a delegate installed by another program after Fylr.
+                            if (name.Length != 0 && !Equals(command.GetValue(name), "")) continue;
+                            if (Equals(backup.GetValue(slot + "Present"), 1))
+                                command.SetValue(name, backup.GetValue(slot, "", RegistryValueOptions.DoNotExpandEnvironmentNames),
+                                    (RegistryValueKind)(int)backup.GetValue(slot + "Kind", (int)RegistryValueKind.String));
+                            else command.DeleteValue(name, false);
+                        }
+                    }
+                    Registry.CurrentUser.DeleteSubKeyTree(NetworkBackupKey, false);
+                }
+                if (ownsShortcut()) File.Delete(shortcut);
+            }
+        }
+
         internal static bool IsAvailable(string launcher, string dataDirectory)
         {
             return IsAvailable(launcher, WindowsShortcut(Entry.ControlPanel), BackupPath(dataDirectory, Entry.ControlPanel));

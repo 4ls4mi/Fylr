@@ -53,7 +53,7 @@ sealed partial class FylrWindow
         })));
         previewOptions.Children.Add(limit);
         previewOptions.Children.Add(Toggle("Use full-resolution images", prefs.FullResolutionPreviews, value => prefs.FullResolutionPreviews = value));
-        previewOptions.Children.Add(Toggle("Mute video previews by default", prefs.MuteVideoPreviews, value => prefs.MuteVideoPreviews = value));
+        previewOptions.Children.Add(Toggle("Mute video previews by default", !prefs.ThumbnailSoundEnabled, value => { prefs.MuteVideoPreviews = value; prefs.ThumbnailSoundEnabled = !value; }));
         previewOptions.Children.Add(Toggle("Automatically play video previews", prefs.AutoplayVideoPreviews, value => prefs.AutoplayVideoPreviews = value));
         appearance.Children.Add(SettingCard("Info panel", "Load previews on demand when automatic loading is disabled or a file exceeds the size limit.", previewOptions));
     }
@@ -93,10 +93,10 @@ sealed partial class FylrWindow
         _ => false
     };
 
-    void AddInfoPreview(FileEntry entry, StackPanel pane)
+    StackPanel? AddInfoPreview(FileEntry entry, StackPanel pane)
     {
         var type = PreviewType(entry);
-        if (type == InfoPreviewType.None) return;
+        if (type == InfoPreviewType.None) return null;
         var host = new StackPanel { Margin = new Thickness(0, 7, 0, 0) };
         pane.Children.Add(host);
         var usesOriginal = type == InfoPreviewType.Pdf || (type == InfoPreviewType.Image && prefs.FullResolutionPreviews);
@@ -104,7 +104,7 @@ sealed partial class FylrWindow
         if (AutomaticInfoPreview(type) && !exceedsLimit)
         {
             _ = LoadInfoPreview(entry, type, pane, host);
-            return;
+            return host;
         }
         if (exceedsLimit)
         {
@@ -115,10 +115,12 @@ sealed partial class FylrWindow
         var manual = Capsule("\uE8A7", "Load preview", () => _ = LoadInfoPreview(entry, type, pane, host));
         manual.HorizontalAlignment = HorizontalAlignment.Left;
         host.Children.Add(manual);
+        return host;
     }
 
     async Task LoadInfoPreview(FileEntry entry, InfoPreviewType type, StackPanel pane, StackPanel host)
     {
+        host.Tag = null;
         host.Children.Clear();
         if (type == InfoPreviewType.Video && prefs.AutoplayVideoPreviews)
         {
@@ -140,10 +142,10 @@ sealed partial class FylrWindow
                 image = await PreviewWork(() => ReadInfoImage(entry.Path));
             if (image == null && type is (InfoPreviewType.Folder or InfoPreviewType.Image or InfoPreviewType.Pdf or InfoPreviewType.Video))
                 image = await GetThumb(entry);
-            if (!ReferenceEquals(preview.Content, pane)) return;
+            if (!ReferenceEquals(preview.Content, pane) || Equals(host.Tag, "playing")) return;
 
             var words = type is InfoPreviewType.Folder or InfoPreviewType.Contents or InfoPreviewType.Text ? await GetGlimpse(entry) : "";
-            if (!ReferenceEquals(preview.Content, pane)) return;
+            if (!ReferenceEquals(preview.Content, pane) || Equals(host.Tag, "playing")) return;
             host.Children.Clear();
             if (image != null)
                 host.Children.Add(new Image { Source = image, MaxHeight = 180, Margin = new Thickness(0, 2, 0, 5), Stretch = Stretch.Uniform });
@@ -187,37 +189,17 @@ sealed partial class FylrWindow
 
     void AddPreviewPlayButton(string path, StackPanel host, bool video)
     {
-        var play = Capsule("\uE768", video ? "Play video" : "Play audio", () => PlayInfoMedia(path, host, video));
+        var play = Capsule("\uE768", video ? "Quick view (inline)" : "Preview audio", () => PlayInfoMedia(path, host, video));
         play.HorizontalAlignment = HorizontalAlignment.Left;
         host.Children.Add(play);
+        if(video) host.Children.Add(Capsule("\uE768","Play video",()=>PlayInMediaPlayer(path)));
     }
 
     void PlayInfoMedia(string path, StackPanel host, bool video)
     {
+        host.Tag = "playing";
         host.Children.Clear();
-        var player = new MediaElement
-        {
-            Source = new Uri(path), IsMuted = video && prefs.MuteVideoPreviews,
-            LoadedBehavior = MediaState.Manual, UnloadedBehavior = MediaState.Close,
-            Height = video ? 164 : 0, Stretch = Stretch.Uniform, ScrubbingEnabled = true
-        };
-        player.Loaded += (_, _) => { if (player.IsVisible) player.Play(); };
-        player.IsVisibleChanged += (_, _) => { if (player.IsLoaded && !player.IsVisible) player.Pause(); };
-        player.MediaFailed += (_, _) =>
-        {
-            host.Children.Clear();
-            host.Children.Add(Text("Windows could not play this preview.", 11.5, Muted));
-        };
-        host.Children.Add(player);
-        var controls = new WrapPanel();
-        controls.Children.Add(Capsule("\uE768", "Play", player.Play));
-        controls.Children.Add(Capsule("\uE769", "Pause", player.Pause));
-        if (video)
-        {
-            var mute = new CheckBox { Content = "Mute", IsChecked = player.IsMuted, VerticalAlignment = VerticalAlignment.Center };
-            mute.Click += (_, _) => player.IsMuted = mute.IsChecked == true;
-            controls.Children.Add(mute);
-        }
-        host.Children.Add(controls);
+        host.Children.Add(CreateMediaPreview(path,video));
+        host.Children.Add(Capsule("\uE768", "Play in selected player", () => PlayInMediaPlayer(path)));
     }
 }

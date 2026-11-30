@@ -82,6 +82,11 @@ sealed class Preferences
     public int AppearanceDesignVersion { get; set; } = 1;
     public bool VividHighlights { get; set; } = true;
     public bool AnimatedHighlights { get; set; } = true;
+    public string NavigationPanelMode { get; set; } = "Full";
+    public bool OpenNetworkConnectionsInFylr { get; set; } = true;
+    public string MediaPlayerId { get; set; } = "windows-media-player";
+    public List<MediaPlayerChoice> CustomMediaPlayers { get; set; } = new();
+    public bool ThumbnailSoundEnabled { get; set; }
     public bool InterfaceSounds { get; set; } = true;
     public string FeedbackSoundSet { get; set; } = "Soft";
     public double FeedbackVolume { get; set; } = 65;
@@ -610,6 +615,14 @@ sealed partial class FylrWindow : Window
             Save();
         });
         topRight.Children.Add(previewPaneButton);
+        var navigationMode = IconButton("\uE700", "Navigation panel display", () => { });
+        SetDropdown(navigationMode, new[] { "Full", "Icons only", "Hidden" }.Select(mode => CheckedMenu(mode, prefs.NavigationPanelMode == mode, () =>
+        { prefs.NavigationPanelMode = mode; Save(); ApplyToBrowsers(window => { window.RenderSidebar(); window.ApplyNavigationPanelMode(); }); })));
+        navigationMode.ContextMenu!.Opened += (_, _) =>
+        {
+            foreach (var item in navigationMode.ContextMenu.Items.OfType<MenuItem>()) item.IsChecked = (string)item.Header == prefs.NavigationPanelMode;
+        };
+        topRight.Children.Add(navigationMode);
         topRight.Children.Add(IconButton("\uE713", "Settings", OpenSettings));
         topRight.Children.Add(BuildMainMenuButton());
         At(tools, topRight, 0, 3);
@@ -791,6 +804,7 @@ sealed partial class FylrWindow : Window
 
     void SaveSidebarWidth(double width)
     {
+        if (prefs.NavigationPanelMode != "Full") return;
         prefs.SidebarWidth = Math.Clamp(width, 126, 324);
         QueueWindowLayoutCapture();
         Save();
@@ -1002,6 +1016,7 @@ sealed partial class FylrWindow : Window
         sidebar.Children.Clear();
         sidebarSelection.Clear();
         activeSidebarLink = null;
+        ApplyNavigationPanelMode();
         SideLabel("LIBRARY");
         SideLink(Home, "Home", "\uE80F");
         SideLink(Favorites, "Favourites", "\uE734");
@@ -1025,13 +1040,14 @@ sealed partial class FylrWindow : Window
         ApplySidebarButtonAppearance(saveWorkspace);
         saveWorkspace.HorizontalContentAlignment = HorizontalAlignment.Left;
         saveWorkspace.Padding = Box(10, 7);
-        sidebar.Children.Add(saveWorkspace);
+        if (prefs.NavigationPanelMode != "Icons only") sidebar.Children.Add(saveWorkspace);
         SideLabel("PREFERENCES", 22);
         SideLink(Settings, "Settings", "\uE713");
     }
 
     void SideLabel(string title, double top = 0)
     {
+        if (prefs.NavigationPanelMode == "Icons only") return;
         var label = Text(title, 10.5, Muted, FontWeights.SemiBold);
         label.SetResourceReference(TextBlock.ForegroundProperty, "FylrSideHeading");
         label.Margin = new Thickness(11, top, 0, 8);
@@ -1071,7 +1087,16 @@ sealed partial class FylrWindow : Window
             text.Foreground = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : labelTone;
             text.SetResourceReference(EffectProperty, "FylrSidebarLetterLight");
             text.FontWeight = active ? FontWeights.SemiBold : FontWeights.Medium;
-            Put(content, text);
+            if (prefs.NavigationPanelMode == "Icons only")
+            {
+                mark.Margin = new Thickness(0);
+                var column = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+                content.Children.Clear(); column.Children.Add(mark);
+                if (destination.Length >= 2 && destination[1] == ':')
+                    column.Children.Add(Text(destination[..2], 11, Ink, FontWeights.Bold));
+                Put(content, column);
+            }
+            else Put(content, text);
             NeonChrome.SetSelected(button, active);
             VividMotion.DecorateIcon(button, mark);
         }

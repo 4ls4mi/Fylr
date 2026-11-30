@@ -257,6 +257,7 @@ sealed partial class FylrWindow
         }
         else if (entry != null || File.Exists(path))
         {
+            if (IsVideo(path)) { PlayInMediaPlayer(path); return; }
             if (ShellExecute(path)) { PlayFeedback(FeedbackCue.Open); TrackRecent(path); }
         }
         else { PlayFeedback(FeedbackCue.Error); Notify("This item is no longer available."); }
@@ -792,14 +793,8 @@ sealed partial class FylrWindow
             new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         if (IsVideo(path) || Path.GetExtension(path).ToLowerInvariant() is ".mp3" or ".wav" or ".wma" or ".m4a")
         {
-            var videoView = new MediaElement { Source = new Uri(path), LoadedBehavior = MediaState.Manual, UnloadedBehavior = MediaState.Close, Height = 340 };
-            videoView.MediaFailed += (_, e) => page.Children.Add(Text(e.ErrorException.Message, 12, Muted));
-            page.Children.Add(videoView);
-            var controls = new StackPanel { Orientation = Orientation.Horizontal };
-            controls.Children.Add(Capsule("\uE768", "Play", videoView.Play));
-            controls.Children.Add(Capsule("\uE769", "Pause", videoView.Pause));
-            page.Children.Add(controls);
-            dialog.Closed += (_, _) => videoView.Close();
+            page.Children.Add(CreateMediaPreview(path, IsVideo(path)));
+            page.Children.Add(Capsule("\uE768", "Play in selected player", () => PlayInMediaPlayer(path)));
         }
         else
         {

@@ -41,6 +41,12 @@ sealed partial class FylrWindow
     void InitializeFolderDefaultStatus()
     {
         if (!CanManageFolderDefault) return;
+        if (prefs.OpenNetworkConnectionsInFylr)
+        {
+            try { ControlPanelStartShortcut.SetNetworkConnections(FolderLauncher, true); }
+            catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException or COMException)
+            { Notify("Fylr could not redirect Network Connections. " + error.Message); }
+        }
         if (prefs.OpenDesktopRecycleBinInFylr)
         {
             try { ControlPanelStartShortcut.SetDesktopRecycleBin(FolderLauncher, DataDirectory, true); }
@@ -148,6 +154,14 @@ sealed partial class FylrWindow
         };
         options.Children.Add(recycleBin);
         options.Children.Add(recycleBinHelp);
+        options.Children.Add(ShellShortcutOption("Open Network Connections in Fylr", "Network Connections",
+            () => CanManageFolderDefault,
+            () => ControlPanelStartShortcut.IsNetworkConnectionsEnabled(FolderLauncher),
+            enabled => { ControlPanelStartShortcut.SetNetworkConnections(FolderLauncher, enabled); prefs.OpenNetworkConnectionsInFylr = enabled; Save(); }));
+        var networkHelp = Text("Routes supported shell Open actions and adds View network connections (Fylr) to Start. Direct control.exe / ncpa.cpl launches remain Windows dialogs.", 12, Muted);
+        networkHelp.TextWrapping = TextWrapping.Wrap;
+        networkHelp.Margin = new Thickness(5, 0, 0, 8);
+        options.Children.Add(networkHelp);
         if (CanManageFolderDefault)
         {
             var taskbar = Text("For a permanent taskbar launcher, find Fylr in Start and choose Pin to taskbar.", 12, Muted);
