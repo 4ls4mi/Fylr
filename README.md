@@ -2,9 +2,9 @@
 
 # Fylr
 
-**A native Windows file manager with a look you can make your own.**
+**Browse inside folders from the right panel. Work across up to ten panes. Make the whole app yours.**
 
-Tabs and workspaces · Local indexed search · A themed file picker · Integrated Windows tools
+Working folder panel · Resizable split workspaces · Acrylic dark UI · Themed Open / Save dialogs · Integrated Windows tools
 
 [![Latest release](https://img.shields.io/github/v/release/4ls4mi/Fylr?style=flat-square&color=8b80f9)](https://github.com/4ls4mi/Fylr/releases/latest)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square)](https://github.com/4ls4mi/Fylr/releases/latest)
@@ -14,27 +14,114 @@ Tabs and workspaces · Local indexed search · A themed file picker · Integrate
 
 </div>
 
-![Fylr Home with tabs, navigation, drive capacity cards and user folders](docs/media/home.png)
+![Fylr in Acrylic dark with a selected folder and its usable contents panel on the right](docs/media/preview-folder.png)
 
-Fylr brings everyday file operations, folder navigation, local search, previews, and Windows management tools into one customizable desktop app. Choose a coordinated whole-app design, mix individual appearance settings, or switch between matte and translucent window materials.
+Fylr is a native Windows file manager that brings folder browsing, file previews, multiple tasks, a themed file picker, and Windows management into one customizable app. Its right panel can act as a second place to work with files, while split workspaces let you arrange up to ten independent folder views.
 
-> This guide follows the current source. Use the [release notes](https://github.com/4ls4mi/Fylr/releases) to check what is included in a particular installer. Screenshots show the real Fylr interface; file demonstrations use sample data. Animated galleries below are labeled screenshot walkthroughs, not live mouse recordings.
+All screenshots and walkthroughs in this README use the real interface with **Acrylic dark selected** and sample files. GIFs show sequences of actual UI states. See the [capture notes](docs/media/README.md) for details about sample data and Windows transparency.
 
-**Explore:** [Install](#install) · [Browse](#browse-files-your-way) · [File actions](#selection-and-file-actions) · [File picker](#the-fylr-file-picker) · [Search](#local-indexed-search) · [Windows tools](#windows-integration-and-control-panel) · [Appearance](#make-fylr-your-own) · [Backups and updates](#preferences-backups-and-updates) · [Shortcuts](#keyboard-shortcuts) · [Build](#build-from-source)
+**Explore:** [Right panel](#a-right-panel-you-can-work-in) · [Split workspace](#up-to-ten-tasks-in-one-workspace) · [Picker](#your-file-picker-in-the-same-theme) · [All features](#at-a-glance) · [Install](#install) · [File actions](#selection-and-file-actions) · [Search](#local-indexed-search) · [Windows tools](#windows-integration-and-control-panel) · [Appearance](#make-fylr-your-own) · [Shortcuts](#keyboard-shortcuts) · [Build](#build-from-source)
+
+## A right panel you can work in
+
+Select a folder and its contents appear on the right **without leaving the folder you are browsing in the main view**. Open a subfolder inside that panel, go back up, and keep the main listing in place.
+
+![Walkthrough of folder contents, selection, nested folders, text and image previews in the right panel](docs/media/preview-panel.gif)
+
+| In the right panel | What you can do |
+| --- | --- |
+| Browse a selected folder | See its child folders and files, names, and sizes without opening it in the main listing |
+| Explore subfolders | Double-click a folder to browse deeper inside the panel; use its Up control to return toward the selected folder |
+| Select and open items | Use Ctrl/Shift selection; open a selected file with its associated app |
+| Work with files | Copy or cut selected items, paste into the displayed folder, and move selected items to the Recycle Bin |
+| Drag and drop | Drag items out of the contents panel, or drop files into the displayed folder or a folder row |
+| Keep contents current | The panel watches the displayed folder and refreshes when its files change |
+| Preview a file | View supported images, text, PDFs, audio and video instead of a folder listing |
+| Control loading | Choose automatic or on-demand loading, original image resolution and size limits for large previews |
+
+For a video, **Quick view in the right panel plays it inline**, muted by default. **Play video** opens it in your selected player. In Settings, detect installed players, add a player executable, choose the playback application, and enable sound in thumbnail/Quick View videos if you want it. Resize the panel or hide it when you need more space.
+
+<details>
+<summary>See the image preview and media-player settings</summary>
+
+![An image shown in Fylr's right preview panel](docs/media/preview-image.png)
+
+![Installed-player selection and thumbnail sound settings in Acrylic dark](docs/media/media-player-settings.png)
+
+Inline video uses the Windows Media Player control when installed, with a Windows preview fallback. The selected external player is used by Play; selecting a player does not embed that application's own interface. Supported formats depend on the installed playback components and codecs.
+
+</details>
+
+## Up to ten tasks in one workspace
+
+Use **Split**, beside Sort and View, to add side-by-side or stacked panes. Split a pane again to arrange up to **10 independent tasks** inside one window.
+
+![Real Fylr split workspace: two folders, a resized divider, and a third independent pane](docs/media/split-workspace.gif)
+
+- Give each pane its own folder and view: for example, artwork in one pane, a Details listing in another, and documents below it.
+- Mix horizontal and vertical splits, then drag the dividers to give each task the space it needs.
+- Click a pane to target the shared file commands; use its own path, View menu and context menus for local navigation and actions.
+- Drag a pane's header handle into a new window, including onto another display, or choose **Move this pane to a new window**.
+- Restore pane locations, views and divider proportions on a normal launch. Close one pane or return to a single view from the Split menu.
+
+The walkthrough shows two and three panes for readability; the workspace supports up to ten.
+
+## Your file picker in the same theme
+
+Fylr can replace supported Windows **Open and Save** dialogs with its own themed chooser while the originating app keeps validation and overwrite checks.
+
+![Fylr's Acrylic dark file picker with a multiple-file selection](docs/media/file-picker.png)
+
+Use Ctrl-click, Shift-click and drag selection for multi-file requests; right-click for file and folder actions; click breadcrumbs or blank address-field space to navigate or edit a path. The picker remembers its view, dimensions and maximized state separately for Open, Save and folder requests. [Read about compatibility and cancellation](#the-fylr-file-picker).
+
+## One appearance across the app
+
+Whole-app presets coordinate navigation icons, buttons, menus, selection highlights and window controls across Fylr-owned windows, including the picker and Windows-management pages. You can fine-tune the sidebar, buttons, text, accent colors, folder artwork and drive meters, then export your setup as a preference backup.
+
+![Appearance, file display, navigation, integration, sound and backup settings, all captured in Acrylic dark](docs/media/settings.gif)
+
+Choose Acrylic, Mica, frosted and glass finishes, or a solid material. Add a still or video background, a separate Home banner, custom item/file-type icons and imported fonts. [Explore the appearance options](#make-fylr-your-own).
+
+## Windows tools alongside your files
+
+Open Fylr's Control Panel pages, Programs and Features, Device Manager, BitLocker and network tools from the app. Programs and Features puts available **Uninstall / Change / Repair** actions in the program's context menu, with a confirmation popup before uninstall starts.
+
+![Programs and Features list, program context menu and uninstall confirmation in Acrylic dark](docs/media/programs.gif)
+
+Keep the desktop Recycle Bin's native Windows icon and context menu—including Empty Recycle Bin—while opening its contents in Fylr. Supported Network Connections shell launches can also open Fylr's connections page. [See integration details](#windows-integration-and-control-panel).
+
+## Navigation and feedback that adapt to you
+
+Switch the **left navigation panel** between Full, Icons only and Hidden. Icons-only mode keeps drive-letter badges so partitions remain distinguishable. Window placement, pane sizes, picker views and workspace choices are remembered.
+
+![Full navigation, drive-letter icons and hidden navigation in Acrylic dark](docs/media/navigation.gif)
+
+Under **Feedback**, choose from six sound sets, set a master volume, and independently mute or configure the available events—from selecting, opening and copying files to questions, completion, errors, tab changes, resizing and split panes.
+
+<details>
+<summary>See per-event sound controls</summary>
+
+![Fylr per-event sound controls with mute, sound set and relative volume](docs/media/settings-feedback.png)
+
+</details>
 
 ## At a glance
 
 | Area | What you can do |
 | --- | --- |
-| Navigation | Tabs, multiple windows, breadcrumbs, editable paths, recent paths, favourites and saved workspaces |
-| File display | Eight views, sorting, grouping, folder sizes, custom icons and an optional preview pane |
+| Right panel | Browse folder contents independently, navigate nested folders, select, copy/cut/paste, recycle, drag/drop, and preview files |
+| Split workspace | Up to ten independent panes, mixed horizontal/vertical splits, draggable dividers, detaching panes and saved layouts |
+| Navigation | Tabs, multiple windows, breadcrumbs, editable paths, recent paths, favourites, saved workspaces and Full / Icons only / Hidden sidebar modes |
+| File display | Eight views, sorting, grouping, background folder-size calculation, extension-labelled artwork and custom item/file-type icons |
+| Media | Muted inline video Quick View, external player selection, installed-player detection, custom players and optional preview sound |
 | Selection | Ctrl-click, Shift-click, keyboard selection, drag selection and repeated-letter cycling |
 | File actions | Copy, move, rename, recycle, permanently delete, copy paths, create links and open Windows Properties |
 | Search | A persistent local index, filename/path matching, quoted phrases, extension filters and typo tolerance |
 | Picker | Browse and choose files in Fylr from supported native Windows Open and Save dialogs |
 | Windows tools | Control Panel, Programs and Features, Device Manager, BitLocker, networking and more |
 | Appearance | Whole-app presets, independent sidebar/button/text styles, folder artwork, drive meters and window materials |
-| Preferences | Export/import backups, restore previous settings, and configure startup, tray behavior and update notifications |
+| Feedback | Six sound sets, master volume, per-event mute/sound/volume controls and sound previews |
+| Preferences | Saved browser/picker/split layouts, export/import backups, previous-settings restore, startup, tray behavior and update notifications |
 
 ## Install
 
@@ -113,7 +200,8 @@ Right-click blank space for **New folder**, **New text document**, **Paste**, **
 ### Previews, archives and local sharing
 
 - Press **Space** for Quick View of a selected item.
-- Use the optional preview pane for supported images, video, audio, PDFs, text and lists. Configure preview size limits, full resolution, autoplay and muting.
+- Use the optional right panel as an interactive folder-contents view or a preview for supported images, video, audio, PDFs and text. Browse subfolders, copy/cut/paste and drag files without changing the main folder.
+- Play video Quick View inline, muted by default, or use **Play video** to open your selected player. Detect installed players, add an executable, and choose thumbnail sound in **Settings → Files & folders → Media player**. Configure preview size limits, full resolution and autoplay separately.
 - Open ZIP contents in Fylr, create ZIP archives, and extract ZIP, TAR, TAR.GZ and TGZ files.
 - Print supported files using Fylr’s available print actions or registered Windows handlers.
 - Choose **Share over LAN** to create a private download link lasting **15 minutes**. Folders are packaged as ZIP files. Anyone on the same network with that link can download the shared item until it expires.
@@ -156,7 +244,11 @@ In **Settings → Navigation → Global search**, choose files and/or folders, e
 
 Setup and **Settings → Integrations → Default file manager** manage supported Windows folder launch points, This PC, Control Panel and File Explorer Start menu shortcuts, and the optional **Ctrl+Alt+E** shortcut.
 
+The left navigation panel offers **Full**, **Icons only** and **Hidden** modes; drive-letter badges distinguish partitions in Icons only mode.
+
 The desktop **Recycle Bin** can keep its native Windows icon and shell context menu—including **Empty Recycle Bin**—while its Open action launches Fylr’s Recycle Bin interface. The sidebar also provides Printers, Windows Network and Windows Libraries. ZIP and Windows library associations can be managed through the available Windows defaults settings.
+
+Supported **Network Connections** shell Open actions can be routed to Fylr, with a **View network connections (Fylr)** Start shortcut. Its adapter page shows connected physical interfaces and filters driver/filter entries and common virtual adapters. The integration is reversible in Settings. Direct `control.exe` / `ncpa.cpl` launches remain Windows dialogs.
 
 ### Programs and Features
 
@@ -181,9 +273,7 @@ Some pages offer **Open additional controls in Windows** for controls outside Fy
 
 ## Make Fylr your own
 
-![Screenshot walkthrough comparing Obsidian Studio, Porcelain Orbit and Chromatic Glass in the real app](docs/media/themes.gif)
-
-*Actual UI captures, not the earlier design mockups.*
+![Fylr appearance settings and preset choices captured with Acrylic dark selected](docs/media/appearance.png)
 
 ### Coordinated whole-app presets
 
@@ -202,8 +292,6 @@ Choose **Settings → Appearance → Whole-app design**. Presets coordinate side
 You can fine-tune the **sidebar**, **buttons**, and **text** independently in Advanced appearance. Adjust icon/text colors, hover and pressed colors, glow, text shadows and button shape. Independent changes can turn the active coordinated design into a custom appearance.
 
 ### Window materials
-
-![Screenshot walkthrough of Carbon Satin, Midnight Glass, Ocean Glass and Copper Glass](docs/media/materials.gif)
 
 Choose a smooth **Carbon Satin** finish, or the translucent **Midnight Glass**, **Ocean Glass**, and **Copper Glass** variants. Existing choices include **Graphite, Solid, Translucent, Frosted, Blur, Glass, Mica, Mica Alt, and Acrylic**, with available light/dark variants.
 
@@ -274,6 +362,8 @@ Output: `target\installer\Fylr Setup.exe`.
 | [installer/](installer/) | Windows Setup, packaging and first-install preferences |
 | [release-push/](release-push/) | Signed update publishing and delivery |
 | [tests/SettingsSmoke/](tests/SettingsSmoke/) | Native Settings, appearance and interaction checks |
+| [tests/MediaNetworkSmoke/](tests/MediaNetworkSmoke/README.md) | Adapter filtering, shell aliases, panel modes, player discovery and muted inline playback checks |
+| [tests/SplitWorkspaceSmoke/](tests/SplitWorkspaceSmoke/README.md) | Split layouts, independent pane navigation and saved picker views |
 | [tests/FileDialogBridgeSmoke/](tests/FileDialogBridgeSmoke/README.md) | Native Windows-dialog and optional Edge integration checks |
 | [docs/media/](docs/media/README.md) | Screenshots, GIF walkthroughs and capture notes |
 
