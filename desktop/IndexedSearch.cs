@@ -169,7 +169,7 @@ sealed partial class FylrWindow
     static uint NameHash(ReadOnlySpan<char> value) => (uint)string.GetHashCode(value, StringComparison.OrdinalIgnoreCase);
 
     static string[] QueryIndex(SearchBatch[] batches, SearchRequest request, string[] exclusions, bool includeFiles,
-        bool includeFolders, bool exactOnly, bool fuzzy, int limit, CancellationToken token)
+        bool includeFolders, bool exactOnly, bool fuzzy, int limit, CancellationToken token, Func<SearchEntry,bool>? additionalAllowed = null)
     {
         token.ThrowIfCancellationRequested();
         if (!includeFiles && !includeFolders || request.Words.Length == 0 && request.Extensions.Length == 0) return [];
@@ -179,6 +179,7 @@ sealed partial class FylrWindow
         bool Allowed(SearchEntry entry)
         {
             if (entry.Folder ? !includeFolders : !includeFiles) return false;
+            if (additionalAllowed != null && !additionalAllowed(entry)) return false;
             if (request.Extensions.Length > 0)
             {
                 if (entry.Folder) return false;

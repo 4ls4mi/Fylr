@@ -214,7 +214,7 @@ Enable **Settings → Integrations → Default file manager → Use Fylr for sup
 
 The picker remembers view choices separately for Open, Save and folder requests. Resizing or maximizing the picker is saved and restored the next time that request type opens.
 
-The picker includes a **Search** field that filters names in the current folder, including items beyond the first displayed page. Use **Ctrl+F** or **Ctrl+K** to focus search, and clear it to restore the listing. Expand or collapse **This PC**, drives and nested folders in the navigation tree; subfolders load when expanded.
+The picker's **Search this PC** field uses Fylr's index across its indexed drives, so results can come from folders beyond the one you are viewing. It supports the main search query syntax and respects the calling app's file-type restrictions. Select a result to see its full path; accepting it returns that file's actual location. Use **Ctrl+F** or **Ctrl+K** to focus search, clear it to restore the current folder, or use **Refresh PC search index** to rescan. Progress appears while indexing, and results update as the index changes. Expand or collapse **This PC**, drives and nested folders in the navigation tree; subfolders load when expanded.
 
 It also includes quick-access locations, view choices, clickable/editable paths, location and history dropdowns, context menus, Ctrl/Shift selection, repeated-letter cycling, and visible drag selection for multi-file requests. A single-file caller remains a single-file request.
 

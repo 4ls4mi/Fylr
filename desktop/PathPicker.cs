@@ -87,6 +87,10 @@ sealed partial class FylrWindow
         var selectedView = savedView != null && Views.Contains(savedView) ? savedView : "Details";
         FileEntry[] entries = [];
         FileEntry[] folderEntries = [];
+        System.Threading.CancellationTokenSource? pickerMatching = null;
+        int pickerSearchRequest = 0, pickerIndexRevision = -1;
+        bool pickerIndexing = false;
+        bool ownsPickerIndex = false;
         ObservableCollection<FileEntry> displayed = [];
         var content = new DockPanel();
         var navigation = Horizontal();
@@ -94,17 +98,20 @@ sealed partial class FylrWindow
         var toolbar = PickerBand(navigation, "FylrPickerToolFill", new Thickness(0, 0, 0, 1), Box(14, 0));
         toolbar.MinHeight = 61;
         Put(content, toolbar, Dock.Top);
-        var searchField = PickerField("Search this folder");
+        var searchField = PickerField("Search this PC");
         AutomationProperties.SetAutomationId(searchField, "FylrPickerSearch");
-        AutomationProperties.SetHelpText(searchField, "Filter file and folder names in the current folder. Ctrl+F focuses search; Escape clears it.");
+        AutomationProperties.SetHelpText(searchField, "Search indexed files and folders across this PC. Ctrl+F focuses search; Escape restores the current folder.");
         var searchRow = new DockPanel();
-        var searchLabel = new Label { Content = "_Search", Target = searchField, Foreground = Muted, VerticalAlignment = VerticalAlignment.Center };
+        var searchLabel = new Label { Content = "_Search this PC", Target = searchField, Foreground = Muted, VerticalAlignment = VerticalAlignment.Center };
         Put(searchRow, searchLabel);
         var clearSearch = IconButton("\uE711", "Clear picker search", () => searchField.Clear());
         Put(searchRow, clearSearch, Dock.Right);
+        var rescanSearch = IconButton("\uE72C", "Refresh PC search index", () => { });
+        Put(searchRow, rescanSearch, Dock.Right);
         searchRow.Children.Add(searchField);
         Put(content, PickerBand(searchRow, "FylrPickerToolFill", new Thickness(0,0,0,1), Box(14,5)), Dock.Top);
         var searchDelay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+        var pickerIndexPulse = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
 
         var path = PickerField(chooseFolder || saving ? "Folder path" : "File or folder path");
         AutomationProperties.SetAutomationId(path, "FylrPickerPath");
@@ -420,12 +427,32 @@ sealed partial class FylrWindow
         At(pickerBody, new Border { Background = Edge }, 0, 1);
         At(pickerBody, list, 0, 2);
         Put(content, pickerBody);
+        rescanSearch.Click += (_, _) =>
+        {
+            var host = IndexHost;
+            if (!host.indexStarted) { ownsPickerIndex = host == this; host.StartIndex(); }
+            else host.BuildIndex();
+            message.Text = "Refreshing the PC search index…";
+        };
         searchDelay.Tick += (_, _) => { searchDelay.Stop(); ApplyPickerSearch(); };
         searchField.TextChanged += (_, _) => { searchDelay.Stop(); searchDelay.Start(); };
         searchField.PreviewKeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape && searchField.Text.Length > 0) { searchField.Clear(); e.Handled = true; }
             else if (e.Key == Key.Enter) { searchDelay.Stop(); ApplyPickerSearch(); e.Handled = true; }
+        };
+        pickerIndexPulse.Tick += (_, _) =>
+        {
+            if (searchField.Text.Trim().Length == 0 || searchDelay.IsEnabled || pickerMatching != null) return;
+            var host = IndexHost;
+            int revision; lock (host.indexGuard) revision = host.indexRevision;
+            if (revision != pickerIndexRevision || pickerIndexing != host.indexing) ApplyPickerSearch();
+        };
+        dialog.Loaded += (_, _) => pickerIndexPulse.Start();
+        items.SelectionChanged += (_, _) =>
+        {
+            if (!loading && searchField.Text.Trim().Length > 0 && items.SelectedItem is FileEntry selected)
+                message.Text = selected.Path;
         };
 
         path.PreviewKeyDown += (_, args) =>
@@ -484,6 +511,10 @@ sealed partial class FylrWindow
         {
             request++;
             searchDelay.Stop();
+            pickerIndexPulse.Stop();
+            pickerSearchRequest++;
+            pickerMatching?.Cancel();
+            if (ownsPickerIndex) IndexHost.StopIndex();
             navigationLifetime.Cancel();
             navigationLifetime.Dispose();
             ClearPickerViewportWork(items);
@@ -562,12 +593,54 @@ sealed partial class FylrWindow
             }
         }
 
-        void ApplyPickerSearch()
+        async void ApplyPickerSearch()
         {
-            entries = FilterPickerEntries(folderEntries, searchField.Text);
-            ShowEntries();
-            message.Text = entries.Length == 0 ? "No matching files or folders"
-                : searchField.Text.Length > 0 ? $"{entries.Length:N0} matching items in this folder" : "";
+            var generation = ++pickerSearchRequest;
+            pickerMatching?.Cancel();
+            var query = searchField.Text.Trim();
+            if (query.Length == 0)
+            {
+                entries = folderEntries;
+                ShowEntries();
+                message.Text = entries.Length == 0 ? "No files or folders in this location" : "";
+                return;
+            }
+            var host = IndexHost;
+            if (!host.indexStarted && !visualTest)
+            {
+                ownsPickerIndex = host == this;
+                host.StartIndex();
+            }
+            SearchBatch[] batches;
+            lock (host.indexGuard) { batches = host.indexed.ToArray(); pickerIndexRevision = host.indexRevision; }
+            pickerIndexing = host.indexing;
+            var local = folderEntries;
+            var extensions = filters.Length == 0 ? [] : filters[filter].Extensions.ToArray();
+            var exclusions = prefs.SearchExclusions.ToArray();
+            var hidden = prefs.Hidden;
+            var exact = prefs.SearchExact;
+            var fuzzy = prefs.SearchTypos;
+            var limit = Math.Clamp(prefs.SearchLimit,25,5000);
+            var cancel = new System.Threading.CancellationTokenSource();
+            pickerMatching = cancel;
+            message.Text = "Searching indexed files across this PC…";
+            try
+            {
+                var results = await Task.Run(() =>
+                {
+                    var available = local.Length == 0 ? batches : batches.Append(new SearchBatch(local.Select(entry => new SearchEntry(entry.Path,entry.Folder)).ToArray())).ToArray();
+                    return PickerIndexedMatches(available,query,extensions,chooseFolder,hidden,exclusions,exact,fuzzy,limit,cancel.Token);
+                },cancel.Token);
+                if (cancel.IsCancellationRequested || generation != pickerSearchRequest) return;
+                var selectedPaths = items.SelectedItems.OfType<FileEntry>().Select(entry => entry.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                entries = results;
+                ShowEntries(results.Where(entry => selectedPaths.Contains(entry.Path)).ToArray());
+                message.Text = entries.Length > 0 ? $"{entries.Length:N0} indexed matches across this PC" : "No matching indexed files or folders";
+                if (host.indexing) message.Text += " · Indexing drives; results will update";
+                else if (host.IndexedCount == 0) message.Text += " · The PC index is not available yet";
+            }
+            catch (OperationCanceledException) { }
+            finally { if (pickerMatching == cancel) pickerMatching = null; cancel.Dispose(); }
         }
 
         void AddPlace(string label, string glyph, string? destination)
@@ -760,7 +833,7 @@ sealed partial class FylrWindow
             }
             if (saving)
             {
-                SaveInFolder(folder);
+                SaveInFolder(searchField.Text.Trim().Length > 0 && items.SelectedItem is FileEntry { Folder:false } selected ? Path.GetDirectoryName(selected.Path) : folder);
                 return;
             }
             ConfirmSelection();
@@ -797,9 +870,10 @@ sealed partial class FylrWindow
             else if (filename != null)
             {
                 filename.Text = entry.Name;
-                if (externalOwner.HasValue) SaveInFolder(folder);
+                if (externalOwner.HasValue) SaveInFolder(Path.GetDirectoryName(entry.Path));
                 else
                 {
+                    if (searchField.Text.Trim().Length > 0) _ = Browse(Path.GetDirectoryName(entry.Path));
                     filename.Focus();
                     filename.SelectAll();
                 }
@@ -851,13 +925,7 @@ sealed partial class FylrWindow
     }
 
     static bool PickerMatches(string path, string[] extensions) =>
-        extensions.Length == 0 || extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
-
-    static FileEntry[] FilterPickerEntries(FileEntry[] entries, string query)
-    {
-        var terms = query.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return terms.Length == 0 ? entries : entries.Where(entry => terms.All(term => entry.Name.Contains(term, StringComparison.CurrentCultureIgnoreCase))).ToArray();
-    }
+        extensions.Length == 0 || extensions.Any(extension => extension is "*" or "*.*" or ".*") || extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
 
     FileEntry[] PickerEntries(string? folder, bool chooseFolder, string[] extensions, bool showHidden, string sort)
     {

@@ -31,6 +31,11 @@ static class Program
         Directory.CreateDirectory(Path.Combine(folder,"Child","Grandchild"));
         for(int i=0;i<180;i++)File.WriteAllText(Path.Combine(folder,$"File {i:000}.txt"),"sample");
         File.WriteAllText(Path.Combine(folder,"ZZ target.txt"),"target");
+        var elsewhere=folder+"-elsewhere";
+        Directory.CreateDirectory(Path.Combine(elsewhere,"A"));Directory.CreateDirectory(Path.Combine(elsewhere,"B"));
+        var outside=Path.Combine(elsewhere,"Anywhere report.txt");File.WriteAllText(outside,"outside current folder");
+        File.WriteAllText(Path.Combine(elsewhere,"A","Same name.txt"),"first");File.WriteAllText(Path.Combine(elsewhere,"B","Same name.txt"),"second");
+        for(int i=0;i<30;i++)File.WriteAllText(Path.Combine(elsewhere,$"Anywhere image {i:00}.png"),"sample metadata");
         try
         {
             Call(window,"BuildFrame");Call(window,"InitializeViewportWork");
@@ -63,6 +68,14 @@ static class Program
             Console.WriteLine("PASS: This PC expands/collapses to drives; directory enumeration is lazy and folder-only.");
             host.Hide();
             window.Left=-20000;window.Top=0;window.ShowActivated=false;window.ShowInTaskbar=false;window.Show();
+            var paths=Directory.GetFiles(elsewhere,"*",SearchOption.AllDirectories).OrderBy(path=>Path.GetExtension(path)==".txt").ToArray();
+            var entryType=B.GetNestedType("SearchEntry",BindingFlags.NonPublic)!;
+            var batchType=B.GetNestedType("SearchBatch",BindingFlags.NonPublic)!;
+            var indexedEntries=Array.CreateInstance(entryType,paths.Length);
+            for(int i=0;i<paths.Length;i++)indexedEntries.SetValue(Activator.CreateInstance(entryType,new object[]{paths[i],false}),i);
+            ((IList)Field(window,"indexed")).Add(Activator.CreateInstance(batchType,new object[]{indexedEntries}));
+            B.GetField("indexCount",F)!.SetValue(window,paths.Length);B.GetField("indexRevision",F)!.SetValue(window,1);
+            var prefs=Field(window,"prefs");prefs.GetType().GetProperty("SearchLimit")!.SetValue(prefs,25);
             Exception? pickerFailure=null;int step=0,ticks=0;var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(250)};
             timer.Tick+=(_,_)=>
             {
@@ -82,14 +95,48 @@ static class Program
                         search.Clear();step++;return;
                     }
                     if(step==2) { if(list.Items.Count<100)return;search.Text="No such file";step++;return; }
-                    if(step==3) { if(list.Items.Count!=0)return;timer.Stop();dialog.DialogResult=false; }
+                    if(step==3) { if(list.Items.Count!=0)return;search.Text="Anywhere";step++;return; }
+                    if(step==4)
+                    {
+                        if(list.Items.Count!=1)return;
+                        Check(Equals(list.Items[0].GetType().GetProperty("Path")!.GetValue(list.Items[0]),outside),"Cross-folder index search returned the wrong location or violated the file-type filter.");
+                        search.Text="Same name";step++;return;
+                    }
+                    if(step==5)
+                    {
+                        if(list.Items.Count!=2)return;
+                        Check(list.Items.Cast<object>().Select(item=>item.GetType().GetProperty("Path")!.GetValue(item)).Distinct().Count()==2,"Duplicate filenames lost their separate full paths.");
+                        timer.Stop();dialog.DialogResult=false;
+                    }
                 }
                 catch(Exception error) {pickerFailure=error;timer.Stop();dialog.DialogResult=false;}
             };
             timer.Start();Call(window,"ChoosePickerPaths","Search smoke",folder,new (string Label,string[] Extensions)[]{("Text",new[]{".txt"})},null,window,true,null,null,null);timer.Stop();
             if(pickerFailure!=null)throw pickerFailure;
-            Check(step==3,"Picker interaction did not finish.");
-            Console.WriteLine("PASS: live picker search finds later-page names case-insensitively, clears and handles no matches.");
+            Check(step==5,"Picker interaction did not finish.");
+            Console.WriteLine("PASS: PC-wide indexed picker search finds another folder, applies caller filters before result limits, preserves duplicate full paths and clears back to browsing.");
+            int acceptStep=0;pickerFailure=null;ticks=0;
+            var acceptTimer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(250)};
+            acceptTimer.Tick+=(_,_)=>
+            {
+                var dialog=app.Windows.Cast<Window>().FirstOrDefault(w=>w!=host&&w!=window&&w.IsVisible);if(dialog==null)return;
+                try
+                {
+                    if(++ticks>80)throw new TimeoutException("Cross-folder acceptance test timed out.");
+                    var list=Children(dialog).OfType<ListBox>().Single(c=>AutomationProperties.GetAutomationId(c)=="FylrPickerItems");
+                    var search=Children(dialog).OfType<TextBox>().Single(c=>AutomationProperties.GetAutomationId(c)=="FylrPickerSearch");
+                    if(acceptStep==0) {if(list.Items.Count==0)return;search.Text="Anywhere";acceptStep++;return;}
+                    if(list.Items.Count!=1)return;
+                    list.SelectedIndex=0;acceptTimer.Stop();
+                    Children(dialog).OfType<Button>().Single(button=>AutomationProperties.GetAutomationId(button)=="FylrPickerAccept").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
+                catch(Exception error) {pickerFailure=error;acceptTimer.Stop();dialog.DialogResult=false;}
+            };
+            acceptTimer.Start();
+            var accepted=(string[]?)Call(window,"ChoosePickerPaths","External file request",folder,new (string Label,string[] Extensions)[]{("Text",new[]{".txt"})},"",window,false,IntPtr.Zero,null,"Open");acceptTimer.Stop();
+            if(pickerFailure!=null)throw pickerFailure;
+            Check(accepted is [var acceptedPath]&&acceptedPath==outside,"The caller received the current-folder path instead of the selected indexed file's full path.");
+            Console.WriteLine("PASS: a caller-style picker returns the exact full path of a file found outside its starting folder.");
             return 0;
         }
         catch(Exception error) {Console.Error.WriteLine(error);return 1;}
@@ -98,6 +145,8 @@ static class Program
             host.Close();window.Close();app.Shutdown();
             foreach(var file in Directory.EnumerateFiles(folder))File.Delete(file);
             Directory.Delete(Path.Combine(folder,"Child","Grandchild"));Directory.Delete(Path.Combine(folder,"Child"));Directory.Delete(folder);
+            foreach(var file in Directory.GetFiles(elsewhere,"*",SearchOption.AllDirectories))File.Delete(file);
+            Directory.Delete(Path.Combine(elsewhere,"A"));Directory.Delete(Path.Combine(elsewhere,"B"));Directory.Delete(elsewhere);
         }
     }
 }

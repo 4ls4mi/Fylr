@@ -29,6 +29,7 @@ sealed partial class FylrWindow
     int lastSearchRefreshRevision;
     int IndexedCount { get { var host = IndexHost; lock (host.indexGuard) return host.indexCount; } }
     bool indexing;
+    bool indexStarted;
     bool indexStopped;
     bool refreshIndexAfterScan;
     bool shuttingDown;
@@ -42,7 +43,8 @@ sealed partial class FylrWindow
 
     async void StartIndex()
     {
-        if (visualTest || indexStopped) return;
+        if (visualTest || indexStopped || indexStarted) return;
+        indexStarted = true;
         reindexTimer.Tick += (_, _) => { reindexTimer.Stop(); BuildIndex(); };
         indexPulse.Tick += (_, _) =>
         {
