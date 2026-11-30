@@ -207,20 +207,6 @@ sealed partial class FylrWindow
     FrameworkElement WindowsItemList(string path, WindowsNamespaceResult? result)
     {
         var view = new DockPanel { Margin = new Thickness(29, 0, 30, 18) };
-        view.Focusable = true;
-        view.PreviewMouseRightButtonUp += (_, e) =>
-        {
-            if (e.OriginalSource is DependencyObject target && view.Children.OfType<ListBox>().FirstOrDefault() is { } list &&
-                ItemsControl.ContainerFromElement(list, target) is ListBoxItem) return;
-            ShowWindowsItemMenu(view, path, null);
-            e.Handled = true;
-        };
-        view.KeyDown += (_, e) =>
-        {
-            if (e.Key != Key.Apps) return;
-            ShowWindowsItemMenu(view, path, null);
-            e.Handled = true;
-        };
         var tools = Horizontal();
         var open = Capsule("\uE8E5", "Open", () => { });
         Put(tools, open);

@@ -39,7 +39,7 @@ sealed partial class FylrWindow
         }
         return new Border
         {
-            Background = SystemParameters.HighContrast ? SystemColors.WindowBrush : ThemeBrush(FoundryTheme.Chrome),
+            Background = SystemParameters.HighContrast ? SystemColors.WindowBrush : BrushOf("#18212935"),
             BorderBrush = Muted, BorderThickness = new Thickness(0, 0, 0, .35),
             Padding = new Thickness(11, 4, 11, 4), Child = row
         };
@@ -71,13 +71,13 @@ sealed partial class FylrWindow
         else if (entry.Folder) BindFolderMetrics(row, entry, size, items);
         var line = new Border
         {
-            BorderThickness = new Thickness(0, 0, 0, .5), BorderBrush = ThemeBrush(FoundryTheme.SoftEdge),
+            BorderThickness = new Thickness(0, 0, 0, .5), BorderBrush = BrushOf("#253F4950"),
             Child = row, Padding = new Thickness(11, 4, 11, 4)
         };
         return new BrowserListItem
         {
             Child = line, Background = Brushes.Transparent, BorderBrush = Brushes.Transparent,
-            BorderThickness = new Thickness(2, 0, 0, 0), MinHeight = 29,
+            BorderThickness = new Thickness(2, 0, 0, 0), MinHeight = 31,
             SnapsToDevicePixels = true
         };
     }

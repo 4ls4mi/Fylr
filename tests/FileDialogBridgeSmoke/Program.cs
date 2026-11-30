@@ -66,11 +66,8 @@ internal static class Program
             try
             {
                 Wait(() => (window = FindWindowW("#32770", title)) != IntPtr.Zero, name + ": native dialog was not shown.");
-                if (mode != "ordinary")
-                {
-                    var accept = GetDlgItem(window, 1);
-                    Check(accept != IntPtr.Zero && SetWindowTextW(accept, caption), name + ": could not set test caption.");
-                }
+                var accept = GetDlgItem(window, 1);
+                Check(accept != IntPtr.Zero && SetWindowTextW(accept, caption), name + ": could not set test caption.");
                 SetForegroundWindow(window);
                 var thread = GetWindowThreadProcessId(window, out var owner);
                 Check(owner == process.Id, name + ": wrong dialog owner.");

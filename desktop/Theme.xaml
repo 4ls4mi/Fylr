@@ -1,46 +1,52 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:fylr="clr-namespace:Fylr">
     <CornerRadius x:Key="FylrButtonCornerRadius">6</CornerRadius>
     <Geometry x:Key="HomeDriveOutline">M 2,11 L 5.4,4.6 Q 5.9,3.5 7.2,3.5 L 16.8,3.5 Q 18.1,3.5 18.6,4.6 L 22,11 L 22,16.5 Q 22,18.5 20,18.5 L 4,18.5 Q 2,18.5 2,16.5 Z M 2,11 L 22,11 M 5.4,14.8 L 7.2,14.8 M 8.7,14.8 L 10.5,14.8</Geometry>
-    <SolidColorBrush x:Key="FylrThemeText" Color="#F0ECE4"/>
-    <SolidColorBrush x:Key="FylrThemeWindowFocus" Color="#F0BD78"/>
-    <SolidColorBrush x:Key="FylrThemeButtonHover" Color="#2D3339"/>
-    <SolidColorBrush x:Key="FylrThemeButtonHoverEdge" Color="#D6A15E"/>
-    <SolidColorBrush x:Key="FylrThemeButtonPressed" Color="#51402D"/>
-    <SolidColorBrush x:Key="FylrThemeButtonSelected" Color="#3A3024"/>
-    <SolidColorBrush x:Key="FylrThemeButtonTextHighlight" Color="#F0BD78"/>
-    <SolidColorBrush x:Key="FylrThemeFieldCaret" Color="#F0BD78"/>
-    <SolidColorBrush x:Key="FylrThemeFieldSelection" Color="#51402D"/>
-    <SolidColorBrush x:Key="FylrThemeMenuFill" Color="#20242A"/>
-    <SolidColorBrush x:Key="FylrThemeMenuEdge" Color="#394047"/>
-    <SolidColorBrush x:Key="FylrThemeMenuAccent" Color="#D6A15E"/>
-    <SolidColorBrush x:Key="FylrThemeMenuShortcut" Color="#A6AAA9"/>
-    <SolidColorBrush x:Key="FylrThemeMenuArrow" Color="#A6AAA9"/>
-    <SolidColorBrush x:Key="FylrThemeMenuSeparator" Color="#394047"/>
-    <SolidColorBrush x:Key="FylrThemeTooltipFill" Color="#252A30"/>
-    <SolidColorBrush x:Key="FylrThemeTooltipEdge" Color="#394047"/>
-    <SolidColorBrush x:Key="FylrThemeToggleFill" Color="#252A30"/>
-    <SolidColorBrush x:Key="FylrThemeToggleEdge" Color="#454C53"/>
-    <SolidColorBrush x:Key="FylrThemeToggleKnob" Color="#A6AAA9"/>
-    <SolidColorBrush x:Key="FylrThemeToggleEnabled" Color="#3A3024"/>
-    <SolidColorBrush x:Key="FylrThemeToggleEnabledEdge" Color="#D6A15E"/>
-    <SolidColorBrush x:Key="FylrThemeToggleEnabledKnob" Color="#F0BD78"/>
-    <SolidColorBrush x:Key="FylrThemeToggleHoverEdge" Color="#F0BD78"/>
-    <SolidColorBrush x:Key="FylrThemeScrollThumbEdge" Color="#394047"/>
-    <SolidColorBrush x:Key="FylrThemeScrollThumbHover" Color="#D6A15E"/>
-    <SolidColorBrush x:Key="FylrThemeSidebarDivider" Color="#394047"/>
-    <SolidColorBrush x:Key="FylrThemeSidebarDividerHover" Color="#D6A15E"/>
-    <SolidColorBrush x:Key="FylrThemeSidebarDividerFocus" Color="#F0BD78"/>
-    <SolidColorBrush x:Key="FylrThemeProgressTrackEdge" Color="#394047"/>
-    <Color x:Key="FylrThemeProgressTrackLight">#282D32</Color>
-    <Color x:Key="FylrThemeProgressTrackDark">#171A1E</Color>
-    <Color x:Key="FylrThemeProgressLight">#F0BD78</Color>
-    <Color x:Key="FylrThemeProgressHighlight">#D6A15E</Color>
-    <Color x:Key="FylrThemeProgressDark">#A97942</Color>
-    <Color x:Key="FylrThemeScrollThumbLight">#5D5141</Color>
-    <Color x:Key="FylrThemeScrollThumbDark">#37332D</Color>
-    <SolidColorBrush x:Key="FylrFieldFill" Color="#191D22"/>
-    <SolidColorBrush x:Key="FylrFieldEdge" Color="#394047"/>
-    <SolidColorBrush x:Key="FylrScrollTrack" Color="#171B1F"/>
+    <DropShadowEffect x:Key="FylrWallpaperTextShadow" Color="Black" BlurRadius="2.25" ShadowDepth="1" Direction="270" Opacity=".82"/>
+    <Style TargetType="TextBlock">
+        <Setter Property="Effect" Value="{DynamicResource FylrTextShadow}"/>
+    </Style>
+    <Style TargetType="AccessText">
+        <Setter Property="Effect" Value="{DynamicResource FylrTextShadow}"/>
+    </Style>
+    <SolidColorBrush x:Key="FylrThemeText" Color="#F0EFF8"/>
+    <SolidColorBrush x:Key="FylrThemeWindowFocus" Color="#B795FB"/>
+    <SolidColorBrush x:Key="FylrThemeButtonHover" Color="#503972"/>
+    <SolidColorBrush x:Key="FylrThemeButtonHoverEdge" Color="#9B75D5"/>
+    <SolidColorBrush x:Key="FylrThemeButtonPressed" Color="#634491"/>
+    <SolidColorBrush x:Key="FylrThemeButtonTextHighlight" Color="#F7EAFB"/>
+    <SolidColorBrush x:Key="FylrThemeFieldCaret" Color="#DBBFFF"/>
+    <SolidColorBrush x:Key="FylrThemeFieldSelection" Color="#644590"/>
+    <SolidColorBrush x:Key="FylrThemeMenuFill" Color="#241D35"/>
+    <SolidColorBrush x:Key="FylrThemeMenuEdge" Color="#7FAD94CA"/>
+    <SolidColorBrush x:Key="FylrThemeMenuAccent" Color="#C9AAFF"/>
+    <SolidColorBrush x:Key="FylrThemeMenuShortcut" Color="#A49ABC"/>
+    <SolidColorBrush x:Key="FylrThemeMenuArrow" Color="#CEB4FF"/>
+    <SolidColorBrush x:Key="FylrThemeMenuSeparator" Color="#54BFA5DA"/>
+    <SolidColorBrush x:Key="FylrThemeTooltipFill" Color="#2A233D"/>
+    <SolidColorBrush x:Key="FylrThemeTooltipEdge" Color="#594775"/>
+    <SolidColorBrush x:Key="FylrThemeToggleFill" Color="#383149"/>
+    <SolidColorBrush x:Key="FylrThemeToggleEdge" Color="#5A4D6F"/>
+    <SolidColorBrush x:Key="FylrThemeToggleKnob" Color="#B1A6C3"/>
+    <SolidColorBrush x:Key="FylrThemeToggleEnabled" Color="#66468C"/>
+    <SolidColorBrush x:Key="FylrThemeToggleEnabledEdge" Color="#B190E9"/>
+    <SolidColorBrush x:Key="FylrThemeToggleEnabledKnob" Color="#E7D1FF"/>
+    <SolidColorBrush x:Key="FylrThemeToggleHoverEdge" Color="#BE9CEF"/>
+    <SolidColorBrush x:Key="FylrThemeScrollThumbEdge" Color="#56B19ACD"/>
+    <SolidColorBrush x:Key="FylrThemeScrollThumbHover" Color="#AB8BDF"/>
+    <SolidColorBrush x:Key="FylrThemeSidebarDivider" Color="#459F8ABF"/>
+    <SolidColorBrush x:Key="FylrThemeSidebarDividerHover" Color="#C8BB91FB"/>
+    <SolidColorBrush x:Key="FylrThemeSidebarDividerFocus" Color="#F1BB91FB"/>
+    <SolidColorBrush x:Key="FylrThemeProgressTrackEdge" Color="#677E6A9D"/>
+    <Color x:Key="FylrThemeProgressTrackLight">#70463C5F</Color>
+    <Color x:Key="FylrThemeProgressTrackDark">#45201835</Color>
+    <Color x:Key="FylrThemeProgressLight">#F1DDFF</Color>
+    <Color x:Key="FylrThemeProgressHighlight">#CFACFF</Color>
+    <Color x:Key="FylrThemeProgressDark">#8A59DF</Color>
+    <Color x:Key="FylrThemeScrollThumbLight">#A7D9C1FC</Color>
+    <Color x:Key="FylrThemeScrollThumbDark">#686D5B96</Color>
+    <SolidColorBrush x:Key="FylrFieldFill" Color="#211E35"/>
+    <SolidColorBrush x:Key="FylrFieldEdge" Color="#3A344E"/>
+    <SolidColorBrush x:Key="FylrScrollTrack" Color="#1426203A"/>
     <DataTemplate x:Key="FylrWindowsLocationItem">
         <DockPanel Margin="9,6">
             <TextBlock Text="{Binding Glyph}" FontFamily="Segoe MDL2 Assets" FontSize="15" Effect="{x:Null}"
@@ -133,34 +139,37 @@
                 <ControlTemplate TargetType="Button">
                     <Grid x:Name="Surface" Background="Transparent" SnapsToDevicePixels="True">
                         <Border x:Name="Face" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{DynamicResource FylrButtonCornerRadius}"/>
+                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6"/>
+                        <fylr:NeonChrome x:Name="Lamp" IsHitTestVisible="False" StyleKey="{DynamicResource FylrButtonLightMode}"
+                                         Tone="{DynamicResource FylrButtonLightTone}" Secondary="{DynamicResource FylrButtonLightSecondary}"/>
                         <Border BorderThickness="{TemplateBinding BorderThickness}">
-                            <ContentPresenter x:Name="ButtonContent" Margin="{TemplateBinding Padding}" RecognizesAccessKey="True"
+                            <ContentPresenter x:Name="VividContent" Margin="{TemplateBinding Padding}" RecognizesAccessKey="True"
                                               HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                               VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
                         </Border>
                     </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="fylr:NeonChrome.Signed" Value="True">
-                            <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource FylrThemeMenuEdge}"/>
+                            <Setter TargetName="Lamp" Property="State" Value="Signature"/>
                         </Trigger>
                         <Trigger Property="fylr:NeonChrome.Selected" Value="True">
-                            <Setter TargetName="Face" Property="Background" Value="{DynamicResource FylrThemeButtonSelected}"/>
-                            <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource FylrThemeButtonHoverEdge}"/>
+                            <Setter TargetName="Lamp" Property="State" Value="Selected"/>
                         </Trigger>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Face" Property="Background" Value="{DynamicResource FylrThemeButtonHover}"/>
-                            <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource FylrThemeButtonHoverEdge}"/>
-                            <Setter TargetName="ButtonContent" Property="TextElement.Foreground" Value="{DynamicResource FylrThemeButtonTextHighlight}"/>
+                            <Setter TargetName="Lamp" Property="State" Value="Hover"/>
+                            <Setter TargetName="VividContent" Property="Effect" Value="{DynamicResource FylrButtonLight}"/>
+                            <Setter TargetName="VividContent" Property="TextElement.Foreground" Value="{DynamicResource FylrThemeButtonTextHighlight}"/>
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource FylrThemeWindowFocus}"/>
+                            <Setter TargetName="Lamp" Property="State" Value="Focused"/>
+                            <Setter TargetName="VividContent" Property="TextElement.Foreground" Value="{DynamicResource FylrThemeButtonTextHighlight}"/>
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="Face" Property="Background" Value="{DynamicResource FylrThemeButtonPressed}"/>
+                            <Setter TargetName="Lamp" Property="State" Value="Pressed"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="Surface" Property="Opacity" Value=".42"/>
+                            <Setter TargetName="Lamp" Property="State" Value="Rest"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -188,8 +197,8 @@
             <Setter.Value>
                 <ControlTemplate TargetType="TextBox">
                     <Border Background="{TemplateBinding Background}" CornerRadius="6" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
-                    <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}"
-                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                        <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" Effect="{DynamicResource FylrTextShadow}"
+                                      VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
                     </Border>
                 </ControlTemplate>
             </Setter.Value>
@@ -215,7 +224,7 @@
             <Setter.Value>
                 <ControlTemplate TargetType="ContextMenu">
                     <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                            BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+                            BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="12" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
                         <ScrollViewer x:Name="ContextMenuScroll" CanContentScroll="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                             <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" KeyboardNavigation.TabNavigation="Cycle"/>
                         </ScrollViewer>
@@ -252,7 +261,7 @@
                         </Border>
                         <Popup x:Name="PART_Popup" Placement="Right" PlacementTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}"
                                IsOpen="{TemplateBinding IsSubmenuOpen}" AllowsTransparency="True" Focusable="False" PopupAnimation="Fade">
-                    <Border Background="{DynamicResource FylrThemeMenuFill}" BorderBrush="{DynamicResource FylrThemeMenuEdge}" BorderThickness="1" CornerRadius="8" Padding="6" MinWidth="180" MaxWidth="600">
+                            <Border Background="{DynamicResource FylrThemeMenuFill}" BorderBrush="{DynamicResource FylrThemeMenuEdge}" BorderThickness="1" CornerRadius="12" Padding="6" MinWidth="180" MaxWidth="600">
                                 <ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="530">
                                     <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/>
                                 </ScrollViewer>

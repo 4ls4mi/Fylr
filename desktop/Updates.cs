@@ -110,8 +110,8 @@ sealed partial class FylrWindow
         action.HorizontalAlignment = HorizontalAlignment.Left;
         action.Margin = new Thickness(0, 11, 0, 0);
         action.Padding = Box(12, 6);
-        action.Background = SurfaceBrush(FoundryTheme.Elevated, "#332D2115");
-        action.BorderBrush = ThemeBrush(FoundryTheme.Edge);
+        action.Background = SurfaceBrush("#27233B", "#32282042");
+        action.BorderBrush = ThemeBrush("#64585078");
         options.Children.Add(automatic);
         options.Children.Add(backgroundInstallHelp);
         options.Children.Add(BuildUpdateNotificationChoice());

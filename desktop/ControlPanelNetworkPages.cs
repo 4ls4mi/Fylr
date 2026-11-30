@@ -95,7 +95,7 @@ sealed partial class FylrWindow
         page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         var heading = new DockPanel { Margin = new Thickness(0, 0, 0, 12), LastChildFill = true };
-        var headingIcon = Pill(Glyph("\uE968", 24, ThemeBrush(FoundryTheme.Copper)), CardSurface, 10, new Thickness(12), Edge);
+        var headingIcon = Pill(Glyph("\uE968", 24, ThemeBrush("#78E7E2")), CardSurface, 10, new Thickness(12), Edge);
         headingIcon.Margin = new Thickness(0, 0, 12, 0);
         Put(heading, headingIcon);
         var headingText = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
@@ -339,8 +339,8 @@ sealed partial class FylrWindow
             foreach (var (id, card) in cards)
             {
                 bool selected = string.Equals(id, selectedId, StringComparison.OrdinalIgnoreCase);
-                card.BorderBrush = selected ? ThemeBrush(FoundryTheme.Copper) : card.IsMouseOver ? ThemeBrush("#4A5158") : Edge;
-                card.Background = selected ? ThemeBrush(FoundryTheme.CopperWash) : card.IsMouseOver ? ThemeBrush(FoundryTheme.Hover) : CardSurface;
+                card.BorderBrush = selected ? ThemeBrush("#51E4D1") : card.IsMouseOver ? ThemeBrush("#6BCFEA") : Edge;
+                card.Background = selected ? ThemeBrush("#203A3D") : card.IsMouseOver ? ThemeBrush("#202D38") : CardSurface;
                 card.BorderThickness = new Thickness(selected ? 1.6 : 1);
             }
         }
@@ -357,7 +357,7 @@ sealed partial class FylrWindow
 
             var snapshot = Snapshot(adapter);
             var details = new StackPanel();
-            var icon = Pill(Glyph(AdapterGlyph(adapter), 29, ThemeBrush(FoundryTheme.Copper)), Surface, 11, new Thickness(15), Edge);
+            var icon = Pill(Glyph(AdapterGlyph(adapter), 29, ThemeBrush("#79E7E5")), Surface, 11, new Thickness(15), Edge);
             icon.HorizontalAlignment = HorizontalAlignment.Left;
             icon.Margin = new Thickness(0, 0, 0, 12);
             details.Children.Add(icon);
@@ -366,7 +366,7 @@ sealed partial class FylrWindow
             description.TextWrapping = TextWrapping.Wrap;
             description.Margin = new Thickness(0, 3, 0, 8);
             details.Children.Add(description);
-            var statusColor = adapter.OperationalStatus == OperationalStatus.Up ? FoundryTheme.Green : FoundryTheme.Muted;
+            var statusColor = adapter.OperationalStatus == OperationalStatus.Up ? "#35D6A0" : "#A3A7B3";
             var status = Pill(Text(snapshot.Status, 11, ThemeBrush(statusColor), FontWeights.SemiBold), Surface, 7, new Thickness(9, 5, 9, 5), ThemeBrush(statusColor));
             status.HorizontalAlignment = HorizontalAlignment.Left;
             status.Margin = new Thickness(0, 0, 0, 12);
@@ -407,10 +407,10 @@ sealed partial class FylrWindow
                 var snapshot = Snapshot(adapter);
                 var content = new StackPanel();
                 var top = new DockPanel { LastChildFill = true };
-                var icon = Pill(Glyph(AdapterGlyph(adapter), 24, ThemeBrush(FoundryTheme.Copper)), Surface, 10, new Thickness(11), Edge);
+                var icon = Pill(Glyph(AdapterGlyph(adapter), 24, ThemeBrush("#7DE8E5")), Surface, 10, new Thickness(11), Edge);
                 icon.Margin = new Thickness(0, 0, 10, 0);
                 Put(top, icon);
-                var statusColor = adapter.OperationalStatus == OperationalStatus.Up ? FoundryTheme.Green : FoundryTheme.Muted;
+                var statusColor = adapter.OperationalStatus == OperationalStatus.Up ? "#35D6A0" : "#A3A7B3";
                 var statusText = Text(snapshot.Status, 10, ThemeBrush(statusColor), FontWeights.SemiBold);
                 DockPanel.SetDock(statusText, Dock.Right);
                 top.Children.Add(statusText);
@@ -690,13 +690,13 @@ sealed partial class FylrWindow
         {
             Content = content, HorizontalContentAlignment = HorizontalAlignment.Left,
             Padding = new Thickness(11, 8, 12, 8), Margin = new Thickness(0, 0, 0, 6),
-            Background = SurfaceBrush(FoundryTheme.Elevated, "#332D2115"), BorderBrush = ThemeBrush(FoundryTheme.Edge),
+            Background = SurfaceBrush("#25233A", "#54312A48"), BorderBrush = ThemeBrush("#568391A8"),
             BorderThickness = new Thickness(1), Foreground = Ink
         };
         AutomationProperties.SetName(button, title);
         button.Click += (_, _) => Navigate(AppletLocation(canonical));
-        button.MouseEnter += (_, _) => { button.Background = SurfaceBrush(FoundryTheme.Hover, "#403B3023"); button.BorderBrush = ThemeBrush(FoundryTheme.Copper); };
-        button.MouseLeave += (_, _) => { button.Background = SurfaceBrush(FoundryTheme.Elevated, "#332D2115"); button.BorderBrush = ThemeBrush(FoundryTheme.Edge); };
+        button.MouseEnter += (_, _) => { button.Background = SurfaceBrush("#332B4A", "#74564B7D"); button.BorderBrush = ThemeBrush("#8D93BDFF"); };
+        button.MouseLeave += (_, _) => { button.Background = SurfaceBrush("#25233A", "#54312A48"); button.BorderBrush = ThemeBrush("#568391A8"); };
         VividMotion.DecorateIcon(button, icon);
         return button;
     }

@@ -122,8 +122,8 @@ sealed partial class FylrWindow
             if (Math.Abs(end.X - gesture.Origin.X) < SystemParameters.MinimumHorizontalDragDistance &&
                 Math.Abs(end.Y - gesture.Origin.Y) < SystemParameters.MinimumVerticalDragDistance) return;
             gesture.Dragging = true;
-            selectionRectangle.Background = ColoredWash(ThemeBrush(FoundryTheme.Copper), 42);
-            selectionRectangle.BorderBrush = ColoredWash(ThemeBrush(FoundryTheme.CopperBright), 190);
+            selectionRectangle.Background = ColoredWash(Violet, 46);
+            selectionRectangle.BorderBrush = ColoredWash(Violet, 175);
             selectionRectangle.Visibility = Visibility.Visible;
             selectionScrollTimer.Start();
         }

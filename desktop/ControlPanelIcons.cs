@@ -10,6 +10,18 @@ internal static class ControlPanelIcons
 {
     const string MicrosoftPrefix = "Microsoft.";
     static readonly RectangleGeometry Tile = new(new Rect(.75, .75, 30.5, 30.5), 8, 8);
+    static readonly (string Fill, string Rim, string Main, string Detail)[] IconColors =
+    [
+        ("#322056", "#8B5DE6", "#CAAAFF", "#FAE6FF"),
+        ("#123947", "#258990", "#60E7DB", "#E0FFFD"),
+        ("#422445", "#BB5E96", "#FF9BCA", "#FFE3EF"),
+        ("#44302B", "#BA7250", "#FFB579", "#FFEFD3"),
+        ("#24355C", "#527ED8", "#90C8FF", "#DAEDFF"),
+        ("#263B2B", "#579D69", "#A0EAA9", "#E9FFE7"),
+        ("#432637", "#C15D73", "#FF97A8", "#FFDFE7"),
+        ("#433825", "#B5974D", "#F8D982", "#FFF8E0")
+    ];
+
     // Each symbol is drawn specifically for Fylr on the same 32-point canvas. The second path adds identifying details.
     static readonly Dictionary<string, (string Outline, string Detail)> Symbols = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -38,8 +50,8 @@ internal static class ControlPanelIcons
             "M 7,8 H 25 V 24 H 7 Z M 7,13 H 25 M 13,13 V 24",
             "M 10,10 H 11 M 14,10 H 15 M 16,17 H 21 M 16,20 H 23"),
         ["Fylr.RecycleBin"] = (
-            "M 8,11 H 24 M 10,11 L 11.5,25 H 20.5 L 22,11 M 13,9 V 7 H 19 V 9 M 8,8 L 5.5,10 M 24,8 L 26.5,10",
-            "M 10,7 A 8,8 0 0 1 21,6 M 21,6 L 19,4 M 21,6 L 19,8 M 22,24 A 8,8 0 0 1 11,25 M 11,25 L 13,23 M 11,25 L 13,27"),
+            "M 7,10 H 25 M 10,10 L 11.5,25 H 20.5 L 22,10 M 13,9 V 7 H 19 V 9",
+            "M 14,14 V 21 M 18,14 V 21"),
         ["ControlPanel"] = (
             "M 7,8 H 25 V 25 H 7 Z M 10,13 H 22 M 10,20 H 22",
             "M 14,11 V 15 M 19,18 V 22"),
@@ -209,12 +221,16 @@ internal static class ControlPanelIcons
         var symbol = Symbols[id];
         var outline = Geometry.Parse(symbol.Outline);
         var detail = Geometry.Parse(symbol.Detail);
+        var neon = new SolidColorBrush(main);
+        var reflected = new LinearGradientBrush(Colors.White, secondary, 80);
+        var halo = new SolidColorBrush(Color.FromArgb(52, main.R, main.G, main.B));
         var drawing = new DrawingGroup();
         using (var dc = drawing.Open())
         {
             dc.DrawRectangle(Brushes.Transparent, null, new Rect(3, 3, 26, 26));
-            dc.DrawGeometry(null, Stroke(Ink(main, .96), 1.8), outline);
-            dc.DrawGeometry(null, Stroke(Ink(secondary, .92), 1.25), detail);
+            dc.DrawGeometry(null, Stroke(halo, 5.8), outline);
+            dc.DrawGeometry(null, Stroke(neon, 2), outline);
+            dc.DrawGeometry(null, Stroke(reflected, 1.7), detail);
         }
         drawing.Freeze();
         var image = new DrawingImage(drawing);
@@ -227,10 +243,13 @@ internal static class ControlPanelIcons
     internal static ImageSource CreateVariant(string appletId, string paletteKey)
     {
         var highContrast = SystemParameters.HighContrast;
-        var fill = highContrast ? SystemColors.WindowBrush : ThemeColors.IconBrush(FoundryTheme.Elevated, FoundryTheme.Elevated);
-        var rim = highContrast ? SystemColors.WindowTextBrush : ThemeColors.IconBrush(FoundryTheme.Edge, FoundryTheme.Edge);
-        var outline = highContrast ? SystemColors.WindowTextBrush : ThemeColors.IconBrush(FoundryTheme.Copper, FoundryTheme.Copper);
-        var detail = highContrast ? SystemColors.WindowTextBrush : ThemeColors.IconBrush(FoundryTheme.Text, FoundryTheme.Text);
+        uint hash = 2166136261u;
+        foreach (var character in paletteKey) hash = unchecked((hash ^ char.ToUpperInvariant(character)) * 16777619u);
+        var palette = IconColors[hash % (uint)IconColors.Length];
+        var fill = highContrast ? SystemColors.WindowBrush : ThemeColors.IconBrush("#342B49", palette.Fill);
+        var rim = highContrast ? SystemColors.WindowTextBrush : ThemeColors.IconBrush("#584872", palette.Rim);
+        var outline = highContrast ? SystemColors.WindowTextBrush : ThemeColors.IconBrush("#CDADFF", palette.Main);
+        var detail = highContrast ? SystemColors.WindowTextBrush : ThemeColors.IconBrush("#F0E9FB", palette.Detail);
 
         var drawing = new DrawingGroup();
         drawing.Children.Add(new GeometryDrawing(fill, Stroke(rim, 1), Tile));
@@ -260,13 +279,6 @@ internal static class ControlPanelIcons
         EndLineCap = PenLineCap.Round,
         LineJoin = PenLineJoin.Round
     };
-
-    static SolidColorBrush Ink(Color color, double opacity)
-    {
-        var brush = new SolidColorBrush(color) { Opacity = opacity };
-        brush.Freeze();
-        return brush;
-    }
 
     static string AppletInitials(string name)
     {

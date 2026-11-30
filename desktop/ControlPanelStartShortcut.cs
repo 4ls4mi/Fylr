@@ -22,13 +22,6 @@ namespace Fylr
         const string RecycleBinDescription = "Recycle Bin in Fylr";
         const string RecycleBinClassId = "{645FF040-5081-101B-9F08-00AA002F954E}";
         const string RecycleBinBackupKey = @"Software\Fylr\DesktopRecycleBin";
-        const string RecycleBinOpenPath = @"CLSID\{645FF040-5081-101B-9F08-00AA002F954E}\shell\open";
-        const string RecycleBinOpenCommandPath = RecycleBinOpenPath + @"\command";
-        const string RecycleBinOpenStatePath = @"Software\Fylr\DesktopRecycleBinOpen";
-        const string RecycleBinOpenStateLauncher = "Launcher";
-        const string RecycleBinOpenDelegateExecute = "DelegateExecute";
-        const int ShellAssociationsChanged = 0x08000000;
-        const uint ShellItemIdList = 0;
         static readonly string[] RecycleBinIconBranches = new string[]
         {
             @"Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel",
@@ -212,131 +205,6 @@ namespace Fylr
                     RefreshDesktop();
                 }
             });
-        }
-
-        internal static void SetDesktopRecycleBinOpenInFylr(string launcher, bool enabled)
-        {
-            ChangeShortcuts(() =>
-            {
-                using (var classes = enabled
-                    ? Registry.CurrentUser.CreateSubKey(@"Software\Classes")
-                    : Registry.CurrentUser.OpenSubKey(@"Software\Classes", true))
-                {
-                    if (classes != null)
-                    {
-                        if (enabled) RedirectRecycleBinOpen(classes, launcher);
-                        else RestoreRecycleBinOpen(classes, launcher);
-                    }
-                    else if (enabled) throw new IOException("Windows could not open the current user's shell registrations.");
-                }
-                SHChangeNotify(ShellAssociationsChanged, ShellItemIdList, IntPtr.Zero, IntPtr.Zero);
-            });
-        }
-
-        static void RedirectRecycleBinOpen(RegistryKey classes, string launcher)
-        {
-            if (!File.Exists(launcher)) throw new IOException("Windows could not find the installed Fylr launcher.");
-            var commandLine = RecycleBinOpenCommand(launcher);
-            var previousLauncher = "";
-            using (var state = Registry.CurrentUser.OpenSubKey(RecycleBinOpenStatePath))
-                previousLauncher = state == null ? "" : state.GetValue(RecycleBinOpenStateLauncher) as string ?? "";
-
-            using (var command = classes.OpenSubKey(RecycleBinOpenCommandPath, true))
-            {
-                var current = command == null ? null : command.GetValue("", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
-                var delegateExecute = command == null ? null : command.GetValue(RecycleBinOpenDelegateExecute, null,
-                    RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
-                var previousCommand = previousLauncher.Length == 0 ? null : RecycleBinOpenCommand(previousLauncher);
-                var ownedCommand = current != null &&
-                    (string.Equals(current, commandLine, StringComparison.Ordinal) ||
-                     string.Equals(current, previousCommand, StringComparison.Ordinal));
-                if (ownedCommand && (delegateExecute == null || delegateExecute.Length == 0))
-                {
-                    using (var writable = classes.CreateSubKey(RecycleBinOpenCommandPath))
-                    {
-                        if (writable == null) throw new IOException("Windows could not update the Recycle Bin Open command.");
-                        writable.SetValue("", commandLine, RegistryValueKind.String);
-                        writable.SetValue(RecycleBinOpenDelegateExecute, "", RegistryValueKind.String);
-                    }
-                    SaveRecycleBinOpenOwner(launcher);
-                    return;
-                }
-                if (previousLauncher.Length > 0)
-                {
-                    if (command != null && (command.ValueCount != 0 || command.SubKeyCount != 0))
-                        throw new IOException("A different Recycle Bin Open command is active. Fylr left it unchanged.");
-                }
-                if (command != null && (command.ValueCount != 0 || command.SubKeyCount != 0))
-                    throw new IOException("A per-user Recycle Bin Open command already exists. Fylr left it unchanged.");
-            }
-
-            using (var command = classes.CreateSubKey(RecycleBinOpenCommandPath))
-            {
-                if (command == null) throw new IOException("Windows could not register the Recycle Bin Open command.");
-                command.SetValue("", commandLine, RegistryValueKind.String);
-                command.SetValue(RecycleBinOpenDelegateExecute, "", RegistryValueKind.String);
-            }
-            SaveRecycleBinOpenOwner(launcher);
-        }
-
-        static void RestoreRecycleBinOpen(RegistryKey classes, string launcher)
-        {
-            var owner = "";
-            using (var state = Registry.CurrentUser.OpenSubKey(RecycleBinOpenStatePath))
-                owner = state == null ? "" : state.GetValue(RecycleBinOpenStateLauncher) as string ?? "";
-            if (!string.Equals(owner, launcher, StringComparison.OrdinalIgnoreCase)) return;
-
-            using (var command = classes.OpenSubKey(RecycleBinOpenCommandPath, true))
-            {
-                if (command != null)
-                {
-                    if (string.Equals(command.GetValue("", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string,
-                        RecycleBinOpenCommand(owner), StringComparison.Ordinal)) command.DeleteValue("", false);
-                    if (string.Equals(command.GetValue(RecycleBinOpenDelegateExecute, null,
-                        RegistryValueOptions.DoNotExpandEnvironmentNames) as string, "", StringComparison.Ordinal))
-                        command.DeleteValue(RecycleBinOpenDelegateExecute, false);
-                }
-            }
-            using (var root = Registry.CurrentUser.OpenSubKey(@"Software\Fylr", true))
-                if (root != null) root.DeleteSubKeyTree("DesktopRecycleBinOpen", false);
-            PruneRecycleBinOpenBranch(classes);
-        }
-
-        static void SaveRecycleBinOpenOwner(string launcher)
-        {
-            using (var state = Registry.CurrentUser.CreateSubKey(RecycleBinOpenStatePath))
-            {
-                if (state == null) throw new IOException("Fylr could not save ownership of the Recycle Bin Open command.");
-                state.SetValue(RecycleBinOpenStateLauncher, launcher, RegistryValueKind.String);
-            }
-        }
-
-        static string RecycleBinOpenCommand(string launcher)
-        {
-            return "\"" + launcher + "\" " + RecycleBinArguments;
-        }
-
-        static void PruneRecycleBinOpenBranch(RegistryKey classes)
-        {
-            foreach (var path in new[]
-            {
-                RecycleBinOpenCommandPath,
-                RecycleBinOpenPath,
-                @"CLSID\{645FF040-5081-101B-9F08-00AA002F954E}\shell",
-                @"CLSID\{645FF040-5081-101B-9F08-00AA002F954E}"
-            })
-                if (!DeleteEmptyKey(classes, path)) return;
-        }
-
-        static bool DeleteEmptyKey(RegistryKey root, string path)
-        {
-            using (var key = root.OpenSubKey(path))
-            {
-                if (key == null) return true;
-                if (key.SubKeyCount != 0 || key.ValueCount != 0) return false;
-            }
-            root.DeleteSubKey(path, false);
-            return true;
         }
 
         static void EnsureRecycleBinBackup(string launcher, string dataDirectory)
@@ -796,8 +664,5 @@ namespace Fylr
 
         [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
         static extern void SHChangeNotify(uint eventId, uint flags, string path, IntPtr unused);
-
-        [DllImport("shell32.dll", ExactSpelling = true)]
-        static extern void SHChangeNotify(uint eventId, uint flags, IntPtr item1, IntPtr item2);
     }
 }

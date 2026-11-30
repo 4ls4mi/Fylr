@@ -100,7 +100,7 @@ sealed partial class FylrWindow
         var icons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         icons.Children.Add(new TextBlock
         {
-            Text = "\uE8B7", FontFamily = IconFont, FontSize = 14, Foreground = ThemeBrush(FoundryTheme.Copper),
+            Text = "\uE8B7", FontFamily = IconFont, FontSize = 14, Foreground = ThemeBrush("#70D1C1"),
             VerticalAlignment = VerticalAlignment.Center
         });
         icons.Children.Add(new TextBlock

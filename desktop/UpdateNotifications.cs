@@ -181,10 +181,10 @@ sealed partial class FylrWindow
         view.HorizontalAlignment = HorizontalAlignment.Left;
         view.Margin = new Thickness(0, 8, 0, 0);
         view.Padding = Box(12, 6);
-        view.Background = ThemeBrush(FoundryTheme.CopperWash);
+        view.Background = ThemeBrush("#493467");
         content.Children.Add(view);
 
-        var card = Pill(content, ThemeBrush(FoundryTheme.Elevated), 10, new Thickness(14, 8, 10, 12), ThemeBrush(FoundryTheme.Edge));
+        var card = Pill(content, ThemeBrush("#1F1B32"), 10, new Thickness(14, 8, 10, 12), Violet);
         card.MaxWidth = 340;
         card.HorizontalAlignment = HorizontalAlignment.Right;
         card.VerticalAlignment = VerticalAlignment.Top;
@@ -230,7 +230,7 @@ sealed partial class FylrWindow
         var dialog = new Window
         {
             Owner = owner, Title = "Fylr Updates", Icon = owner.Icon, FontFamily = owner.FontFamily, Foreground = Ink,
-            Background = ThemeBrush(FoundryTheme.Background), Width = 500, Height = 370, MinWidth = 380, MinHeight = 285,
+            Background = ThemeBrush("#1F1B32"), Width = 500, Height = 370, MinWidth = 380, MinHeight = 285,
             ShowActivated = activate, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
         var content = new DockPanel { Margin = new Thickness(20) };
@@ -261,7 +261,7 @@ sealed partial class FylrWindow
         var action = ButtonFor("Check for updates", () => _ = RunUpdateAction());
         action.Margin = new Thickness(8, 0, 0, 0);
         action.Padding = Box(12, 6);
-        action.Background = ThemeBrush(FoundryTheme.CopperWash);
+        action.Background = ThemeBrush("#493467");
         buttons.Children.Add(action);
         footer.Children.Add(buttons);
         Put(content, footer, Dock.Bottom);

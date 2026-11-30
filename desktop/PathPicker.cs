@@ -8,9 +8,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Input;
-using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 
@@ -84,7 +82,6 @@ sealed partial class FylrWindow
         string? folder = null;
         string[]? result = null;
         var useWindowsPicker = false;
-        var selectionEnabled = !saving && !chooseFolder;
         var selectedView = prefs.Layouts.TryGetValue("folders", out var savedView) && Views.Contains(savedView) ? savedView : "Details";
         FileEntry[] entries = [];
         ObservableCollection<FileEntry> displayed = [];
@@ -144,118 +141,15 @@ sealed partial class FylrWindow
 
         var items = new PickerListBox(PickerFileTileVisual)
         {
-            Foreground = Ink, Background = Brushes.Transparent, BorderThickness = new Thickness(0),
+            Foreground = Ink, Background = Clear, BorderThickness = new Thickness(0),
             HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(0),
-            SelectionMode = selectionEnabled ? SelectionMode.Extended : SelectionMode.Single
+            SelectionMode = allowMultiple ? SelectionMode.Extended : SelectionMode.Single
         };
         items.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(ViewportScrolled));
         items.SizeChanged += (_, _) => ViewportChanged();
         items.IsVisibleChanged += (_, _) => ViewportChanged();
         AutomationProperties.SetName(items, chooseFolder ? "Folders" : "Files and folders");
         AutomationProperties.SetAutomationId(items, "FylrPickerItems");
-        var dragSurface = new Grid { ClipToBounds = true, Background = Brushes.Transparent };
-        var dragLayer = new Canvas { IsHitTestVisible = false, ClipToBounds = true };
-        var dragRectangle = new Border
-        {
-            BorderThickness = new Thickness(1), Visibility = Visibility.Collapsed,
-            Background = ColoredWash(ThemeBrush(FoundryTheme.Copper), 42),
-            BorderBrush = ColoredWash(ThemeBrush(FoundryTheme.CopperBright), 190)
-        };
-        dragLayer.Children.Add(dragRectangle);
-        dragSurface.Children.Add(items);
-        dragSurface.Children.Add(dragLayer);
-        var pickerDragStart = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        ScrollContentPresenter? dragViewport = null;
-        Point dragOrigin = default;
-        bool dragging = false;
-        bool dragThresholdReached = false;
-        ScrollContentPresenter? PickerViewport()
-        {
-            items.ApplyTemplate();
-            return FindPresenter(items);
-
-            static ScrollContentPresenter? FindPresenter(DependencyObject root)
-            {
-                if (root is ScrollContentPresenter presenter) return presenter;
-                for (var index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
-                    if (FindPresenter(VisualTreeHelper.GetChild(root, index)) is { } found) return found;
-                return null;
-            }
-        }
-        void ApplyPickerSelection(IEnumerable<string> paths)
-        {
-            var selectedPaths = new HashSet<string>(paths, StringComparer.OrdinalIgnoreCase);
-            items.UnselectAll();
-            foreach (var entry in displayed.Where(entry => selectedPaths.Contains(entry.Path))) items.SelectedItems.Add(entry);
-        }
-        void UpdatePickerDrag(Point point)
-        {
-            if (!dragging || dragViewport == null) return;
-            point = new Point(Math.Clamp(point.X, 0, dragViewport.ActualWidth), Math.Clamp(point.Y, 0, dragViewport.ActualHeight));
-            var bounds = new Rect(dragOrigin, point);
-            var visible = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var entry in displayed)
-            {
-                if (items.ItemContainerGenerator.ContainerFromItem(entry) is not ListBoxItem row || !row.IsVisible) continue;
-                var itemBounds = row.TransformToAncestor(dragViewport).TransformBounds(new Rect(row.RenderSize));
-                if (bounds.IntersectsWith(itemBounds)) visible.Add(entry.Path);
-            }
-            var modifiers = Keyboard.Modifiers & SelectionModifiers;
-            if (modifiers.HasFlag(ModifierKeys.Control)) visible.SymmetricExceptWith(pickerDragStart);
-            else if (modifiers.HasFlag(ModifierKeys.Shift)) visible.UnionWith(pickerDragStart);
-            ApplyPickerSelection(visible);
-            var marker = dragViewport.TransformToAncestor(dragSurface).TransformBounds(bounds);
-            Canvas.SetLeft(dragRectangle, marker.Left);
-            Canvas.SetTop(dragRectangle, marker.Top);
-            dragRectangle.Width = Math.Max(1, marker.Width);
-            dragRectangle.Height = Math.Max(1, marker.Height);
-        }
-        void EndPickerDrag()
-        {
-            dragging = false;
-            dragThresholdReached = false;
-            dragRectangle.Visibility = Visibility.Collapsed;
-            if (dragSurface.IsMouseCaptured) dragSurface.ReleaseMouseCapture();
-            dragViewport = null;
-        }
-        dragSurface.PreviewMouseLeftButtonDown += (_, args) =>
-        {
-            if (!selectionEnabled || args.ClickCount != 1 || PickerViewport() is not { } viewport ||
-                ItemsControl.ContainerFromElement(items, args.OriginalSource as DependencyObject) is ListBoxItem) return;
-            var point = args.GetPosition(viewport);
-            if (!new Rect(viewport.RenderSize).Contains(point) || !dragSurface.CaptureMouse()) return;
-            pickerDragStart.Clear();
-            pickerDragStart.UnionWith(items.SelectedItems.OfType<FileEntry>().Select(entry => entry.Path));
-            dragViewport = viewport;
-            dragOrigin = point;
-            dragging = true;
-            Keyboard.Focus(items);
-            args.Handled = true;
-        };
-        dragSurface.PreviewMouseMove += (_, args) =>
-        {
-            if (!dragging || dragViewport == null) return;
-            if (args.LeftButton != MouseButtonState.Pressed) { EndPickerDrag(); return; }
-            var point = args.GetPosition(dragViewport);
-            if (!dragThresholdReached)
-            {
-                if (Math.Abs(point.X - dragOrigin.X) < SystemParameters.MinimumHorizontalDragDistance &&
-                    Math.Abs(point.Y - dragOrigin.Y) < SystemParameters.MinimumVerticalDragDistance) return;
-                dragThresholdReached = true;
-                dragRectangle.Visibility = Visibility.Visible;
-            }
-            UpdatePickerDrag(point);
-            args.Handled = true;
-        };
-        dragSurface.PreviewMouseLeftButtonUp += (_, args) =>
-        {
-            if (!dragging) return;
-            var completedDrag = dragThresholdReached;
-            if (completedDrag) UpdatePickerDrag(args.GetPosition(dragViewport!));
-            EndPickerDrag();
-            args.Handled = completedDrag;
-        };
-        dragSurface.LostMouseCapture += (_, _) => { if (dragging) EndPickerDrag(); };
         var list = new DockPanel { Margin = new Thickness(10, 11, 14, 0) };
         var headings = FileDetailsHeading(sortable: false);
         Put(list, headings, Dock.Top);
@@ -270,7 +164,7 @@ sealed partial class FylrWindow
         more.HorizontalAlignment = HorizontalAlignment.Center;
         more.Visibility = Visibility.Collapsed;
         Put(list, more, Dock.Bottom);
-        Put(list, dragSurface);
+        Put(list, items);
 
         var dialog = PickerWindow(title, content, 780, 550, owner ?? (saving || externalOwner.HasValue ? null : this),
             nativeOwner: externalOwner.GetValueOrDefault());
@@ -322,7 +216,7 @@ sealed partial class FylrWindow
         Put(navigation, up);
         locationMenuButton = PickerAction("\uE8B7", "Browse locations", () => { });
         var locationGlyphs = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        locationGlyphs.Children.Add(Glyph("\uE8B7", 14, ThemeBrush(FoundryTheme.Copper)));
+        locationGlyphs.Children.Add(Glyph("\uE8B7", 14, ThemeBrush("#70D1C1")));
         locationGlyphs.Children.Add(Glyph("\uE70D", 8, Muted));
         locationMenuButton.Content = locationGlyphs;
         locationMenuButton.Width = 42;
@@ -352,7 +246,7 @@ sealed partial class FylrWindow
         confirm.Click += (_, _) => OpenPath(navigateOnly: false);
         if (chooseFolder || saving)
         {
-            newFolder = PickerAction("\uE8F4", "New folder", () => CreatePickerItem(dialog, folder, true, child => _ = Browse(child)));
+            newFolder = PickerAction("\uE8F4", "New folder", () => CreatePickerFolder(dialog, folder, child => _ = Browse(child)));
             newFolder.IsEnabled = false;
             Put(footer, newFolder);
         }
@@ -399,26 +293,25 @@ sealed partial class FylrWindow
         }
         path.LostKeyboardFocus += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Background,
             new Action(() => { if (!path.IsKeyboardFocusWithin) RefreshPickerBreadcrumbs(); }));
-        var backgroundMenu = AcrylicMenu();
-        backgroundMenu.Opened += (_, _) =>
+        items.ContextMenu = AcrylicMenu();
+        items.ContextMenu.Opened += (_, _) =>
         {
-            backgroundMenu.Items.Clear();
-            var create = MenuEntry("New");
-            create.Items.Add(MenuAction("Folder", () => CreatePickerItem(dialog, folder, true, child => _ = Browse(child)), "Ctrl+Shift+N", "\uE8F4"));
-            create.Items.Add(MenuAction("Text document", () => CreatePickerItem(dialog, folder, false, _createdPath => { _ = Browse(folder); }), null, "\uE7C3"));
+            var menu = items.ContextMenu!;
+            menu.Items.Clear();
+            var create = MenuAction("New folder", () => CreatePickerFolder(dialog, folder, child => _ = Browse(child)), null, "\uE8F4");
             create.IsEnabled = folder != null;
-            backgroundMenu.Items.Add(create);
-            var paste = MenuAction("Paste", () => { if (folder != null) { Paste(folder); _ = Browse(folder); } }, "Ctrl+V", "\uE77F");
+            menu.Items.Add(create);
+            var paste = MenuAction("Paste", () => { if (folder != null) Paste(folder); }, "Ctrl+V", "\uE77F");
             paste.IsEnabled = folder != null && HasFileClipboard();
-            backgroundMenu.Items.Add(paste);
-            backgroundMenu.Items.Add(new Separator());
+            menu.Items.Add(paste);
+            menu.Items.Add(new Separator());
             var selectAll = MenuAction("Select all", items.SelectAll, "Ctrl+A", "\uE8B3");
             selectAll.IsEnabled = displayed.Count > 0;
-            backgroundMenu.Items.Add(selectAll);
+            menu.Items.Add(selectAll);
             var sort = MenuEntry("Sort by");
             foreach (var value in new[] { "Name", "Modified", "Size", "Type" })
                 sort.Items.Add(CheckedMenu(value, prefs.Sort == value, () => { prefs.Sort = value; Save(); _ = Browse(folder); }));
-            backgroundMenu.Items.Add(sort);
+            menu.Items.Add(sort);
             var view = MenuEntry("View");
             foreach (var value in Views)
                 view.Items.Add(CheckedMenu(value, selectedView == value, () =>
@@ -427,52 +320,12 @@ sealed partial class FylrWindow
                     UpdateViewMenu();
                     ShowEntries(items.SelectedItems.OfType<FileEntry>().ToArray());
                 }));
-            backgroundMenu.Items.Add(view);
-            backgroundMenu.Items.Add(new Separator());
+            menu.Items.Add(view);
+            menu.Items.Add(new Separator());
             var copyPath = MenuAction("Copy folder path", () => { if (folder != null) CopyText(folder); }, null, "\uE8C8");
             copyPath.IsEnabled = folder != null;
-            backgroundMenu.Items.Add(copyPath);
-            var terminal = MenuAction("Open in Terminal", () => { if (folder != null) OpenTerminal(folder); }, null, "\uE756");
-            terminal.IsEnabled = folder != null;
-            backgroundMenu.Items.Add(terminal);
-            var properties = MenuAction("Open Windows Properties", () => { if (folder != null) ShellExecute(folder, "properties"); }, null, "\uE946");
-            properties.IsEnabled = folder != null;
-            backgroundMenu.Items.Add(properties);
-            backgroundMenu.Items.Add(new Separator());
-            backgroundMenu.Items.Add(MenuAction("Refresh", () => _ = Browse(folder), "F5", "\uE72C"));
-        };
-        dragSurface.ContextMenu = backgroundMenu;
-        dragSurface.PreviewMouseRightButtonUp += (_, args) =>
-        {
-            if (args.OriginalSource is DependencyObject target &&
-                ItemsControl.ContainerFromElement(items, target) is ListBoxItem) return;
-            backgroundMenu.PlacementTarget = dragSurface;
-            backgroundMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
-            backgroundMenu.IsOpen = true;
-            args.Handled = true;
-        };
-        items.ContextMenuOpening += (_, args) =>
-        {
-            if (args.OriginalSource is DependencyObject target &&
-                ItemsControl.ContainerFromElement(items, target) is ListBoxItem)
-                args.Handled = true;
-        };
-        items.PreviewMouseRightButtonUp += (_, args) =>
-        {
-            if (args.OriginalSource is not DependencyObject target ||
-                ItemsControl.ContainerFromElement(items, target) is not ListBoxItem row ||
-                items.ItemContainerGenerator.ItemFromContainer(row) is not FileEntry entry) return;
-            if (!items.SelectedItems.Contains(entry))
-            {
-                items.UnselectAll();
-                items.SelectedItem = entry;
-            }
-            var menu = ItemMenu(entry.Path,
-                selectedPaths: _ => items.SelectedItems.OfType<FileEntry>().Select(selected => selected.Path).ToArray(),
-                openAction: _ => Activate(entry), shellOwner: dialog, refreshPicker: () => _ = Browse(folder));
-            menu.PlacementTarget = row;
-            menu.IsOpen = true;
-            args.Handled = true;
+            menu.Items.Add(copyPath);
+            menu.Items.Add(MenuAction("Refresh", () => _ = Browse(folder), "F5", "\uE72C"));
         };
 
         var pickerBody = new Grid { Margin = new Thickness(8, 8, 0, 0) };
@@ -765,7 +618,7 @@ sealed partial class FylrWindow
             items.ItemsSource = displayed;
             if (selected is { Length: > 0 })
             {
-                if (selectionEnabled)
+                if (allowMultiple)
                     foreach (var entry in selected) items.SelectedItems.Add(entry);
                 else items.SelectedItem = selected[0];
                 items.ScrollIntoView(selected[0]);
@@ -930,37 +783,31 @@ sealed partial class FylrWindow
         return SortEntries(entries, sort).ToArray();
     }
 
-    void CreatePickerItem(Window owner, string? parent, bool createFolder, Action<string> created)
+    void CreatePickerFolder(Window owner, string? parent, Action<string> created)
     {
         if (parent == null) return;
         var content = new StackPanel { Margin = new Thickness(16) };
-        var name = PickerField(createFolder ? "New folder name" : "New text document name",
-            createFolder ? "New folder" : "New document.txt");
+        var name = PickerField("New folder name");
         content.Children.Add(name);
         var message = Text("", 12, Muted);
         message.TextWrapping = TextWrapping.Wrap;
         content.Children.Add(message);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0) };
         content.Children.Add(buttons);
-        var dialog = PickerWindow(createFolder ? "New folder" : "New text document", content, 400, 192, owner, resizable: false);
+        var dialog = PickerWindow("New folder", content, 400, 192, owner, resizable: false);
         var cancel = PickerAction("\uE711", "Cancel", () => dialog.DialogResult = false);
         cancel.IsCancel = true;
         cancel.Margin = new Thickness(0, 0, 7, 0);
         buttons.Children.Add(cancel);
-        var create = PickerAction(createFolder ? "\uE8F4" : "\uE7C3", createFolder ? "Create folder" : "Create document", () =>
+        var create = PickerAction("\uE8F4", "Create folder", () =>
         {
             var value = name.Text.Trim();
-            if (value.Length == 0 || !ValidName(value)) { message.Text = "Enter a valid name."; return; }
-            if (!createFolder && !Path.HasExtension(value)) value += ".txt";
+            if (value.Length == 0 || !ValidName(value)) { message.Text = "Enter a valid folder name."; return; }
             try
             {
                 var target = Path.Combine(parent, value);
                 if (Path.Exists(target)) { message.Text = "An item already has that name."; return; }
-                if (createFolder) Directory.CreateDirectory(target);
-                else
-                {
-                    using var document = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-                }
+                Directory.CreateDirectory(target);
                 dialog.DialogResult = true;
                 created(target);
             }
