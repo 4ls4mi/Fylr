@@ -155,8 +155,8 @@ sealed partial class FylrWindow
         var dragRectangle = new Border
         {
             BorderThickness = new Thickness(1), Visibility = Visibility.Collapsed,
-            Background = ColoredWash(ThemeColors.Parse(FoundryTheme.Copper), 42),
-            BorderBrush = ColoredWash(ThemeColors.Parse(FoundryTheme.CopperBright), 190)
+            Background = ColoredWash(ThemeBrush(FoundryTheme.Copper), 42),
+            BorderBrush = ColoredWash(ThemeBrush(FoundryTheme.CopperBright), 190)
         };
         dragLayer.Children.Add(dragRectangle);
         dragSurface.Children.Add(items);
