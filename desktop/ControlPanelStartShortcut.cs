@@ -201,11 +201,13 @@ namespace Fylr
                 {
                     if (!string.Equals(existing.GetValue("Launcher") as string, launcher, StringComparison.OrdinalIgnoreCase))
                         throw new IOException("A different Fylr installation owns the Desktop Recycle Bin setting.");
-                    using var update = Registry.CurrentUser.CreateSubKey(path);
-                    if (update == null) throw new IOException("Fylr could not update the Desktop Recycle Bin backup.");
-                    if (update.GetValue("IconOverride") is not int) update.SetValue("IconOverride", 0, RegistryValueKind.DWord);
-                    if (update.GetValue("OpenCommandBackupReady") is not int)
-                        SaveOriginalRecycleBinOpenCommand(update);
+                    using (var update = Registry.CurrentUser.CreateSubKey(path))
+                    {
+                        if (update == null) throw new IOException("Fylr could not update the Desktop Recycle Bin backup.");
+                        if (!(update.GetValue("IconOverride") is int)) update.SetValue("IconOverride", 0, RegistryValueKind.DWord);
+                        if (!(update.GetValue("OpenCommandBackupReady") is int))
+                            SaveOriginalRecycleBinOpenCommand(update);
+                    }
                     return;
                 }
             }
@@ -238,77 +240,112 @@ namespace Fylr
 
         static void SaveOriginalRecycleBinOpenCommand(RegistryKey backup)
         {
-            using var saved = backup.CreateSubKey("OpenCommand");
-            if (saved == null) throw new IOException("Fylr could not preserve the original Recycle Bin Open action.");
-            using var original = Registry.CurrentUser.OpenSubKey(RecycleBinOpenCommandKey);
-            var names = original?.GetValueNames() ?? [];
-            saved.SetValue("Present", original == null ? 0 : 1, RegistryValueKind.DWord);
-            saved.SetValue("Count", names.Length, RegistryValueKind.DWord);
-            for (var index = 0; index < names.Length; index++)
+            using (var saved = backup.CreateSubKey("OpenCommand"))
             {
-                var name = names[index];
-                var kind = original!.GetValueKind(name);
-                if (kind is not (RegistryValueKind.DWord or RegistryValueKind.QWord or RegistryValueKind.String or
-                    RegistryValueKind.ExpandString or RegistryValueKind.Binary or RegistryValueKind.MultiString))
-                    throw new IOException("Windows has an unsupported Recycle Bin Open action. Fylr left it unchanged.");
-                var value = original.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
-                saved.SetValue("Name" + index, name, RegistryValueKind.String);
-                saved.SetValue("Kind" + index, (int)kind, RegistryValueKind.DWord);
-                if (value != null) saved.SetValue("Value" + index, value, kind);
+                if (saved == null) throw new IOException("Fylr could not preserve the original Recycle Bin Open action.");
+                using (var original = Registry.CurrentUser.OpenSubKey(RecycleBinOpenCommandKey))
+                {
+                    string[] names = original == null ? new string[0] : original.GetValueNames();
+                    saved.SetValue("Present", original == null ? 0 : 1, RegistryValueKind.DWord);
+                    saved.SetValue("Count", names.Length, RegistryValueKind.DWord);
+                    for (var index = 0; index < names.Length; index++)
+                    {
+                        var name = names[index];
+                        var kind = original.GetValueKind(name);
+                        if (kind != RegistryValueKind.DWord && kind != RegistryValueKind.QWord &&
+                            kind != RegistryValueKind.String && kind != RegistryValueKind.ExpandString &&
+                            kind != RegistryValueKind.Binary && kind != RegistryValueKind.MultiString)
+                            throw new IOException("Windows has an unsupported Recycle Bin Open action. Fylr left it unchanged.");
+                        var value = original.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+                        saved.SetValue("Name" + index, name, RegistryValueKind.String);
+                        saved.SetValue("Kind" + index, (int)kind, RegistryValueKind.DWord);
+                        if (value != null) saved.SetValue("Value" + index, value, kind);
+                    }
+                }
+                saved.SetValue("Ready", 1, RegistryValueKind.DWord);
+                backup.SetValue("OpenCommandBackupReady", 1, RegistryValueKind.DWord);
             }
-            saved.SetValue("Ready", 1, RegistryValueKind.DWord);
-            backup.SetValue("OpenCommandBackupReady", 1, RegistryValueKind.DWord);
         }
 
-        static string RecycleBinOpenCommand(string launcher) => "\"" + Path.GetFullPath(launcher) + "\" " + RecycleBinArguments;
+        static string RecycleBinOpenCommand(string launcher)
+        {
+            return "\"" + Path.GetFullPath(launcher) + "\" " + RecycleBinArguments;
+        }
 
         static bool IsRecycleBinOpenCommandOwned(string launcher)
         {
-            using var command = Registry.CurrentUser.OpenSubKey(RecycleBinOpenCommandKey);
-            return string.Equals(command?.GetValue(null) as string, RecycleBinOpenCommand(launcher), StringComparison.OrdinalIgnoreCase);
+            using (var command = Registry.CurrentUser.OpenSubKey(RecycleBinOpenCommandKey))
+            {
+                return command != null && string.Equals(command.GetValue(null) as string,
+                    RecycleBinOpenCommand(launcher), StringComparison.OrdinalIgnoreCase);
+            }
         }
 
         static void SetRecycleBinOpenCommand(string launcher)
         {
-            using var command = Registry.CurrentUser.CreateSubKey(RecycleBinOpenCommandKey);
-            if (command == null) throw new IOException("Windows could not route the Recycle Bin Open action to Fylr.");
-            command.SetValue(null, RecycleBinOpenCommand(launcher), RegistryValueKind.String);
+            using (var command = Registry.CurrentUser.CreateSubKey(RecycleBinOpenCommandKey))
+            {
+                if (command == null) throw new IOException("Windows could not route the Recycle Bin Open action to Fylr.");
+                command.SetValue(null, RecycleBinOpenCommand(launcher), RegistryValueKind.String);
+            }
         }
 
         static void RestoreRecycleBinOpenCommand(string launcher, string dataDirectory)
         {
             if (!IsRecycleBinOpenCommandOwned(launcher)) return;
             var path = RecycleBinStatePath(dataDirectory);
-            using var backup = Registry.CurrentUser.OpenSubKey(path);
-            if (backup == null || backup.GetValue("Ready") is not int ready || ready != 1 ||
-                !string.Equals(backup.GetValue("Launcher") as string, launcher, StringComparison.OrdinalIgnoreCase)) return;
-            using var saved = backup.OpenSubKey("OpenCommand");
-            if (saved == null || saved.GetValue("Ready") is not int savedReady || savedReady != 1) return;
-            var present = saved.GetValue("Present") is int valuePresent && valuePresent == 1;
-            if (present)
+            using (var backup = Registry.CurrentUser.OpenSubKey(path))
             {
-                using var command = Registry.CurrentUser.CreateSubKey(RecycleBinOpenCommandKey);
-                if (command == null) throw new IOException("Windows could not restore its original Recycle Bin Open action.");
-                var count = saved.GetValue("Count") is int valueCount ? valueCount : 0;
-                var hadDefault = false;
-                for (var index = 0; index < count; index++)
+                if (backup == null) return;
+                var backupReady = backup.GetValue("Ready");
+                if (!(backupReady is int) || (int)backupReady != 1 ||
+                    !string.Equals(backup.GetValue("Launcher") as string, launcher, StringComparison.OrdinalIgnoreCase)) return;
+                using (var saved = backup.OpenSubKey("OpenCommand"))
                 {
-                    var name = saved.GetValue("Name" + index) as string ?? "";
-                    if (name.Length == 0) hadDefault = true;
-                    var kind = (RegistryValueKind)(saved.GetValue("Kind" + index) is int storedKind
-                        ? storedKind : (int)RegistryValueKind.String);
-                    var value = saved.GetValue("Value" + index, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
-                    if (value != null) command.SetValue(name, value, kind);
+                    if (saved == null) return;
+                    var savedReady = saved.GetValue("Ready");
+                    if (!(savedReady is int) || (int)savedReady != 1) return;
+                    var presentValue = saved.GetValue("Present");
+                    var present = presentValue is int && (int)presentValue == 1;
+                    if (present)
+                    {
+                        using (var command = Registry.CurrentUser.CreateSubKey(RecycleBinOpenCommandKey))
+                        {
+                            if (command == null) throw new IOException("Windows could not restore its original Recycle Bin Open action.");
+                            var countValue = saved.GetValue("Count");
+                            var count = countValue is int ? (int)countValue : 0;
+                            var hadDefault = false;
+                            for (var index = 0; index < count; index++)
+                            {
+                                var name = saved.GetValue("Name" + index) as string;
+                                if (name == null) name = "";
+                                if (name.Length == 0) hadDefault = true;
+                                var storedKind = saved.GetValue("Kind" + index);
+                                var kind = (RegistryValueKind)(storedKind is int
+                                    ? (int)storedKind : (int)RegistryValueKind.String);
+                                var value = saved.GetValue("Value" + index, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+                                if (value != null) command.SetValue(name, value, kind);
+                            }
+                            if (!hadDefault) command.DeleteValue("", false);
+                        }
+                    }
+                    else
+                    {
+                        using (var open = Registry.CurrentUser.OpenSubKey(
+                            @"Software\Classes\CLSID\" + RecycleBinClassId + @"\shell\open", true))
+                        {
+                            if (open == null) return;
+                            var removeCommand = false;
+                            using (var command = open.OpenSubKey("command", true))
+                            {
+                                if (command == null) return;
+                                command.DeleteValue("", false);
+                                removeCommand = command.ValueCount == 0 && command.SubKeyCount == 0;
+                            }
+                            if (removeCommand) open.DeleteSubKey("command", false);
+                        }
+                    }
                 }
-                if (!hadDefault) command.DeleteValue("", false);
-            }
-            else
-            {
-                using var open = Registry.CurrentUser.OpenSubKey(@"Software\Classes\CLSID\" + RecycleBinClassId + @"\shell\open", true);
-                using var command = open?.OpenSubKey("command", true);
-                if (command == null) return;
-                command.DeleteValue("", false);
-                if (command.ValueCount == 0 && command.SubKeyCount == 0) open!.DeleteSubKey("command", false);
             }
         }
 
@@ -316,8 +353,10 @@ namespace Fylr
         {
             foreach (var branch in RecycleBinIconBranches)
             {
-                using var key = Registry.CurrentUser.OpenSubKey(branch, true);
-                if (key != null) key.SetValue(RecycleBinClassId, 0, RegistryValueKind.DWord);
+                using (var key = Registry.CurrentUser.OpenSubKey(branch, true))
+                {
+                    if (key != null) key.SetValue(RecycleBinClassId, 0, RegistryValueKind.DWord);
+                }
             }
         }
 
@@ -336,8 +375,9 @@ namespace Fylr
                     {
                         if (key == null) throw new IOException("Windows could not restore its Desktop Recycle Bin icon.");
                         var current = key.GetValue(RecycleBinClassId);
-                        var ownedValue = backup.GetValue("IconOverride") is int overrideValue ? overrideValue : 1;
-                        if (current is not int currentValue || currentValue != ownedValue) continue;
+                        var overrideValue = backup.GetValue("IconOverride");
+                        var ownedValue = overrideValue is int ? (int)overrideValue : 1;
+                        if (!(current is int) || (int)current != ownedValue) continue;
                         var saved = backup.GetValue("OriginalPresent" + index);
                         if (saved is int && (int)saved == 1)
                         {
