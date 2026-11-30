@@ -1,103 +1,277 @@
+<div align="center">
+
 # Fylr
 
-[![Donate on Patreon](https://img.shields.io/badge/Donate%20on-Patreon-C83740?style=for-the-badge&logo=patreon&logoColor=white)](https://www.patreon.com/c/Alsamii)
+**A native Windows file manager with a look you can make your own.**
 
-Fylr is a native file manager for Windows with tabbed browsing, indexed search, a customizable interface, and an integrated Control Panel.
+Tabs and workspaces · Local indexed search · A themed file picker · Integrated Windows tools
 
-[Download the Windows installer](https://github.com/4ls4mi/Fylr/releases/latest) · [Browse releases and changelogs](https://github.com/4ls4mi/Fylr/releases)
+[![Latest release](https://img.shields.io/github/v/release/4ls4mi/Fylr?style=flat-square&color=8b80f9)](https://github.com/4ls4mi/Fylr/releases/latest)
+[![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square)](https://github.com/4ls4mi/Fylr/releases/latest)
+[![Support on Patreon](https://img.shields.io/badge/Support-Patreon-C83740?style=flat-square&logo=patreon&logoColor=white)](https://www.patreon.com/c/Alsamii)
 
-This README describes the current source tree. The changelog for each release lists the features included in its installer.
+[**Download Fylr**](https://github.com/4ls4mi/Fylr/releases/latest) · [Release history](https://github.com/4ls4mi/Fylr/releases) · [Report an issue](https://github.com/4ls4mi/Fylr/issues)
 
-![Fylr Home with its tabs, sidebar, address field, and drive cards](docs/media/home.png)
+</div>
+
+![Fylr Home with tabs, navigation, drive capacity cards and user folders](docs/media/home.png)
+
+Fylr brings everyday file operations, folder navigation, local search, previews, and Windows management tools into one customizable desktop app. Choose a coordinated whole-app design, mix individual appearance settings, or switch between matte and translucent window materials.
+
+> This guide follows the current source. Use the [release notes](https://github.com/4ls4mi/Fylr/releases) to check what is included in a particular installer. Screenshots show the real Fylr interface; file demonstrations use sample data. Animated galleries below are labeled screenshot walkthroughs, not live mouse recordings.
+
+**Explore:** [Install](#install) · [Browse](#browse-files-your-way) · [File actions](#selection-and-file-actions) · [File picker](#the-fylr-file-picker) · [Search](#local-indexed-search) · [Windows tools](#windows-integration-and-control-panel) · [Appearance](#make-fylr-your-own) · [Backups and updates](#preferences-backups-and-updates) · [Shortcuts](#keyboard-shortcuts) · [Build](#build-from-source)
+
+## At a glance
+
+| Area | What you can do |
+| --- | --- |
+| Navigation | Tabs, multiple windows, breadcrumbs, editable paths, recent paths, favourites and saved workspaces |
+| File display | Eight views, sorting, grouping, folder sizes, custom icons and an optional preview pane |
+| Selection | Ctrl-click, Shift-click, keyboard selection, drag selection and repeated-letter cycling |
+| File actions | Copy, move, rename, recycle, permanently delete, copy paths, create links and open Windows Properties |
+| Search | A persistent local index, filename/path matching, quoted phrases, extension filters and typo tolerance |
+| Picker | Browse and choose files in Fylr from supported native Windows Open and Save dialogs |
+| Windows tools | Control Panel, Programs and Features, Device Manager, BitLocker, networking and more |
+| Appearance | Whole-app presets, independent sidebar/button/text styles, folder artwork, drive meters and window materials |
+| Preferences | Export/import backups, restore previous settings, and configure startup, tray behavior and update notifications |
 
 ## Install
 
-1. Download `Fylr-<version>-x64-setup.exe` from [GitHub Releases](https://github.com/4ls4mi/Fylr/releases/latest).
-2. Run Setup and choose which Windows integrations to enable. Existing choices are kept during an update or repair unless you change them in Setup.
-3. If Setup asks for a runtime, install the x64 **.NET Desktop Runtime** from the [.NET 10 download page](https://dotnet.microsoft.com/en-us/download/dotnet/10.0).
+1. Open [the latest release](https://github.com/4ls4mi/Fylr/releases/latest) and download `Fylr-<version>-x64-setup.exe`.
+2. Run Setup and choose the Windows integrations you want. Updating or repairing keeps existing integration choices unless you change them in Setup.
+3. If prompted, install the x64 **.NET 10 Desktop Runtime** from [Microsoft](https://dotnet.microsoft.com/en-us/download/dotnet/10.0).
+4. Select **Open Fylr** on the finish screen to open a window immediately.
 
-Fresh installations start Fylr in the background after setup, with no window or tray icon. Select **Open Fylr** on the finish screen to open a window immediately.
+Fresh installs are configured to start Fylr in the background after Setup and at Windows sign-in. Startup and tray visibility can be changed in **Settings → Navigation → Startup and system tray**. Opening Fylr from Start opens a visible browser window.
 
-## Files and windows
+## Browse files your way
 
-- **Home and navigation.** See drives, storage usage, user folders, favourites, and recent items. Use clickable address breadcrumbs, the locations menu, or recent-path menu to navigate; edit the address field to jump to a typed path. Copy or paste a path beside the address field. The main folder toolbar holds New, Paste, Sort, and View.
-- **Eight file views.** Switch between Extra large icons, Large icons, Medium icons, Small icons, List, Details, Tiles, and Content. Icon rows use the available width. Use the Details view to compare file names and metadata in columns.
-- **File actions.** Drag across empty space to select multiple items, or use Ctrl and Shift to adjust the selection. Right-click empty space for folder, paste, sort, view, refresh, and selection actions. Copy, move, rename, recycle, or delete items. **Copy path** is beside **Copy** in the first group of the file context menu. The menu also offers shortcuts, tags, favourites, Terminal for folders, and available Windows shell commands.
-- **Fylr file picker.** Browse Home, Desktop, user folders, favourites, recent folders, and drives in the side panel. Use breadcrumb navigation, location and recent-path dropdowns, Ctrl/Shift multi-selection, and the empty-space context menu for quick folder, sort, view, paste, and refresh actions.
-- **Tabs and workspaces.** Keep locations in separate tabs or browser windows, save named workspaces, and optionally reopen the last tabs at launch. To join two windows, drag the Fylr title onto the other window’s tab strip and release when **Drop to join windows** appears.
-- **Window layout.** Fylr remembers window size, position, maximized state, sidebar width, and preview pane visibility and width. Reopen a known folder or archive to recover its saved layout. A plain launch uses the last edited layout, including after an update.
-- **Quick View and archives.** Press Space to open Quick View for a selected item. Browse ZIP contents in Fylr, create ZIP archives, and extract ZIP, TAR, TAR.GZ, and TGZ files. Use the available Windows print commands to print files.
-- **Network locations and sharing.** Open a Windows network path from the Network page. Use **Share over LAN** to make a file or folder available through a local download link that expires after 15 minutes.
+![Screenshot walkthrough of Fylr file views using sample folders and files](docs/media/views.gif)
 
-## Indexed search
+*Screenshot walkthrough: the same sample directory in different views.*
 
-Use the search box from any page or press **Ctrl+K** or **Ctrl+F**. Fylr indexes file and folder names and paths on ready local drives, keeps the index on the device, and surfaces entries as scanning progresses. It reuses the saved index on later launches.
+### Home, tabs and workspaces
 
-![Fylr global search filtering an indexed file listing](docs/media/search.gif)
+- **Home:** drive cards show capacity, used space and free space. User directories, favourites and recent activity keep common locations close.
+- **Tabs:** keep separate locations open, switch between tabs, and choose what happens when the last tab closes.
+- **Multiple windows:** open another browser window with `Ctrl+N`. Drag a Fylr title onto another window’s tab strip and release when **Drop to join windows** appears to join them.
+- **Workspaces:** save a named collection of tabs and return to it later.
+- **Remembered layout:** window placement, maximized state, sidebar width, and preview visibility/width can be restored. Saved folder and archive layouts keep frequently used locations familiar.
 
-| Example | What it searches |
+### Breadcrumbs and editable paths
+
+Click any breadcrumb segment to navigate to that folder. Click blank space inside the address field to switch to editable text, or press `Ctrl+L`. Type, paste, edit or delete the path, then press Enter to navigate. Leaving the field restores clickable breadcrumbs.
+
+The address area also offers location and recent-path menus. In the main browser, typing `cmd`, `powershell`, `pwsh`, `wt`, or `terminal` in the address field launches the available terminal in the current folder.
+
+### Eight display modes
+
+| View | Useful for |
 | --- | --- |
-| `invoice` | A file or folder name. With partial matching enabled, it also matches paths containing the term. |
-| `"annual report"` | The words together as one phrase. |
-| `report ext:pdf` | Results matching `report` with a `.pdf` extension. |
-| `ext:png;jpg` | Files with either extension. |
-| `*.pdf` | Files with the `.pdf` extension. |
+| Extra large icons | Making artwork and custom folder covers easy to recognize |
+| Large icons | Browsing visually with clear names and sizes beneath the artwork |
+| Medium icons | Balancing artwork size with the number of visible items |
+| Small icons | A compact grid with captions beneath each icon |
+| List | A compact row-based file listing |
+| Details | Comparing names, dates, kinds and sizes in columns |
+| Tiles | Browsing with themed file and folder artwork |
+| Content | Reading item information in wider rows |
 
-In **Settings → Global search**, choose whether to include files and folders, require exact names, allow small typos, or refresh the index periodically. You can exclude matching path patterns, change the result limit, and rescan the drives on demand.
+Sort by name, modification date, size or type. Group items by type, show hidden items, adjust item spacing, and enable the preview pane from Settings. Folder sizes are calculated in the background; `≥` marks a partial total when scanning is limited or some files cannot be read.
 
-On a Windows test with one million synthetic paths in an already loaded index, median exact-name matching dropped from 48.6 ms to 0.13 ms, and a common partial query dropped from 64.2 ms to 0.15 ms. These numbers measure matching inside the search worker. Time to show results also includes the typing delay, file metadata reads, and rendering. The first index is built in the background from accessible directories.
+## Selection and file actions
+
+![Screenshot walkthrough showing selection in the file manager and picker](docs/media/selection.gif)
+
+- **Click:** select a file or folder with a full-item highlight.
+- **Ctrl-click:** add or remove individual items from the selection.
+- **Shift-click:** select a range.
+- **Drag from blank space:** draw a selection rectangle. The picker supports this when the originating dialog allows multiple files.
+- **Repeat a letter:** cycle through names beginning with that letter. File-list focus is required; typing in a text field edits that field instead.
+- **Keyboard navigation:** use arrows, Home/End and Page Up/Page Down in the main browser; combine selection keys with Ctrl or Shift where supported.
+
+### Context menus
+
+<table>
+<tr><th>Selected item</th><th>Blank folder space</th></tr>
+<tr><td><img src="docs/media/file-menu.png" alt="Fylr selected-folder context menu with its top action strip" width="390"></td><td><img src="docs/media/folder-menu.png" alt="Fylr empty-space context menu with New, Paste, Sort, View and folder actions" width="350"></td></tr>
+</table>
+
+The selected-item menu provides a compact action strip for **Rename, Copy, Move, and Create link**, with **Copy path** in the top strip for files. Move an item to the Recycle Bin or delete it permanently; folders can open in new tabs or windows. Available Windows shell actions are included where Windows supplies them.
+
+**More options** includes Quick View, extraction, printing, LAN sharing, favourites, tags, ZIP creation, icon customization, Windows Properties and Terminal commands where applicable. Folder **Copy path** is available here too.
+
+Right-click blank space for **New folder**, **New text document**, **Paste**, **Select all**, **Sort by**, **View**, **Copy folder path**, **Open in Terminal**, **Open Windows Properties**, and **Refresh**. Similar file and background actions are available in Fylr’s picker; commands depend on the current item and location.
+
+### Previews, archives and local sharing
+
+- Press **Space** for Quick View of a selected item.
+- Use the optional preview pane for supported images, video, audio, PDFs, text and lists. Configure preview size limits, full resolution, autoplay and muting.
+- Open ZIP contents in Fylr, create ZIP archives, and extract ZIP, TAR, TAR.GZ and TGZ files.
+- Print supported files using Fylr’s available print actions or registered Windows handlers.
+- Choose **Share over LAN** to create a private download link lasting **15 minutes**. Folders are packaged as ZIP files. Anyone on the same network with that link can download the shared item until it expires.
+
+## The Fylr file picker
+
+![Fylr’s actual themed picker with two sample folders selected](docs/media/file-picker.png)
+
+Enable **Settings → Integrations → Default file manager → Use Fylr for supported Windows file dialogs**. While Fylr is running, it can provide its own interface for compatible native Windows **Open** and **Save** dialogs.
+
+The picker includes quick-access locations and drives, view choices, clickable/editable paths, location and history dropdowns, context menus, Ctrl/Shift selection, repeated-letter cycling, and visible drag selection for multi-file requests. A single-file caller remains a single-file request.
+
+For Open, select files and confirm. For Save, choose a folder and enter a filename. The originating application remains responsible for validation and overwrite confirmation. **Cancel**, Esc or closing the picker cancels the request and returns control to the caller. **Use Windows picker** returns to the native chooser when its additional options are needed.
+
+**Compatibility:** this works with supported native dialogs, including translated and caller-customized action labels. Application-specific custom pickers, folder-only dialogs, and dialogs Windows prevents Fylr from accessing retain their original interface. Detection requires Fylr to remain running; the setting shows the watcher’s status. **Exit Fylr** stops it.
+
+## Local indexed search
+
+![Screenshot walkthrough of name and extension searches against a sample index](docs/media/search.gif)
+
+Press **Ctrl+K** or **Ctrl+F**, or use the toolbar search field. Fylr indexes accessible file and folder names and paths on ready local drives, saves the index on the device, and reuses it on later launches. Results become available while the initial scan progresses.
+
+| Query | Meaning |
+| --- | --- |
+| `invoice` | Match a name; partial matching can also match paths containing the term |
+| `"annual report"` | Match the phrase together |
+| `report ext:pdf` | Match `report` and restrict results to PDFs |
+| `ext:png;jpg` | Include either extension |
+| `*.pdf` | Find PDF files |
+
+In **Settings → Navigation → Global search**, choose files and/or folders, exact-name matching, typo tolerance, periodic refresh, excluded path patterns and result limits. Rescan drives when needed. Initial scanning, inaccessible paths, and the number of drives affect how quickly the first index fills.
 
 ## Windows integration and Control Panel
 
-Fylr can open folders and This PC from supported Windows launch points. Setup and the **Default file manager** settings let you manage the Start menu shortcuts for Control Panel and File Explorer and the **Ctrl+Alt+E** shortcut. On a fresh install, Fylr starts in the background at Windows sign-in. Set the sign-in behavior, including whether to show a tray icon, in **Settings → Startup and system tray**. Opening Fylr from Start opens a visible window.
+![The real Fylr Control Panel overview with themed icons and a view selector](docs/media/control-panel.png)
 
-The sidebar includes the Recycle Bin, Printers, Windows Network, and Windows Libraries. Use **Choose ZIP and Windows library defaults** to manage those two file types in Windows Settings. Apps with explicit Fylr integration can open its themed save picker.
+### Folder and desktop integration
 
-Enable **Use Fylr for supported Windows file dialogs** under **Settings → Default file manager**. Fylr watches for compatible native Windows Open and Save dialogs, including translated or app-customized action labels. Choose an existing file or enter a new filename in Fylr; the original app performs its own validation and overwrite confirmation. Close the picker, choose **Cancel**, or press Esc to cancel the request. Choose **Use Windows picker** for the native dialog and its additional options. Custom application pickers, folder-only dialogs, and dialogs Fylr cannot access (such as those in elevated apps) remain with Windows. Fylr must be running; enable launch at sign-in to start detection after restarting Windows. The setting displays the current watcher status. Choose **Exit Fylr** in the main menu to stop it.
+Setup and **Settings → Integrations → Default file manager** manage supported Windows folder launch points, This PC, Control Panel and File Explorer Start menu shortcuts, and the optional **Ctrl+Alt+E** shortcut.
 
-![The Fylr Control Panel with its own applet icons and view selector](docs/media/control-panel.png)
+The desktop **Recycle Bin** can keep its native Windows icon and shell context menu—including **Empty Recycle Bin**—while its Open action launches Fylr’s Recycle Bin interface. The sidebar also provides Printers, Windows Network and Windows Libraries. ZIP and Windows library associations can be managed through the available Windows defaults settings.
 
-- **Control Panel views.** Browse by Category, Large icons, or Small icons. Category links take you to focused lists of related applets.
-- **Programs and Features.** Search installed programs and sort by publisher, install date, size, and version. Details stay in the list. Run a chosen installer or use the uninstall, change, and repair actions registered by a program. Browse Installed updates and Windows Features from the same page.
-- **Device Manager and BitLocker.** Inspect hardware, status, and properties, and use management actions where Windows supports them. View drive encryption and protection status and manage supported BitLocker actions.
-- **Other Windows settings.** Fylr includes themed controls for Mouse, Keyboard, Sound, Power Options, Folder Options, Firewall, and Internet Options, among others. Mouse Properties includes Buttons, Pointers, Pointer Options, Wheel, and Hardware. Other applet actions offer an **Open Windows controls** command where supported. Some actions require administrator approval, and availability depends on the Windows edition, hardware, or policy.
+### Programs and Features
 
-## Appearance and preferences
+![Screenshot walkthrough of the installed-program list, context menu and uninstall confirmation](docs/media/programs.gif)
 
-![Fylr Settings showing Export preferences and Import preferences](docs/media/preferences.png)
+*Screenshot walkthrough with fictitious sample applications. The confirmation was canceled; no program was removed.*
 
-The Aurora whole-app design uses cool slate surfaces, mint accents, restrained highlights, and smaller file rows. It leaves folder artwork and partition-meter styles unchanged.
+Search and sort the installed-program list by the available metadata, such as publisher, date, size and version. **Right-click a program** for **Uninstall, Change, or Repair**. Only actions registered by that program are enabled. Uninstall first opens a **confirmation popup**, then launches the program’s uninstaller if you approve. Install from file and Refresh remain available above the list. Related pages provide Installed updates and Windows Features.
 
-- **Materials and accent.** Choose Solid, Translucent, Mica, Acrylic, Blur, Glass, or an available variant. Set a custom accent or choose a neutral one. Transparent materials depend on Windows transparency settings and compositor support.
-- **Media and typography.** Choose a separate image or looping video for the background and Home banner. Adjust media fit, background opacity, dimming, and blur. Choose an installed font or import a TrueType or OpenType font, then adjust text size and color.
-- **Icons and previews.** Choose Fylr or Windows icons independently for folders and files, or assign a custom icon to an item or file type. Fylr’s generic file artwork displays the file extension, such as EXE or PDF. Set tooltip timing and choose which media, documents, and lists show in the optional preview pane.
-- **Settings backup.** Export a `.fylrbackup` file from **Settings → Settings backup**. It carries preferences, favourites, workspaces, tags, layouts, search exclusions, and Fylr-owned custom icons and fonts. Folder paths and external media are saved as references. Import applies after you close and reopen Fylr. Use **Restore previous preferences** to return to the pre-import settings.
-- **Updates.** Enable **Install updates and restart Fylr automatically** in Settings to have Fylr download, verify, install, and restart when a release arrives while it is running. An active file operation or dialog can briefly delay the restart. Fylr checks the release manifest signature and the installer’s SHA-256 before running it. Open **Main menu → Updates** for release notes and manual updates.
+### Integrated management pages
+
+| Area | Included controls and information |
+| --- | --- |
+| Control Panel navigation | Category, Large icons and Small icons; category tasks and focused applet pages |
+| Device Manager | Hardware tree, device status and properties, driver information and supported management actions |
+| BitLocker | Drive encryption/protection information and supported management operations |
+| Networking | Network and Sharing Center, adapter connections, advanced sharing and media streaming pages |
+| Mouse | Buttons, Pointers, Pointer Options, Wheel and Hardware, including cursor schemes |
+| Other settings | Keyboard, Sound, Power Options, Folder Options, Firewall, Internet Options and additional applet pages |
+
+Some pages offer **Open additional controls in Windows** for controls outside Fylr’s interface. Features and permissions depend on the Windows edition, hardware, installed components and policy; Windows may request administrator approval for management changes.
+
+## Make Fylr your own
+
+![Screenshot walkthrough comparing Obsidian Studio, Porcelain Orbit and Chromatic Glass in the real app](docs/media/themes.gif)
+
+*Actual UI captures, not the earlier design mockups.*
+
+### Coordinated whole-app presets
+
+Choose **Settings → Appearance → Whole-app design**. Presets coordinate sidebar icons, text, buttons, highlights, menus, window controls, folder materials and drive lighting across Fylr-owned windows, including its picker and Windows-management pages.
+
+| Preset | Direction |
+| --- | --- |
+| **Obsidian Studio** | Matte obsidian surfaces, ivory icon accents and orange filled interaction states |
+| **Porcelain Orbit** | Warm light surfaces, blue dimensional icon treatments and rounded pill controls |
+| **Chromatic Glass** | Smoked indigo surfaces, cyan/violet icon treatments and illuminated filled controls |
+| **Aurora** | Cool slate and mint; preserves the selected file/folder lighting and partition styles |
+| **Mint Line** | Graphite with mint accents and contour lighting |
+| **Graphite Spectrum** | Graphite with cyan and multicolor navigation accents |
+| **Graphite Mint** | Neutral graphite, mint and ice-blue accents |
+
+You can fine-tune the **sidebar**, **buttons**, and **text** independently in Advanced appearance. Adjust icon/text colors, hover and pressed colors, glow, text shadows and button shape. Independent changes can turn the active coordinated design into a custom appearance.
+
+### Window materials
+
+![Screenshot walkthrough of Carbon Satin, Midnight Glass, Ocean Glass and Copper Glass](docs/media/materials.gif)
+
+Choose a smooth **Carbon Satin** finish, or the translucent **Midnight Glass**, **Ocean Glass**, and **Copper Glass** variants. Existing choices include **Graphite, Solid, Translucent, Frosted, Blur, Glass, Mica, Mica Alt, and Acrylic**, with available light/dark variants.
+
+Transparency depends on Windows transparency settings and compositor support. The app uses a surface fallback when a system backdrop is unavailable.
+
+### Artwork, media and typography
+
+- Pick folder/file artwork such as Edge Light, Corner Light, Prism Light, Frostline, Signal, Afterglow, Rose Arc, Tidal Arc, Violet Echo, Solar Echo, Polar Flare or Jade Flare, alongside the newer preset materials.
+- Choose among eleven drive-meter styles: Lightpipe, Pulse, Afterglow, Twin Rail, Beacon, Helix, Facet, Tideglass, Notch, Halo and Offset.
+- Use a custom icon for one item or a file type, reset an override, or choose Windows fallback icons. Generic file artwork includes its extension.
+- Set a background image or looping video and a separate Home banner. Adjust fit, opacity, dimming, blur, banner height and inactive-media behavior.
+- Select an installed font or import a TrueType/OpenType font; adjust text size and color.
+- Configure interface sounds, animated highlights, vivid file effects and tooltip delay.
+
+## Preferences, backups and updates
+
+![Screenshot walkthrough of Fylr’s Settings sections](docs/media/settings.gif)
+
+### Keep and restore your setup
+
+Export a **`.fylrbackup`** under **Settings → Updates & backup → Settings backup**. It can include preferences, favourites, workspaces, tags, layouts, search exclusions, and Fylr-owned custom icons and fonts. External folder and media paths remain references.
+
+Import takes effect after closing and reopening Fylr. **Restore previous preferences** returns to the pre-import setup. Current fresh-install appearance defaults are based on the selected custom theme; personal path history and window placement are not distributed as app defaults. Existing preference files are retained during upgrades.
+
+### Update behavior
+
+Use **Main menu → Updates** for release notes and manual updates. If automatic installation is enabled, Fylr downloads, verifies, installs and restarts when an update arrives while it is running. Active file operations and dialogs can defer restarting.
+
+Fylr verifies the signed release manifest and the installer’s SHA-256 before launching it. Notification and automatic-install preferences are available in Settings. The [release history](https://github.com/4ls4mi/Fylr/releases) also provides installers for individual versions.
 
 ## Keyboard shortcuts
 
 | Shortcut | Action |
 | --- | --- |
-| Ctrl+K or Ctrl+F | Focus search |
-| Ctrl+L | Focus the address field |
-| Ctrl+T / Ctrl+W | Open or close a tab |
-| Ctrl+Tab / Ctrl+Shift+Tab | Select the next or previous tab |
-| Ctrl+N | Open a new browser window |
-| Alt+Left / Alt+Right / Alt+Up | Navigate back, forward, or to the parent folder |
-| Ctrl+C / Ctrl+X / Ctrl+V | Copy, cut, or paste files and folders |
-| Ctrl+Shift+N | Create a folder |
+| Ctrl+K / Ctrl+F | Focus search |
+| Ctrl+L | Edit the address field |
+| Ctrl+T / Ctrl+W | Open / close a tab |
+| Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
+| Ctrl+N | New browser window |
+| Alt+Left / Alt+Right / Alt+Up | Back / forward / parent folder |
+| Ctrl+A | Select all files in the active file listing |
+| Ctrl+C / Ctrl+X / Ctrl+V | Copy / cut / paste |
+| Ctrl+Shift+N | New folder |
 | F2 | Rename the selected item |
 | F5 | Refresh |
-| Space | Open Quick View for one selected item |
-| Delete / Shift+Delete | Recycle or permanently delete the selection |
+| Space | Quick View for one selected item |
+| Delete / Shift+Delete | Recycle / permanently delete the selection |
+| Repeated letter or number | Cycle matching initial characters while the file listing has focus |
 | Ctrl+Alt+E | Open Fylr to This PC when the Windows shortcut is enabled |
+
+Text fields and controls retain their own editing and navigation behavior. Picker selection also respects the originating application’s single/multiple-file request.
 
 ## Build from source
 
-Build on x64 Windows with the [.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.0), Visual Studio Build Tools with the MSVC x64 linker and Windows SDK, and the Rust MSVC toolchain listed in the [Windows workflow](.github/workflows/fylr-windows.yml). The WPF desktop app is in [desktop/](desktop/) and the Rust launcher and index scanner are in [src/](src/).
+Build on **x64 Windows** with the **.NET 10 SDK**, **Visual Studio Build Tools** with the MSVC x64 linker and Windows SDK, and the Rust MSVC toolchain pinned in [the Windows workflow](.github/workflows/fylr-windows.yml).
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\build.ps1
 ```
 
-The packaging script builds and writes `target\installer\Fylr Setup.exe`. The official release workflow publishes the verified installer and signs the update feed. See [release-push/](release-push/) for how the update feed is served.
+Output: `target\installer\Fylr Setup.exe`.
+
+| Directory | Purpose |
+| --- | --- |
+| [desktop/](desktop/) | Native WPF desktop interface, picker and Windows integrations |
+| [src/](src/) | Rust launcher and index scanner |
+| [installer/](installer/) | Windows Setup, packaging and first-install preferences |
+| [release-push/](release-push/) | Signed update publishing and delivery |
+| [tests/SettingsSmoke/](tests/SettingsSmoke/) | Native Settings, appearance and interaction checks |
+| [tests/FileDialogBridgeSmoke/](tests/FileDialogBridgeSmoke/README.md) | Native Windows-dialog and optional Edge integration checks |
+| [docs/media/](docs/media/README.md) | Screenshots, GIF walkthroughs and capture notes |
+
+The official workflow builds the installer, runs its required checks, and publishes GitHub releases plus the signed update feed when publishing is requested. Native UI checks require an interactive Windows desktop; compilation alone does not establish picker compatibility. See the [picker test guide](tests/FileDialogBridgeSmoke/README.md) for details.
+
+## Support and feedback
+
+Found a problem? [Open an issue](https://github.com/4ls4mi/Fylr/issues) with the Fylr version, Windows version, steps to reproduce it and a screenshot when useful. For picker issues, include the calling application and whether it was an Open or Save request. Remove private file names and paths before posting.
+
+If you would like to support development, visit [Patreon](https://www.patreon.com/c/Alsamii).
