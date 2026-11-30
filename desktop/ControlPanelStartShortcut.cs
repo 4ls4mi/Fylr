@@ -311,7 +311,10 @@ namespace Fylr
             }
         }
 
-        static string RecycleBinOpenCommand(string launcher) => "\"" + launcher + "\" " + RecycleBinArguments;
+        static string RecycleBinOpenCommand(string launcher)
+        {
+            return "\"" + launcher + "\" " + RecycleBinArguments;
+        }
 
         static void PruneRecycleBinOpenBranch(RegistryKey classes)
         {
