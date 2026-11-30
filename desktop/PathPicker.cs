@@ -399,27 +399,26 @@ sealed partial class FylrWindow
         }
         path.LostKeyboardFocus += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Background,
             new Action(() => { if (!path.IsKeyboardFocusWithin) RefreshPickerBreadcrumbs(); }));
-        items.ContextMenu = AcrylicMenu();
-        items.ContextMenu.Opened += (_, _) =>
+        var backgroundMenu = AcrylicMenu();
+        backgroundMenu.Opened += (_, _) =>
         {
-            var menu = items.ContextMenu!;
-            menu.Items.Clear();
+            backgroundMenu.Items.Clear();
             var create = MenuEntry("New");
             create.Items.Add(MenuAction("Folder", () => CreatePickerItem(dialog, folder, true, child => _ = Browse(child)), "Ctrl+Shift+N", "\uE8F4"));
             create.Items.Add(MenuAction("Text document", () => CreatePickerItem(dialog, folder, false, _createdPath => { _ = Browse(folder); }), null, "\uE7C3"));
             create.IsEnabled = folder != null;
-            menu.Items.Add(create);
+            backgroundMenu.Items.Add(create);
             var paste = MenuAction("Paste", () => { if (folder != null) { Paste(folder); _ = Browse(folder); } }, "Ctrl+V", "\uE77F");
             paste.IsEnabled = folder != null && HasFileClipboard();
-            menu.Items.Add(paste);
-            menu.Items.Add(new Separator());
+            backgroundMenu.Items.Add(paste);
+            backgroundMenu.Items.Add(new Separator());
             var selectAll = MenuAction("Select all", items.SelectAll, "Ctrl+A", "\uE8B3");
             selectAll.IsEnabled = displayed.Count > 0;
-            menu.Items.Add(selectAll);
+            backgroundMenu.Items.Add(selectAll);
             var sort = MenuEntry("Sort by");
             foreach (var value in new[] { "Name", "Modified", "Size", "Type" })
                 sort.Items.Add(CheckedMenu(value, prefs.Sort == value, () => { prefs.Sort = value; Save(); _ = Browse(folder); }));
-            menu.Items.Add(sort);
+            backgroundMenu.Items.Add(sort);
             var view = MenuEntry("View");
             foreach (var value in Views)
                 view.Items.Add(CheckedMenu(value, selectedView == value, () =>
@@ -428,19 +427,29 @@ sealed partial class FylrWindow
                     UpdateViewMenu();
                     ShowEntries(items.SelectedItems.OfType<FileEntry>().ToArray());
                 }));
-            menu.Items.Add(view);
-            menu.Items.Add(new Separator());
+            backgroundMenu.Items.Add(view);
+            backgroundMenu.Items.Add(new Separator());
             var copyPath = MenuAction("Copy folder path", () => { if (folder != null) CopyText(folder); }, null, "\uE8C8");
             copyPath.IsEnabled = folder != null;
-            menu.Items.Add(copyPath);
+            backgroundMenu.Items.Add(copyPath);
             var terminal = MenuAction("Open in Terminal", () => { if (folder != null) OpenTerminal(folder); }, null, "\uE756");
             terminal.IsEnabled = folder != null;
-            menu.Items.Add(terminal);
+            backgroundMenu.Items.Add(terminal);
             var properties = MenuAction("Open Windows Properties", () => { if (folder != null) ShellExecute(folder, "properties"); }, null, "\uE946");
             properties.IsEnabled = folder != null;
-            menu.Items.Add(properties);
-            menu.Items.Add(new Separator());
-            menu.Items.Add(MenuAction("Refresh", () => _ = Browse(folder), "F5", "\uE72C"));
+            backgroundMenu.Items.Add(properties);
+            backgroundMenu.Items.Add(new Separator());
+            backgroundMenu.Items.Add(MenuAction("Refresh", () => _ = Browse(folder), "F5", "\uE72C"));
+        };
+        dragSurface.ContextMenu = backgroundMenu;
+        dragSurface.PreviewMouseRightButtonUp += (_, args) =>
+        {
+            if (args.OriginalSource is DependencyObject target &&
+                ItemsControl.ContainerFromElement(items, target) is ListBoxItem) return;
+            backgroundMenu.PlacementTarget = dragSurface;
+            backgroundMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
+            backgroundMenu.IsOpen = true;
+            args.Handled = true;
         };
         items.ContextMenuOpening += (_, args) =>
         {
