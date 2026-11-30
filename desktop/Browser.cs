@@ -818,7 +818,7 @@ sealed partial class FylrWindow
         var dimensions = layout switch
         {
             "Extra large icons" => (188d, 140d, 76d), "Large icons" => (148d, 112d, 59d),
-            "Medium icons" => (112d, 91d, 42d), "Small icons" => (154d, 50d, 22d),
+            "Medium icons" => (112d, 91d, 42d), "Small icons" => (184.8d, 120d, 26.4d),
             "List" => (222d, 36d, 20d), "Tiles" => (128d, 112d, 43d),
             "Content" => (double.NaN, 67d, 44d), _ => (double.NaN, folder ? 44d : 33d, 20d)
         };
@@ -841,7 +841,7 @@ sealed partial class FylrWindow
             Pill(FileTileContent(entry, layout, isDrive, glyph, iconSize, accent), Clear, layout == "Details" ? 6 : 9,
                 Box(layout == "Details" ? 10 : 7, 3), Clear);
         panel.Width = width;
-        panel.Height = useBackdrop ? width : height;
+        panel.Height = useBackdrop ? width + 57 : height;
         var spacing = prefs.WiderItems ? 7 : 3;
         panel.Margin = new Thickness(0, spacing, double.IsNaN(width) ? 0 : spacing + 4, spacing);
         return panel;
@@ -854,12 +854,13 @@ sealed partial class FylrWindow
         var (_, idleColor, hoverColor, hoverAccent) = CaptionStyle(style, palette, iconSize);
         Brush idleText = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : ThemeColors.TextBrush(idleColor, idleColor);
         Brush litText = SystemParameters.HighContrast ? SystemColors.HotTrackBrush : ThemeColors.TextBrush(hoverAccent, hoverColor);
-        var row = new Grid { VerticalAlignment = VerticalAlignment.Center };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var row = new Grid();
+        row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var art = new Grid
         {
-            Width = iconSize, Height = iconSize, Margin = new Thickness(1, 0, 9, 0),
+            Width = iconSize, Height = iconSize, Margin = new Thickness(0, 0, 0, 6),
+            HorizontalAlignment = HorizontalAlignment.Center,
             IsHitTestVisible = false
         };
         var picture = new Image
@@ -873,21 +874,26 @@ sealed partial class FylrWindow
         var lighting = new NeonTileLighting(style, entry.Folder);
         Panel.SetZIndex(lighting, 1);
         art.Children.Add(lighting);
-        Grid.SetColumn(art, 0);
+        Grid.SetRow(art, 0);
         row.Children.Add(art);
 
         var details = new StackPanel { VerticalAlignment = VerticalAlignment.Center, MinWidth = 0 };
         var title = Text(entry.Name, 11.5, idleText, FontWeights.SemiBold);
+        title.TextWrapping = TextWrapping.Wrap;
+        title.TextAlignment = TextAlignment.Center;
+        title.LineHeight = 14;
+        title.MaxHeight = 28;
         title.TextTrimming = TextTrimming.CharacterEllipsis;
         title.Margin = new Thickness(0);
         title.ToolTip = entry.Name;
         var note = Text(entry.Folder ? "…" : SizeText(entry.Bytes), 9.5, ThemeColors.TextBrush("#D5DCE3"));
         note.TextTrimming = TextTrimming.CharacterEllipsis;
-        note.Margin = new Thickness(0, 1, 0, 0);
+        note.Margin = new Thickness(0, 3, 0, 0);
+        note.TextAlignment = TextAlignment.Center;
         if (entry.Folder) BindFolderMetrics(note, entry, note);
         details.Children.Add(title);
         details.Children.Add(note);
-        Grid.SetColumn(details, 1);
+        Grid.SetRow(details, 1);
         row.Children.Add(details);
 
         var frame = new MaterialTile

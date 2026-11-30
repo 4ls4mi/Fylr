@@ -311,6 +311,8 @@ sealed partial class FylrWindow
         var style = prefs.TileStyle;
         var palette = TileStyles.Palette(style);
         var layers = new Grid { Background = Brushes.Transparent };
+        layers.RowDefinitions.Add(new RowDefinition { Height = new GridLength(size) });
+        layers.RowDefinitions.Add(new RowDefinition { Height = new GridLength(53) });
         var art = new Grid { Margin = new Thickness(5, 7, 5, 6), IsHitTestVisible = false };
         var picture = new Image { Source = MaterialFace(style, entry.Folder, alternate: AlternateFace(entry)), Stretch = Stretch.Fill };
         art.Children.Add(picture);
@@ -322,7 +324,7 @@ sealed partial class FylrWindow
         layers.Children.Add(art);
 
         var (margin, labelColor, hoverColor, hoverAccent) = CaptionStyle(style, palette, size);
-        var footer = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom, Margin = margin, IsHitTestVisible = false };
+        var footer = new StackPanel { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(4, 2, 4, 0), IsHitTestVisible = false };
         Brush idleText = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : ThemeColors.TextBrush(labelColor, labelColor);
         Brush litText = SystemParameters.HighContrast ? SystemColors.HotTrackBrush : ThemeColors.TextBrush(hoverAccent, hoverColor);
         var title = Text(entry.Name, 13, idleText, FontWeights.SemiBold);
@@ -334,6 +336,8 @@ sealed partial class FylrWindow
         var note = Text(entry.Folder ? "…" : SizeText(entry.Bytes), 11, ThemeColors.TextBrush("#ECEDF3"));
         footer.Children.Add(title);
         footer.Children.Add(note);
+        Grid.SetRow(footer, 1);
+        title.TextAlignment = note.TextAlignment = TextAlignment.Center;
         layers.Children.Add(footer);
         if (entry.Folder) BindFolderMetrics(footer, entry, note);
 
@@ -352,7 +356,7 @@ sealed partial class FylrWindow
             picture.Source = source;
             frame.RefreshLight();
             picture.Stretch = Stretch.Uniform;
-            art.Margin = new Thickness(4, 2, 4, Math.Min(size * .46, footer.ActualHeight + 8));
+            art.Margin = new Thickness(4, 2, 4, 4);
             footer.HorizontalAlignment = HorizontalAlignment.Center;
             footer.Margin = new Thickness(3, 0, 3, 2);
             title.TextAlignment = note.TextAlignment = TextAlignment.Center;

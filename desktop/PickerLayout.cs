@@ -30,6 +30,8 @@ sealed partial class FylrWindow
             {
                 panel.SetValue(AdaptiveTilePanel.PreferredWidthProperty, FileTileDimensions(view, false).width);
                 panel.SetValue(AdaptiveTilePanel.GapProperty, wider ? 12d : 7d);
+                var width = FileTileDimensions(view, false).width;
+                panel.SetValue(AdaptiveTilePanel.AspectRatioProperty, (width + 57) / width);
             }
             ItemsPanel = new ItemsPanelTemplate(panel);
             SetValue(ScrollViewer.CanContentScrollProperty, rows);

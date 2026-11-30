@@ -950,7 +950,7 @@ sealed partial class FylrWindow
         // Let a focused button handle its own activation even when a file remains selected.
         if (Keyboard.Modifiers == ModifierKeys.None && key is Key.Space or Key.Enter &&
             Keyboard.FocusedElement is Button) return;
-        if (!text && HandleFileSelectionKey(key, Keyboard.Modifiers))
+        if (!text && (SelectNextByLetter(key, Keyboard.Modifiers) || HandleFileSelectionKey(key, Keyboard.Modifiers)))
         {
             e.Handled = true;
             return;

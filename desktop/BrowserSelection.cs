@@ -288,6 +288,33 @@ sealed partial class FylrWindow
         firstSelection = focusedFile ?? drawnItems.Keys.FirstOrDefault();
     }
 
+    static string? LetterForKey(Key key, ModifierKeys modifiers)
+    {
+        if ((modifiers & (ModifierKeys.Control | ModifierKeys.Alt | ModifierKeys.Windows)) != 0) return null;
+        if (key >= Key.A && key <= Key.Z) return ((char)('A' + (key - Key.A))).ToString();
+        if (key >= Key.D0 && key <= Key.D9) return ((char)('0' + (key - Key.D0))).ToString();
+        return null;
+    }
+
+    bool SelectNextByLetter(Key key, ModifierKeys modifiers)
+    {
+        var letter = LetterForKey(key, modifiers);
+        if (letter == null || !scroll.IsKeyboardFocusWithin) return false;
+        var start = visible.FindIndex(entry => entry.Path == focusedFile);
+        for (var offset = 1; offset <= visible.Count; offset++)
+        {
+            var index = (start + offset) % visible.Count;
+            var entry = visible[index];
+            if (!entry.Name.StartsWith(letter, StringComparison.CurrentCultureIgnoreCase)) continue;
+            if (index >= shown) { shown = index + 1; RenderContent(true); }
+            SelectItem(entry.Path, ModifierKeys.None);
+            focusedFile = entry.Path;
+            if (drawnItems.TryGetValue(entry.Path, out var tile)) { Keyboard.Focus(tile); tile.BringIntoView(); }
+            return true;
+        }
+        return true;
+    }
+
     bool HandleFileSelectionKey(Key key, ModifierKeys modifiers)
     {
         if (key == Key.Escape && fileSelectionGesture != null)

@@ -437,6 +437,24 @@ sealed partial class FylrWindow
             };
         items.PreviewKeyDown += (_, args) =>
         {
+            var letter = LetterForKey(args.Key, Keyboard.Modifiers);
+            if (letter != null)
+            {
+                var start = items.SelectedItem is FileEntry current ? Array.IndexOf(entries, current) : -1;
+                for (var offset = 1; offset <= entries.Length; offset++)
+                {
+                    var index = (start + offset) % entries.Length;
+                    var candidate = entries[index];
+                    if (!candidate.Name.StartsWith(letter, StringComparison.CurrentCultureIgnoreCase)) continue;
+                    while (displayed.Count <= index) displayed.Add(entries[displayed.Count]);
+                    items.SelectedItems.Clear();
+                    items.SelectedItem = candidate;
+                    items.ScrollIntoView(candidate);
+                    break;
+                }
+                args.Handled = true;
+                return;
+            }
             if (args.Key != Key.Enter || items.SelectedItem is not FileEntry entry) return;
             args.Handled = true;
             if (allowMultiple) ConfirmSelection();
@@ -480,7 +498,12 @@ sealed partial class FylrWindow
         };
         if (dialog.ShowDialog() != true || result == null)
         {
-            if (!useWindowsPicker) hiddenOwner?.CancelOriginal();
+            if (!useWindowsPicker)
+            {
+                var returnOwner = externalOwner.HasValue ? WindowsOpenDialog.DialogOwner(externalOwner.Value) : IntPtr.Zero;
+                hiddenOwner?.CancelOriginal();
+                WindowsOpenDialog.ReturnFocusToOwner(returnOwner);
+            }
             return null;
         }
         if (!chooseFolder && !saving) filePickerDirectory = Path.GetDirectoryName(result[0]);

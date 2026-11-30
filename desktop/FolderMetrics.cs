@@ -13,6 +13,7 @@ sealed record FolderMetrics(long Bytes, long Items, bool Readable, bool Complete
 {
     internal static FolderMetrics Read(string path, CancellationToken token)
     {
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
         var root = new DirectoryInfo(path);
         var pending = new Stack<DirectoryInfo>();
         pending.Push(root);
@@ -32,6 +33,9 @@ sealed record FolderMetrics(long Bytes, long Items, bool Readable, bool Complete
                 foreach (var entry in dir.EnumerateFileSystemInfos("*", options))
                 {
                     token.ThrowIfCancellationRequested();
+                    // Bound automatic background scans so browsing a drive cannot trigger
+                    // an unbounded walk through games, caches, or network trees.
+                    if (elapsed.ElapsedMilliseconds >= 250) return new(bytes, children, readable, false);
                     if (dir == root) { children++; readable = true; }
                     try
                     {
@@ -84,7 +88,7 @@ sealed partial class FylrWindow
     bool TryFolderMetrics(FileEntry entry, out FolderMetrics result)
     {
         if (folderMetrics.TryGetValue(entry.Path, out var cached) &&
-            cached.Modified == entry.Modified && Environment.TickCount64 - cached.At < 90_000)
+            cached.Modified == entry.Modified && Environment.TickCount64 - cached.At < 300_000)
         {
             result = cached.Result;
             return true;
@@ -164,7 +168,7 @@ sealed partial class FylrWindow
             if (items != null) items.Text = result.Readable ? $"{result.Items:N0} {(result.Items == 1 ? "item" : "items")}" : "—";
             if (size == null) return;
             size.Text = !result.Readable ? "—" : (result.Complete ? "" : "≥ ") + SizeText(result.Bytes);
-            if (!result.Complete) size.ToolTip = result.Readable ? "Total of accessible files." : "Folder size is unavailable.";
+            if (!result.Complete) size.ToolTip = result.Readable ? "Partial total: the background scan was limited to keep browsing responsive, or some files were inaccessible." : "Folder size is unavailable.";
         }
 
         Queue();

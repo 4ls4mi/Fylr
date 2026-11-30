@@ -123,23 +123,6 @@ sealed partial class FylrWindow
         DockPanel.SetDock(commands, Dock.Top);
         DockPanel.SetDock(message, Dock.Bottom);
 
-        var confirmRow = new DockPanel();
-        var confirmText = Text("", 13, Ink);
-        confirmText.TextWrapping = TextWrapping.Wrap;
-        var confirmActions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
-        DockPanel.SetDock(confirmActions, Dock.Right);
-        confirmRow.Children.Add(confirmActions);
-        confirmRow.Children.Add(confirmText);
-        var confirmation = Pill(confirmRow, CardSurface, 7, new Thickness(9), Edge);
-        confirmation.Margin = new Thickness(0, 0, 0, 7);
-        confirmation.Visibility = Visibility.Collapsed;
-        DockPanel.SetDock(confirmation, Dock.Top);
-        var confirm = ButtonFor("Uninstall", () => { });
-        var cancel = ButtonFor("Cancel", () => { });
-        confirm.Margin = new Thickness(6, 0, 4, 0);
-        confirmActions.Children.Add(confirm);
-        confirmActions.Children.Add(cancel);
-
         var install = Capsule("\uE896", "Install from file…", () => { });
         var uninstall = Capsule("\uE74D", "Uninstall", () => { });
         var change = Capsule("\uE70F", "Change", () => { });
@@ -152,27 +135,18 @@ sealed partial class FylrWindow
         }
         layout.Children.Add(commands);
         layout.Children.Add(search);
-        layout.Children.Add(confirmation);
         layout.Children.Add(message);
         layout.Children.Add(grid);
 
-        string? confirmationTarget = null;
         var loading = false;
         var loaded = false;
         install.Click += (_, _) => _ = Install();
-        uninstall.Click += (_, _) => AskToUninstall();
+        uninstall.Click += (_, _) => _ = RunSelected(program => program.Uninstall, "Uninstall");
         change.Click += (_, _) => _ = RunSelected(program => program.Change, "Change");
         repair.Click += (_, _) => _ = RunSelected(program => program.Repair, "Repair");
         refresh.Click += (_, _) => _ = Reload();
-        cancel.Click += (_, _) => HideConfirmation();
-        grid.SelectionChanged += (_, _) => { HideConfirmation(); UpdateCommands(); };
+        grid.SelectionChanged += (_, _) => UpdateCommands();
         search.TextChanged += (_, _) => Filter();
-        confirm.Click += (_, _) =>
-        {
-            if (grid.SelectedItem is not InstalledProgram program || program.RegistryId != confirmationTarget) return;
-            HideConfirmation();
-            _ = RunSelected(item => item.Uninstall, "Uninstall");
-        };
         layout.Loaded += (_, _) =>
         {
             if (!loaded) _ = Reload();
@@ -198,21 +172,6 @@ sealed partial class FylrWindow
             refresh.IsEnabled = idle;
         }
 
-        void HideConfirmation()
-        {
-            confirmation.Visibility = Visibility.Collapsed;
-            confirmationTarget = null;
-        }
-
-        void AskToUninstall()
-        {
-            if (grid.SelectedItem is not InstalledProgram { Uninstall: not null } program) return;
-            confirmationTarget = program.RegistryId;
-            confirmText.Text = $"Uninstall {program.Name} from this PC?";
-            confirmation.Visibility = Visibility.Visible;
-            cancel.Focus();
-        }
-
         void Filter()
         {
             var query = search.Text.Trim();
@@ -228,7 +187,6 @@ sealed partial class FylrWindow
         {
             if (loading) return;
             loading = true;
-            HideConfirmation();
             UpdateCommands();
             ShowMessage("Loading installed programs…");
             var selectedId = (grid.SelectedItem as InstalledProgram)?.RegistryId;

@@ -29,6 +29,21 @@ sealed record WindowsOpenDialog(IntPtr Handle, uint Thread, uint Process, IntPtr
     public string? FailureReason { get; private set; }
     public void ReportFailure(string reason) => FailureReason = reason;
 
+    internal static IntPtr DialogOwner(IntPtr dialog) => GetWindow(dialog, 4);
+
+    internal static async void ReturnFocusToOwner(IntPtr owner)
+    {
+        if (owner == IntPtr.Zero) return;
+        for (var attempt = 0; attempt < 20; attempt++)
+        {
+            if (IsWindowEnabled(owner)) { SetForegroundWindow(owner); return; }
+            await System.Threading.Tasks.Task.Delay(50);
+        }
+    }
+
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window, uint command);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+
     public bool IsAvailable => GetDialogThread(Handle) == Thread &&
         GetWindowThreadProcessId(Handle, out var process) == Thread && process == Process;
     public bool IsForeground => IsForegroundWindow(Handle) && IsAvailable;
