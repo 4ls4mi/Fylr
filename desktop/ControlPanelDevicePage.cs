@@ -330,7 +330,7 @@ sealed partial class FylrWindow
 
         var drawing = new DrawingGroup();
         var ink = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : Violet;
-        var paper = SystemParameters.HighContrast ? SystemColors.WindowBrush : ThemeBrush("#342B49");
+        var paper = SystemParameters.HighContrast ? SystemColors.WindowBrush : ThemeBrush(FoundryTheme.Elevated);
         drawing.Children.Add(new GeometryDrawing(paper, new Pen(ink, 1), new RectangleGeometry(new Rect(.75, .75, 30.5, 30.5), 8, 8)));
         drawing.Children.Add(new GeometryDrawing(null, new Pen(ink, 1.7) { LineJoin = PenLineJoin.Round }, Geometry.Parse(symbol)));
         return new DrawingImage(drawing);

@@ -61,7 +61,7 @@ sealed partial class FylrWindow
 
         var titleBar = Horizontal();
         titleBar.Height = titleHeight - 1;
-        var close = FrameButton("\uE8BB", "Close window", () => SystemCommands.CloseWindow(dialog), "#FF6478", "#FFC0CA");
+        var close = FrameButton("\uE8BB", "Close window", () => SystemCommands.CloseWindow(dialog));
         close.Style = (Style)FindResource("CloseButton");
         close.VerticalAlignment = VerticalAlignment.Top;
         Put(titleBar, close, Dock.Right);
@@ -71,12 +71,12 @@ sealed partial class FylrWindow
             {
                 if (dialog.WindowState == WindowState.Maximized) SystemCommands.RestoreWindow(dialog);
                 else SystemCommands.MaximizeWindow(dialog);
-            }, "#42E6A0", "#C4FFE7");
+            });
             maximize.VerticalAlignment = VerticalAlignment.Top;
             Put(titleBar, maximize, Dock.Right);
             if (!owned)
             {
-                var minimize = FrameButton("\uE921", "Minimize window", () => SystemCommands.MinimizeWindow(dialog), "#FFC34F", "#FFE6A4");
+                var minimize = FrameButton("\uE921", "Minimize window", () => SystemCommands.MinimizeWindow(dialog));
                 minimize.VerticalAlignment = VerticalAlignment.Top;
                 Put(titleBar, minimize, Dock.Right);
             }
@@ -175,12 +175,12 @@ sealed partial class FylrWindow
             var blend = !SystemParameters.HighContrast && (nativeBackdrop || media != null);
             backdrop.Background = AppearanceBackgroundFill(nativeBackdrop, media != null);
             if (media != null && shade != null) ApplyAppearanceEffects(media, shade, nativeBackdrop);
-            header.Background = SurfaceBrush("#20262D", "#262B343C", blend);
-            dialog.Resources["FylrPickerToolFill"] = SurfaceBrush("#20262D", "#222B343C", blend);
-            dialog.Resources["FylrPickerFooterFill"] = SurfaceBrush("#1B2027", "#22252D36", blend);
+            header.Background = SurfaceBrush(FoundryTheme.Chrome, "#332C2419", blend);
+            dialog.Resources["FylrPickerToolFill"] = SurfaceBrush(FoundryTheme.Chrome, "#332C2419", blend);
+            dialog.Resources["FylrPickerFooterFill"] = SurfaceBrush(FoundryTheme.Background, "#332C2419", blend);
             // Tracked brushes follow accent changes even while this picker remains open.
-            dialog.Resources["FylrPickerActionFill"] = ThemeColors.Brush("#252D35");
-            dialog.Resources["FylrPickerPrimaryFill"] = ThemeColors.Brush("#29444A");
+            dialog.Resources["FylrPickerActionFill"] = ThemeColors.Brush(FoundryTheme.Elevated);
+            dialog.Resources["FylrPickerPrimaryFill"] = ThemeColors.Brush(FoundryTheme.CopperWash);
             ApplyFieldTheme(dialog.Resources, blend);
         }
     }

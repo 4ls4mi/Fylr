@@ -164,7 +164,7 @@ sealed partial class FylrWindow
                 BorderBrush = Violet,
                 BorderThickness = new Thickness(2),
                 CornerRadius = new CornerRadius(8),
-                Background = ThemeBrush("#E6262038"),
+                Background = ThemeBrush(FoundryTheme.CopperWash),
                 Child = new TextBlock
                 {
                     Text = "Drop to join windows",

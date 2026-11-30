@@ -5,7 +5,6 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
-using Forms = System.Windows.Forms;
 
 namespace Fylr;
 
@@ -51,34 +50,7 @@ sealed partial class FylrWindow
         };
         content.Children.Add(size);
 
-        var colorLabel = Text(FontColorLabel(), 13);
-        content.Children.Add(colorLabel);
-        var colors = new WrapPanel { Margin = new Thickness(0, 5, 0, 0) };
-        colors.Children.Add(Capsule("\uE790", "Choose font color", () =>
-        {
-            var ink = ThemeColors.Parse(ThemeColors.NormalizeHex(prefs.FontColor) ?? "#F0EFF8");
-            using var picker = new Forms.ColorDialog
-            {
-                Color = System.Drawing.Color.FromArgb(ink.R, ink.G, ink.B),
-                FullOpen = true
-            };
-            if (picker.ShowDialog() != Forms.DialogResult.OK) return;
-            SetFontColor($"#{picker.Color.R:X2}{picker.Color.G:X2}{picker.Color.B:X2}");
-        }));
-        colors.Children.Add(Capsule("\uE711", "Use theme text color", () => SetFontColor("")));
-        content.Children.Add(colors);
         return SettingCard("App font", "", content);
-
-        string FontColorLabel() => "Font color · " + (ThemeColors.NormalizeHex(prefs.FontColor) ?? "Theme");
-
-        void SetFontColor(string color)
-        {
-            if (prefs.FontColor == color) return;
-            prefs.FontColor = color;
-            colorLabel.Text = FontColorLabel();
-            Save();
-            ApplyInterfacePresetChange();
-        }
     }
 
     void OpenFontLibrary()
@@ -125,7 +97,7 @@ sealed partial class FylrWindow
         dialog.MinWidth = 340;
         dialog.MinHeight = 325;
         var choose = ButtonFor("Use font", () => dialog.DialogResult = true);
-        choose.Background = ThemeBrush("#493467");
+        choose.Background = ThemeBrush(FoundryTheme.CopperWash);
         choose.IsDefault = true;
         Put(footer, choose, Dock.Right);
         var cancel = ButtonFor("Cancel", () => dialog.DialogResult = false);
@@ -179,7 +151,7 @@ sealed partial class FylrWindow
         hovered.Setters.Add(new Setter(Border.BackgroundProperty, Hover.CloneCurrentValue(), "FontRow"));
         template.Triggers.Add(hovered);
         var selected = new Trigger { Property = ListBoxItem.IsSelectedProperty, Value = true };
-        selected.Setters.Add(new Setter(Border.BackgroundProperty, ThemeBrush("#493467").CloneCurrentValue(), "FontRow"));
+        selected.Setters.Add(new Setter(Border.BackgroundProperty, ThemeBrush(FoundryTheme.CopperWash).CloneCurrentValue(), "FontRow"));
         template.Triggers.Add(selected);
         var style = new Style(typeof(ListBoxItem));
         style.Setters.Add(new Setter(Control.TemplateProperty, template));

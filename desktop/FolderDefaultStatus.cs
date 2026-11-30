@@ -31,7 +31,7 @@ sealed partial class FylrWindow
         message.TextWrapping = TextWrapping.Wrap;
         message.VerticalAlignment = VerticalAlignment.Center;
         Put(row, message);
-        var banner = FrameSurface(row, "#2A2338", "#B0362847", 0, Box(18, 5));
+        var banner = FrameSurface(row, FoundryTheme.Elevated, "#332D2115", 0, Box(18, 5));
         banner.BorderBrush = Edge;
         banner.BorderThickness = new Thickness(0, 0, 0, 1);
         banner.Visibility = Visibility.Collapsed;
@@ -41,12 +41,11 @@ sealed partial class FylrWindow
     void InitializeFolderDefaultStatus()
     {
         if (!CanManageFolderDefault) return;
-        if (prefs.OpenDesktopRecycleBinInFylr)
-        {
-            try { ControlPanelStartShortcut.SetDesktopRecycleBin(FolderLauncher, DataDirectory, true); }
-            catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException or COMException)
-            { Notify("Fylr could not redirect the Desktop Recycle Bin. " + error.Message); }
-        }
+        // Leave the native Windows desktop object in place so it keeps its genuine Recycle Bin
+        // icon and shell menu (including Empty Recycle Bin). Fylr has its own in-app Recycle Bin.
+        try { ControlPanelStartShortcut.SetDesktopRecycleBin(FolderLauncher, DataDirectory, false); }
+        catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException or COMException)
+        { Notify("Fylr could not restore the Windows Desktop Recycle Bin. " + error.Message); }
         var monitor = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
         {
             Interval = TimeSpan.FromSeconds(4)
@@ -109,43 +108,6 @@ sealed partial class FylrWindow
         options.Children.Add(ShellShortcutOption("Open Fylr with Ctrl+Alt+E", "Fylr keyboard",
             () => true, () => ControlPanelStartShortcut.HasBrowserHotkey(FolderLauncher),
             enabled => ControlPanelStartShortcut.SetBrowserHotkey(FolderLauncher, enabled)));
-        var recycleBin = new CheckBox
-        {
-            Content = "Open the Desktop Recycle Bin in Fylr",
-            Margin = new Thickness(0, 2, 0, 8),
-            Padding = new Thickness(5, 0, 0, 0)
-        };
-        var recycleBinHelp = Text("", 12, Muted);
-        recycleBinHelp.TextWrapping = TextWrapping.Wrap;
-        recycleBinHelp.Margin = new Thickness(5, 0, 0, 8);
-        void RefreshRecycleBinOption()
-        {
-            var available = CanManageFolderDefault && ControlPanelStartShortcut.IsDesktopRecycleBinAvailable(FolderLauncher);
-            recycleBin.IsEnabled = available;
-            recycleBin.IsChecked = available && prefs.OpenDesktopRecycleBinInFylr;
-            recycleBinHelp.Text = !CanManageFolderDefault ? "Install Fylr to redirect the Desktop Recycle Bin."
-                : available ? "The Windows icon is backed up and restored when you turn this off or uninstall Fylr."
-                : "A different shortcut named Recycle Bin already exists on the Desktop; Fylr leaves it untouched.";
-        }
-        RefreshRecycleBinOption();
-        recycleBin.Click += (_, _) =>
-        {
-            var requested = recycleBin.IsChecked == true;
-            try
-            {
-                ControlPanelStartShortcut.SetDesktopRecycleBin(FolderLauncher, DataDirectory, requested);
-                prefs.OpenDesktopRecycleBinInFylr = requested;
-                Save();
-                RefreshRecycleBinOption();
-            }
-            catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException or COMException)
-            {
-                RefreshRecycleBinOption();
-                Notify("Fylr could not change the Desktop Recycle Bin setting. " + error.Message);
-            }
-        };
-        options.Children.Add(recycleBin);
-        options.Children.Add(recycleBinHelp);
         if (CanManageFolderDefault)
         {
             var taskbar = Text("For a permanent taskbar launcher, find Fylr in Start and choose Pin to taskbar.", 12, Muted);

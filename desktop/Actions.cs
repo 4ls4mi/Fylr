@@ -30,22 +30,22 @@ sealed partial class FylrWindow
         var label = text.ToLowerInvariant();
         var (symbol, tone) = label switch
         {
-            var s when s.Contains("delete") || s.Contains("trash") || s.Contains("remove") => ("\uE74D", "#FFA5B8"),
-            var s when s.Contains("archive") || s.Contains("compress") || s.Contains("extract") => ("\uE7B8", "#FFD282"),
-            var s when s.Contains("playlist") || s.Contains("play ") || s.Contains("queue") => ("\uE768", "#FFBA81"),
-            var s when s.Contains("git") || s.Contains("terminal") || s.Contains("wezterm") => ("\uE756", "#97E8B9"),
-            var s when s.Contains("scan") || s.Contains("access to") => ("\uEA18", "#78DFED"),
-            var s when s.Contains("pin") || s.Contains("favourite") => ("\uE718", "#FFE08D"),
-            var s when s.Contains("copy") || s.Contains("paste") => ("\uE8C8", "#A9C6FF"),
-            var s when s.Contains("share") || s.Contains("send") => ("\uE72D", "#81E3D6"),
-            var s when s.Contains("previous") || s.Contains("reset") => ("\uE777", "#A9C6FF"),
-            var s when s.Contains("icon") || s.Contains("view") => ("\uE790", "#DDB1FF"),
-            var s when s.Contains("open") => ("\uE8E5", "#9BBCFF"),
-            var s when s.Contains("print") => ("\uE749", "#B7E5FF"),
-            var s when s.Contains("folder") || s.Contains("library") => ("\uE8B7", "#FAC48D"),
-            _ => ("\uE712", "#CEAEFF")
+            var s when s.Contains("delete") || s.Contains("trash") || s.Contains("remove") => ("\uE74D", FoundryTheme.Coral),
+            var s when s.Contains("archive") || s.Contains("compress") || s.Contains("extract") => ("\uE7B8", FoundryTheme.CopperBright),
+            var s when s.Contains("playlist") || s.Contains("play ") || s.Contains("queue") => ("\uE768", FoundryTheme.Copper),
+            var s when s.Contains("git") || s.Contains("terminal") || s.Contains("wezterm") => ("\uE756", FoundryTheme.CopperBright),
+            var s when s.Contains("scan") || s.Contains("access to") => ("\uEA18", FoundryTheme.Copper),
+            var s when s.Contains("pin") || s.Contains("favourite") => ("\uE718", FoundryTheme.CopperBright),
+            var s when s.Contains("copy") || s.Contains("paste") => ("\uE8C8", FoundryTheme.Muted),
+            var s when s.Contains("share") || s.Contains("send") => ("\uE72D", FoundryTheme.Copper),
+            var s when s.Contains("previous") || s.Contains("reset") => ("\uE777", FoundryTheme.Muted),
+            var s when s.Contains("icon") || s.Contains("view") => ("\uE790", FoundryTheme.Copper),
+            var s when s.Contains("open") => ("\uE8E5", FoundryTheme.CopperBright),
+            var s when s.Contains("print") => ("\uE749", FoundryTheme.Copper),
+            var s when s.Contains("folder") || s.Contains("library") => ("\uE8B7", FoundryTheme.CopperBright),
+            _ => ("\uE712", FoundryTheme.Copper)
         };
-        var accent = color == null && tone == "#CEAEFF" ? ThemeBrush(tone) : BrushOf(color ?? tone);
+        var accent = BrushOf(color ?? tone);
         return new MenuItem { Header = text, Icon = Glyph(glyph ?? symbol, 15, accent), BorderBrush = accent };
     }
 
@@ -72,14 +72,14 @@ sealed partial class FylrWindow
             if (!rootDrive)
             {
                 var actions = new UniformActionRow();
-                actions.Add(ActionButton("\uE8AC", "Rename", "#C6A5FF", () => Rename(path), menu));
-                actions.Add(ActionButton("\uE8C8", "Copy", "#9BBCFF", () => Stage(paths, false), menu));
-                if (isFile) actions.Add(ActionButton("\uE8C8", "Copy path", "#9BBCFF", () => CopyText(path), menu));
-                actions.Add(ActionButton("\uE7C0", "Move", "#84DCCE", () => Stage(paths, true), menu));
-                actions.Add(ActionButton("\uE71B", "Create link", "#FFD089", () => CreateLink(path), menu));
+                actions.Add(ActionButton("\uE8AC", "Rename", FoundryTheme.Copper, () => Rename(path), menu));
+                actions.Add(ActionButton("\uE8C8", "Copy", FoundryTheme.Muted, () => Stage(paths, false), menu));
+                if (isFile) actions.Add(ActionButton("\uE8C8", "Copy path", FoundryTheme.Muted, () => CopyText(path), menu));
+                actions.Add(ActionButton("\uE7C0", "Move", FoundryTheme.Copper, () => Stage(paths, true), menu));
+                actions.Add(ActionButton("\uE71B", "Create link", FoundryTheme.CopperBright, () => CreateLink(path), menu));
                 menu.Items.Add(actions);
-                menu.Items.Add(DestructiveAction("Move to Trash", "\uE74D", "#FFBC89", () => Remove(paths, true)));
-                menu.Items.Add(DestructiveAction("Delete permanently", "\uEA39", "#FFA8BE", () => Remove(paths, false)));
+                menu.Items.Add(DestructiveAction("Move to Trash", "\uE74D", FoundryTheme.Coral, () => Remove(paths, true)));
+                menu.Items.Add(DestructiveAction("Delete permanently", "\uEA39", FoundryTheme.Coral, () => Remove(paths, false)));
                 menu.Items.Add(new Separator());
             }
             menu.Items.Add(MenuAction("Open", () => OpenPath(path), "Enter", "\uE8E5"));
@@ -333,7 +333,7 @@ sealed partial class FylrWindow
         var dialog = new Window
         {
             Owner = this, Title = title, Width = width, Height = height,
-            Background = SurfaceBrush("#1F1B32", "#78201A33"), Foreground = Ink, FontFamily = FontFamily,
+            Background = SurfaceBrush(FoundryTheme.Surface, "#332D2115"), Foreground = Ink, FontFamily = FontFamily,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ShowInTaskbar = false, Icon = Icon, ResizeMode = ResizeMode.CanResize
         };
@@ -342,7 +342,7 @@ sealed partial class FylrWindow
         {
             dialog.SourceInitialized += (_, _) =>
             {
-                dialog.Background = SurfaceBrush("#1F1B32", "#78201A33", ApplyWindowBackdrop(dialog, prefs.Material));
+                dialog.Background = SurfaceBrush(FoundryTheme.Surface, "#332D2115", ApplyWindowBackdrop(dialog, prefs.Material));
             };
         }
         if (scroller != null) { scroller.Content = content; dialog.Content = scroller; }

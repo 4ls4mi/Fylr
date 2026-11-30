@@ -175,13 +175,13 @@ sealed partial class FylrWindow
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var roles = new[]
         {
-            ("Minimize", "\uE921", "#FFC34F", "#FFE6A4"),
-            ("Maximize", "\uE922", "#42E6A0", "#C4FFE7"),
-            ("Close", "\uE8BB", "#FF6478", "#FFC0CA")
+            ("Minimize", "\uE921", FoundryTheme.Muted, FoundryTheme.Text, FoundryTheme.Hover),
+            ("Maximize", "\uE922", FoundryTheme.Copper, FoundryTheme.CopperBright, FoundryTheme.CopperWash),
+            ("Close", "\uE8BB", FoundryTheme.Coral, "#F09A8A", "#4A2928")
         };
         for (var column = 0; column < roles.Length; column++)
         {
-            var (name, glyph, accentHex, brightHex) = roles[column];
+            var (name, glyph, accentHex, brightHex, hoverHex) = roles[column];
             var title = Text(name, 11, Muted, FontWeights.SemiBold);
             title.HorizontalAlignment = HorizontalAlignment.Center;
             Grid.SetRow(title, 0);
@@ -190,7 +190,7 @@ sealed partial class FylrWindow
 
             var idle = new Border
             {
-                Background = BrushOf("#171B22"), BorderBrush = BrushOf(accentHex),
+                Background = ThemeBrush(FoundryTheme.Elevated), BorderBrush = ThemeBrush(FoundryTheme.Edge),
                 BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6),
                 Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(5, 7, 5, 4),
                 Child = Text(glyph, 18, BrushOf(accentHex))
@@ -203,13 +203,9 @@ sealed partial class FylrWindow
 
             var hover = new Border
             {
-                Background = BrushOf("#24" + accentHex[1..]), BorderBrush = BrushOf(brightHex),
+                Background = ThemeBrush(hoverHex), BorderBrush = BrushOf(accentHex),
                 BorderThickness = new Thickness(1.5), CornerRadius = new CornerRadius(6),
                 Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(5, 3, 5, 0),
-                Effect = new System.Windows.Media.Effects.DropShadowEffect
-                {
-                    Color = ThemeColors.Parse(accentHex), BlurRadius = 7, ShadowDepth = 0, Opacity = .62
-                },
                 Child = Text(glyph, 18, BrushOf(brightHex))
             };
             ((TextBlock)hover.Child).FontFamily = IconFont;
@@ -218,7 +214,7 @@ sealed partial class FylrWindow
             Grid.SetColumn(hover, column);
             grid.Children.Add(hover);
         }
-        return SettingCard("Window controls", "Function colors stay consistent across every design: amber minimizes, mint maximizes/restores, and coral closes. Each has its own hover glow.", grid);
+        return SettingCard("Window controls", "Minimize stays neutral, maximize uses copper, and close uses coral. Hover states use a subtle matte fill.", grid);
     }
 
     FrameworkElement ColorChoiceRow(string label, string current, Action<string> change)
@@ -685,7 +681,7 @@ sealed partial class FylrWindow
         var tint = MaterialTint().Color;
         shade.Background = nativeBackdrop
             ? new SolidColorBrush(Color.FromRgb((byte)(tint.R * .8), (byte)(tint.G * .8), (byte)(tint.B * .8)))
-            : ThemeBrush("#151128");
+            : ThemeBrush(FoundryTheme.Background);
         media.Opacity = Math.Clamp(prefs.BackgroundOpacity, 0, 100) / 100d;
         media.Effect = prefs.BackgroundBlur > 0 && !SystemParameters.HighContrast
             ? new BlurEffect { Radius = Math.Clamp(prefs.BackgroundBlur, 0, 32) }

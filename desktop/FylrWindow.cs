@@ -46,7 +46,7 @@ sealed class Preferences
         get => textPreset;
         set => textPreset = InterfaceLightingPresets.Find(value).Id;
     }
-    string wholeAppPreset = WholeAppPresets.Aurora;
+    string wholeAppPreset = WholeAppPresets.Foundry;
     public string WholeAppPreset
     {
         get => wholeAppPreset;
@@ -78,8 +78,8 @@ sealed class Preferences
         set => partitionStyle = PartitionStyles.Normalize(value);
     }
     public string Material { get; set; } = "Graphite";
-    public string AccentColor { get; set; } = "#70D1C1";
-    public int AppearanceDesignVersion { get; set; } = 1;
+    public string AccentColor { get; set; } = FoundryTheme.Copper;
+    public int AppearanceDesignVersion { get; set; } = 2;
     public bool VividHighlights { get; set; } = true;
     public bool AnimatedHighlights { get; set; } = true;
     public bool InterfaceSounds { get; set; } = true;
@@ -105,7 +105,7 @@ sealed class Preferences
     public bool StartHidden { get; set; } = true;
     public bool StartInTray { get; set; }
     public bool UseFylrForOpenDialogs { get; set; } = true;
-    public bool OpenDesktopRecycleBinInFylr { get; set; } = true;
+    public bool OpenDesktopRecycleBinInFylr { get; set; }
     public bool AutomaticUpdates { get; set; }
     public UpdateNotificationMode UpdateNotifications { get; set; }
     public string LastNotifiedUpdate { get; set; } = "";
@@ -160,11 +160,11 @@ sealed partial class FylrWindow : Window
     const string Home = "@home", Favorites = "@favorites", Recent = "@recent", Tags = "@tags", Network = "@network", Settings = "@settings", Search = "@search";
     static readonly string[] Views = ["Extra large icons", "Large icons", "Medium icons", "Small icons", "List", "Details", "Tiles", "Content"];
     static readonly string[] Materials = ["Graphite", "Solid", "Translucent", "Mica", "Mica light", "Mica dark", "Mica Alt", "Mica Alt light", "Mica Alt dark", "Acrylic", "Acrylic light", "Acrylic dark", "Frosted", "Blur", "Glass"];
-    static readonly string[] Accents = ["#B594FB", "#75D7CE", "#F6B382", "#83ABFF", "#F196BB"];
+    static readonly string[] Accents = [FoundryTheme.Copper, FoundryTheme.Green, FoundryTheme.Coral];
     static readonly string DataDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Fylr");
     static readonly string SettingsFile = Path.Combine(DataDirectory, "preferences.json");
-    static readonly Brush Ink = ThemeColors.TextBrush("#F0EFF8"), Muted = ThemeColors.TextBrush("#A6A3BE"), Faint = ThemeColors.TextBrush("#8C89A5"),
-        Edge = ThemeBrush("#2E2B45"), Violet = ThemeBrush(ThemeColors.DefaultAccent), Hover = ThemeBrush("#32284F"), Clear = Brushes.Transparent;
+    static readonly Brush Ink = ThemeColors.TextBrush(FoundryTheme.Text), Muted = ThemeColors.TextBrush(FoundryTheme.Muted), Faint = ThemeColors.TextBrush(FoundryTheme.Faint),
+        Edge = ThemeBrush(FoundryTheme.Edge), Violet = ThemeBrush(FoundryTheme.Copper), Hover = ThemeBrush(FoundryTheme.Hover), Clear = Brushes.Transparent;
     static readonly FontFamily IconFont = new("Segoe MDL2 Assets");
     static readonly FontFamily RegularFont = new("Segoe UI");
     static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
@@ -219,8 +219,8 @@ sealed partial class FylrWindow : Window
     int currentTab;
     string defaultStatus = "";
     string Location => tabs[currentTab].Location;
-    Brush Surface => SurfaceBrush("#1B192D", "#29131128");
-    Brush CardSurface => SurfaceBrush("#242139", "#262B2443");
+    Brush Surface => SurfaceBrush(FoundryTheme.Surface, "#332D2115");
+    Brush CardSurface => SurfaceBrush(FoundryTheme.Elevated, "#332D2115");
 
     [STAThread]
     public static int Main(string[] args)
@@ -409,12 +409,18 @@ sealed partial class FylrWindow : Window
             using var document = JsonDocument.Parse(json);
             if (!document.RootElement.TryGetProperty(nameof(Preferences.UseFylrForOpenDialogs), out _))
                 settings.UseFylrForOpenDialogs = true;
-            if (!document.RootElement.TryGetProperty(nameof(Preferences.OpenDesktopRecycleBinInFylr), out _))
-                settings.OpenDesktopRecycleBinInFylr = true;
-            if (!document.RootElement.TryGetProperty(nameof(Preferences.AppearanceDesignVersion), out _))
+            var needsFoundryMigration = !document.RootElement.TryGetProperty(nameof(Preferences.AppearanceDesignVersion), out var appearanceVersion) ||
+                !appearanceVersion.TryGetInt32(out var version) || version < 2;
+            if (needsFoundryMigration)
             {
-                WholeAppPresets.ApplyAuroraDefaults(settings);
-                settings.AppearanceDesignVersion = 1;
+                WholeAppPresets.ApplyFoundryDefaults(settings);
+                settings.OpenDesktopRecycleBinInFylr = false;
+            }
+            // The Foundry appearance is fixed. Keep file lighting and partition meters as saved,
+            // while removing old whole-app, accent, material, and text-color overrides.
+            WholeAppPresets.ApplyFoundryDefaults(settings);
+            if (needsFoundryMigration)
+            {
                 try { WritePreferences(settings); }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
             }
@@ -463,7 +469,7 @@ sealed partial class FylrWindow : Window
     }
     static TextBlock Glyph(string code, double size = 16, Brush? color = null) => new()
     {
-        Text = code, FontSize = size, Effect = null, Foreground = color ?? ThemeBrush("#A6A3BE"), FontFamily = IconFont, VerticalAlignment = VerticalAlignment.Center,
+        Text = code, FontSize = size, Effect = null, Foreground = color ?? ThemeBrush(FoundryTheme.Copper), FontFamily = IconFont, VerticalAlignment = VerticalAlignment.Center,
         HorizontalAlignment = HorizontalAlignment.Center, IsHitTestVisible = false
     };
     static Border Pill(UIElement child, Brush fill, double radius = 8, Thickness? padding = null, Brush? outline = null) => new()
@@ -528,7 +534,7 @@ sealed partial class FylrWindow : Window
         workspace.ColumnDefinitions.Add(sidebarColumn);
         workspace.ColumnDefinitions.Add(new ColumnDefinition());
 
-        var bar = FrameSurface(chrome, "#171526", "#2618152B");
+        var bar = FrameSurface(chrome, FoundryTheme.Chrome, "#332D2115");
         bar.SetResourceReference(Border.BackgroundProperty, "FylrChromeSurface");
         chrome.SizeChanged += (_, _) => ResizeTabHost();
         bar.SetResourceReference(Border.BorderBrushProperty, "FylrChromeEdge");
@@ -553,14 +559,14 @@ sealed partial class FylrWindow : Window
         var magnifier = NavigationGlyph("\uE721", null);
         magnifier.Margin = new Thickness(13, 0, 3, 0);
         Put(searchLine, magnifier);
-        var shortcut = FrameSurface(Text("Ctrl + K", 10.5, Muted), "#2C2740", "#382C2545", 5, Box(7, 4));
+        var shortcut = FrameSurface(Text("Ctrl + K", 10.5, Muted), FoundryTheme.Elevated, "#332D2115", 5, Box(7, 4));
         shortcut.SetResourceReference(Border.BackgroundProperty, "FylrTabSurface");
         shortcut.SetResourceReference(Border.BorderBrushProperty, "FylrChromeEdge");
         shortcut.VerticalAlignment = VerticalAlignment.Center;
         shortcut.Margin = new Thickness(0, 0, 6, 0);
         Put(searchLine, shortcut, Dock.Right);
         var searchHost = new Grid();
-        var placeholder = Text("Search files and folders", 13, ThemeColors.TextBrush("#D5D0E7"));
+        var placeholder = Text("Search files and folders", 13, ThemeColors.TextBrush(FoundryTheme.Muted));
         placeholder.Margin = new Thickness(9, 0, 4, 0);
         placeholder.IsHitTestVisible = false;
         search.Background = Clear;
@@ -578,7 +584,7 @@ sealed partial class FylrWindow : Window
         searchHost.Children.Add(search);
         searchHost.Children.Add(placeholder);
         Put(searchLine, searchHost);
-        var searchSurface = FrameSurface(searchLine, "#201D34", "#8018132D", 10, Box(0, 2), ThemeBrush("#A36D5D9D"));
+        var searchSurface = FrameSurface(searchLine, FoundryTheme.Field, "#332D2115", 7, Box(0, 2), ThemeBrush(FoundryTheme.Edge));
         searchSurface.SetResourceReference(Border.BackgroundProperty, "FylrFieldFill");
         searchSurface.SetResourceReference(Border.BorderBrushProperty, "FylrFieldEdge");
         searchSurface.Height = 39;
@@ -600,7 +606,7 @@ sealed partial class FylrWindow : Window
         topRight.Children.Add(BuildMainMenuButton());
         At(tools, topRight, 0, 3);
         tools.SizeChanged += (_, _) => ResizeFolderCommands();
-        var toolSurface = FrameSurface(tools, "#19172A", "#18181229");
+        var toolSurface = FrameSurface(tools, FoundryTheme.Chrome, "#332D2115");
         toolSurface.SetResourceReference(Border.BackgroundProperty, "FylrToolbarSurface");
         toolSurface.SetResourceReference(Border.BorderBrushProperty, "FylrChromeEdge");
         toolSurface.BorderThickness = new Thickness(0, 0, 0, 1);
@@ -612,7 +618,7 @@ sealed partial class FylrWindow : Window
         At(workspace, toolbar, 1, 0);
 
         var navScroll = new ScrollViewer { Content = sidebar, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-        var navSurface = FrameSurface(navScroll, "#19172A", "#22141025", 0, new Thickness(8, 16, 9, 10));
+        var navSurface = FrameSurface(navScroll, FoundryTheme.Chrome, "#332D2115", 0, new Thickness(8, 16, 9, 10));
         navSurface.SetResourceReference(Border.BackgroundProperty, "FylrSidebarSurface");
         navSurface.SetResourceReference(Border.BorderBrushProperty, "FylrSidebarEdge");
         At(workspace, navSurface, 2, 0);
@@ -632,7 +638,7 @@ sealed partial class FylrWindow : Window
         At(contentGrid, page, 0, 0);
         Grid.SetRowSpan(page, 2);
         previewBorder = FrameSurface(new ScrollViewer { Content = preview, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
-            "#211E34", "#3025213D", 12, new Thickness(15), ThemeBrush("#48AD95D2"));
+            FoundryTheme.Elevated, "#332D2115", 9, new Thickness(15), ThemeBrush(FoundryTheme.Edge));
         previewBorder.Margin = new Thickness(0, 22, PreviewMargin, 18);
         previewBorder.Visibility = Visibility.Collapsed;
         Grid.SetRowSpan(previewBorder, 2);
@@ -662,7 +668,7 @@ sealed partial class FylrWindow : Window
         status.Foreground = Muted;
         status.VerticalAlignment = VerticalAlignment.Center;
         Put(strip, status);
-        var statusSurface = FrameSurface(strip, "#181626", "#2318132D", 0, new Thickness(17, 0, 20, 0));
+        var statusSurface = FrameSurface(strip, FoundryTheme.Chrome, "#332D2115", 0, new Thickness(17, 0, 20, 0));
         statusSurface.SetResourceReference(Border.BackgroundProperty, "FylrChromeSurface");
         statusSurface.SetResourceReference(Border.BorderBrushProperty, "FylrChromeEdge");
         statusSurface.BorderThickness = new Thickness(0, 1, 0, 0);
@@ -828,16 +834,15 @@ sealed partial class FylrWindow : Window
         AttachWindowDockingHandle(mark);
         Put(chrome, mark);
         var windowActions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
-        windowActions.Children.Add(FrameButton("\uE921", "Minimize", () => WindowState = WindowState.Minimized, "#FFC34F", "#FFE6A4"));
+        windowActions.Children.Add(FrameButton("\uE921", "Minimize", () => WindowState = WindowState.Minimized));
         var maximize = FrameButton(WindowState == WindowState.Maximized ? "\uE923" : "\uE922", "Maximize or restore",
-            () => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized,
-            "#42E6A0", "#C4FFE7");
+            () => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized);
         StateChanged += (_, _) =>
         {
             if (maximize.Content is TextBlock mark) mark.Text = WindowState == WindowState.Maximized ? "\uE923" : "\uE922";
         };
         windowActions.Children.Add(maximize);
-        var close = FrameButton("\uE8BB", "Close Fylr", Close, "#FF6478", "#FFC0CA");
+        var close = FrameButton("\uE8BB", "Close Fylr", Close);
         close.Style = (Style)FindResource("CloseButton");
         windowActions.Children.Add(close);
         Put(chrome, windowActions, Dock.Right);
@@ -858,8 +863,8 @@ sealed partial class FylrWindow : Window
             remove.Padding = new Thickness(0);
             Put(body, remove, Dock.Right);
             Put(body, action);
-            var tabSurface = Pill(body, index == currentTab ? SurfaceBrush("#2C2446", "#4B392857") : Clear, 8, Box(1, 0),
-                index == currentTab ? ThemeBrush("#483760") : null);
+            var tabSurface = Pill(body, index == currentTab ? SurfaceBrush(FoundryTheme.CopperWash, "#403B3023") : Clear, 6, Box(1, 0),
+                index == currentTab ? ThemeBrush(FoundryTheme.Copper) : null);
             tabSurface.SetResourceReference(Border.BackgroundProperty, index == currentTab ? "FylrTabSelected" : "FylrTabSurface");
             tabSurface.SetResourceReference(Border.BorderBrushProperty, index == currentTab ? "FylrTabEdge" : "FylrChromeEdge");
             tabSurface.Width = 148;
@@ -891,7 +896,7 @@ sealed partial class FylrWindow : Window
 
     void SetTabCaption(Button button, BrowserTab tab, bool selected)
     {
-        var brush = selected ? ThemeBrush(InterfaceLightingPresets.Find(prefs.TextPreset).Bright) : Muted;
+        var brush = selected ? ThemeBrush(FoundryTheme.CopperBright) : Muted;
         FrameworkElement label;
         if (ControlPanelAppletAt(tab.Location) is { } tabApplet)
         {
@@ -917,44 +922,28 @@ sealed partial class FylrWindow : Window
         tabHost.Width = Math.Min(tabs.Count * 153 + 35, Math.Max(48, chrome.ActualWidth - 250));
     }
 
-    Button FrameButton(string icon, string label, Action action, string accentHex, string highlightHex)
+    Button FrameButton(string icon, string label, Action action)
     {
         var button = IconButton(icon, label, action);
-        var accent = ThemeColors.Parse(accentHex);
-        var highlight = ThemeColors.Parse(highlightHex);
-        var glyph = new SolidColorBrush(accent);
-        glyph.Freeze();
-        var bright = new SolidColorBrush(highlight);
-        bright.Freeze();
-        var dark = Color.FromRgb(22, 25, 31);
-        SolidColorBrush Fill(Color color)
-        {
-            var brush = new SolidColorBrush(color);
-            brush.Freeze();
-            return brush;
-        }
-
-        var glow = new System.Windows.Media.Effects.DropShadowEffect
-        {
-            Color = accent, BlurRadius = 4.2, ShadowDepth = 0, Opacity = .34,
-            RenderingBias = System.Windows.Media.Effects.RenderingBias.Quality
-        };
-        glow.Freeze();
-        button.Resources["FylrButtonLightMode"] = TileStyles.MintGlass;
-        button.Resources["FylrButtonLightTone"] = accent;
-        button.Resources["FylrButtonLightSecondary"] = highlight;
-        button.Resources["FylrButtonGlyph"] = glyph;
-        button.Resources["FylrButtonLight"] = glow;
-        button.Resources["FylrThemeButtonHover"] = Fill(Blend(dark, accent, .25, 255));
-        button.Resources["FylrThemeButtonHoverEdge"] = glyph;
-        button.Resources["FylrThemeButtonPressed"] = Fill(Blend(dark, accent, .43, 255));
-        button.Resources["FylrThemeButtonTextHighlight"] = bright;
-        button.Resources["FylrThemeWindowFocus"] = bright;
-        button.Background = Fill(Color.FromArgb(22, accent.R, accent.G, accent.B));
-        button.BorderBrush = Fill(Color.FromArgb(76, accent.R, accent.G, accent.B));
+        var isClose = label.StartsWith("Close", StringComparison.OrdinalIgnoreCase);
+        var isMaximize = label.StartsWith("Maximize", StringComparison.OrdinalIgnoreCase) || label.StartsWith("Restore", StringComparison.OrdinalIgnoreCase);
+        var idle = FoundryTheme.Muted;
+        var hover = isClose ? "#4A2928" : isMaximize ? FoundryTheme.CopperWash : FoundryTheme.Hover;
+        var edge = isClose ? FoundryTheme.Coral : isMaximize ? FoundryTheme.Copper : FoundryTheme.Edge;
+        var pressed = isClose ? "#60332F" : isMaximize ? FoundryTheme.CopperPressed : FoundryTheme.Hover;
+        var highlight = isClose ? "#F09A8A" : isMaximize ? FoundryTheme.CopperBright : FoundryTheme.Text;
+        button.Resources["FylrThemeButtonHover"] = ThemeBrush(hover);
+        button.Resources["FylrThemeButtonHoverEdge"] = ThemeBrush(edge);
+        button.Resources["FylrThemeButtonPressed"] = ThemeBrush(pressed);
+        button.Resources["FylrThemeButtonSelected"] = ThemeBrush(hover);
+        button.Resources["FylrThemeButtonTextHighlight"] = ThemeBrush(highlight);
+        button.Resources["FylrThemeWindowFocus"] = ThemeBrush(edge);
+        button.Background = Brushes.Transparent;
+        button.BorderBrush = Brushes.Transparent;
         button.BorderThickness = new Thickness(1);
-        button.Foreground = glyph;
-        if (button.Content is TextBlock mark) mark.Effect = glow;
+        button.Foreground = ThemeBrush(idle);
+        button.MouseEnter += (_, _) => button.Foreground = ThemeBrush(highlight);
+        button.MouseLeave += (_, _) => button.Foreground = ThemeBrush(idle);
         button.Width = 45;
         button.Height = 40;
         WindowChrome.SetIsHitTestVisibleInChrome(button, true);
@@ -994,7 +983,7 @@ sealed partial class FylrWindow : Window
         SideLabel("WORKSPACES", 23);
         foreach (var (name, _) in prefs.Workspaces)
             SideLink("@work:" + name, name, "\uE838");
-        var saveWorkspace = ButtonFor(Inline("\uE710", "Save workspace", BrushOf(InterfaceLightingPresets.Find(prefs.SidebarPreset).Accent)), SaveWorkspace);
+        var saveWorkspace = ButtonFor(Inline("\uE710", "Save workspace", ThemeBrush(FoundryTheme.Copper)), SaveWorkspace);
         ApplySidebarButtonAppearance(saveWorkspace);
         saveWorkspace.HorizontalContentAlignment = HorizontalAlignment.Left;
         saveWorkspace.Padding = Box(10, 7);
@@ -1037,12 +1026,9 @@ sealed partial class FylrWindow : Window
                 : SidebarSymbol(icon, destination, textColor, active);
             mark.Margin = new Thickness(2, 0, 9, 0);
             Put(content, mark);
-            var labelBase = ThemeColors.NormalizeHex(prefs.SidebarTextColor) is { } customSidebarText
-                ? ThemeColors.Parse(customSidebarText) : SidebarTone(textColor, active);
-            var labelTone = new SolidColorBrush(Blend(labelBase, Colors.White, active ? .65 : .40, 255));
-            labelTone.Freeze();
-            text.Foreground = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : labelTone;
-            text.SetResourceReference(EffectProperty, "FylrSidebarLetterLight");
+            text.Foreground = SystemParameters.HighContrast ? SystemColors.WindowTextBrush :
+                ThemeBrush(active ? FoundryTheme.CopperBright : FoundryTheme.Muted);
+            text.Effect = null;
             text.FontWeight = active ? FontWeights.SemiBold : FontWeights.Medium;
             Put(content, text);
             NeonChrome.SetSelected(button, active);

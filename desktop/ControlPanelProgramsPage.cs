@@ -92,7 +92,7 @@ sealed partial class FylrWindow
             content.Content = pages[index] ??= views[index].Create();
             for (var item = 0; item < buttons.Length; item++)
             {
-                buttons[item].Background = item == index ? ThemeBrush("#49395F") : CardSurface;
+                buttons[item].Background = item == index ? ThemeBrush(FoundryTheme.CopperWash) : CardSurface;
                 buttons[item].BorderBrush = item == index ? Violet : Edge;
                 AutomationProperties.SetItemStatus(buttons[item], item == index ? "Current page" : "");
             }
@@ -325,9 +325,9 @@ sealed partial class FylrWindow
         AutomationProperties.SetName(grid, "Registered desktop programs");
         VirtualizingPanel.SetVirtualizationMode(grid, VirtualizationMode.Recycling);
         ScrollViewer.SetCanContentScroll(grid, true);
-        grid.Resources[SystemColors.HighlightBrushKey] = ThemeBrush("#4B3D66").CloneCurrentValue();
+        grid.Resources[SystemColors.HighlightBrushKey] = ThemeBrush(FoundryTheme.CopperPressed).CloneCurrentValue();
         grid.Resources[SystemColors.HighlightTextBrushKey] = Ink.CloneCurrentValue();
-        grid.Resources[SystemColors.InactiveSelectionHighlightBrushKey] = ThemeBrush("#3D3353").CloneCurrentValue();
+        grid.Resources[SystemColors.InactiveSelectionHighlightBrushKey] = ThemeBrush(FoundryTheme.CopperWash).CloneCurrentValue();
         grid.Resources[SystemColors.InactiveSelectionHighlightTextBrushKey] = Ink.CloneCurrentValue();
         grid.RowBackground = CardSurface;
         grid.AlternatingRowBackground = Surface;

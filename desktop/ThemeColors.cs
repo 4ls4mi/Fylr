@@ -15,7 +15,7 @@ namespace Fylr;
 
 static class ThemeColors
 {
-    public const string DefaultAccent = "#C6AAFF";
+    public const string DefaultAccent = FoundryTheme.Copper;
     public const string NeutralAccent = "#B3B3B3";
     static readonly Color DefaultColor = Parse(DefaultAccent);
     static readonly Dictionary<(string Baseline, string? Vivid, bool IsText), (Color Original, Color? Vivid, ThemeColorSource Source, SolidColorBrush Brush)> BrushesByColor = new();
@@ -36,14 +36,14 @@ static class ThemeColors
 
     static readonly Dictionary<string, Color> VividHighlightColors = new()
     {
-        ["FylrThemeWindowFocus"] = Parse("#E9C2FF"),
-        ["FylrThemeButtonHover"] = Parse("#583C87"),
-        ["FylrThemeButtonHoverEdge"] = Parse("#BA8BFA"),
-        ["FylrThemeButtonPressed"] = Parse("#703DA2"),
-        ["FylrThemeButtonTextHighlight"] = Parse("#FFF1FB"),
-        ["FylrThemeFieldSelection"] = Parse("#7650AB"),
-        ["FylrThemeToggleEnabled"] = Parse("#7C4CAF"),
-        ["FylrThemeToggleEnabledEdge"] = Parse("#BF8BF5"),
+        ["FylrThemeWindowFocus"] = Parse(FoundryTheme.CopperBright),
+        ["FylrThemeButtonHover"] = Parse(FoundryTheme.CopperWash),
+        ["FylrThemeButtonHoverEdge"] = Parse(FoundryTheme.Copper),
+        ["FylrThemeButtonPressed"] = Parse(FoundryTheme.CopperPressed),
+        ["FylrThemeButtonTextHighlight"] = Parse(FoundryTheme.CopperBright),
+        ["FylrThemeFieldSelection"] = Parse("#5A4934"),
+        ["FylrThemeToggleEnabled"] = Parse("#5A4934"),
+        ["FylrThemeToggleEnabledEdge"] = Parse(FoundryTheme.Copper),
     };
 
     sealed class ThemeColorSource : DependencyObject
@@ -259,13 +259,10 @@ sealed partial class FylrWindow
     void RefreshTypography()
     {
         var resources = Application.Current.Resources;
-        var customText = ThemeColors.NormalizeHex(prefs.FontColor);
-        ThemeColors.CustomTextIsTint = customText == null;
-        var textTint = prefs.WholeAppPreset == WholeAppPresets.Aurora
-            ? "#C5CDD7" : InterfaceLightingPresets.Find(prefs.TextPreset).Accent;
-        ThemeColors.CustomText = customText is { } color ? ThemeColors.Parse(color) : ThemeColors.Parse(textTint);
+        ThemeColors.CustomTextIsTint = false;
+        ThemeColors.CustomText = ThemeColors.Parse(FoundryTheme.Text);
         AppTypography.Apply(prefs.FontScale, resources);
-        ThemeColors.Apply(prefs.AccentColor, resources);
+        ThemeColors.Apply(FoundryTheme.Copper, resources);
         RefreshInteractionBrushes(force: true);
     }
 }

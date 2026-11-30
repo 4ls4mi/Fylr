@@ -22,7 +22,7 @@ sealed partial class FylrWindow
 
     static readonly SettingsSection[] SettingsSections =
     [
-        new("appearance", "Appearance", "\uE790", "Interface styles, typography, colors and backgrounds."),
+        new("appearance", "Appearance", "\uE790", "Font and optional backgrounds."),
         new("files", "Files & folders", "\uE8B7", "File display, artwork, drive lighting and previews."),
         new("navigation", "Navigation", "\uE8A7", "Startup, tabs, workspaces and search."),
         new("integrations", "Integrations", "\uE774", "Windows integration and file-picker replacement."),
@@ -32,15 +32,7 @@ sealed partial class FylrWindow
 
     SettingsEntry[] SettingsEntries() =>
     [
-        new("appearance", "whole-app", "Whole-app design", "Choose one coordinated design for every Fylr-owned window.",
-            "whole app preset aurora mint line graphite spectrum graphite mint global theme all windows control panel recycle bin picker menu buttons icons text material", WholeAppPresetOptions, true),
-        new("appearance", "interface", "Advanced appearance", "Fine-tune the sidebar, buttons and text after choosing a whole-app design.",
-            "design preset sidebar left panel navigation icons color colors colour colours hover selected pressed button shape glow highlight shadow text", InterfaceAppearanceOptions),
-        new("appearance", "font", "App font", "Font family, size and text color.", "typography font size import scale color", AppFontSetting),
-        new("appearance", "accent", "Accent color", "Choose the accent used by app surfaces and menus.", "theme colors palette tint",
-            () => SettingsGroup(FillThemeColors)),
-        new("appearance", "material", "Window material", "Graphite, frosted glass and other window finishes.", "acrylic mica translucent blur transparency graphite frosted glass",
-            WindowMaterialOptions),
+        new("appearance", "font", "App font", "Font family and size.", "typography font size import scale", AppFontSetting),
         new("appearance", "background", "Background", "Choose a still image or looping video.", "wallpaper media image video", BackgroundSettingsOptions),
         new("appearance", "effects", "Background effects", "Opacity, dimming, blur and background fit.", "media opacity darken blur fit fill pause video", BackgroundEffectsOptions),
         new("appearance", "banner", "Home banner", "A separate image or video for Home.", "media banner height fit home", HomeBannerOptions),
@@ -57,7 +49,7 @@ sealed partial class FylrWindow
         new("feedback", "sounds", "Interface sounds", "Feedback for hovering, clicks and file actions.", "audio volume hover click copy paste delete confirmation test sound", InterfaceSoundOptions, true),
         new("feedback", "motion", "File and folder effects", "Artwork emphasis and highlight animation.", "vivid animated highlights motion lighting", FileArtworkEffectsOptions),
         new("feedback", "tooltips", "Tooltips", "Choose the delay before tooltips appear.", "hover delay timing tips", () => SettingsGroup(FillTooltipOptions)),
-        new("feedback", "window-controls", "Window controls", "Amber minimizes, mint maximizes, and coral closes.", "minimize maximize restore close function colors hover", WindowControlsPreview),
+        new("feedback", "window-controls", "Window controls", "Neutral minimize, copper maximize, and coral close controls.", "minimize maximize restore close function colors hover", WindowControlsPreview),
         new("updates", "updates", "Updates", $"Version {UpdateChannel.CurrentVersion.ToString(3)} · Check for the latest Fylr release.", "version release automatic updates install download", UpdateSettingsOptions, true),
         new("updates", "backup", "Settings backup", "Export, import or restore your preferences.", "backup restore export import favourites workspaces tags custom icons fonts", PreferenceBackupOptions)
     ];

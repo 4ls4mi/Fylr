@@ -279,8 +279,8 @@ sealed partial class FylrWindow
     Button Capsule(string glyph, string label, Action action)
     {
         var button = ButtonFor(Inline(glyph, label, Ink, 12), action, label);
-        button.Background = SurfaceBrush("#27233B", "#32282042");
-        button.BorderBrush = ThemeBrush("#64585078");
+        button.Background = SurfaceBrush(FoundryTheme.Elevated, "#332D2115");
+        button.BorderBrush = ThemeBrush(FoundryTheme.Edge);
         button.Padding = Box(11, 7);
         button.Margin = new Thickness(7, 0, 0, 0);
         return button;
@@ -388,7 +388,7 @@ sealed partial class FylrWindow
             toggle();
             RenderContent(keepCount: true, refreshCommands: false);
         }, (expanded ? "Collapse " : "Expand ") + title);
-        button.Background = SurfaceBrush("#222037", "#2E25223E");
+        button.Background = SurfaceBrush(FoundryTheme.Surface, "#332D2115");
         button.BorderBrush = Edge;
         button.Padding = Box(12, 10);
         button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
@@ -421,6 +421,7 @@ sealed partial class FylrWindow
         var details = new Grid { Margin = new Thickness(20, 9, 13, 9), VerticalAlignment = VerticalAlignment.Center };
         bool contrast = SystemParameters.HighContrast;
         Brush neutral = contrast ? SystemColors.WindowTextBrush : Muted;
+        Brush iconInk = contrast ? SystemColors.WindowTextBrush : ThemeBrush(FoundryTheme.Copper);
         var lit = new SolidColorBrush(Blend(accent, Colors.White, .48, 255));
         lit.Freeze();
         Brush active = contrast ? SystemColors.HotTrackBrush : lit;
@@ -433,7 +434,7 @@ sealed partial class FylrWindow
             ? new Image { Source = customIcon, Width = 21, Height = 21, Stretch = Stretch.Uniform }
             : new System.Windows.Shapes.Path
             {
-                Data = (Geometry)FindResource("HomeDriveOutline"), Stroke = neutral, StrokeThickness = 1.7,
+                Data = (Geometry)FindResource("HomeDriveOutline"), Stroke = iconInk, StrokeThickness = 1.7,
                 StrokeLineJoin = PenLineJoin.Round, Width = 22, Height = 19, Stretch = Stretch.Uniform,
                 VerticalAlignment = VerticalAlignment.Center
             };
@@ -591,7 +592,7 @@ sealed partial class FylrWindow
     Border HomeEmpty(string glyph, string heading, string text)
     {
         var row = Horizontal();
-        var box = Pill(Glyph(glyph, 17, Violet), ThemeBrush("#32284C"), 8);
+        var box = Pill(Glyph(glyph, 17, ThemeBrush(FoundryTheme.Copper)), ThemeBrush(FoundryTheme.CopperWash), 8);
         box.Width = 34;
         box.Height = 34;
         box.Margin = new Thickness(0, 0, 13, 0);
@@ -698,7 +699,11 @@ sealed partial class FylrWindow
         menu.Opened += (_, _) =>
         {
             menu.Items.Clear();
-            if (!Directory.Exists(Location)) return;
+            if (!Directory.Exists(Location))
+            {
+                menu.Items.Add(MenuAction("Refresh", () => RenderContent(keepCount: true), "F5", "\uE72C"));
+                return;
+            }
             var folder = Location;
             ClearFileSelection();
             var create = MenuEntry("New");
@@ -815,10 +820,10 @@ sealed partial class FylrWindow
 
     static (double width, double height, double iconSize) FileTileDimensions(string layout, bool folder) => layout switch
     {
-        "Extra large icons" => (188d, 140d, 76d), "Large icons" => (148d, 112d, 59d),
-        "Medium icons" => (112d, 91d, 42d), "Small icons" => (140d, 38d, 19d),
-        "List" => (222d, 36d, 20d), "Tiles" => (128d, 112d, 43d),
-        "Content" => (double.NaN, 67d, 44d), _ => (double.NaN, folder ? 44d : 33d, 20d)
+        "Extra large icons" => (160d, 122d, 64d), "Large icons" => (128d, 98d, 51d),
+        "Medium icons" => (92d, 76d, 34d), "Small icons" => (184d, 42d, 22d),
+        "List" => (222d, 32d, 18d), "Tiles" => (118d, 100d, 40d),
+        "Content" => (double.NaN, 60d, 38d), _ => (double.NaN, folder ? 40d : 31d, 18d)
     };
 
     static bool UsesArtworkTiles(string layout, bool isDrive) =>
@@ -827,7 +832,7 @@ sealed partial class FylrWindow
     Border FileTileVisual(FileEntry entry, string layout, bool isDrive)
     {
         if (layout == "List") return BrowserListRow(entry, isDrive);
-        var accent = isDrive ? DriveAccent(Math.Max(0, drives.FindIndex(d => d.Name == entry.Path))) : FileAccent(entry);
+        var accent = isDrive ? DriveAccent(Math.Max(0, drives.FindIndex(d => d.Name == entry.Path))) : FileAccent();
         var (width, height, iconSize) = FileTileDimensions(layout, entry.Folder);
         var glyph = isDrive ? "\uEDA2" : entry.Folder ? "\uE8B7" : entry.Kind == "ZIP file" ? "\uF012" : "\uE7C3";
         var useBackdrop = UsesArtworkTiles(layout, isDrive);
@@ -890,26 +895,11 @@ sealed partial class FylrWindow
         return panel;
     }
 
-    static Brush FileAccent(FileEntry entry)
-    {
-        if (entry.Folder) return ThemeColors.IconBrush("#D3A3FF", "#F7C47C");
-        return Path.GetExtension(entry.Path).ToLowerInvariant() switch
-        {
-            ".zip" or ".rar" or ".7z" or ".tar" or ".gz" => ThemeColors.IconBrush("#F4B877", "#FFB477"),
-            ".jpg" or ".jpeg" or ".png" or ".gif" or ".webp" or ".svg" or ".ico" => ThemeColors.IconBrush("#A6B9FF", "#89E9B5"),
-            ".mp4" or ".mov" or ".mkv" or ".webm" or ".avi" => ThemeColors.IconBrush("#A6B9FF", "#FF9ED1"),
-            ".mp3" or ".m4a" or ".wav" or ".flac" or ".ogg" => ThemeColors.IconBrush("#A6B9FF", "#C7AEFF"),
-            ".pdf" => ThemeColors.IconBrush("#A6B9FF", "#FF9EAA"),
-            ".exe" or ".msi" or ".msix" => ThemeColors.IconBrush("#A6B9FF", "#89DFFF"),
-            ".txt" or ".md" or ".docx" or ".odt" => ThemeColors.IconBrush("#A6B9FF", "#91CCFF"),
-            ".csv" or ".xlsx" or ".ods" => ThemeColors.IconBrush("#A6B9FF", "#89E4C5"),
-            _ => ThemeBrush("#A6B9FF")
-        };
-    }
+    static Brush FileAccent() => ThemeBrush(FoundryTheme.Copper);
 
     FrameworkElement FileTileContent(FileEntry entry, string layout, bool isDrive, string glyph, double iconSize, Brush accent)
     {
-        var graphic = isDrive ? (FrameworkElement)Glyph(glyph, iconSize, accent) : CompactEntryGraphic(entry, iconSize);
+        var graphic = isDrive ? (FrameworkElement)Glyph(glyph, iconSize, ThemeBrush(FoundryTheme.Copper)) : CompactEntryGraphic(entry, iconSize);
         var name = Text(entry.Name, layout is "Small icons" or "List" ? 11.5 : 12.5, Ink, FontWeights.SemiBold);
         name.Margin = Box(8, 0);
         FrameworkElement content;

@@ -16,7 +16,7 @@ sealed partial class FylrWindow
     DispatcherOperation? pendingMaterialRefresh;
     bool windowBackdropApplied;
 
-    bool IsAcrylic => prefs.Material.StartsWith("Acrylic", StringComparison.Ordinal) || prefs.Material == "Frosted";
+    bool IsAcrylic => false;
     static bool DesktopEffectsEnabled => !SystemParameters.HighContrast && Native.TransparencyEnabled;
     bool CanBlend => !SystemParameters.HighContrast && (backgroundMedia != null || windowBackdropApplied);
 
@@ -62,12 +62,12 @@ sealed partial class FylrWindow
     static bool ApplyWindowBackdrop(Window window, string style)
     {
         if (PresentationSource.FromVisual(window) is not HwndSource { CompositionTarget: { } target } source) return false;
-        var material = DesktopEffectsEnabled && style != "Graphite" ? style : "Solid";
+        var material = "Solid";
         var chrome = WindowChrome.GetWindowChrome(window);
         if (chrome != null) chrome.GlassFrameThickness = new Thickness(material == "Solid" ? 0 : -1);
         var applied = Native.SetBackdrop(source.Handle, material);
         if (!applied && chrome != null) chrome.GlassFrameThickness = new Thickness(0);
-        target.BackgroundColor = applied ? Color.FromArgb(0, 0, 0, 0) : ThemeColors.Tint(Color.FromRgb(25, 23, 42));
+        target.BackgroundColor = applied ? Color.FromArgb(0, 0, 0, 0) : ThemeColors.Parse(FoundryTheme.Background);
         return applied;
     }
 
@@ -79,9 +79,6 @@ sealed partial class FylrWindow
 
     void RefreshMaterialSurfaces()
     {
-        if (backgroundMedia != null && !SystemParameters.HighContrast)
-            Resources["FylrTextShadow"] = FindResource("FylrWallpaperTextShadow");
-        else if (Resources.Contains("FylrTextShadow")) Resources.Remove("FylrTextShadow");
         ApplySurfaceTheme();
         if (backgroundMedia == null) ApplyBackgroundSurface();
         else ApplyBackgroundOptions();
@@ -134,7 +131,7 @@ sealed partial class FylrWindow
     void ApplySurfaceTheme()
     {
         RefreshInteractionBrushes();
-        Resources["HomeDriveFill"] = SurfaceBrush("#28282D", "#5137363E");
+        Resources["HomeDriveFill"] = SurfaceBrush(FoundryTheme.Elevated, "#403B3023");
         foreach (var (panel, solid, tint) in frameSurfaces) panel.Background = SurfaceBrush(solid, tint);
         ApplyFieldTheme(Application.Current.Resources, CanBlend);
     }
@@ -142,10 +139,9 @@ sealed partial class FylrWindow
     void ApplyFieldTheme(ResourceDictionary resources, bool blend)
     {
         // WPF can freeze resource dictionary brushes, so keep the shared visual brushes outside the dictionary.
-        var aurora = prefs.WholeAppPreset == WholeAppPresets.Aurora;
-        resources["FylrFieldFill"] = ThemeBrush(aurora ? "#151C25" : blend ? "#3F242039" : "#211E35").Clone();
-        resources["FylrFieldEdge"] = ThemeBrush(aurora ? "#343F4A" : blend ? "#629186A9" : "#3A344E").Clone();
-        resources["FylrScrollTrack"] = ThemeBrush(aurora ? "#111720" : blend ? "#161F1731" : "#1426203A").Clone();
+        resources["FylrFieldFill"] = ThemeBrush(FoundryTheme.Field).Clone();
+        resources["FylrFieldEdge"] = ThemeBrush(FoundryTheme.Edge).Clone();
+        resources["FylrScrollTrack"] = ThemeBrush("#171B1F").Clone();
     }
 
     ContextMenu AcrylicMenu()
@@ -172,10 +168,10 @@ sealed partial class FylrWindow
 
     Brush PopupSurface(Visual popup)
     {
-        var baseSurface = prefs.WholeAppPreset == WholeAppPresets.Aurora ? "#1B2430" : "#241D35";
+        var baseSurface = FoundryTheme.Surface;
         if (!IsAcrylic || !Native.TransparencyEnabled || SystemParameters.HighContrast) return ThemeBrush(baseSurface);
         if (PresentationSource.FromVisual(popup) is HwndSource source && Native.SetPopupAcrylic(source.Handle, prefs.Material))
             return ThemeBrush(prefs.Material == "Frosted" ? "#75415A6B" : Native.UsesLightBackdrop(prefs.Material) ? "#812B2540" : "#7517112B");
-        return ThemeBrush(prefs.WholeAppPreset == WholeAppPresets.Aurora ? "#EB1B2430" : "#EB241D35");
+        return ThemeBrush(FoundryTheme.Surface);
     }
 }
