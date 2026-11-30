@@ -49,7 +49,8 @@ sealed partial class FylrWindow
         return new MenuItem { Header = text, Icon = Glyph(glyph ?? symbol, 15, accent), BorderBrush = accent };
     }
 
-    ContextMenu ItemMenu(string? fixedPath = null)
+    ContextMenu ItemMenu(string? fixedPath = null, Func<string, string[]>? selectedPaths = null,
+        Action<string>? openAction = null, Window? shellOwner = null, Action? refreshPicker = null)
     {
         var menu = AcrylicMenu();
         menu.MinWidth = 280;
@@ -66,23 +67,23 @@ sealed partial class FylrWindow
             menu.Items.Clear();
             var path = fixedPath ?? (menu.PlacementTarget as FrameworkElement)?.Tag as string;
             if (path == null) return;
-            var paths = selection.Contains(path) ? selection.ToArray() : [path];
+            var paths = selectedPaths?.Invoke(path) ?? (selection.Contains(path) ? selection.ToArray() : [path]);
             var rootDrive = Path.GetPathRoot(path)?.Equals(path, StringComparison.OrdinalIgnoreCase) == true;
             var isFile = File.Exists(path);
             if (!rootDrive)
             {
                 var actions = new UniformActionRow();
-                actions.Add(ActionButton("\uE8AC", "Rename", "#C6A5FF", () => Rename(path), menu));
+                actions.Add(ActionButton("\uE8AC", "Rename", "#C6A5FF", () => Rename(path, refreshPicker), menu));
                 actions.Add(ActionButton("\uE8C8", "Copy", "#9BBCFF", () => Stage(paths, false), menu));
                 if (isFile) actions.Add(ActionButton("\uE8C8", "Copy path", "#9BBCFF", () => CopyText(path), menu));
                 actions.Add(ActionButton("\uE7C0", "Move", "#84DCCE", () => Stage(paths, true), menu));
                 actions.Add(ActionButton("\uE71B", "Create link", "#FFD089", () => CreateLink(path), menu));
                 menu.Items.Add(actions);
-                menu.Items.Add(DestructiveAction("Move to Trash", "\uE74D", "#FFBC89", () => Remove(paths, true)));
-                menu.Items.Add(DestructiveAction("Delete permanently", "\uEA39", "#FFA8BE", () => Remove(paths, false)));
+                menu.Items.Add(DestructiveAction("Move to Trash", "\uE74D", "#FFBC89", () => Remove(paths, true, refreshPicker)));
+                menu.Items.Add(DestructiveAction("Delete permanently", "\uEA39", "#FFA8BE", () => Remove(paths, false, refreshPicker)));
                 menu.Items.Add(new Separator());
             }
-            menu.Items.Add(MenuAction("Open", () => OpenPath(path), "Enter", "\uE8E5"));
+            menu.Items.Add(MenuAction("Open", () => { if (openAction != null) openAction(path); else OpenPath(path); }, "Enter", "\uE8E5"));
             if (Directory.Exists(path))
             {
                 menu.Items.Add(MenuAction("Open in new window", () => OpenBrowserWindow(path), null, "\uE8A7"));
@@ -90,18 +91,18 @@ sealed partial class FylrWindow
             }
             if (!visualTest)
             {
-                shellMenu = ShellMenu.Open(new WindowInteropHelper(this).Handle, path);
+                shellMenu = ShellMenu.Open(new WindowInteropHelper(shellOwner ?? this).Handle, path);
                 if (shellMenu?.Actions.Count > 0)
                 {
                     foreach (var command in shellMenu.Actions.Where(command => !DuplicatesFylrAction(command.Label)))
-                        menu.Items.Add(ShellAction(shellMenu, command, path));
+                        menu.Items.Add(ShellAction(shellMenu, command, path, refreshPicker));
                 }
-                else AddShellVerbs(menu, path);
+                else AddShellVerbs(menu, path, refreshPicker);
             }
             menu.Items.Add(new Separator());
-            menu.Items.Add(MenuAction("Change icon…", () => ChangeIcon(path), null, "\uE790"));
+            menu.Items.Add(MenuAction("Change icon…", () => { ChangeIcon(path); refreshPicker?.Invoke(); }, null, "\uE790"));
             if (isFile && Path.HasExtension(path))
-                menu.Items.Add(MenuAction("Change icon for this file type…", () => ChangeIcon(path, true)));
+                menu.Items.Add(MenuAction("Change icon for this file type…", () => { ChangeIcon(path, true); refreshPicker?.Invoke(); }));
             if (prefs.Icons.ContainsKey(path))
                 menu.Items.Add(MenuAction("Reset icon", () => { prefs.Icons.Remove(path); Save(); ApplyToBrowsers(window => window.RenderAll()); }));
             var typeIcon = "ext:" + Path.GetExtension(path).ToLowerInvariant();
@@ -181,7 +182,7 @@ sealed partial class FylrWindow
         return item;
     }
 
-    void AddShellVerbs(ContextMenu menu, string path)
+    void AddShellVerbs(ContextMenu menu, string path, Action? completed = null)
     {
         object? shell = null, folder = null, entry = null, verbs = null;
         var nativeItems = new List<(string name, int index)>();
@@ -218,7 +219,7 @@ sealed partial class FylrWindow
         catch (Exception ex) when (ex is COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException or ArgumentException) { }
         finally { Release(verbs); Release(entry); Release(folder); Release(shell); }
         foreach (var item in nativeItems.DistinctBy(x => x.name))
-            menu.Items.Add(MenuAction(item.name, () => InvokeShellVerb(path, item.index)));
+            menu.Items.Add(MenuAction(item.name, () => { InvokeShellVerb(path, item.index); completed?.Invoke(); }));
     }
 
     void InvokeShellVerb(string path, int index)
@@ -364,7 +365,7 @@ sealed partial class FylrWindow
         return dialog.ShowDialog() == true ? box.Text : null;
     }
 
-    void Rename(string path)
+    void Rename(string path, Action? completed = null)
     {
         var name = Prompt("Rename", "Enter a new name.", Path.GetFileName(path), "Rename");
         if (string.IsNullOrWhiteSpace(name)) return;
@@ -377,7 +378,7 @@ sealed partial class FylrWindow
             if (Directory.Exists(path)) Directory.Move(path, target);
             else File.Move(path, target);
             Dispatcher.Invoke(() => Remap(path, target));
-        });
+        }, completed: completed);
     }
 
     static bool ValidName(string value) => value.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 && value != "." && value != ".." && value == value.TrimEnd('.', ' ');
@@ -453,7 +454,7 @@ sealed partial class FylrWindow
         };
     }
 
-    void Paste(string target)
+    void Paste(string target, Action? completed = null)
     {
         if (!Directory.Exists(target)) { PlayFeedback(FeedbackCue.Error); Notify("Open a destination folder first."); return; }
         var (sources, move) = FileClipboard;
@@ -473,10 +474,10 @@ sealed partial class FylrWindow
         }
         catch (ExternalException) { }
         if (sources.Length == 0) { PlayFeedback(FeedbackCue.Error); Notify("There are no files on the clipboard."); return; }
-        Transfer(sources, target, move, clearClipboard: move);
+        Transfer(sources, target, move, clearClipboard: move, completed: completed);
     }
 
-    void Transfer(string[] sources, string destination, bool move, bool clearClipboard = false)
+    void Transfer(string[] sources, string destination, bool move, bool clearClipboard = false, Action? completed = null)
     {
         RunFileAction(move ? "Move complete." : "Copy complete.", () =>
         {
@@ -519,7 +520,7 @@ sealed partial class FylrWindow
                 }
                 catch (ExternalException) { }
             });
-        }, FeedbackCue.Paste);
+        }, FeedbackCue.Paste, completed);
     }
 
     static void CopyThenCommit(string source, string target)
@@ -573,7 +574,7 @@ sealed partial class FylrWindow
         else File.Delete(path);
     }
 
-    void Remove(string[] paths, bool recycle)
+    void Remove(string[] paths, bool recycle, Action? completed = null)
     {
         paths = paths.Where(p => !string.Equals(Path.GetPathRoot(p), p, StringComparison.OrdinalIgnoreCase)).ToArray();
         if (paths.Length == 0) return;
@@ -590,7 +591,7 @@ sealed partial class FylrWindow
                     throw new IOException("Windows could not move the selected items to Trash.");
             }
             else foreach (var path in paths) DeleteItem(path);
-        }, recycle ? FeedbackCue.Trash : FeedbackCue.Delete);
+        }, recycle ? FeedbackCue.Trash : FeedbackCue.Delete, completed);
     }
 
     void CreateLink(string path)
@@ -869,7 +870,7 @@ sealed partial class FylrWindow
         ShellExecute(path, "print");
     }
 
-    async void RunFileAction(string done, Action action, FeedbackCue cue = FeedbackCue.Done)
+    async void RunFileAction(string done, Action action, FeedbackCue cue = FeedbackCue.Done, Action? completed = null)
     {
         Notify("Working…");
         var operations = browserSession?.FileActions ?? fileActions;
@@ -883,6 +884,7 @@ sealed partial class FylrWindow
                 if (!shuttingDown || browserSession?.IndexHost != null) ScheduleIndexRefresh();
                 if (shuttingDown) return;
                 Refresh();
+                completed?.Invoke();
                 PlayFeedback(cue);
                 Notify(done);
             });
@@ -893,6 +895,7 @@ sealed partial class FylrWindow
             {
                 if (shuttingDown) return;
                 Refresh();
+                completed?.Invoke();
                 PlayFeedback(FeedbackCue.Error);
                 Notify(error.Message);
             });

@@ -298,10 +298,13 @@ sealed partial class FylrWindow
         {
             var menu = items.ContextMenu!;
             menu.Items.Clear();
-            var create = MenuAction("New folder", () => CreatePickerFolder(dialog, folder, child => _ = Browse(child)), null, "\uE8F4");
+            items.UnselectAll();
+            var create = MenuEntry("New");
+            create.Items.Add(MenuAction("Folder", () => CreatePickerItem(dialog, folder, true, child => _ = Browse(child)), "Ctrl+Shift+N", "\uE8F4"));
+            create.Items.Add(MenuAction("Text document", () => CreatePickerItem(dialog, folder, false, _createdPath => _ = Browse(folder)), null, "\uE7C3"));
             create.IsEnabled = folder != null;
             menu.Items.Add(create);
-            var paste = MenuAction("Paste", () => { if (folder != null) Paste(folder); }, "Ctrl+V", "\uE77F");
+            var paste = MenuAction("Paste", () => { if (folder != null) Paste(folder, () => _ = Browse(folder)); }, "Ctrl+V", "\uE77F");
             paste.IsEnabled = folder != null && HasFileClipboard();
             menu.Items.Add(paste);
             menu.Items.Add(new Separator());
@@ -309,8 +312,10 @@ sealed partial class FylrWindow
             selectAll.IsEnabled = displayed.Count > 0;
             menu.Items.Add(selectAll);
             var sort = MenuEntry("Sort by");
-            foreach (var value in new[] { "Name", "Modified", "Size", "Type" })
-                sort.Items.Add(CheckedMenu(value, prefs.Sort == value, () => { prefs.Sort = value; Save(); _ = Browse(folder); }));
+            foreach (var (label, value) in new[] { ("Name", "Name"), ("Date modified", "Modified"), ("Size", "Size"), ("Type", "Type") })
+                sort.Items.Add(CheckedMenu(label, prefs.Sort == value, () => { prefs.Sort = value; Save(); _ = Browse(folder); }));
+            sort.Items.Add(new Separator());
+            sort.Items.Add(CheckedMenu("Group by type", prefs.Group, () => { prefs.Group = !prefs.Group; Save(); _ = Browse(folder); }));
             menu.Items.Add(sort);
             var view = MenuEntry("View");
             foreach (var value in Views)
@@ -325,7 +330,37 @@ sealed partial class FylrWindow
             var copyPath = MenuAction("Copy folder path", () => { if (folder != null) CopyText(folder); }, null, "\uE8C8");
             copyPath.IsEnabled = folder != null;
             menu.Items.Add(copyPath);
+            var terminal = MenuAction("Open in Terminal", () => { if (folder != null) OpenTerminal(folder); }, null, "\uE756");
+            terminal.IsEnabled = folder != null;
+            menu.Items.Add(terminal);
+            var properties = MenuAction("Open Windows Properties", () => { if (folder != null) ShellExecute(folder, "properties"); }, null, "\uE946");
+            properties.IsEnabled = folder != null;
+            menu.Items.Add(properties);
+            menu.Items.Add(new Separator());
             menu.Items.Add(MenuAction("Refresh", () => _ = Browse(folder), "F5", "\uE72C"));
+        };
+        items.ContextMenuOpening += (_, args) =>
+        {
+            if (args.OriginalSource is DependencyObject target &&
+                ItemsControl.ContainerFromElement(items, target) is ListBoxItem)
+                args.Handled = true;
+        };
+        items.PreviewMouseRightButtonUp += (_, args) =>
+        {
+            if (args.OriginalSource is not DependencyObject target ||
+                ItemsControl.ContainerFromElement(items, target) is not ListBoxItem row ||
+                items.ItemContainerGenerator.ItemFromContainer(row) is not FileEntry entry) return;
+            if (!items.SelectedItems.Contains(entry))
+            {
+                items.UnselectAll();
+                items.SelectedItem = entry;
+            }
+            var menu = ItemMenu(entry.Path,
+                selectedPaths: _ => items.SelectedItems.OfType<FileEntry>().Select(selected => selected.Path).ToArray(),
+                openAction: _ => Activate(entry), shellOwner: dialog, refreshPicker: () => _ = Browse(folder));
+            menu.PlacementTarget = row;
+            menu.IsOpen = true;
+            args.Handled = true;
         };
 
         var pickerBody = new Grid { Margin = new Thickness(8, 8, 0, 0) };
@@ -780,34 +815,43 @@ sealed partial class FylrWindow
         var entries = new DirectoryInfo(folder).EnumerateFileSystemInfos("*", options)
             .Where(entry => entry is DirectoryInfo || (!chooseFolder && PickerMatches(entry.FullName, extensions)))
             .Select(entry => ReadItem(entry.FullName)).OfType<FileEntry>();
-        return SortEntries(entries, sort).ToArray();
+        var sorted = SortEntries(entries, sort);
+        if (prefs.Group)
+            sorted = sorted.GroupBy(entry => entry.Kind).OrderByDescending(group => group.Key == "Folder")
+                .ThenBy(group => group.Key).SelectMany(group => group);
+        return sorted.ToArray();
     }
 
-    void CreatePickerFolder(Window owner, string? parent, Action<string> created)
+    void CreatePickerFolder(Window owner, string? parent, Action<string> created) => CreatePickerItem(owner, parent, true, created);
+
+    void CreatePickerItem(Window owner, string? parent, bool createFolder, Action<string> created)
     {
         if (parent == null) return;
         var content = new StackPanel { Margin = new Thickness(16) };
-        var name = PickerField("New folder name");
+        var name = PickerField(createFolder ? "New folder name" : "New text document name",
+            createFolder ? "New folder" : "New document.txt");
         content.Children.Add(name);
         var message = Text("", 12, Muted);
         message.TextWrapping = TextWrapping.Wrap;
         content.Children.Add(message);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0) };
         content.Children.Add(buttons);
-        var dialog = PickerWindow("New folder", content, 400, 192, owner, resizable: false);
+        var dialog = PickerWindow(createFolder ? "New folder" : "New text document", content, 400, 192, owner, resizable: false);
         var cancel = PickerAction("\uE711", "Cancel", () => dialog.DialogResult = false);
         cancel.IsCancel = true;
         cancel.Margin = new Thickness(0, 0, 7, 0);
         buttons.Children.Add(cancel);
-        var create = PickerAction("\uE8F4", "Create folder", () =>
+        var create = PickerAction(createFolder ? "\uE8F4" : "\uE7C3", createFolder ? "Create folder" : "Create document", () =>
         {
             var value = name.Text.Trim();
-            if (value.Length == 0 || !ValidName(value)) { message.Text = "Enter a valid folder name."; return; }
+            if (value.Length == 0 || !ValidName(value)) { message.Text = "Enter a valid name."; return; }
+            if (!createFolder && !Path.HasExtension(value)) value += ".txt";
             try
             {
                 var target = Path.Combine(parent, value);
                 if (Path.Exists(target)) { message.Text = "An item already has that name."; return; }
-                Directory.CreateDirectory(target);
+                if (createFolder) Directory.CreateDirectory(target);
+                else { using var document = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None); }
                 dialog.DialogResult = true;
                 created(target);
             }

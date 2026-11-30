@@ -715,8 +715,8 @@ sealed partial class FylrWindow
             menu.Items.Add(selectAll);
 
             var sort = MenuEntry("Sort by");
-            foreach (var value in new[] { "Name", "Modified", "Size", "Type" })
-                sort.Items.Add(CheckedMenu(value, prefs.Sort == value, () =>
+            foreach (var (label, value) in new[] { ("Name", "Name"), ("Date modified", "Modified"), ("Size", "Size"), ("Type", "Type") })
+                sort.Items.Add(CheckedMenu(label, prefs.Sort == value, () =>
                 {
                     prefs.Sort = value;
                     Save();
