@@ -927,6 +927,7 @@ sealed partial class FylrWindow
         var alt = Keyboard.Modifiers.HasFlag(ModifierKeys.Alt);
         var text = Keyboard.FocusedElement is TextBox;
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (address.IsKeyboardFocusWithin && !(ctrl && key == Key.L)) return;
         if (contentsPane?.IsKeyboardFocusWithin == true && key != Key.F5 && !(alt && key is Key.Left or Key.Right or Key.Up) &&
             !(ctrl && key is Key.K or Key.F or Key.L or Key.T or Key.W or Key.Tab) && !(ctrl && !shift && key == Key.N))
         {

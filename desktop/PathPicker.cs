@@ -108,10 +108,20 @@ sealed partial class FylrWindow
             Background = Brushes.Transparent
         };
         var pathHost = new Grid { Background = Brushes.Transparent, ClipToBounds = true, VerticalAlignment = VerticalAlignment.Center };
-        pathHost.ToolTip = "Click a path segment to navigate. Double-click here or press Ctrl+L to type a path.";
-        AutomationProperties.SetHelpText(pathHost, "Click a path segment to navigate. Double-click the path or press Ctrl+L to edit it.");
+        pathHost.ColumnDefinitions.Add(new ColumnDefinition());
+        pathHost.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        pathHost.ToolTip = "Click a path segment to navigate. Use Edit path or press Ctrl+L to type a path.";
+        AutomationProperties.SetHelpText(pathHost, "Click a path segment to navigate. Use Edit path or press Ctrl+L to edit the path.");
         pathHost.Children.Add(pathView);
         pathHost.Children.Add(path);
+        Grid.SetColumn(pathView, 0);
+        Grid.SetColumn(path, 0);
+        var pathEditButton = IconButton("\uE70F", "Edit path", () => BeginPickerPathEdit(selectAll: true));
+        pathEditButton.Width = 30;
+        pathEditButton.Height = 30;
+        pathEditButton.Margin = new Thickness(0, 0, 3, 0);
+        Grid.SetColumn(pathEditButton, 1);
+        pathHost.Children.Add(pathEditButton);
         Button? locationMenuButton = null;
         Button? historyMenuButton = null;
         var up = IconButton("\uE74A", "Up one folder", () => { });
@@ -658,6 +668,7 @@ sealed partial class FylrWindow
         void BeginPickerPathEdit(bool selectAll)
         {
             pathView.Visibility = Visibility.Collapsed;
+            pathEditButton.Visibility = Visibility.Collapsed;
             path.Visibility = Visibility.Visible;
             path.Text = folder ?? "";
             path.Focus();
@@ -670,6 +681,7 @@ sealed partial class FylrWindow
             pathCrumbs.Children.Clear();
             path.Visibility = Visibility.Collapsed;
             pathView.Visibility = Visibility.Visible;
+            pathEditButton.Visibility = Visibility.Visible;
             if (folder == null)
             {
                 AddPickerCrumb("This PC", null);

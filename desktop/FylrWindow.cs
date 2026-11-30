@@ -724,6 +724,8 @@ sealed partial class FylrWindow : Window
             e.Handled = true;
         };
         addressHost = new Grid { VerticalAlignment = VerticalAlignment.Center, Background = Brushes.Transparent, ClipToBounds = true };
+        addressHost.ColumnDefinitions.Add(new ColumnDefinition());
+        addressHost.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         addressHost.Children.Add(address);
         addressCrumbs.Margin = new Thickness(3, 0, 3, 0);
         addressBreadcrumbView = new ScrollViewer
@@ -733,9 +735,17 @@ sealed partial class FylrWindow : Window
             Background = Brushes.Transparent
         };
         AutomationProperties.SetName(addressBreadcrumbView, "Clickable folder path");
-        AutomationProperties.SetHelpText(addressBreadcrumbView, "Click a path segment to navigate. Double-click the path or press Ctrl+L to edit it.");
-        addressBreadcrumbView.ToolTip = "Click a folder segment to navigate. Double-click here or press Ctrl+L to type a path.";
+        AutomationProperties.SetHelpText(addressBreadcrumbView, "Click a path segment to navigate. Use Edit path or press Ctrl+L to type a path.");
+        addressBreadcrumbView.ToolTip = "Click a folder segment to navigate. Use Edit path or press Ctrl+L to type a path.";
         addressHost.Children.Add(addressBreadcrumbView);
+        Grid.SetColumn(address, 0);
+        Grid.SetColumn(addressBreadcrumbView, 0);
+        addressEditButton = IconButton("\uE70F", "Edit path", () => BeginAddressEdit(selectAll: true));
+        addressEditButton.Width = 30;
+        addressEditButton.Height = 30;
+        addressEditButton.Margin = new Thickness(0, 0, 3, 0);
+        Grid.SetColumn(addressEditButton, 1);
+        addressHost.Children.Add(addressEditButton);
         addressHost.PreviewMouseLeftButtonDown += (_, e) =>
         {
             if (e.ClickCount > 1)
@@ -825,6 +835,7 @@ sealed partial class FylrWindow : Window
             RefreshAddressBreadcrumbs();
             addressBreadcrumbView.Visibility = Visibility.Visible;
         }
+        if (addressEditButton != null) addressEditButton.Visibility = Visibility.Visible;
         if (copyAddressButton != null) copyAddressButton.IsEnabled = hasPath || shellPath != null;
     }
 

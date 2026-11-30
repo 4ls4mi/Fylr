@@ -15,6 +15,7 @@ sealed partial class FylrWindow
     readonly StackPanel addressCrumbs = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
     Grid? addressHost;
     ScrollViewer? addressBreadcrumbView;
+    Button? addressEditButton;
     Button? addressLocationButton;
     Button? addressHistoryButton;
 
@@ -22,6 +23,7 @@ sealed partial class FylrWindow
     {
         folderCapacity.Visibility = Visibility.Collapsed;
         if (addressBreadcrumbView != null) addressBreadcrumbView.Visibility = Visibility.Collapsed;
+        if (addressEditButton != null) addressEditButton.Visibility = Visibility.Collapsed;
         address.Visibility = Visibility.Visible;
         if (address.IsReadOnly)
         {
