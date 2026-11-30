@@ -237,16 +237,16 @@ namespace Fylr
         {
             if (!File.Exists(launcher)) throw new IOException("Windows could not find the installed Fylr launcher.");
             var commandLine = RecycleBinOpenCommand(launcher);
-            string? previousLauncher;
+            var previousLauncher = "";
             using (var state = Registry.CurrentUser.OpenSubKey(RecycleBinOpenStatePath))
-                previousLauncher = state == null ? null : state.GetValue(RecycleBinOpenStateLauncher) as string;
+                previousLauncher = state == null ? "" : state.GetValue(RecycleBinOpenStateLauncher) as string ?? "";
 
             using (var command = classes.OpenSubKey(RecycleBinOpenCommandPath, true))
             {
                 var current = command == null ? null : command.GetValue("", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
                 var delegateExecute = command == null ? null : command.GetValue(RecycleBinOpenDelegateExecute, null,
                     RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
-                var previousCommand = previousLauncher == null ? null : RecycleBinOpenCommand(previousLauncher);
+                var previousCommand = previousLauncher.Length == 0 ? null : RecycleBinOpenCommand(previousLauncher);
                 var ownedCommand = current != null &&
                     (string.Equals(current, commandLine, StringComparison.Ordinal) ||
                      string.Equals(current, previousCommand, StringComparison.Ordinal));
@@ -261,7 +261,7 @@ namespace Fylr
                     SaveRecycleBinOpenOwner(launcher);
                     return;
                 }
-                if (previousLauncher != null)
+                if (previousLauncher.Length > 0)
                 {
                     if (command != null && (command.ValueCount != 0 || command.SubKeyCount != 0))
                         throw new IOException("A different Recycle Bin Open command is active. Fylr left it unchanged.");
@@ -281,9 +281,9 @@ namespace Fylr
 
         static void RestoreRecycleBinOpen(RegistryKey classes, string launcher)
         {
-            string? owner;
+            var owner = "";
             using (var state = Registry.CurrentUser.OpenSubKey(RecycleBinOpenStatePath))
-                owner = state == null ? null : state.GetValue(RecycleBinOpenStateLauncher) as string;
+                owner = state == null ? "" : state.GetValue(RecycleBinOpenStateLauncher) as string ?? "";
             if (!string.Equals(owner, launcher, StringComparison.OrdinalIgnoreCase)) return;
 
             using (var command = classes.OpenSubKey(RecycleBinOpenCommandPath, true))
