@@ -61,11 +61,11 @@ sealed partial class FylrWindow
         page.Resources[typeof(ComboBox)] = FindResource("FylrSettingsComboBox");
         page.Resources[typeof(Slider)] = FindResource("FylrSettingsSlider");
         page.Resources[typeof(RadioButton)] = FindResource("FylrSettingsRadioButton");
-        // Keep configuration labels crisp even when a file-name glow is selected.
+        // Keep settings labels matte when file artwork highlights are enabled.
         var labels = new Style(typeof(TextBlock), (Style)FindResource(typeof(TextBlock)));
         labels.Setters.Add(new Setter(EffectProperty, null));
         page.Resources[typeof(TextBlock)] = labels;
-        var access = new Style(typeof(AccessText), (Style)FindResource(typeof(AccessText)));
+        var access = new Style(typeof(AccessText));
         access.Setters.Add(new Setter(EffectProperty, null));
         page.Resources[typeof(AccessText)] = access;
 
