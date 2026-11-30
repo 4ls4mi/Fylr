@@ -66,7 +66,7 @@ sealed partial class FylrWindow
         var aurora = prefs.WholeAppPreset == WholeAppPresets.Aurora;
         var color = aurora
             ? Color.FromArgb((byte)Math.Clamp((int)overlay, 48, 184),
-                (byte)Math.Clamp(level - 4, 17, 72), (byte)Math.Clamp(level, 27, 82), (byte)Math.Clamp(level + 9, 35, 96))
+                (byte)Math.Clamp((int)level - 4, 17, 72), (byte)Math.Clamp((int)level, 27, 82), (byte)Math.Clamp((int)level + 9, 35, 96))
             : Color.FromArgb((byte)Math.Clamp((int)overlay, 34, 166), level, level, (byte)(level + 4));
         return new SolidColorBrush(color);
     }

@@ -115,7 +115,10 @@ sealed partial class FylrWindow
             MenuAction("Desktop", () => Navigate(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)), null, "\uE8FC"),
             MenuAction("Home", () => Navigate(Home), null, "\uE80F"),
             MenuAction("Documents", () => Navigate(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)), null, "\uE8A5"),
-            MenuAction("Downloads", () => Navigate(Native.KnownFolder("374DE290-123F-4565-9164-39C4925E467B")), null, "\uE896"),
+            MenuAction("Downloads", () =>
+            {
+                if (Native.KnownFolder("374DE290-123F-4565-9164-39C4925E467B") is { Length: > 0 } downloads) Navigate(downloads);
+            }, null, "\uE896"),
             MenuAction("Music", () => Navigate(Environment.GetFolderPath(Environment.SpecialFolder.MyMusic)), null, "\uE8D6"),
             MenuAction("Pictures", () => Navigate(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures)), null, "\uEB9F"),
             MenuAction("Videos", () => Navigate(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos)), null, "\uE714"),
@@ -141,7 +144,7 @@ sealed partial class FylrWindow
         button.Height = 32;
         button.Margin = new Thickness(3, 0, 2, 0);
         SetDropdown(button, []);
-        button.ContextMenu!.Opened += (_, _) => PopulateAddressHistoryMenu(button.ContextMenu, Navigate);
+        button.ContextMenu!.Opened += (_, _) => PopulateAddressHistoryMenu(button.ContextMenu, path => Navigate(path));
         addressHistoryButton = button;
         return button;
     }

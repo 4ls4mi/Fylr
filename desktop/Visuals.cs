@@ -139,7 +139,7 @@ sealed partial class FylrWindow
         ApplyFieldTheme(Application.Current.Resources, CanBlend);
     }
 
-    static void ApplyFieldTheme(ResourceDictionary resources, bool blend)
+    void ApplyFieldTheme(ResourceDictionary resources, bool blend)
     {
         // WPF can freeze resource dictionary brushes, so keep the shared visual brushes outside the dictionary.
         var aurora = prefs.WholeAppPreset == WholeAppPresets.Aurora;

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
@@ -106,16 +107,6 @@ sealed partial class FylrWindow
         var pathHost = new Grid { Background = Brushes.Transparent, ClipToBounds = true, VerticalAlignment = VerticalAlignment.Center };
         pathHost.Children.Add(pathView);
         pathHost.Children.Add(path);
-        pathHost.PreviewMouseLeftButtonDown += (_, e) =>
-        {
-            if (e.OriginalSource == pathHost || e.OriginalSource == pathView || e.OriginalSource == pathCrumbs)
-            {
-                BeginPickerPathEdit(selectAll: false);
-                e.Handled = true;
-            }
-        };
-        path.LostKeyboardFocus += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Background,
-            new Action(() => { if (!path.IsKeyboardFocusWithin) RefreshPickerBreadcrumbs(); }));
         Button? locationMenuButton = null;
         Button? historyMenuButton = null;
         var up = IconButton("\uE74A", "Up one folder", () => { });
@@ -157,40 +148,6 @@ sealed partial class FylrWindow
         items.IsVisibleChanged += (_, _) => ViewportChanged();
         AutomationProperties.SetName(items, chooseFolder ? "Folders" : "Files and folders");
         AutomationProperties.SetAutomationId(items, "FylrPickerItems");
-        items.ContextMenu = AcrylicMenu();
-        items.ContextMenu.Opened += (_, _) =>
-        {
-            var menu = items.ContextMenu;
-            menu.Items.Clear();
-            var create = MenuAction("New folder", () => CreatePickerFolder(dialog, folder, child => _ = Browse(child)), null, "\uE8F4");
-            create.IsEnabled = folder != null;
-            menu.Items.Add(create);
-            var paste = MenuAction("Paste", () => { if (folder != null) Paste(folder); }, "Ctrl+V", "\uE77F");
-            paste.IsEnabled = folder != null && HasFileClipboard();
-            menu.Items.Add(paste);
-            menu.Items.Add(new Separator());
-            var selectAll = MenuAction("Select all", items.SelectAll, "Ctrl+A", "\uE8B3");
-            selectAll.IsEnabled = displayed.Count > 0;
-            menu.Items.Add(selectAll);
-            var sort = MenuEntry("Sort by");
-            foreach (var value in new[] { "Name", "Modified", "Size", "Type" })
-                sort.Items.Add(CheckedMenu(value, prefs.Sort == value, () => { prefs.Sort = value; Save(); _ = Browse(folder); }));
-            menu.Items.Add(sort);
-            var view = MenuEntry("View");
-            foreach (var value in Views)
-                view.Items.Add(CheckedMenu(value, selectedView == value, () =>
-                {
-                    selectedView = value;
-                    UpdateViewMenu();
-                    ShowEntries(items.SelectedItems.OfType<FileEntry>().ToArray());
-                }));
-            menu.Items.Add(view);
-            menu.Items.Add(new Separator());
-            var copyPath = MenuAction("Copy folder path", () => { if (folder != null) CopyText(folder); }, null, "\uE8C8");
-            copyPath.IsEnabled = folder != null;
-            menu.Items.Add(copyPath);
-            menu.Items.Add(MenuAction("Refresh", () => _ = Browse(folder), "F5", "\uE72C"));
-        };
         var list = new DockPanel { Margin = new Thickness(10, 11, 14, 0) };
         var headings = FileDetailsHeading(sortable: false);
         Put(list, headings, Dock.Top);
@@ -315,6 +272,51 @@ sealed partial class FylrWindow
             SetFilterMenu();
             Put(footer, filterButton);
         }
+
+        pathHost.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            if (e.OriginalSource == pathHost || e.OriginalSource == pathView || e.OriginalSource == pathCrumbs)
+            {
+                BeginPickerPathEdit(selectAll: false);
+                e.Handled = true;
+            }
+        };
+        path.LostKeyboardFocus += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Background,
+            new Action(() => { if (!path.IsKeyboardFocusWithin) RefreshPickerBreadcrumbs(); }));
+        items.ContextMenu = AcrylicMenu();
+        items.ContextMenu.Opened += (_, _) =>
+        {
+            var menu = items.ContextMenu!;
+            menu.Items.Clear();
+            var create = MenuAction("New folder", () => CreatePickerFolder(dialog, folder, child => _ = Browse(child)), null, "\uE8F4");
+            create.IsEnabled = folder != null;
+            menu.Items.Add(create);
+            var paste = MenuAction("Paste", () => { if (folder != null) Paste(folder); }, "Ctrl+V", "\uE77F");
+            paste.IsEnabled = folder != null && HasFileClipboard();
+            menu.Items.Add(paste);
+            menu.Items.Add(new Separator());
+            var selectAll = MenuAction("Select all", items.SelectAll, "Ctrl+A", "\uE8B3");
+            selectAll.IsEnabled = displayed.Count > 0;
+            menu.Items.Add(selectAll);
+            var sort = MenuEntry("Sort by");
+            foreach (var value in new[] { "Name", "Modified", "Size", "Type" })
+                sort.Items.Add(CheckedMenu(value, prefs.Sort == value, () => { prefs.Sort = value; Save(); _ = Browse(folder); }));
+            menu.Items.Add(sort);
+            var view = MenuEntry("View");
+            foreach (var value in Views)
+                view.Items.Add(CheckedMenu(value, selectedView == value, () =>
+                {
+                    selectedView = value;
+                    UpdateViewMenu();
+                    ShowEntries(items.SelectedItems.OfType<FileEntry>().ToArray());
+                }));
+            menu.Items.Add(view);
+            menu.Items.Add(new Separator());
+            var copyPath = MenuAction("Copy folder path", () => { if (folder != null) CopyText(folder); }, null, "\uE8C8");
+            copyPath.IsEnabled = folder != null;
+            menu.Items.Add(copyPath);
+            menu.Items.Add(MenuAction("Refresh", () => _ = Browse(folder), "F5", "\uE72C"));
+        };
 
         var pickerBody = new Grid { Margin = new Thickness(8, 8, 0, 0) };
         pickerBody.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
