@@ -14,9 +14,13 @@ exit $LASTEXITCODE
 
 Use a 10-minute CI step timeout as an outer guard. Native fixture waits are bounded at 7 seconds; Edge state waits and individual browser protocol requests are bounded at 15 seconds. The program fails with a nonzero exit code when a required control, browser result, cancellation, or recovery check fails. Windows tests must actually run before reporting native or Edge verification; cross-compilation alone does not verify these scenarios.
 
+## Folder-picker label rules
+
+Before any dialog opens, the default mode checks `WindowsOpenDialog.LooksLikeFolderPicker` against a table of labels. A non-blank file-name label decides alone: `Folder:` is a folder picker, while `File name:`, `File or folder:` and labels that name neither are not. A blank label falls back to the accept-button caption, such as **Select Folder**, and then to the window title. These checks need no desktop.
+
 ## Native caller checks
 
-The default mode starts separate native-dialog fixture processes and exercises the production detector and submission bridge:
+The default mode starts separate native-dialog fixture processes and exercises the production detector and submission bridge. Every recognized file dialog must report `FolderOnly = false`, and the folder picker must report `true`:
 
 1. A localized Open caption.
 2. A caller-defined Upload caption.
@@ -27,6 +31,7 @@ The default mode starts separate native-dialog fixture processes and exercises t
 7. An existing Save filename whose overwrite confirmation stays with the native caller; the test declines the overwrite.
 8. Recovery of a temporarily hidden native dialog by the independent restore guard.
 9. Rejection of an ordinary OK/Cancel message box as a file picker.
+10. A standard Windows folder picker (`FolderBrowserDialog`, which uses `FOS_PICKFOLDERS`), recognized as folder-only and returning exactly the submitted folder.
 
 The native cases deliberately use the bridge directly to isolate caller validation. They do not claim to test the watcher or the Fylr interface.
 
@@ -42,6 +47,6 @@ Only files and processes created for the fixture are used. Temporary fixture nam
 
 ## Compatibility boundary
 
-These checks cover standard native file choosers. Folder-only dialogs, browser downloads that do not show a native Save dialog, elevated processes that Windows prevents Fylr from automating, and application-specific nonstandard pickers are outside this suite. They keep their original interface. Filters, Open/Save validation, and overwrite confirmation remain the originating application's responsibility.
+These checks cover standard native file choosers and the standard Windows folder picker. Older tree-style folder browsers, browser downloads that do not show a native Save dialog, elevated processes that Windows prevents Fylr from automating, and application-specific nonstandard pickers are outside this suite. They keep their original interface. Filters, Open/Save validation, and overwrite confirmation remain the originating application's responsibility.
 
 The detector accepts the actual filename Edit under its standard filename ComboBox, without requiring that the Edit duplicate the ComboBox's ID. A file-type combo and one particular accessible list-provider location are optional metadata. Native shell-view evidence, the editable filename control, and native confirm/cancel actions are still required. A late inspection must revalidate the original runtime/control identity before any window is hidden. A stalled automation provider leaves the original picker available and cannot start an unlimited number of background inspection threads.

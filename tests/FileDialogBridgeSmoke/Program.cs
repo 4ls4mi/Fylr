@@ -29,6 +29,7 @@ internal static class Program
         if (args.Length > 0 && args[0] == "--edge-watcher") return EdgePickerSmoke.Host(args);
         if (args.Length > 0 && args[0] == "--edge") return EdgePickerSmoke.Run();
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("These tests need an interactive Windows desktop.");
+        CheckFolderPickerLabels();
         var folder = Path.Combine(Path.GetTempPath(), "Fylr-picker-smoke-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         try
@@ -48,7 +49,10 @@ internal static class Program
             Run("Save overwrite remains native", "save", "Save", true, [first]);
             Run("recovery restores native picker", "guard", "Open", false, [first]);
             Run("ordinary OK/Cancel dialog rejected", "ordinary", "OK", false, []);
-            Console.WriteLine("PASS: 9 native file-dialog bridge scenarios.");
+            var chosenFolder = Path.Combine(folder, "chosen folder");
+            Directory.CreateDirectory(chosenFolder);
+            Run("native folder picker", "folder", "Select Folder", false, [chosenFolder]);
+            Console.WriteLine("PASS: 10 native file-dialog bridge scenarios.");
             return 0;
         }
         finally { Directory.Delete(folder, true); }
@@ -94,6 +98,8 @@ internal static class Program
                     (inspection?.GetType().GetProperty("Reason")?.GetValue(inspection) ?? "no diagnostic") + ").");
                 Check((string)NativeDialog.GetProperty("ActionLabel")!.GetValue(request)! == caption,
                     name + ": caller action label was lost.");
+                Check((bool)NativeDialog.GetProperty("FolderOnly")!.GetValue(request)! == (mode == "folder"),
+                    name + (mode == "folder" ? ": folder picker was treated as a file dialog." : ": file dialog was treated as a folder picker."));
                 if (mode == "guard")
                 {
                     var hidden = (IDisposable?)HiddenDialog.GetMethod("TryHide", Static)!.Invoke(null, [window]);
@@ -153,6 +159,14 @@ internal static class Program
             MessageBox.Show("This is not a file dialog.", args[2], MessageBoxButtons.OKCancel);
             return 0;
         }
+        if (mode == "folder")
+        {
+            // .NET's FolderBrowserDialog shows the Windows IFileOpenDialog with FOS_PICKFOLDERS.
+            using var picker = new FolderBrowserDialog { Description = args[2], UseDescriptionForTitle = true, InitialDirectory = args[3] };
+            var chosen = picker.ShowDialog() == DialogResult.OK;
+            File.WriteAllText(args[4], JsonSerializer.Serialize(new Result(chosen, chosen ? [picker.SelectedPath] : [])));
+            return 0;
+        }
         using FileDialog dialog = mode == "save" ? new SaveFileDialog { OverwritePrompt = true } :
             new OpenFileDialog { Multiselect = mode == "multiple", AutoUpgradeEnabled = mode != "legacy" };
         dialog.Title = args[2];
@@ -163,6 +177,30 @@ internal static class Program
         var accepted = dialog.ShowDialog() == DialogResult.OK;
         File.WriteAllText(args[4], JsonSerializer.Serialize(new Result(accepted, accepted ? dialog.FileNames : [])));
         return 0;
+    }
+
+    // Pure label rules; needs no desktop, so it runs before the native fixtures.
+    static void CheckFolderPickerLabels()
+    {
+        var looksLikeFolderPicker = NativeDialog.GetMethod("LooksLikeFolderPicker", Static)!;
+        (string Label, string Caption, string Title, bool Expected)[] cases =
+        [
+            ("File name:", "Open", "Open", false),
+            ("File or folder:", "Open", "Choose", false),
+            ("Folder:", "Select Folder", "Select a folder", true),
+            ("", "Select Folder", "", true),
+            ("", "", "Choose a folder", true),
+            ("", "", "", false),
+            // A non-blank label decides alone, even when the caption mentions a folder.
+            ("Name:", "Select Folder", "", false),
+        ];
+        foreach (var (label, caption, title, expected) in cases)
+        {
+            var actual = (bool)looksLikeFolderPicker.Invoke(null, [label, caption, title])!;
+            Check(actual == expected, "LooksLikeFolderPicker(\"" + label + "\", \"" + caption + "\", \"" + title + "\") returned " +
+                actual + ", expected " + expected + ".");
+        }
+        Console.WriteLine("PASS: " + cases.Length + " folder-picker label rules.");
     }
 
     static IntPtr FindOwnedDialog(int process, IntPtr original)

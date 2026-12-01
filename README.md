@@ -88,7 +88,7 @@ Open Fylr's Control Panel pages, Programs and Features, Device Manager, BitLocke
 
 ![Programs and Features list, program context menu and uninstall confirmation in Acrylic dark](docs/media/programs.gif)
 
-Keep the desktop Recycle Bin's native Windows icon and context menu—including Empty Recycle Bin—while opening its contents in Fylr. Supported Network Connections shell launches can also open Fylr's connections page. [See integration details](#windows-integration-and-control-panel).
+Keep the desktop Recycle Bin's native Windows icon (with a small Fylr badge) and context menu—including Empty Recycle Bin—while opening its contents in Fylr. Supported Network Connections shell launches can also open Fylr's connections page. [See integration details](#windows-integration-and-control-panel).
 
 ## Navigation and feedback that adapt to you
 
@@ -117,7 +117,7 @@ Under **Feedback**, choose from six sound sets, set a master volume, and indepen
 | Selection | Ctrl-click, Shift-click, keyboard selection, drag selection and repeated-letter cycling |
 | File actions | Copy, move, rename, recycle, permanently delete, copy paths, create links and open Windows Properties |
 | Search | A persistent local index, filename/path matching, quoted phrases, extension filters and typo tolerance |
-| Picker | Browse and choose files in Fylr from supported native Windows Open and Save dialogs |
+| Picker | Browse and choose files or folders in Fylr from supported native Windows Open, Save and folder dialogs |
 | Windows tools | Control Panel, Programs and Features, Device Manager, BitLocker, networking and more |
 | Appearance | Whole-app presets, independent sidebar/button/text styles, folder artwork, drive meters and window materials |
 | Feedback | Six sound sets, master volume, per-event mute/sound/volume controls and sound previews |
@@ -218,9 +218,9 @@ The picker's **Search this PC** field uses Fylr's index across its indexed drive
 
 It also includes quick-access locations, view choices, clickable/editable paths, location and history dropdowns, context menus, Ctrl/Shift selection, repeated-letter cycling, and visible drag selection for multi-file requests. A single-file caller remains a single-file request.
 
-For Open, select files and confirm. For Save, choose a folder and enter a filename. The originating application remains responsible for validation and overwrite confirmation. **Cancel**, Esc or closing the picker cancels the request and returns control to the caller. **Use Windows picker** returns to the native chooser when its additional options are needed.
+For Open, select files and confirm. For Save, choose a folder and enter a filename. For a folder request, such as an app's **Select Folder** dialog, choose one folder and confirm. The originating application remains responsible for validation and overwrite confirmation. **Cancel**, Esc or closing the picker cancels the request and returns control to the caller. **Use Windows picker** returns to the native chooser when its additional options are needed.
 
-**Compatibility:** this works with supported native dialogs, including translated and caller-customized action labels. Application-specific custom pickers, folder-only dialogs, and dialogs Windows prevents Fylr from accessing retain their original interface. Detection requires Fylr to remain running; the setting shows the watcher’s status. **Exit Fylr** stops it.
+**Compatibility:** this works with supported native dialogs, including standard Windows folder pickers and translated and caller-customized action labels. Application-specific custom pickers, older tree-style folder browsers, and dialogs Windows prevents Fylr from accessing retain their original interface. Detection requires Fylr to remain running; the setting shows the watcher’s status. **Exit Fylr** stops it.
 
 ## Local indexed search
 
@@ -251,6 +251,8 @@ The left navigation panel offers **Full**, **Icons only** and **Hidden** modes; 
 The desktop **Recycle Bin** can keep its native Windows icon and shell context menu—including **Empty Recycle Bin**—while its Open action launches Fylr’s Recycle Bin interface. The sidebar also provides Printers, Windows Network and Windows Libraries. ZIP and Windows library associations can be managed through the available Windows defaults settings.
 
 Supported **Network Connections** shell Open actions can be routed to Fylr, with a **View network connections (Fylr)** Start shortcut. Its adapter page defaults to **All connections**, including disabled, disconnected and virtual connections, while hiding driver/filter duplicates. Choose Connected, Disconnected or Connected physical adapters to narrow the list; the choice is remembered. The integration is reversible in Settings. Direct `control.exe` / `ncpa.cpl` launches remain Windows dialogs.
+
+Windows items that Fylr opens keep their native icon with a small Fylr badge in the corner, so you can tell at a glance where they open: ZIP archives, Windows libraries, the desktop Recycle Bin (empty and full), Network Connections and its Start shortcut, and the redirected Control Panel and File Explorer Start shortcuts. Turning an integration off restores the original Windows icon. Fylr itself, its tray icon, the **Fylr File Browser** shortcut and the **Open in Fylr** command keep the plain Fylr icon.
 
 ### Programs and Features
 
