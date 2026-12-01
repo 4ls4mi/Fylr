@@ -124,6 +124,7 @@ sealed class Preferences
     public string TaskManagerSpeed { get; set; } = "Normal";
     public bool TaskManagerTopmost { get; set; }
     public bool TaskManagerOfferDismissed { get; set; }
+    public bool TaskManagerVirtualAdapters { get; set; }
     public bool TaskManagerFullAccount { get; set; }
     public bool AutomaticUpdates { get; set; }
     public UpdateNotificationMode UpdateNotifications { get; set; }
@@ -246,6 +247,8 @@ sealed partial class FylrWindow : Window
     {
         var resumeUpdate = args is ["--resume-update", "--show" or "--tray" or "--hidden"];
         if (resumeUpdate) args = args[1..];
+        // The elevated helper that holds the WinDivert driver for per-app download limits.
+        if (args.Length >= 3 && args[0] == "--download-limiter") return LimiterHost.Run(args);
         if (args.Length != 0 && args[0] == "--restore-hidden-open-dialog")
             return HiddenOpenDialog.RunRestoreGuard(args);
         if (args.Length != 0 && args[0] == "--open-associated")

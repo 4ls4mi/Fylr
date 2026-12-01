@@ -13,6 +13,9 @@
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="Fylr.ico" />
+    <None Include="native/WinDivert.dll" Link="WinDivert.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="native/WinDivert64.sys" Link="WinDivert64.sys" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="native/WinDivert-LICENSE.txt" Link="WinDivert-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="../installer/default-preferences.json" LogicalName="Fylr.DefaultPreferences" />
     <EmbeddedResource Include="$(FylrUpdateChannel)" LogicalName="Fylr.UpdateChannel" Condition="'$(FylrUpdateChannel)' != ''" />
   </ItemGroup>

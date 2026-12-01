@@ -31,6 +31,9 @@ Set-Content -LiteralPath $assemblyInfo -Encoding Ascii -Value @"
 $files = [ordered]@{
     'Fylr.exe' = Join-Path $release 'desktop/Fylr.Desktop.exe'
     'fylr-engine.exe' = Join-Path $release 'fylr.exe'
+    'WinDivert.dll' = Join-Path $app 'desktop/native/WinDivert.dll'
+    'WinDivert64.sys' = Join-Path $app 'desktop/native/WinDivert64.sys'
+    'WinDivert-LICENSE.txt' = Join-Path $app 'desktop/native/WinDivert-LICENSE.txt'
 }
 foreach ($file in 'Fylr.Desktop.dll', 'Fylr.Desktop.deps.json', 'Fylr.Desktop.runtimeconfig.json') {
     $files[$file] = Join-Path $release "desktop/$file"

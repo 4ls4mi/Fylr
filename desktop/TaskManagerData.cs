@@ -38,7 +38,7 @@ internal sealed record TaskSystem(
 
 internal sealed record TaskDisk(string Instance, string Label, double ActivePercent, double ReadBytesPerSecond, double WriteBytesPerSecond, double ResponseMs);
 internal sealed record TaskNetwork(string Id, string Name, string Kind, double SendBitsPerSecond, double ReceiveBitsPerSecond, long SpeedBits, string Address);
-internal sealed record TaskGpu(string Id, double Utilization, double Engine3D, double MemoryBytes);
+internal sealed record TaskGpu(string Id, double Utilization, double Engine3D, double MemoryBytes, string Name = "", long TotalMemory = 0);
 
 internal static class TaskManagerData
 {
@@ -500,6 +500,86 @@ internal static class TaskManagerData
         return list.OrderBy(disk => disk.Instance, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
+    // ---- Real graphics adapters (DXGI), so software and remote adapters do not show up as extra GPUs ----
+
+    [DllImport("dxgi.dll")] static extern int CreateDXGIFactory1(ref Guid iid, out IntPtr factory);
+
+    [ComImport, Guid("770aae78-f26f-4dba-a829-253c83d1b387"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IDxgiFactory1
+    {
+        [PreserveSig] int SetPrivateData(IntPtr a, uint b, IntPtr c);
+        [PreserveSig] int SetPrivateDataInterface(IntPtr a, IntPtr b);
+        [PreserveSig] int GetPrivateData(IntPtr a, IntPtr b, IntPtr c);
+        [PreserveSig] int GetParent(IntPtr a, out IntPtr b);
+        [PreserveSig] int EnumAdapters(uint index, out IntPtr adapter);
+        [PreserveSig] int MakeWindowAssociation(IntPtr window, uint flags);
+        [PreserveSig] int GetWindowAssociation(out IntPtr window);
+        [PreserveSig] int CreateSwapChain(IntPtr device, IntPtr description, out IntPtr chain);
+        [PreserveSig] int CreateSoftwareAdapter(IntPtr module, out IntPtr adapter);
+        [PreserveSig] int EnumAdapters1(uint index, [MarshalAs(UnmanagedType.IUnknown)] out object adapter);
+        [PreserveSig] int IsCurrent();
+    }
+
+    [ComImport, Guid("29038f61-3839-4626-91fd-086879011a05"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IDxgiAdapter1
+    {
+        [PreserveSig] int SetPrivateData(IntPtr a, uint b, IntPtr c);
+        [PreserveSig] int SetPrivateDataInterface(IntPtr a, IntPtr b);
+        [PreserveSig] int GetPrivateData(IntPtr a, IntPtr b, IntPtr c);
+        [PreserveSig] int GetParent(IntPtr a, out IntPtr b);
+        [PreserveSig] int EnumOutputs(uint index, out IntPtr output);
+        [PreserveSig] int GetDesc(IntPtr description);
+        [PreserveSig] int CheckInterfaceSupport(IntPtr guid, out long version);
+        [PreserveSig] int GetDesc1(out AdapterDescription description);
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct AdapterDescription
+    {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Description;
+        public uint VendorId, DeviceId, SubSystemId, Revision;
+        public UIntPtr DedicatedVideoMemory, DedicatedSystemMemory, SharedSystemMemory;
+        public uint LuidLow;
+        public int LuidHigh;
+        public uint Flags;
+    }
+
+    public sealed record DxgiAdapter(string Key, string Name, long DedicatedBytes);
+    static List<DxgiAdapter>? dxgi;
+
+    public static List<DxgiAdapter> ReadAdapters()
+    {
+        if (dxgi != null) return dxgi;
+        var list = new List<DxgiAdapter>();
+        try
+        {
+            var iid = typeof(IDxgiFactory1).GUID;
+            if (CreateDXGIFactory1(ref iid, out var pointer) >= 0 && pointer != IntPtr.Zero)
+            {
+                var factory = (IDxgiFactory1)Marshal.GetObjectForIUnknown(pointer);
+                Marshal.Release(pointer);
+                try
+                {
+                    for (uint index = 0; factory.EnumAdapters1(index, out var raw) >= 0; index++)
+                    {
+                        var adapter = (IDxgiAdapter1)raw;
+                        try
+                        {
+                            if (adapter.GetDesc1(out var desc) < 0) continue;
+                            // Flag 2 is the software adapter; vendor 0x1414 is Microsoft's own (Basic Render, remote display).
+                            if ((desc.Flags & 2) != 0 || desc.VendorId == 0x1414) continue;
+                            list.Add(new DxgiAdapter($"0x{desc.LuidHigh:X8}0x{desc.LuidLow:X8}", desc.Description.Trim(), (long)(ulong)desc.DedicatedVideoMemory));
+                        }
+                        finally { Marshal.ReleaseComObject(adapter); }
+                    }
+                }
+                finally { Marshal.ReleaseComObject(factory); }
+            }
+        }
+        catch (Exception error) when (error is COMException or InvalidCastException or DllNotFoundException or EntryPointNotFoundException) { }
+        return dxgi = list;
+    }
+
     public static (List<TaskGpu> Adapters, Dictionary<int, GpuShare> ByProcess) ReadGpu()
     {
         var byProcess = new Dictionary<int, double>();
@@ -537,13 +617,33 @@ internal static class TaskManagerData
             }
         }
         catch (Exception error) when (error is InvalidOperationException or UnauthorizedAccessException or Win32Exception) { }
-        var adapters = engines.GroupBy(pair => pair.Key.Luid).Select(group =>
+        var real = ReadAdapters();
+        double Used(string key)
         {
-            var utilization = group.Max(pair => pair.Value);
-            var threeD = group.Where(pair => pair.Key.Type.StartsWith("3D", StringComparison.OrdinalIgnoreCase)).Select(pair => pair.Value).DefaultIfEmpty(0).Max();
-            var used = memory.Where(pair => pair.Key.Replace("_", "").Contains(group.Key.Replace("0x", "").TrimStart('0'), StringComparison.OrdinalIgnoreCase)).Select(pair => pair.Value).DefaultIfEmpty(0).Max();
-            return new TaskGpu(group.Key, Math.Clamp(utilization, 0, 100), Math.Clamp(threeD, 0, 100), used);
-        }).OrderByDescending(adapter => adapter.Utilization).ToList();
+            var part = "luid_" + key.Insert(10, "_");
+            return memory.Where(pair => pair.Key.Contains(part, StringComparison.OrdinalIgnoreCase)).Select(pair => pair.Value).DefaultIfEmpty(0).Max();
+        }
+        List<TaskGpu> adapters;
+        if (real.Count > 0)
+        {
+            // One entry per physical graphics card, even while it is idle.
+            adapters = real.Select(card =>
+            {
+                var mine = engines.Where(pair => pair.Key.Luid == card.Key).ToList();
+                var utilization = mine.Select(pair => pair.Value).DefaultIfEmpty(0).Max();
+                var threeD = mine.Where(pair => pair.Key.Type.StartsWith("3D", StringComparison.OrdinalIgnoreCase)).Select(pair => pair.Value).DefaultIfEmpty(0).Max();
+                return new TaskGpu(card.Key, Math.Clamp(utilization, 0, 100), Math.Clamp(threeD, 0, 100), Used(card.Key), card.Name, card.DedicatedBytes);
+            }).ToList();
+        }
+        else
+        {
+            adapters = engines.GroupBy(pair => pair.Key.Luid).Select(group =>
+            {
+                var utilization = group.Max(pair => pair.Value);
+                var threeD = group.Where(pair => pair.Key.Type.StartsWith("3D", StringComparison.OrdinalIgnoreCase)).Select(pair => pair.Value).DefaultIfEmpty(0).Max();
+                return new TaskGpu(group.Key, Math.Clamp(utilization, 0, 100), Math.Clamp(threeD, 0, 100), Used(group.Key));
+            }).OrderByDescending(adapter => adapter.Utilization).ToList();
+        }
         return (adapters, byProcess.ToDictionary(pair => pair.Key, pair => new GpuShare(Math.Clamp(pair.Value, 0, 100))));
     }
 
@@ -551,7 +651,9 @@ internal static class TaskManagerData
 
     static readonly Dictionary<string, (long Sent, long Received, DateTime At)> lastNetwork = new();
 
-    public static List<TaskNetwork> ReadNetwork()
+    static readonly string[] VirtualMarkers = ["Hyper-V", "vEthernet", "Virtual", "VMware", "VirtualBox", "TAP-", "WireGuard", "VPN", "Bluetooth", "Npcap", "Loopback", "Teredo", "isatap", "Wi-Fi Direct", "Miniport", "Pseudo", "WSL", "Docker", "TUN"];
+
+    public static List<TaskNetwork> ReadNetwork(bool includeVirtual = false)
     {
         var list = new List<TaskNetwork>();
         try
@@ -559,6 +661,10 @@ internal static class TaskManagerData
             foreach (var adapter in NetworkInterface.GetAllNetworkInterfaces())
             {
                 if (adapter.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel || adapter.OperationalStatus != OperationalStatus.Up) continue;
+                // Windows lists every driver bound to a network card (firewall, QoS, MAC-layer filters) as its own "adapter". They are not.
+                if (new[] { "LightWeight Filter", "Light-Weight Filter", "Packet Scheduler", "WFP", "MAC Layer", "QoS", "-0000", "Native MAC" }.Any(marker => adapter.Name.Contains(marker, StringComparison.OrdinalIgnoreCase) || adapter.Description.Contains(marker, StringComparison.OrdinalIgnoreCase))) continue;
+                if (!includeVirtual && (adapter.NetworkInterfaceType is not (NetworkInterfaceType.Ethernet or NetworkInterfaceType.Wireless80211 or NetworkInterfaceType.GigabitEthernet or NetworkInterfaceType.FastEthernetT or NetworkInterfaceType.FastEthernetFx) ||
+                    VirtualMarkers.Any(marker => adapter.Description.Contains(marker, StringComparison.OrdinalIgnoreCase) || adapter.Name.Contains(marker, StringComparison.OrdinalIgnoreCase)))) continue;
                 var stats = adapter.GetIPv4Statistics();
                 var now = DateTime.UtcNow;
                 double send = 0, receive = 0;

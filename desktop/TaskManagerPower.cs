@@ -72,6 +72,13 @@ sealed partial class FylrWindow
             uploadMenu.Items.Add(MenuAction("Custom…", () => CustomUpload(lead), null, ""));
             uploadMenu.Items.Add(MenuAction("Remove the limit", () => LimitUpload(lead, 0), null, ""));
             limits.Items.Add(uploadMenu);
+            var download = DownloadLimits.For(lead.GroupKey);
+            var downloadMenu = MenuEntry("Limit download speed", "");
+            foreach (var (label, bits) in new[] { ("256 Kbps", 256_000L), ("1 Mbps", 1_000_000L), ("5 Mbps", 5_000_000L), ("20 Mbps", 20_000_000L), ("50 Mbps", 50_000_000L) })
+                downloadMenu.Items.Add(CheckedMenu(label, download?.BytesPerSecond * 8 == bits, () => SetDownload(lead, bits)));
+            downloadMenu.Items.Add(MenuAction("Custom…", () => CustomDownload(lead), null, ""));
+            downloadMenu.Items.Add(MenuAction("Remove the limit", () => SetDownload(lead, 0), null, ""));
+            limits.Items.Add(downloadMenu);
             var cpu = MenuEntry("Limit CPU use", "");
             foreach (var percent in new[] { 10, 25, 50, 75 })
                 cpu.Items.Add(MenuAction(percent + "% of the CPU", () => CapCpu(lead, percent), null, null));
@@ -173,6 +180,36 @@ sealed partial class FylrWindow
                 level == null ? "New copies of this app start with Windows' normal priority again." : $"Every time {exe} starts, Windows runs it at {level.ToLowerInvariant()} priority.", level == null ? "Remove" : "Remember");
             w.Notify(ok ? (level == null ? "Priority is no longer remembered." : $"{exe} will always start at {level.ToLowerInvariant()} priority.") : "Windows could not save the priority.");
             if (ok) await LoadRules();
+        }
+
+        // ---- Download limits: the network driver, or an approximate pause-based throttle ----
+
+        void CustomDownload(TaskProcess item)
+        {
+            var text = w.Prompt("Limit download speed", "Maximum download speed in megabits per second, for example 8", "8", "Limit");
+            if (text == null) return;
+            if (!double.TryParse(text.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.CurrentCulture, out var megabits) || megabits < 0.05 || megabits > 10000) { w.Notify("Enter a number between 0.05 and 10000."); return; }
+            SetDownload(item, (long)(megabits * 1_000_000));
+        }
+
+        async void SetDownload(TaskProcess item, long bits)
+        {
+            var name = ProcessLabel(item);
+            if (bits == 0)
+            {
+                await DownloadLimits.Remove(item.GroupKey);
+                w.Notify("Download limit removed.");
+                if (tab == "Limits") RefreshLimits();
+                return;
+            }
+            var pids = procs.Where(other => string.Equals(other.GroupKey, item.GroupKey, StringComparison.OrdinalIgnoreCase)).Select(other => other.Pid).ToArray();
+            var bytes = bits / 8;
+            if (DownloadLimits.All.Count == 0 && !w.ConfirmAction("Limit download speed", $"Limit {name} to {Bits(bits)}?",
+                "Windows can only slow what an app sends. To slow what it receives, Fylr starts a helper with administrator rights that uses the open-source WinDivert network driver to hold incoming data back. The limit lasts until you close Fylr.", "Limit", "")) return;
+            w.Notify("Starting the network driver…");
+            var failure = await DownloadLimits.TryDriver(item.GroupKey, name, bytes, pids);
+            if (failure == null) { w.Notify($"{name} can download at {Bits(bits)} at most."); if (tab == "Limits") RefreshLimits(); return; }
+            w.ShowActionMessage("Limit download speed", failure + " Upload limits and blocking an app's internet access do not need the driver.");
         }
 
         // ---- Information dialogs ----
@@ -316,6 +353,12 @@ sealed partial class FylrWindow
             {
                 var script = $"Get-NetFirewallRule -Group '{RuleGroup}' | Where-Object {{ ($_ | Get-NetFirewallApplicationFilter).Program -eq {PowerShellQuote(rule.Program)} }} | Remove-NetFirewallRule";
                 if (await RunElevated(script, "Allow internet access again", Path.GetFileName(rule.Program), "The firewall rule Fylr added for this app is removed.", "Allow")) await LoadRules();
+            })))));
+            limitsPanel.Children.Add(Section("Download speed limits (until Fylr closes)", "No app has a download limit.", DownloadLimits.All.Select(limit => (limit.Name, "Down to " + Bits(limit.BytesPerSecond * 8) + "  ·  network driver", (Action)(async () =>
+            {
+                await DownloadLimits.Remove(limit.GroupKey);
+                w.Notify("Download limit removed.");
+                RefreshLimits();
             })))));
             limitsPanel.Children.Add(Section("Upload speed limits", "No app has an upload limit.", uploadRules.Select(rule => (rule.App, "Up to " + Bits(rule.Bits), (Action)(async () =>
             {

@@ -280,7 +280,7 @@ sealed partial class FylrWindow
             {
                 var (adapters, byProcess) = TaskManagerData.ReadGpu();
                 procs = TaskManagerData.ReadProcesses(byProcess); sys = TaskManagerData.ReadSystem(); disks = TaskManagerData.ReadDisks();
-                nets = TaskManagerData.ReadNetwork(); gpus = adapters; conns = TaskManagerLimits.ReadConnections();
+                nets = TaskManagerData.ReadNetwork(w.prefs.TaskManagerVirtualAdapters); gpus = adapters; conns = TaskManagerLimits.ReadConnections();
                 connectionCount = conns.Where(item => item.Protocol.StartsWith("TCP") && item.State is "Established" or "SYN sent" or "Close wait").GroupBy(item => item.Pid).ToDictionary(group => group.Key, group => group.Count());
                 if (pass == 0) System.Threading.Thread.Sleep(600);
             }
@@ -299,7 +299,7 @@ sealed partial class FylrWindow
                 {
                     var (adapters, byProcess) = TaskManagerData.ReadGpu();
                     var list = TaskManagerData.ReadProcesses(byProcess);
-                    return (list, TaskManagerData.ReadSystem(), TaskManagerData.ReadDisks(), TaskManagerData.ReadNetwork(), adapters, TaskManagerLimits.ReadConnections());
+                    return (list, TaskManagerData.ReadSystem(), TaskManagerData.ReadDisks(), TaskManagerData.ReadNetwork(w.prefs.TaskManagerVirtualAdapters), adapters, TaskManagerLimits.ReadConnections());
                 }
                 catch (Exception error) when (error is Win32Exception or InvalidOperationException or IOException) { return default; }
             }).ContinueWith(task =>
@@ -310,6 +310,7 @@ sealed partial class FylrWindow
                 procs = list; sys = system; disks = diskList; nets = netList; gpus = gpuList; conns = connectionList;
                 connectionCount = connectionList.Where(item => item.Protocol.StartsWith("TCP") && item.State is "Established" or "SYN sent" or "Close wait").GroupBy(item => item.Pid).ToDictionary(group => group.Key, group => group.Count());
                 tick++;
+                if (DownloadLimits.All.Count > 0) _ = DownloadLimits.Sync(procs);
                 Record();
                 Refresh();
             }, TaskScheduler.FromCurrentSynchronizationContext());
@@ -465,7 +466,7 @@ sealed partial class FylrWindow
                 Cells = [name, status, Percent(cpu), Megabytes(memory), Rate(io), gpu < 0.05 ? "0%" : Percent(gpu), Connections(members.Sum(item => connectionCount.GetValueOrDefault(item.Pid)))],
                 Heat = [0, 0, Math.Clamp(cpu / 40, 0, 1), Math.Clamp(memory / (double)(sys!.MemoryTotal * 0.08), 0, 1), Math.Clamp(io / (20 << 20), 0, 1), Math.Clamp(gpu / 40, 0, 1), 0],
                 Sorts = [name, status, cpu, memory, io, gpu, members.Sum(item => connectionCount.GetValueOrDefault(item.Pid))],
-                Title = name, Tip = lead.Title is { Length: > 0 } title ? title + (lead.Path != null ? "\n" + lead.Path : "") : lead.Path ?? "",
+                Title = name, IconPath = lead.Path, Tip = lead.Title is { Length: > 0 } title ? title + (lead.Path != null ? "\n" + lead.Path : "") : lead.Path ?? "",
                 Marker = members.Any(item => item.NotResponding) ? Solid("#FF6478") : group == "Apps" ? accent : null
             };
         }
@@ -478,7 +479,7 @@ sealed partial class FylrWindow
                 Key = "p:" + item.Pid, Tag = item, Indent = 1,
                 Cells = [name, item.NotResponding ? "Not responding" : "", Percent(item.Cpu), Megabytes(item.PrivateBytes), Rate(item.IoBytesPerSecond), item.Gpu < 0.05 ? "0%" : Percent(item.Gpu), Connections(connectionCount.GetValueOrDefault(item.Pid))],
                 Heat = [0, 0, Math.Clamp(item.Cpu / 40, 0, 1), Math.Clamp(item.PrivateBytes / (double)(sys!.MemoryTotal * 0.08), 0, 1), Math.Clamp(item.IoBytesPerSecond / (20 << 20), 0, 1), Math.Clamp(item.Gpu / 40, 0, 1)],
-                Sorts = [name, "", item.Cpu, item.PrivateBytes, item.IoBytesPerSecond, item.Gpu, connectionCount.GetValueOrDefault(item.Pid)], Tip = item.Path ?? ""
+                Sorts = [name, "", item.Cpu, item.PrivateBytes, item.IoBytesPerSecond, item.Gpu, connectionCount.GetValueOrDefault(item.Pid)], IconPath = item.Path, Tip = item.Path ?? ""
             };
         }
 
@@ -534,7 +535,7 @@ sealed partial class FylrWindow
                 ],
                 Heat = [0, 0, 0, 0, Math.Clamp(item.Cpu / 40, 0, 1), Math.Clamp(item.PrivateBytes / (double)Math.Max(1, sys!.MemoryTotal * 0.08), 0, 1), Math.Clamp(item.IoBytesPerSecond / (20 << 20), 0, 1), Math.Clamp(item.Gpu / 40, 0, 1)],
                 Sorts = [item.Name, item.Pid, item.NotResponding ? "Not responding" : "Running", item.User ?? "", item.Cpu, item.PrivateBytes, item.IoBytesPerSecond, item.Gpu, item.Priority, item.Threads, item.Handles, item.Started, item.Description ?? "", item.Path ?? "", connectionCount.GetValueOrDefault(item.Pid)],
-                Tip = item.Path ?? ""
+                IconPath = item.Path, Tip = item.Path ?? ""
             }).ToList();
             var ordered = descending ? rows.OrderByDescending(row => row.Sorts[column] ?? "", Comparer<IComparable>.Create(Compare)) : rows.OrderBy(row => row.Sorts[column] ?? "", Comparer<IComparable>.Create(Compare));
             detailsTable.SetRows(ordered.ToList());

@@ -25,6 +25,9 @@ static class Program
         system = data.GetMethod("ReadSystem", S)!.Invoke(null, null)!;
         var total = (long)system.GetType().GetProperty("MemoryTotal")!.GetValue(system)!;
         Check(total > 1L << 30, "reads system memory");
+        foreach (var adapter in (IList)data.GetMethod("ReadNetwork", S)!.Invoke(null, [false])!) Console.WriteLine("  network tile: " + adapter.GetType().GetProperty("Name")!.GetValue(adapter) + " / " + adapter.GetType().GetProperty("Kind")!.GetValue(adapter));
+        var gpuResult = data.GetMethod("ReadGpu", S)!.Invoke(null, null)!;
+        foreach (var gpu in (IList)gpuResult.GetType().GetField("Item1")!.GetValue(gpuResult)!) Console.WriteLine("  gpu tile: " + gpu.GetType().GetProperty("Name")!.GetValue(gpu) + " / " + gpu.GetType().GetProperty("TotalMemory")!.GetValue(gpu));
         var connections = (IList)limits.GetMethod("ReadConnections", S)!.Invoke(null, null)!;
         Check(connections.Count > 0, "reads network connections (" + connections.Count + ")");
         var startup = (IList)T("TaskManagerSystem").GetMethod("ReadStartup", S)!.Invoke(null, null)!;
@@ -61,6 +64,57 @@ static class Program
             Check(data.GetMethod("Terminate", S)!.Invoke(null, [busy.Id]) is true, "ends the process");
         }
         finally { try { busy.Kill(); } catch (InvalidOperationException) { } }
+
+        // Real download limit through the WinDivert driver. Needs administrator rights, so it only runs when asked for.
+        if (Environment.GetEnvironmentVariable("TM_TEST_DRIVER") == "1")
+        {
+            var engineType = T("LimiterEngine");
+            var engine = Activator.CreateInstance(engineType)!;
+            try
+            {
+                var started = (int)engineType.GetMethod("Start")!.Invoke(engine, null)!;
+                Check(started == 0, "the WinDivert driver loads (code " + started + ")");
+                double Download(long limitBytes)
+                {
+                    var info = new ProcessStartInfo("curl.exe", "-s -o NUL -w %{speed_download} --max-time 25 https://speed.cloudflare.com/__down?bytes=40000000") { UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true };
+                    using var curl = Process.Start(info)!;
+                    if (limitBytes > 0) engineType.GetMethod("Limit")!.Invoke(engine, [(double)limitBytes, new[] { curl.Id }]);
+                    var output = curl.StandardOutput.ReadToEnd();
+                    curl.WaitForExit();
+                    if (limitBytes > 0) engineType.GetMethod("Clear")!.Invoke(engine, [curl.Id]);
+                    return double.TryParse(output.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var speed) ? speed : -1;
+                }
+                var free = Download(0);
+                Console.WriteLine($"  unlimited download: {free / 1048576:0.0} MB/s");
+                var limited = Download(300_000);
+                Console.WriteLine($"  limited to 0.3 MB/s: {limited / 1048576:0.00} MB/s");
+                Check(free > 0 && limited > 0 && limited < 480_000 && limited < free, "the download limit holds a real download near 0.3 MB/s");
+                Console.WriteLine("  helper status: " + engineType.GetMethod("Status")!.Invoke(engine, null));
+            }
+            finally { ((IDisposable)engine).Dispose(); }
+        }
+
+        // The helper's pipe protocol, the way Fylr talks to it.
+        if (Environment.GetEnvironmentVariable("TM_TEST_DRIVER") == "1")
+        {
+            var hostType = T("LimiterHost");
+            var sid = System.Security.Principal.WindowsIdentity.GetCurrent().User!.Value;
+            var thread = new Thread(() => hostType.GetMethod("Run", S)!.Invoke(null, [new[] { "--download-limiter", Environment.ProcessId.ToString(), sid }])) { IsBackground = true };
+            thread.Start();
+            using var pipe = new System.IO.Pipes.NamedPipeClientStream(".", "FylrLimiter_" + Environment.ProcessId, System.IO.Pipes.PipeDirection.InOut);
+            pipe.Connect(5000);
+            using var reader = new System.IO.StreamReader(pipe);
+            using var writer = new System.IO.StreamWriter(pipe) { AutoFlush = true };
+            string Ask(string text) { writer.WriteLine(text); return reader.ReadLine() ?? ""; }
+            Check(Ask("start") == "ok", "the helper starts the driver over its pipe");
+            var info = new ProcessStartInfo("curl.exe", "-s -o NUL -w %{speed_download} --max-time 25 https://speed.cloudflare.com/__down?bytes=40000000") { UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true };
+            using var curl = Process.Start(info)!;
+            Check(Ask($"limit 300000 {curl.Id}") == "ok", "the helper accepts a limit for a process");
+            var speed = double.Parse(curl.StandardOutput.ReadToEnd().Trim(), System.Globalization.CultureInfo.InvariantCulture);
+            Console.WriteLine($"  through the helper: {speed / 1048576:0.00} MB/s, status: {Ask("status")}");
+            Check(speed < 480_000, "a download limited through the helper stays near 0.3 MB/s");
+            Check(Ask("clear " + curl.Id) == "ok", "the helper removes the limit");
+        }
         Console.WriteLine("PASS: Task Manager data checks completed.");
         return 0;
     }

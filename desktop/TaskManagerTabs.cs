@@ -139,7 +139,7 @@ sealed partial class FylrWindow
                 var gpu = gpus[index];
                 var tile = EnsureTile("gpu:" + gpu.Id, "GPU " + index, GpuColor);
                 tile.Value.Text = Percent(gpu.Utilization);
-                tile.Sub.Text = gpuNames.Count == gpus.Count ? gpuNames[index] : gpuNames.FirstOrDefault() ?? "";
+                tile.Sub.Text = gpu.Name;
                 tile.Sub.TextTrimming = TextTrimming.CharacterEllipsis;
                 tile.Graph.Primary = Series("gpu" + gpu.Id); tile.Graph.InvalidateVisual();
             }
@@ -242,7 +242,7 @@ sealed partial class FylrWindow
                     break;
                 case "gpu":
                     var number = gpus.FindIndex(item => item.Id == id);
-                    title.Text = "GPU " + Math.Max(0, number); model.Text = gpuNames.Count == gpus.Count && number >= 0 ? gpuNames[number] : gpuNames.FirstOrDefault() ?? "";
+                    title.Text = "GPU " + Math.Max(0, number); model.Text = number >= 0 ? gpus[number].Name : "";
                     mainGraph = NewGraph(GpuColor, 170); detail.Children.Add(Text("Overall utilization", 11.5, faint)); detail.Children.Add(mainGraph);
                     secondGraph = NewGraph(GpuColor, 110); detail.Children.Add(Text("3D engine", 11.5, faint)); detail.Children.Add(secondGraph);
                     detail.Children.Add(StatBlock("Utilization", "3D engine", "Dedicated memory in use"));
@@ -303,7 +303,7 @@ sealed partial class FylrWindow
                     mainGraph.Primary = Series("gpu" + id); mainGraph.InvalidateVisual();
                     secondGraph.Primary = Series("gpu3d" + id); secondGraph.InvalidateVisual();
                     Set("Utilization", Percent(gpu.Utilization)); Set("3D engine", Percent(gpu.Engine3D));
-                    Set("Dedicated memory in use", gpu.MemoryBytes > 0 ? Megabytes((long)gpu.MemoryBytes) : "—");
+                    Set("Dedicated memory in use", gpu.MemoryBytes > 0 ? Megabytes((long)gpu.MemoryBytes) + (gpu.TotalMemory > 0 ? " / " + Megabytes(gpu.TotalMemory) : "") : "—");
                     break;
             }
         }
@@ -470,7 +470,7 @@ sealed partial class FylrWindow
                 Key = "st:" + item.Hive + item.ApprovalKey + item.ApprovalName, Tag = item,
                 Cells = [item.Name, item.Publisher, item.Enabled ? "Enabled" : "Disabled", item.Location, item.Command],
                 Sorts = [item.Name, item.Publisher, item.Enabled ? "Enabled" : "Disabled", item.Location, item.Command],
-                Marker = item.Enabled ? Solid("#5BE3A8") : null, Tip = item.Command
+                Marker = item.Enabled ? Solid("#5BE3A8") : null, IconPath = item.FilePath, Tip = item.Command
             }).ToList();
             var ordered = startupTable.SortDescending ? rows.OrderByDescending(row => row.Sorts[column] ?? "", Comparer<IComparable>.Create(Compare)) : rows.OrderBy(row => row.Sorts[column] ?? "", Comparer<IComparable>.Create(Compare));
             startupTable.SetRows(ordered.ToList());
@@ -612,7 +612,7 @@ sealed partial class FylrWindow
                 Key = "s:" + item.Name, Tag = item,
                 Cells = [item.Display, item.Pid > 0 ? item.Pid.ToString() : "", item.State, item.StartType, item.Description],
                 Sorts = [item.Display, item.Pid, item.State, item.StartType, item.Description],
-                Marker = item.State == "Running" ? Solid("#5BE3A8") : null, Tip = item.Name
+                Marker = item.State == "Running" ? Solid("#5BE3A8") : null, IconPath = TaskManagerSystem.ExecutableOf(item.ImagePath ?? ""), Tip = item.Name
             }).ToList();
             var ordered = servicesTable.SortDescending ? rows.OrderByDescending(row => row.Sorts[column] ?? "", Comparer<IComparable>.Create(Compare)) : rows.OrderBy(row => row.Sorts[column] ?? "", Comparer<IComparable>.Create(Compare));
             servicesTable.SetRows(ordered.ToList());
@@ -686,6 +686,10 @@ sealed partial class FylrWindow
             user.Checked += (_, _) => { w.prefs.TaskManagerFullAccount = true; w.Save(); };
             user.Unchecked += (_, _) => { w.prefs.TaskManagerFullAccount = false; w.Save(); };
             card.Children.Add(user);
+            var virtualAdapters = new CheckBox { Content = "Show virtual adapters (Hyper-V, WSL, VPN, VirtualBox, Bluetooth) in Performance", IsChecked = w.prefs.TaskManagerVirtualAdapters, Margin = new Thickness(0, 0, 0, 14) };
+            virtualAdapters.Checked += (_, _) => { w.prefs.TaskManagerVirtualAdapters = true; w.Save(); };
+            virtualAdapters.Unchecked += (_, _) => { w.prefs.TaskManagerVirtualAdapters = false; w.Save(); };
+            card.Children.Add(virtualAdapters);
 
             card.Children.Add(Text("Windows Task Manager", 13.5, ink, FontWeights.SemiBold));
             var note = Text("Open Fylr's Task Manager whenever Windows would open its own: right-click the taskbar, Ctrl+Shift+Esc, Ctrl+Alt+Del, Win+X or running taskmgr. Windows asks for approval once, and you can turn it off here.", 12, muted);

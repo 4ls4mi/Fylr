@@ -96,6 +96,7 @@ internal sealed class TmRow
     public string Title = "";
     public IComparable?[] Sorts = [];
     public Brush? Marker;
+    public string? IconPath;
 }
 
 // A fast, flicker-free table: rows are updated in place and only reordered when the order really changes.
@@ -127,6 +128,8 @@ internal sealed class TmTable
         public TextBlock[] Cells = [];
         public Border[] Heats = [];
         public TextBlock? Chevron;
+        public Image? Icon;
+        public string? IconPath;
         public TmRow Row = new();
         public bool Hovered;
     }
@@ -246,6 +249,11 @@ internal sealed class TmTable
                 marker.Tag = "marker";
                 panel.Children.Add(marker);
                 panel.Children.Add(chevron);
+                var icon = new Image { Width = 18, Height = 18, Margin = new Thickness(2, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center, Stretch = Stretch.Uniform, SnapsToDevicePixels = true };
+                RenderOptions.SetBitmapScalingMode(icon, BitmapScalingMode.HighQuality);
+                DockPanel.SetDock(icon, Dock.Left);
+                view.Icon = icon;
+                panel.Children.Add(icon);
                 panel.Children.Add(text);
                 heat.Child = panel;
                 text.Margin = new Thickness(4, 7, 12, 7);
@@ -313,6 +321,14 @@ internal sealed class TmTable
                 marker.Background = row.Marker ?? Brushes.Transparent;
         }
         view.Frame.ToolTip = row.Tip.Length > 0 ? row.Tip : null;
+        if (view.Icon != null && !string.Equals(view.IconPath, row.IconPath, StringComparison.OrdinalIgnoreCase))
+        {
+            var path = row.IconPath;
+            view.IconPath = path;
+            view.Icon.Source = null;
+            view.Icon.Visibility = path == null ? Visibility.Collapsed : Visibility.Visible;
+            if (path != null) TaskIcons.Get(path, source => { if (string.Equals(view.IconPath, path, StringComparison.OrdinalIgnoreCase)) view.Icon.Source = source; });
+        }
         Paint(view);
     }
 

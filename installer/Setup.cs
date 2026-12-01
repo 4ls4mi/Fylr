@@ -592,7 +592,8 @@ internal static class Setup
         using (var archive = new ZipArchive(resource, ZipArchiveMode.Read))
         {
             foreach (var file in new[] {
-                "Fylr.exe", "fylr-engine.exe", "Fylr.Desktop.dll", "Fylr.Desktop.deps.json", "Fylr.Desktop.runtimeconfig.json"
+                "Fylr.exe", "fylr-engine.exe", "Fylr.Desktop.dll", "Fylr.Desktop.deps.json", "Fylr.Desktop.runtimeconfig.json",
+                "WinDivert.dll", "WinDivert64.sys", "WinDivert-LICENSE.txt"
             })
             {
                 var entry = archive.GetEntry(file);
