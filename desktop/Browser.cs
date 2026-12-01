@@ -104,6 +104,7 @@ sealed partial class FylrWindow
 
     void RenderContentView(bool refreshCommands)
     {
+        fileBuildGeneration++;
         ClearViewportWork();
         if (!string.Equals(metricsLocation, Location, StringComparison.OrdinalIgnoreCase)) ResetFolderMetrics(clearCache: false);
         searchIndexProgress = null;
@@ -648,6 +649,31 @@ sealed partial class FylrWindow
         if (!closed) body.Children.Add(FileLayout(items, CurrentView));
     }
 
+    int fileBuildGeneration;
+
+    // A folder opens with its first screenful of items; the rest are added in small batches while the window stays
+    // responsive. Building every tile in one go froze the window for a few hundred milliseconds on each open,
+    // refresh and "Show more".
+    void FillFileTiles(Panel panel, List<FileEntry> entries, string layout, bool driveCards)
+    {
+        const int first = 36, batch = 24;
+        var next = 0;
+        for (; next < Math.Min(visualTest ? entries.Count : first, entries.Count); next++)
+            panel.Children.Add(FileTile(entries[next], layout, driveCards));
+        if (next >= entries.Count) return;
+        var generation = fileBuildGeneration;
+        void Continue()
+        {
+            if (generation != fileBuildGeneration || shuttingDown) return;
+            var end = Math.Min(next + batch, entries.Count);
+            for (; next < end; next++) panel.Children.Add(FileTile(entries[next], layout, driveCards));
+            if (next < entries.Count) { Dispatcher.BeginInvoke(Continue, System.Windows.Threading.DispatcherPriority.Background); return; }
+            RefreshSelection();
+            ApplyPendingReveal();
+        }
+        Dispatcher.BeginInvoke(Continue, System.Windows.Threading.DispatcherPriority.Background);
+    }
+
     FrameworkElement FileLayout(IEnumerable<FileEntry> source, string layout, bool driveCards = false)
     {
         var entries = source.ToList();
@@ -660,7 +686,7 @@ sealed partial class FylrWindow
         {
             var list = new StackPanel { Tag = fileItemsPanel };
             list.Children.Add(BrowserListHeading());
-            foreach (var entry in entries) list.Children.Add(FileTile(entry, layout, driveCards));
+            FillFileTiles(list, entries, layout, driveCards);
             Prepare(list);
             return list;
         }
@@ -671,13 +697,13 @@ sealed partial class FylrWindow
             {
                 stack.Children.Add(FileDetailsHeading());
             }
-            foreach (var entry in entries) stack.Children.Add(FileTile(entry, layout, driveCards));
+            FillFileTiles(stack, entries, layout, driveCards);
             Prepare(stack);
             return stack;
         }
         if (layout == "Small icons") smallIconWidth = NameWidth(entries, 12);
         var grid = new WrapPanel { Orientation = Orientation.Horizontal, Tag = fileItemsPanel };
-        foreach (var entry in entries) grid.Children.Add(FileTile(entry, layout, driveCards));
+        FillFileTiles(grid, entries, layout, driveCards);
         Prepare(grid);
         return grid;
     }
@@ -888,7 +914,8 @@ sealed partial class FylrWindow
         panel.Focusable = true;
         panel.Tag = entry.Path;
         panel.DataContext = entry;
-        panel.ToolTip = entry.Path;
+        // One tooltip per item: the full name (icon views shorten long names) above the path.
+        panel.ToolTip = layout is "Extra large icons" or "Large icons" or "Medium icons" ? entry.Name + Environment.NewLine + entry.Path : entry.Path;
         AutomationProperties.SetName(panel, entry.Name);
         panel.ContextMenu = fileItemMenu ??= ItemMenu();
         panel.ContextMenuOpening += (_, _) => { if (!selection.Contains(entry.Path)) SelectItem(entry.Path, ModifierKeys.None); };
@@ -971,7 +998,6 @@ sealed partial class FylrWindow
         name.Tag = NameTag;
         name.Margin = Box(8, 0);
         name.TextWrapping = TextWrapping.Wrap;
-        name.ToolTip = entry.Name;
         FrameworkElement content;
         if (layout is "Extra large icons" or "Large icons" or "Medium icons")
         {
@@ -1000,7 +1026,8 @@ sealed partial class FylrWindow
                     kind.Margin = new Thickness(8, 2, 0, 0);
                     kind.TextTrimming = TextTrimming.CharacterEllipsis;
                     column.Children.Add(kind);
-                    var info = Text(entry.Folder ? "" : SizeText(entry.Bytes), 11, Muted);
+                    var info = Text(entry.Folder ? "…" : SizeText(entry.Bytes), 11, Muted);
+                    if (entry.Folder) BindFolderMetrics(info, entry, info);
                     info.Margin = new Thickness(8, 1, 0, 0);
                     column.Children.Add(info);
                 }
