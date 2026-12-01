@@ -376,6 +376,7 @@ sealed class ControlPanelView : DockPanel
                 CategoryIds = AppletCategories(applet.GetValue("System.ControlPanel.Category"), canonical)
             });
         }
+        AddInternalApplet(items, names, "Fylr.TaskManager", "Task Manager", [5]);
         AddInternalApplet(items, names, "Fylr.NetworkConnections", "Change adapter settings", [3]);
         AddInternalApplet(items, names, "Fylr.AdvancedSharingSettings", "Change advanced sharing settings", [3]);
         AddInternalApplet(items, names, "Fylr.MediaStreamingOptions", "Media streaming options", [3]);

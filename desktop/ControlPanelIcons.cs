@@ -121,6 +121,9 @@ internal static class ControlPanelIcons
         ["NetworkAndSharingCenter"] = (
             "M 16,12 V 17 M 9,21 V 17 H 23 V 21",
             "M 13,6.5 H 19 V 12 H 13 Z M 6,21 H 12 V 26 H 6 Z M 20,21 H 26 V 26 H 20 Z"),
+        ["Fylr.TaskManager"] = (
+            "M 6,8 H 26 V 24 H 6 Z M 6,12 H 26",
+            "M 9,21 L 12,17 L 15,19 L 19,14 L 23,18"),
         ["Fylr.NetworkConnections"] = (
             "M 6,10 H 26 V 22 H 6 Z M 9,7 H 23 M 10,25 H 22",
             "M 10,14 H 13 M 16,14 H 19 M 10,18 H 22"),

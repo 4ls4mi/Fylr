@@ -120,6 +120,11 @@ sealed class Preferences
     public bool StartInTray { get; set; }
     public bool UseFylrForOpenDialogs { get; set; } = true;
     public bool OpenDesktopRecycleBinInFylr { get; set; } = true;
+    public string TaskManagerTab { get; set; } = "Processes";
+    public string TaskManagerSpeed { get; set; } = "Normal";
+    public bool TaskManagerTopmost { get; set; }
+    public bool TaskManagerOfferDismissed { get; set; }
+    public bool TaskManagerFullAccount { get; set; }
     public bool AutomaticUpdates { get; set; }
     public UpdateNotificationMode UpdateNotifications { get; set; }
     public string LastNotifiedUpdate { get; set; } = "";
@@ -250,6 +255,8 @@ sealed partial class FylrWindow : Window
             else if (IsWindowsLibrary(path)) args = ["--show", WindowsLocationPrefix + Path.GetFullPath(path)];
             else return 2;
         }
+        // Windows runs "Fylr.exe --taskmgr <taskmgr command line>" once Fylr is registered as the Task Manager.
+        if (args.Length != 0 && args[0] == "--taskmgr") args = ["--show", AppletLocation("Fylr.TaskManager")];
         if (args is ["--shell-folder", var shellFolder])
         {
             var folder = ResolveShellFolder(shellFolder, out var nativeFolder);
@@ -1074,6 +1081,7 @@ sealed partial class FylrWindow : Window
         SideLabel("WINDOWS", 22);
         foreach (var (path, label, glyph) in WindowsLocations)
             SideLink(WindowsLocationPrefix + path, label, glyph);
+        SideLink(AppletLocation("Fylr.TaskManager"), "Task Manager", "");
         SideLabel("THIS PC", 22);
         for (var i = 0; i < drives.Count; i++)
         {

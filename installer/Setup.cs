@@ -385,6 +385,33 @@ internal static class Setup
         if (process != null) process.Dispose();
     }
 
+    // Fylr can take over the Windows Task Manager through an Image File Execution Options value in HKLM. Removing Fylr
+    // must remove it, or taskmgr.exe would point at a program that no longer exists. HKLM needs one approval.
+    static void RemoveTaskManagerReplacement()
+    {
+        const string key = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\taskmgr.exe";
+        try
+        {
+            using (var options = Registry.LocalMachine.OpenSubKey(key))
+            {
+                var debugger = options == null ? null : options.GetValue("Debugger") as string;
+                if (debugger == null || debugger.IndexOf("--taskmgr", StringComparison.OrdinalIgnoreCase) < 0) return;
+            }
+            var powershell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+            var start = new ProcessStartInfo(powershell,
+                "-NoProfile -NonInteractive -WindowStyle Hidden -Command \"Remove-ItemProperty 'HKLM:\\" + key + "' -Name Debugger -ErrorAction SilentlyContinue\"")
+            { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden };
+            using (var process = Process.Start(start))
+            {
+                if (process != null) process.WaitForExit(30000);
+            }
+        }
+        catch (Exception)
+        {
+            // Declining the approval leaves the value in place; Fylr's Settings page can still remove it before uninstalling.
+        }
+    }
+
     static void UninstallWithLock(bool removeData, InstallerLanguage language)
     {
         try
@@ -393,6 +420,7 @@ internal static class Setup
             {
                 CheckInstallPaths();
                 RequireFylrClosed();
+                RemoveTaskManagerReplacement();
                 Fylr.ControlPanelStartShortcut.SetEnabled(Launcher, DataRoot, false);
                 Fylr.ControlPanelStartShortcut.SetExplorerEnabled(Launcher, DataRoot, false);
                 Fylr.ControlPanelStartShortcut.SetBrowserHotkey(Launcher, false);

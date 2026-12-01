@@ -17,6 +17,7 @@ sealed partial class FylrWindow
     FrameworkElement BuildControlPanelApplet(ControlPanelView.Applet applet)
     {
         var canonical = applet.Canonical.ToUpperInvariant();
+        if (canonical == "FYLR.TASKMANAGER") return BuildTaskManagerPage();
         var fullHeight = canonical is "MICROSOFT.PROGRAMSANDFEATURES" or "MICROSOFT.DEVICEMANAGER" or "MICROSOFT.BITLOCKERDRIVEENCRYPTION" or
             "MICROSOFT.NETWORKANDSHARINGCENTER" or "FYLR.NETWORKCONNECTIONS" or "FYLR.ADVANCEDSHARINGSETTINGS" or "FYLR.MEDIASTREAMINGOPTIONS";
         var identity = Horizontal();

@@ -1160,6 +1160,7 @@ sealed partial class FylrWindow
         var ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
         var shift = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
         var alt = Keyboard.Modifiers.HasFlag(ModifierKeys.Alt);
+        if (ctrl && shift && (e.Key == Key.Escape)) { Navigate(AppletLocation("Fylr.TaskManager")); e.Handled = true; return; }
         var text = Keyboard.FocusedElement is TextBox;
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
         if (address.IsKeyboardFocusWithin && !(ctrl && key == Key.L)) return;
