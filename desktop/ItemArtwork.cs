@@ -307,6 +307,44 @@ sealed partial class FylrWindow
     }
 
     // An icon-view item: the artwork at exactly the Explorer icon size, centred, with only the name below it.
+    // Icon-view names are limited to two lines so a long name does not open a gap under its whole row. A name that
+    // does not fit keeps its start and its ending (with the extension) around a "…"; pointing at it shows it in full.
+    static string ShortName(string name, double cellWidth)
+    {
+        var capacity = 2 * Math.Max(6, (int)((cellWidth - 14) / 7.2));
+        if (name.Length <= capacity) return name;
+        var extension = Path.GetExtension(name).Length;
+        var tail = Math.Min(Math.Max(extension + 5, capacity / 3), capacity - 6);
+        return name[..(capacity - tail - 1)].TrimEnd() + "…" + name[^tail..];
+    }
+
+    void ShowFullNameOnHover(FrameworkElement frame, FrameworkElement title, string name, double cellWidth)
+    {
+        var full = Text(name, 12, Ink, FontWeights.SemiBold);
+        full.TextWrapping = TextWrapping.Wrap;
+        full.TextAlignment = TextAlignment.Center;
+        var card = Pill(full, SurfaceBrush("#1E1B30", "#F3F0FA"), 7, new Thickness(6, 4, 6, 4), Violet);
+        card.Width = Math.Max(cellWidth + 44, 150);
+        card.IsHitTestVisible = false;
+        var popup = new System.Windows.Controls.Primitives.Popup
+        {
+            Child = card, PlacementTarget = title, Placement = System.Windows.Controls.Primitives.PlacementMode.Relative,
+            AllowsTransparency = true, StaysOpen = true, IsHitTestVisible = false
+        };
+        var delay = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+        delay.Tick += (_, _) =>
+        {
+            delay.Stop();
+            if (!frame.IsMouseOver) return;
+            popup.HorizontalOffset = (title.ActualWidth - card.Width) / 2;
+            popup.VerticalOffset = -4;
+            popup.IsOpen = true;
+        };
+        frame.MouseEnter += (_, _) => { delay.Stop(); delay.Start(); };
+        frame.MouseLeave += (_, _) => { delay.Stop(); popup.IsOpen = false; };
+        frame.Unloaded += (_, _) => { delay.Stop(); popup.IsOpen = false; };
+    }
+
     Border FileBackdrop(FileEntry entry, double cellWidth, double iconSize)
     {
         var style = prefs.TileStyle;
@@ -333,13 +371,15 @@ sealed partial class FylrWindow
         Brush idleText = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : ThemeColors.TextBrush(labelColor, labelColor);
         Brush litText = SystemParameters.HighContrast ? SystemColors.HotTrackBrush : ThemeColors.TextBrush(hoverAccent, hoverColor);
         // 9 pt (12 DIP) like Explorer; long names wrap onto as many lines as they need.
-        var title = Text(FylrWindow.Breakable(entry.Name), 12, idleText, FontWeights.SemiBold);
-        title.Tag = FylrWindow.NameTag;
+        var shortName = ShortName(entry.Name, cellWidth);
+        var title = Text(Breakable(shortName), 12, idleText, FontWeights.SemiBold);
+        title.Tag = NameTag;
         title.TextWrapping = TextWrapping.Wrap;
-        title.TextTrimming = TextTrimming.None;
+        title.TextTrimming = TextTrimming.CharacterEllipsis;
+        title.MaxHeight = 32;
         title.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
         title.LineHeight = 16;
-        title.ToolTip = entry.Name;
+        if (shortName == entry.Name) title.ToolTip = entry.Name;
         footer.Children.Add(title);
         // Size under the name: a file's size, or a folder's total once it has been measured.
         var note = Text(entry.Folder ? "…" : SizeText(entry.Bytes), 11, ThemeColors.TextBrush(labelColor, labelColor));
@@ -368,6 +408,7 @@ sealed partial class FylrWindow
             picture.Stretch = Stretch.Uniform;
         });
         frame.SetResourceReference(VividMotion.EnabledProperty, "FylrAnimateHighlights");
+        if (shortName != entry.Name) ShowFullNameOnHover(frame, title, entry.Name, cellWidth);
         return frame;
     }
 
