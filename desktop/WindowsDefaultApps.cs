@@ -20,9 +20,14 @@ namespace Fylr
         const string OpenCommand = @"shell\open\command";
         const string LauncherValue = "FylrLauncher";
 
+        const string ZipIconName = "zip-archive";
+        const string LibraryIconName = "windows-library";
+
         internal static void Register(string launcher)
         {
             Register(Registry.CurrentUser, launcher);
+            // Badges on the other Windows items Fylr opens are cosmetic and never block registration.
+            ControlPanelStartShortcut.RefreshBadgedIcons(launcher);
             NotifyShell();
         }
 
@@ -38,9 +43,9 @@ namespace Fylr
                 VerifyOwnership(user, LibraryClass, launcher);
 
                 RegisterType(user, launcher, ZipClass, ZipOpenWith, ZipProgId, "ZIP archive", ZipCommand(launcher),
-                    ZipIconLocation());
+                    BadgedOr(ZipIconName, ZipIconLocation(), launcher));
                 RegisterType(user, launcher, LibraryClass, LibraryOpenWith, LibraryProgId, "Windows library", AssociatedCommand(launcher),
-                    Quote(launcher) + ",0");
+                    BadgedOr(LibraryIconName, LibraryIconLocation(), launcher));
                 using (var capabilities = user.CreateSubKey(Capabilities))
                 {
                     capabilities.SetValue(LauncherValue, launcher);
@@ -87,16 +92,18 @@ namespace Fylr
                     if (apps != null && Same(apps.GetValue("Fylr") ?? "", Capabilities)) apps.DeleteValue("Fylr", false);
                 user.DeleteSubKeyTree(Capabilities, false);
             }
-            UnregisterType(user, launcher, ZipClass, ZipOpenWith, ZipProgId);
-            UnregisterType(user, launcher, LibraryClass, LibraryOpenWith, LibraryProgId);
+            UnregisterType(user, launcher, ZipClass, ZipOpenWith, ZipProgId, ZipIconName);
+            UnregisterType(user, launcher, LibraryClass, LibraryOpenWith, LibraryProgId, LibraryIconName);
         }
 
-        static void UnregisterType(RegistryKey user, string launcher, string classKey, string openWithPath, string progId)
+        static void UnregisterType(RegistryKey user, string launcher, string classKey, string openWithPath, string progId,
+            string iconName)
         {
             if (!IsOwned(user, classKey, launcher)) return;
             using (var openWith = user.OpenSubKey(openWithPath, true))
                 if (openWith != null) openWith.DeleteValue(progId, false);
             user.DeleteSubKeyTree(classKey, false);
+            BadgedIcons.Delete(iconName);
         }
 
         static void RegisterExecutable(RegistryKey user, string launcher)
@@ -174,6 +181,30 @@ namespace Fylr
         static string ZipIconLocation()
         {
             return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "zipfldr.dll") + ",0";
+        }
+
+        // Libraries keep the icon Windows shows for them, falling back to the stock library icon.
+        static string LibraryIconLocation()
+        {
+            try
+            {
+                using (var icon = Registry.ClassesRoot.OpenSubKey(@"LibraryFolder\DefaultIcon"))
+                {
+                    var value = icon == null ? null : icon.GetValue("", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+                    if (!string.IsNullOrWhiteSpace(value) && !BadgedIcons.IsBadged(value)) return value;
+                }
+            }
+            catch (System.Security.SecurityException) { }
+            catch (UnauthorizedAccessException) { }
+            catch (IOException) { }
+            return @"%SystemRoot%\System32\imageres.dll,-8";
+        }
+
+        // The native icon with a Fylr badge, or the plain native icon when the badge cannot be built.
+        static string BadgedOr(string name, string nativeIcon, string launcher)
+        {
+            var badged = BadgedIcons.Create(name, nativeIcon, launcher);
+            return badged == null ? nativeIcon : BadgedIcons.RegistryLocation(badged);
         }
 
         static string Quote(string value) { return "\"" + value + "\""; }

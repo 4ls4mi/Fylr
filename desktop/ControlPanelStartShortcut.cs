@@ -44,6 +44,23 @@ namespace Fylr
         const string NetworkArguments = "--show \"@windows:control:Fylr.NetworkConnections\"";
         const string NetworkDescription = "Network Connections in Fylr";
 
+        // Redirected Windows items keep their native icon with a small Fylr badge. Originals are
+        // saved under each integration's backup key and restored when the integration is turned off.
+        const string ClassesPrefix = @"Software\Classes\";
+        const string NetworkIconKey = @"Software\Classes\CLSID\{7007ACC7-3202-11D1-AAD2-00805FC1270E}\DefaultIcon";
+        const string NetworkIconBackupKey = NetworkBackupKey + @"\BadgedIcons";
+        static readonly string[] NetworkIconNames = new string[] { "" };
+        static readonly string[] NetworkIconFallbacks = new string[] { @"%SystemRoot%\system32\netshell.dll,0" };
+        static readonly string[] NetworkIconFiles = new string[] { "network-connections" };
+        const string RecycleBinIconKey = @"Software\Classes\CLSID\{645FF040-5081-101B-9F08-00AA002F954E}\DefaultIcon";
+        const string RecycleBinIconBackupKey = RecycleBinBackupKey + @"\BadgedIcons";
+        static readonly string[] RecycleBinIconNames = new string[] { "Empty", "Full", "" };
+        static readonly string[] RecycleBinIconFallbacks = new string[]
+        {
+            @"%SystemRoot%\System32\imageres.dll,-55", @"%SystemRoot%\System32\imageres.dll,-54", @"%SystemRoot%\System32\imageres.dll,-55"
+        };
+        static readonly string[] RecycleBinIconFiles = new string[] { "recycle-bin-empty", "recycle-bin-full", "recycle-bin" };
+
         internal static bool IsNetworkConnectionsEnabled(string launcher)
         {
             return TryInspect(() => {
@@ -56,7 +73,7 @@ namespace Fylr
         // Only Open is redirected. Windows retains its other connection-folder shell actions.
         internal static void SetNetworkConnections(string launcher, bool enabled)
         {
-            var shortcut = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "View network connections (Fylr).lnk");
+            var shortcut = NetworkShortcut();
             Func<bool> ownsShortcut = () => IsPlainFile(shortcut) && ReadShellLink(shortcut,
                 link => MatchesTarget(link, launcher, NetworkArguments, NetworkDescription));
             if (enabled)
@@ -91,14 +108,16 @@ namespace Fylr
                         command.SetValue("DelegateExecute", "");
                     }
                 }
+                var icon = BestEffort(() => ApplyNetworkIcon(launcher));
                 if (!File.Exists(shortcut) || ownsShortcut())
                 {
                     Directory.CreateDirectory(ParentDirectory(shortcut));
-                    EditLink(shortcut, launcher, NetworkArguments, NetworkDescription, true, null);
+                    EditLink(shortcut, launcher, NetworkArguments, NetworkDescription, true, null, icon);
                 }
             }
             else
             {
+                RestoreClassIcon(NetworkIconKey, NetworkIconBackupKey, NetworkIconNames, NetworkIconFiles);
                 if (IsNetworkConnectionsEnabled(launcher))
                 {
                     using (var backup = Registry.CurrentUser.OpenSubKey(NetworkBackupKey))
@@ -219,7 +238,8 @@ namespace Fylr
                 var pending = NewNearbyPath(shortcut);
                 try
                 {
-                    EditLink(pending, launcher, BrowseArguments, BrowserDescription, true, BrowserHotkey);
+                    // The Fylr File Browser shortcut keeps the plain Fylr icon.
+                    EditLink(pending, launcher, BrowseArguments, BrowserDescription, true, BrowserHotkey, null);
                     if (!OwnsBrowserShortcut(pending, launcher)) throw new IOException("Windows could not create the Fylr keyboard shortcut.");
                     File.Move(pending, shortcut);
                     SHChangeNotify(CreateItem, UnicodePath, shortcut, IntPtr.Zero);
@@ -253,6 +273,7 @@ namespace Fylr
                     EnsureRecycleBinBackup(launcher, dataDirectory);
                     ShowNativeRecycleBinIcon();
                     SetRecycleBinOpenCommand(launcher);
+                    BestEffort(() => ApplyRecycleBinIcon(launcher));
                     if (!string.IsNullOrEmpty(shortcut) && IsPlainFile(shortcut) && OwnsRecycleBinShortcut(shortcut, launcher))
                     {
                         File.Delete(shortcut);
@@ -262,6 +283,8 @@ namespace Fylr
                 }
                 else
                 {
+                    // Before RestoreRecycleBinIcons, which removes the whole DesktopRecycleBin backup.
+                    RestoreClassIcon(RecycleBinIconKey, RecycleBinIconBackupKey, RecycleBinIconNames, RecycleBinIconFiles);
                     RestoreRecycleBinOpenCommand(launcher, dataDirectory);
                     RestoreRecycleBinIcons(launcher, dataDirectory);
                     if (!string.IsNullOrEmpty(shortcut) && IsPlainFile(shortcut) && OwnsRecycleBinShortcut(shortcut, launcher))
@@ -583,7 +606,7 @@ namespace Fylr
                 if (!IsWindowsShortcut(pending, entry))
                     throw new IOException("The " + EntryName(entry) + " shortcut in Start already points to a different destination.");
                 SaveBackup(backup, original, entry);
-                EditLink(pending, launcher, EntryArguments(entry), EntryDescription(entry), false, null);
+                EditLink(pending, launcher, EntryArguments(entry), EntryDescription(entry), false, null, EntryIcon(launcher, pending, entry));
                 if (!IsOwned(pending, launcher, entry)) throw new IOException("Windows could not create the Fylr " + EntryName(entry) + " shortcut.");
                 ReplaceShortcut(pending, shortcut, original);
             }
@@ -803,7 +826,8 @@ namespace Fylr
             finally { Marshal.FinalReleaseComObject(link); }
         }
 
-        static void EditLink(string filename, string launcher, string arguments, string description, bool create, ushort? hotkey)
+        static void EditLink(string filename, string launcher, string arguments, string description, bool create, ushort? hotkey,
+            string icon)
         {
             var link = NewShellLink();
             try
@@ -815,9 +839,212 @@ namespace Fylr
                 Marshal.ThrowExceptionForHR(link.SetDescription(description));
                 Marshal.ThrowExceptionForHR(link.SetWorkingDirectory(ParentDirectory(launcher)));
                 if (hotkey.HasValue) Marshal.ThrowExceptionForHR(link.SetHotkey(hotkey.Value));
+                if (icon != null) Marshal.ThrowExceptionForHR(link.SetIconLocation(icon, 0));
                 file.Save(filename, true);
             }
             finally { Marshal.FinalReleaseComObject(link); }
+        }
+
+        static void SetLinkIcon(string filename, string icon)
+        {
+            var link = NewShellLink();
+            try
+            {
+                var file = (IPersistFile)link;
+                file.Load(filename, 2);
+                Marshal.ThrowExceptionForHR(link.SetIconLocation(icon, 0));
+                file.Save(filename, true);
+            }
+            finally { Marshal.FinalReleaseComObject(link); }
+            SHChangeNotify(UpdateItem, UnicodePath, filename, IntPtr.Zero);
+        }
+
+        static string ReadIconLocation(IShellLink link)
+        {
+            var path = new StringBuilder(1024);
+            int index;
+            if (link.GetIconLocation(path, path.Capacity, out index) != 0 || path.Length == 0) return "";
+            return path.ToString() + "," + index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        static string NetworkShortcut()
+        {
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "View network connections (Fylr).lnk");
+        }
+
+        // Re-creates every badge for the integrations this launcher currently owns, for example
+        // after an update changes the Fylr icon. Cosmetic and best effort: it never throws.
+        internal static void RefreshBadgedIcons(string launcher)
+        {
+            if (string.IsNullOrEmpty(launcher) || !File.Exists(launcher)) return;
+            BestEffort(() =>
+            {
+                if (!IsRecycleBinOpenCommandOwned(launcher)) return false;
+                ApplyRecycleBinIcon(launcher);
+                RefreshDesktop();
+                return true;
+            });
+            BestEffort(() =>
+            {
+                if (!IsNetworkConnectionsEnabled(launcher)) return false;
+                var icon = ApplyNetworkIcon(launcher);
+                var shortcut = NetworkShortcut();
+                if (icon != null && IsPlainFile(shortcut) &&
+                    ReadShellLink(shortcut, link => MatchesTarget(link, launcher, NetworkArguments, NetworkDescription)))
+                    ChangeShortcuts(() => SetLinkIcon(shortcut, icon));
+                return true;
+            });
+            foreach (var entry in new Entry[] { Entry.ControlPanel, Entry.FileExplorer })
+            {
+                var current = entry;
+                BestEffort(() =>
+                {
+                    var shortcut = WindowsShortcut(current);
+                    if (!IsPlainFile(shortcut) || !IsOwned(shortcut, launcher, current)) return false;
+                    var icon = EntryIcon(launcher, shortcut, current);
+                    if (icon != null) ChangeShortcuts(() => SetLinkIcon(shortcut, icon));
+                    return true;
+                });
+            }
+        }
+
+        // The badged icon for a redirected Start shortcut, built from the icon the Windows
+        // shortcut shows (or the stock Windows icon when it names none). Null if unavailable.
+        static string EntryIcon(string launcher, string linkFile, Entry entry)
+        {
+            return BestEffort(() =>
+            {
+                var current = ReadShellLink(linkFile, link => ReadIconLocation(link));
+                var source = current.Length != 0 && !BadgedIcons.IsBadged(current) ? current
+                    : entry == Entry.ControlPanel ? @"%SystemRoot%\System32\imageres.dll,-27" : @"%SystemRoot%\explorer.exe,0";
+                return BadgedIcons.Create(entry == Entry.ControlPanel ? "control-panel" : "file-explorer", source, launcher);
+            });
+        }
+
+        static string ApplyNetworkIcon(string launcher)
+        {
+            return ApplyClassIcon(launcher, NetworkIconKey, NetworkIconBackupKey, NetworkIconNames, NetworkIconFallbacks, NetworkIconFiles)[0];
+        }
+
+        static bool ApplyRecycleBinIcon(string launcher)
+        {
+            ApplyClassIcon(launcher, RecycleBinIconKey, RecycleBinIconBackupKey, RecycleBinIconNames, RecycleBinIconFallbacks, RecycleBinIconFiles);
+            return true;
+        }
+
+        // Saves the HKCU DefaultIcon values once, then points each one at a badged copy of the
+        // icon it showed: the saved HKCU value when it is not a Fylr badge, else the HKLM value,
+        // else the stock Windows icon. Returns the badge file for each name, or null where none.
+        static string[] ApplyClassIcon(string launcher, string iconKey, string backupKey, string[] names, string[] fallbacks,
+            string[] files)
+        {
+            var badged = new string[names.Length];
+            using (var backup = Registry.CurrentUser.CreateSubKey(backupKey))
+            {
+                if (backup == null) return badged;
+                if (!Equals(backup.GetValue("Ready"), 1))
+                {
+                    using (var original = Registry.CurrentUser.OpenSubKey(iconKey))
+                    {
+                        backup.SetValue("KeyPresent", original == null ? 0 : 1, RegistryValueKind.DWord);
+                        for (var index = 0; index < names.Length; index++)
+                        {
+                            var value = original == null ? null
+                                : original.GetValue(names[index], null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+                            // A badge left by an interrupted run is not an original.
+                            var present = value != null && !BadgedIcons.IsBadged(value);
+                            backup.SetValue("Present" + index, present ? 1 : 0, RegistryValueKind.DWord);
+                            if (!present) continue;
+                            var kind = original.GetValueKind(names[index]);
+                            backup.SetValue("Kind" + index, (int)kind, RegistryValueKind.DWord);
+                            backup.SetValue("Value" + index, value, kind);
+                        }
+                    }
+                    backup.SetValue("Ready", 1, RegistryValueKind.DWord);
+                }
+                for (var index = 0; index < names.Length; index++)
+                    badged[index] = BadgedIcons.Create(files[index], NativeClassIcon(backup, iconKey, index, names[index], fallbacks[index]),
+                        launcher);
+            }
+            using (var icon = Registry.CurrentUser.CreateSubKey(iconKey))
+            {
+                if (icon == null) return badged;
+                for (var index = 0; index < names.Length; index++)
+                    if (badged[index] != null)
+                        icon.SetValue(names[index], BadgedIcons.RegistryLocation(badged[index]), RegistryValueKind.String);
+            }
+            return badged;
+        }
+
+        static string NativeClassIcon(RegistryKey backup, string iconKey, int index, string name, string fallback)
+        {
+            if (Equals(backup.GetValue("Present" + index), 1))
+            {
+                var saved = backup.GetValue("Value" + index, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+                if (!string.IsNullOrWhiteSpace(saved)) return saved;
+            }
+            using (var machine = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Classes\" + iconKey.Substring(ClassesPrefix.Length)))
+            {
+                var value = machine == null ? null
+                    : machine.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+                if (!string.IsNullOrWhiteSpace(value) && !BadgedIcons.IsBadged(value)) return value;
+            }
+            return fallback;
+        }
+
+        // Puts back each DefaultIcon value that still shows a Fylr badge, leaving values another
+        // program changed since, then removes the backup and the badge files. Never throws.
+        static void RestoreClassIcon(string iconKey, string backupKey, string[] names, string[] files)
+        {
+            BestEffort(() =>
+            {
+                var keyPresent = true;
+                using (var backup = Registry.CurrentUser.OpenSubKey(backupKey))
+                {
+                    if (backup == null) return false;
+                    if (Equals(backup.GetValue("Ready"), 1))
+                    {
+                        keyPresent = !Equals(backup.GetValue("KeyPresent"), 0);
+                        using (var icon = Registry.CurrentUser.OpenSubKey(iconKey, true))
+                        {
+                            if (icon != null)
+                            {
+                                for (var index = 0; index < names.Length; index++)
+                                {
+                                    if (!BadgedIcons.IsBadged(icon.GetValue(names[index], null, RegistryValueOptions.DoNotExpandEnvironmentNames)))
+                                        continue;
+                                    if (Equals(backup.GetValue("Present" + index), 1))
+                                        icon.SetValue(names[index],
+                                            backup.GetValue("Value" + index, "", RegistryValueOptions.DoNotExpandEnvironmentNames),
+                                            (RegistryValueKind)(int)backup.GetValue("Kind" + index, (int)RegistryValueKind.String));
+                                    else icon.DeleteValue(names[index], false);
+                                }
+                            }
+                        }
+                    }
+                }
+                if (!keyPresent)
+                {
+                    var empty = false;
+                    using (var icon = Registry.CurrentUser.OpenSubKey(iconKey))
+                        empty = icon != null && icon.ValueCount == 0 && icon.SubKeyCount == 0;
+                    if (empty) Registry.CurrentUser.DeleteSubKey(iconKey, false);
+                }
+                Registry.CurrentUser.DeleteSubKeyTree(backupKey, false);
+                foreach (var file in files) BadgedIcons.Delete(file);
+                return true;
+            });
+        }
+
+        static T BestEffort<T>(Func<T> action)
+        {
+            try { return action(); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            catch (SecurityException) { }
+            catch (COMException) { }
+            catch (ArgumentException) { }
+            return default(T);
         }
 
         static IShellLink NewShellLink()
@@ -852,8 +1079,8 @@ namespace Fylr
             [PreserveSig] int SetHotkey(ushort hotkey);
             void GetShowCommand();
             void SetShowCommand();
-            void GetIconLocation();
-            void SetIconLocation();
+            [PreserveSig] int GetIconLocation([MarshalAs(UnmanagedType.LPWStr)] StringBuilder path, int length, out int index);
+            [PreserveSig] int SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string path, int index);
             void SetRelativePath();
             void Resolve();
             [PreserveSig] int SetPath([MarshalAs(UnmanagedType.LPWStr)] string path);
