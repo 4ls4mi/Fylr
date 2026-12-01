@@ -332,13 +332,13 @@ sealed partial class FylrWindow
         var footer = new StackPanel { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(3, 0, 3, 3), IsHitTestVisible = false };
         Brush idleText = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : ThemeColors.TextBrush(labelColor, labelColor);
         Brush litText = SystemParameters.HighContrast ? SystemColors.HotTrackBrush : ThemeColors.TextBrush(hoverAccent, hoverColor);
-        // 9 pt (12 DIP) like Explorer; long names wrap to a second line and then end in an ellipsis.
-        var title = Text(entry.Name, 12, idleText, FontWeights.SemiBold);
+        // 9 pt (12 DIP) like Explorer; long names wrap onto as many lines as they need.
+        var title = Text(FylrWindow.Breakable(entry.Name), 12, idleText, FontWeights.SemiBold);
+        title.Tag = FylrWindow.NameTag;
         title.TextWrapping = TextWrapping.Wrap;
-        title.TextTrimming = TextTrimming.CharacterEllipsis;
+        title.TextTrimming = TextTrimming.None;
         title.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
         title.LineHeight = 16;
-        title.MaxHeight = title.LineHeight * 2;
         title.ToolTip = entry.Name;
         footer.Children.Add(title);
         Grid.SetRow(footer, 1);

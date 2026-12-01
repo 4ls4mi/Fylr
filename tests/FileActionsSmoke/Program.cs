@@ -191,6 +191,23 @@ static class Program
             Check(seen, "the progress window opened for a slow copy (" + title + ")");
             Check(Application.Current.Windows.OfType<Window>().All(w => !w.Title.StartsWith("Copying")), "the progress window closed afterwards");
 
+            // Inline rename: the name under the file becomes a box; Enter saves with no dialog.
+            var renameRoot = Path.Combine(root, "renaming"); Directory.CreateDirectory(renameRoot);
+            var longName = Path.Combine(renameRoot, "a_really_long_file_name_that_must_stay_fully_visible_in_every_view.txt");
+            File.WriteAllText(longName, "r");
+            Call(window, "Navigate", renameRoot);
+            Pump(1500);
+            Call(window, "Rename", longName, null);
+            Pump(300);
+            System.Windows.Controls.TextBox? editor = null;
+            static IEnumerable<DependencyObject> Walk(DependencyObject o) { yield return o; for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(o); i++) foreach (var c in Walk(System.Windows.Media.VisualTreeHelper.GetChild(o, i))) yield return c; }
+            editor = Walk(window).OfType<System.Windows.Controls.TextBox>().FirstOrDefault(t => System.Windows.Automation.AutomationProperties.GetName(t) == "New name");
+            Check(editor != null, "rename opens an editable name in place");
+            editor!.Text = "short.txt";
+            editor.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, PresentationSource.FromVisual(editor)!, 0, System.Windows.Input.Key.Enter) { RoutedEvent = System.Windows.Input.Keyboard.KeyDownEvent });
+            Until(() => File.Exists(Path.Combine(renameRoot, "short.txt")), "Enter did not save the new name");
+            Check(!File.Exists(longName), "the old name is gone after the in-place rename");
+
             // Nothing left to undo past the start of this test's own history is fine; the history is bounded.
             Console.WriteLine("PASS: file action checks completed.");
             return 0;

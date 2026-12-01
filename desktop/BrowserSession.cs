@@ -99,6 +99,20 @@ sealed partial class FylrWindow
         public void Open(BrowserActivation activation)
         {
             if (exiting || (activation.Background && windows.Count > 0)) return;
+            // "Open the folder and select this file" for a folder that is already open: use that window, bring it
+            // to the front and select the file, instead of opening another window behind it.
+            if (activation.Select != null && activation.Location != null && activation.Archive == null && !activation.Background)
+            {
+                var wanted = System.IO.Path.TrimEndingDirectorySeparator(activation.Location);
+                var existing = windows.Where(window => window.IsVisible && string.Equals(System.IO.Path.TrimEndingDirectorySeparator(window.Location), wanted, StringComparison.OrdinalIgnoreCase))
+                    .OrderByDescending(window => window.IsActive).FirstOrDefault();
+                if (existing != null)
+                {
+                    existing.Reveal([activation.Select]);
+                    existing.BringToFront();
+                    return;
+                }
+            }
             if (parkedWindow is { } parked)
             {
                 PrepareParkedWindow(parked, activation);
@@ -119,6 +133,7 @@ sealed partial class FylrWindow
             {
                 PrepareWindow(window, activation);
                 window.Show();
+                if (!activation.Startup && !activation.Background) window.BringToFront();
             }
             if (!first) UpdateHost?.QueueUpdateNotification();
             else StartWindowServices(window);

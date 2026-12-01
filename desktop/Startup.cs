@@ -113,6 +113,28 @@ sealed partial class FylrWindow
         return icon;
     }
 
+    // A window opened from another program (a browser's "Show in folder") must come to the front even though
+    // Windows normally keeps a background app from stealing focus: the Alt key press lifts that restriction.
+    internal void BringToFront()
+    {
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Show();
+        var handle = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        if (handle != IntPtr.Zero)
+        {
+            keybd_event(0x12, 0, 0, UIntPtr.Zero);
+            SetForegroundWindow(handle);
+            keybd_event(0x12, 0, 2, UIntPtr.Zero);
+        }
+        Activate();
+        Topmost = true;
+        Topmost = false;
+        Focus();
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+
     void ShowBrowserWindow()
     {
         browserSession?.PrepareParkedWindow(this);

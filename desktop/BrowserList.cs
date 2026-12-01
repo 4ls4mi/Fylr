@@ -53,7 +53,11 @@ sealed partial class FylrWindow
         icon.Margin = new Thickness(0, 0, 8, 0);
         icon.VerticalAlignment = VerticalAlignment.Center;
         Put(title, icon);
-        Put(title, BrowserListText(entry.Name, true));
+        var nameLabel = BrowserListText(FylrWindow.Breakable(entry.Name), true);
+        nameLabel.Tag = NameTag;
+        nameLabel.TextWrapping = TextWrapping.Wrap;
+        nameLabel.TextTrimming = TextTrimming.None;
+        Put(title, nameLabel);
         At(row, title, 0, 0);
         var items = BrowserListText("—");
         var size = BrowserListText(entry.Folder ? "…" : SizeText(entry.Bytes));

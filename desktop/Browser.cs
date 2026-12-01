@@ -868,7 +868,8 @@ sealed partial class FylrWindow
             Pill(FileTileContent(entry, layout, isDrive, glyph, iconSize, accent), Clear, layout == "Details" ? 6 : 9,
                 Box(layout == "Details" ? 10 : 7, 3), Clear);
         panel.Width = width;
-        panel.Height = useBackdrop ? double.NaN : height;
+        panel.Height = double.NaN;
+        if (!useBackdrop && !double.IsNaN(height)) panel.MinHeight = height;
         // Explorer leaves about 4 DIP between items.
         var spacing = prefs.WiderItems ? 5 : 2;
         panel.Margin = new Thickness(0, spacing, double.IsNaN(width) ? 0 : spacing * 2, spacing);
@@ -941,14 +942,31 @@ sealed partial class FylrWindow
         };
     }
 
+    // Long names wrap and are never cut off. WPF only wraps at spaces, so unbroken names get break
+    // opportunities (zero-width spaces) after separators and every few characters. Display only.
+    internal static string Breakable(string name)
+    {
+        var text = new System.Text.StringBuilder(name.Length + 8);
+        var run = 0;
+        foreach (var letter in name)
+        {
+            text.Append(letter);
+            run = char.IsWhiteSpace(letter) ? 0 : run + 1;
+            if (letter is '_' or '-' or '.' or '(' or ')' or '[' or ']' || run >= 14) { text.Append('​'); run = 0; }
+        }
+        return text.ToString();
+    }
+
     FrameworkElement FileTileContent(FileEntry entry, string layout, bool isDrive, string glyph, double iconSize, Brush accent)
     {
         var graphic = isDrive ? (FrameworkElement)Glyph(glyph, iconSize, accent) :
             CompactEntryGraphic(entry, iconSize, themeConsistentSmallView: layout == "Small icons");
         // File Explorer draws names in 9 pt (12 DIP) Segoe UI.
-        var name = Text(entry.Name, 12, Ink, FontWeights.SemiBold);
+        var name = Text(Breakable(entry.Name), 12, Ink, FontWeights.SemiBold);
+        name.Tag = NameTag;
         name.Margin = Box(8, 0);
-        name.TextTrimming = TextTrimming.CharacterEllipsis;
+        name.TextWrapping = TextWrapping.Wrap;
+        name.ToolTip = entry.Name;
         FrameworkElement content;
         if (layout is "Extra large icons" or "Large icons" or "Medium icons")
         {

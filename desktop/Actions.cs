@@ -389,9 +389,16 @@ sealed partial class FylrWindow
 
     void Rename(string path, Action? completed = null)
     {
+        // The name under the item becomes editable in place; the dialog is only the fallback for items that are not on screen.
+        if (BeginInlineRename(path, typed => RenameTo(path, typed, completed))) return;
         var name = Prompt("Rename", "Enter a new name.", Path.GetFileName(path), "Rename");
+        if (!string.IsNullOrWhiteSpace(name)) RenameTo(path, name, completed);
+    }
+
+    void RenameTo(string path, string name, Action? completed = null)
+    {
         if (string.IsNullOrWhiteSpace(name)) return;
-        if (!ValidName(name)) { Notify("Enter a valid file or folder name."); return; }
+        if (!ValidName(name)) { PlayFeedback(FeedbackCue.Error); Notify("A name cannot contain any of these characters: \\ / : * ? \" < > |"); return; }
         var parent = Path.GetDirectoryName(path);
         if (parent == null) return;
         var target = Path.Combine(parent, name);
