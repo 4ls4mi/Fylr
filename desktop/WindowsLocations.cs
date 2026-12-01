@@ -135,25 +135,29 @@ sealed partial class FylrWindow
         _ = LoadWindowsLocation(path, windowsLocationRequest);
     }
 
-    // Control Panel items Fylr rebuilds with working controls. Everything else opens the real Windows item, exactly as
-    // the default Control Panel does, instead of an empty page that points to Windows Settings.
+    // Control Panel items Fylr rebuilds well enough to replace the Windows original: a full installed-programs list and
+    // Device Manager's device tree. Every other item opens the real Windows item, exactly as the default Control Panel
+    // does. Fylr's rebuilt pages for them only covered a few settings and sent you to Windows for the rest.
     static readonly HashSet<string> NativeApplets = new(StringComparer.OrdinalIgnoreCase)
     {
-        "Microsoft.Mouse", "Microsoft.Keyboard", "Microsoft.Sound", "Microsoft.PowerOptions", "Microsoft.InternetOptions",
-        "Microsoft.WindowsFirewall", "Microsoft.WindowsDefenderFirewall", "Microsoft.NetworkAndSharingCenter",
-        "Microsoft.FolderOptions", "Microsoft.DevicesAndPrinters", "Microsoft.DefaultPrograms", "Microsoft.ProgramsAndFeatures",
-        "Microsoft.DeviceManager", "Microsoft.BitLockerDriveEncryption", "Microsoft.EaseOfAccessCenter", "Microsoft.Personalization",
-        "Microsoft.Taskbar", "Microsoft.TaskbarAndNavigation", "Microsoft.TextToSpeech", "Microsoft.IndexingOptions",
-        "Microsoft.PenAndTouch", "Microsoft.TabletPCSettings", "Microsoft.DateAndTime", "Microsoft.RegionAndLanguage", "Microsoft.Region"
+        "Microsoft.ProgramsAndFeatures", "Microsoft.DeviceManager", "Fylr.AdvancedSharingSettings", "Fylr.MediaStreamingOptions"
     };
 
-    static bool HasNativeApplet(string canonical) => canonical.StartsWith("Fylr.", StringComparison.OrdinalIgnoreCase) ||
-        NativeApplets.Contains(canonical);
+    static string WindowsEquivalent(string canonical) => canonical.ToUpperInvariant() switch
+    {
+        "FYLR.POWEROPTIONS" => "Microsoft.PowerOptions",
+        "FYLR.INTERNETOPTIONS" => "Microsoft.InternetOptions",
+        "FYLR.WINDOWSDEFENDERFIREWALL" => "Microsoft.WindowsFirewall",
+        _ => canonical
+    };
+
+    static bool HasNativeApplet(string canonical) => NativeApplets.Contains(canonical) ||
+        (canonical.StartsWith("Fylr.", StringComparison.OrdinalIgnoreCase) && WindowsEquivalent(canonical) == canonical);
 
     void OpenControlPanelLocation(string location, bool newWindow)
     {
         if (ControlPanelAppletAt(location) is { } applet && !HasNativeApplet(applet.Canonical) &&
-            ControlPanelView.OpenControlPanel(applet.Canonical))
+            ControlPanelView.OpenControlPanel(WindowsEquivalent(applet.Canonical)))
         {
             Notify("Opened " + applet.Label + " in Windows.");
             return;
