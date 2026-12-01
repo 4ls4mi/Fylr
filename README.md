@@ -162,13 +162,13 @@ The address area also offers location and recent-path menus. In the main browser
 
 | View | Useful for |
 | --- | --- |
-| Extra large icons | Making artwork and custom folder covers easy to recognize |
-| Large icons | Browsing visually with clear names and sizes beneath the artwork |
-| Medium icons | Balancing artwork size with the number of visible items |
-| Small icons | A compact grid with captions beneath each icon |
+| Extra large icons | 256-pixel artwork, the same size and spacing as File Explorer |
+| Large icons | 96-pixel artwork with the name beneath, as in File Explorer |
+| Medium icons | 48-pixel artwork with the name beneath, as in File Explorer |
+| Small icons | A compact grid of 16-pixel icons with the name beside each one |
 | List | A compact row-based file listing |
 | Details | Comparing names, dates, kinds and sizes in columns |
-| Tiles | Browsing with themed file and folder artwork |
+| Tiles | 48-pixel artwork with the name, type and size beside it |
 | Content | Reading item information in wider rows |
 
 Sort by name, modification date, size or type. Group items by type, show hidden items, adjust item spacing, and enable the preview pane from Settings. Folder sizes are calculated in the background; `≥` marks a partial total when scanning is limited or some files cannot be read.
@@ -331,21 +331,33 @@ Fylr verifies the signed release manifest and the installer’s SHA-256 before l
 
 | Shortcut | Action |
 | --- | --- |
-| Ctrl+K / Ctrl+F | Focus search |
-| Ctrl+L | Edit the address field |
+| Ctrl+K / Ctrl+F / Ctrl+E / F3 | Focus search |
+| Ctrl+L / F4 / Alt+D | Edit the address field |
 | Ctrl+T / Ctrl+W | Open / close a tab |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
 | Ctrl+N | New browser window |
 | Alt+Left / Alt+Right / Alt+Up | Back / forward / parent folder |
+| Backspace | Back |
 | Ctrl+A | Select all files in the active file listing |
-| Ctrl+C / Ctrl+X / Ctrl+V | Copy / cut / paste |
+| Ctrl+C / Ctrl+X / Ctrl+V | Copy / cut / paste (Ctrl+Insert and Shift+Insert also work) |
+| Ctrl+Z / Ctrl+Y | Undo / redo the last copy, move, rename, new item or delete to the Recycle Bin |
+| Ctrl+Shift+C | Copy the selection's full paths |
 | Ctrl+Shift+N | New folder |
-| F2 | Rename the selected item |
+| F2 | Rename the selected item; with several selected, rename them as a numbered set |
+| Alt+Enter | Windows Properties for the selected item |
+| Ctrl+Shift+1 to 8 | Extra large, Large, Medium, Small, List, Details, Tiles and Content views |
+| Ctrl+mouse wheel | Step through the view sizes |
 | F5 | Refresh |
 | Space | Quick View for one selected item |
-| Delete / Shift+Delete | Recycle / permanently delete the selection |
+| Delete / Ctrl+D / Shift+Delete | Recycle / recycle / permanently delete the selection |
 | Repeated letter or number | Cycle matching initial characters while the file listing has focus |
 | Ctrl+Alt+E | Open Fylr to This PC when the Windows shortcut is enabled |
+
+### Copying, moving and undo
+
+Copy and Move use the same Windows file-operation engine as File Explorer, so Windows shows its own progress and, when a file with the same name is already in the destination, the **Replace or Skip Files** prompt, with **Replace**, **Skip** and **Keep both** choices. Pasting into the folder an item came from makes **name - Copy**, as Explorer does. Dragging moves within a drive and copies to another drive; hold **Ctrl** to copy or **Shift** to move.
+
+When a copy, paste or rename finishes, the new items are selected and scrolled into view. **Ctrl+Z** and **Ctrl+Y** undo and redo the last action in any Fylr window. Undoing a copy sends the copies to the Recycle Bin, and undoing a delete restores the items. A copy that replaced an existing file cannot restore the original, so it is not added to the undo list. Permanent deletion cannot be undone. **Open file location** in the item menu of Search, Recent, Favourites and Tags results opens the real folder with the item selected, and launching Fylr with `/select,<path>` or `--select <path>` does the same.
 
 Text fields and controls retain their own editing and navigation behavior. Picker selection also respects the originating application’s single/multiple-file request.
 

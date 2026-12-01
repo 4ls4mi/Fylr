@@ -84,10 +84,17 @@ sealed partial class FylrWindow
                 menu.Items.Add(new Separator());
             }
             menu.Items.Add(MenuAction("Open", () => { if (openAction != null) openAction(path); else OpenPath(path); }, "Enter", "\uE8E5"));
+            // Search, Recent, Favourites and Tags list items from many folders; jump to the real folder with the item selected.
+            if (openAction == null && !rootDrive && !string.Equals(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(path)),
+                Path.TrimEndingDirectorySeparator(Location), StringComparison.OrdinalIgnoreCase))
+                menu.Items.Add(MenuAction("Open file location", () => OpenFileLocation(path), null, "\uE838"));
             if (Directory.Exists(path))
             {
                 menu.Items.Add(MenuAction("Open in new window", () => OpenBrowserWindow(path), null, "\uE8A7"));
                 menu.Items.Add(MenuAction("Open in new tab", () => NewTab(path), null, "\uE8F6"));
+                var pasteInto = MenuAction("Paste into folder", () => Paste(path, refreshPicker), "Ctrl+V", "\uE77F");
+                pasteInto.IsEnabled = HasFileClipboard();
+                menu.Items.Add(pasteInto);
             }
             if (!visualTest)
             {
@@ -387,12 +394,74 @@ sealed partial class FylrWindow
         var parent = Path.GetDirectoryName(path);
         if (parent == null) return;
         var target = Path.Combine(parent, name);
+        var renamed = false;
         RunFileAction("Name changed.", () =>
         {
+            if (!string.Equals(path, target, StringComparison.OrdinalIgnoreCase) && (File.Exists(target) || Directory.Exists(target)))
+                throw new IOException("An item with that name already exists.");
             if (Directory.Exists(path)) Directory.Move(path, target);
             else File.Move(path, target);
+            renamed = true;
             Dispatcher.Invoke(() => Remap(path, target));
-        }, completed: completed);
+        }, completed: () =>
+        {
+            if (renamed)
+            {
+                UndoHistory.Record("rename", () => RenamePathAsync(target, path), () => RenamePathAsync(path, target));
+                Reveal([target]);
+            }
+            completed?.Invoke();
+        });
+    }
+
+    // F2 with several items selected: they share one name and are numbered, "name (1).txt", "name (2).txt", like Explorer.
+    void RenameMany(string[] paths)
+    {
+        var first = paths.OrderBy(path => path, StringComparer.OrdinalIgnoreCase).First();
+        var name = Prompt("Rename items", $"Enter a name for the {paths.Length} selected items. They will be numbered.",
+            Directory.Exists(first) ? Path.GetFileName(first) : Path.GetFileNameWithoutExtension(first), "Rename");
+        if (string.IsNullOrWhiteSpace(name)) return;
+        if (!ValidName(name)) { Notify("Enter a valid file or folder name."); return; }
+        var plan = paths.OrderBy(path => path, StringComparer.OrdinalIgnoreCase).Select((path, index) =>
+            (From: path, To: Path.Combine(Path.GetDirectoryName(path)!, $"{name} ({index + 1})" + (Directory.Exists(path) ? "" : Path.GetExtension(path))))).ToList();
+        var done = new List<(string From, string To)>();
+        RunFileAction($"Renamed {plan.Count} items.", () =>
+        {
+            // Refuse up front rather than leave the selection half renamed.
+            foreach (var step in plan)
+                if (!string.Equals(step.From, step.To, StringComparison.OrdinalIgnoreCase) && (File.Exists(step.To) || Directory.Exists(step.To)))
+                    throw new IOException("An item named “" + Path.GetFileName(step.To) + "” already exists.");
+            foreach (var step in plan)
+            {
+                if (string.Equals(step.From, step.To, StringComparison.OrdinalIgnoreCase)) continue;
+                if (Directory.Exists(step.From)) Directory.Move(step.From, step.To);
+                else File.Move(step.From, step.To);
+                done.Add(step);
+                Dispatcher.Invoke(() => Remap(step.From, step.To));
+            }
+        }, completed: () =>
+        {
+            if (done.Count == 0) return;
+            UndoHistory.Record($"rename of {done.Count} items",
+                async () => { var ok = true; foreach (var step in Enumerable.Reverse(done)) ok &= await RenamePathAsync(step.To, step.From); return ok; },
+                async () => { var ok = true; foreach (var step in done) ok &= await RenamePathAsync(step.From, step.To); return ok; });
+            Reveal(done.Select(step => step.To));
+        });
+    }
+
+    // Used by undo and redo, which run on the UI thread after their own refresh.
+    async Task<bool> RenamePathAsync(string from, string to)
+    {
+        var moved = await Task.Run(() =>
+        {
+            if (!File.Exists(from) && !Directory.Exists(from)) return false;
+            if (!string.Equals(from, to, StringComparison.OrdinalIgnoreCase) && (File.Exists(to) || Directory.Exists(to))) return false;
+            if (Directory.Exists(from)) Directory.Move(from, to);
+            else File.Move(from, to);
+            return true;
+        });
+        if (moved) Remap(from, to);
+        return moved;
     }
 
     static bool ValidName(string value) => value.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 && value != "." && value != ".." && value == value.TrimEnd('.', ' ');
@@ -446,7 +515,23 @@ sealed partial class FylrWindow
         if (origin.IsMouseCaptured) origin.ReleaseMouseCapture();
         var paths = selection.Contains(path) ? selection.ToArray() : [path];
         paths = paths.Where(item => !string.Equals(item, Path.GetPathRoot(item), StringComparison.OrdinalIgnoreCase)).ToArray();
-        if (paths.Length > 0) DragDrop.DoDragDrop(origin, new DataObject(DataFormats.FileDrop, paths), DragDropEffects.Copy);
+        if (paths.Length > 0) DragDrop.DoDragDrop(origin, new DataObject(DataFormats.FileDrop, paths), DragDropEffects.Copy | DragDropEffects.Move);
+    }
+
+    // File Explorer's rule: Shift moves, Ctrl copies, and otherwise dragging moves within a drive and copies to another one.
+    static DragDropEffects DropEffect(string[] sources, string destination, DragDropKeyStates keys, DragDropEffects allowed)
+    {
+        DragDropEffects effect;
+        if (keys.HasFlag(DragDropKeyStates.ShiftKey)) effect = DragDropEffects.Move;
+        else if (keys.HasFlag(DragDropKeyStates.ControlKey)) effect = DragDropEffects.Copy;
+        else
+        {
+            var root = Path.GetPathRoot(destination);
+            effect = sources.All(source => string.Equals(Path.GetPathRoot(source), root, StringComparison.OrdinalIgnoreCase))
+                ? DragDropEffects.Move : DragDropEffects.Copy;
+        }
+        if (allowed.HasFlag(effect)) return effect;
+        return allowed.HasFlag(DragDropEffects.Copy) ? DragDropEffects.Copy : allowed.HasFlag(DragDropEffects.Move) ? DragDropEffects.Move : DragDropEffects.None;
     }
 
     void ConfigureDrop(UIElement target, Func<string?> getFolder)
@@ -454,9 +539,9 @@ sealed partial class FylrWindow
         target.AllowDrop = true;
         target.DragOver += (_, args) =>
         {
-            if (getFolder() != null && args.Data.GetDataPresent(DataFormats.FileDrop))
+            if (getFolder() is { } folder && args.Data.GetData(DataFormats.FileDrop) is string[] paths && paths.Length > 0)
             {
-                args.Effects = args.AllowedEffects.HasFlag(DragDropEffects.Copy) ? DragDropEffects.Copy : DragDropEffects.None;
+                args.Effects = DropEffect(paths, folder, args.KeyStates, args.AllowedEffects);
                 args.Handled = true;
             }
         };
@@ -464,7 +549,9 @@ sealed partial class FylrWindow
         {
             if (getFolder() is not { } folder || args.Data.GetData(DataFormats.FileDrop) is not string[] paths || paths.Length == 0) return;
             args.Handled = true;
-            Transfer(paths, folder, false);
+            var effect = DropEffect(paths, folder, args.KeyStates, args.AllowedEffects);
+            if (effect == DragDropEffects.None) return;
+            Transfer(paths, folder, effect == DragDropEffects.Move);
         };
     }
 
@@ -491,39 +578,57 @@ sealed partial class FylrWindow
         Transfer(sources, target, move, clearClipboard: move, completed: completed);
     }
 
+    // Ctrl+Z and Ctrl+Y: undo or redo the last file action in any Fylr window.
+    async void UndoOrRedo(bool redo)
+    {
+        if (UndoHistory.Busy) return;
+        Notify(redo ? "Redoing…" : "Undoing…");
+        var (ran, succeeded, label) = await (redo ? UndoHistory.RedoAsync() : UndoHistory.UndoAsync());
+        if (shuttingDown) return;
+        if (!ran)
+        {
+            PlayFeedback(FeedbackCue.Error);
+            Notify(redo ? "There is nothing to redo." : "There is nothing to undo.");
+            return;
+        }
+        ApplyToBrowsers(window => window.Refresh());
+        ScheduleIndexRefresh();
+        PlayFeedback(succeeded ? FeedbackCue.Done : FeedbackCue.Error);
+        Notify(succeeded ? (redo ? "Redid " : "Undid ") + label + "."
+            : "Could not " + (redo ? "redo " : "undo ") + label + ". An item may have changed or moved.");
+    }
+
+    static string FolderKey(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+
+    // Copy and move run in Windows' own file-operation engine, so conflicts show the standard
+    // Replace / Skip / Keep both prompt and progress, exactly as in File Explorer.
     void Transfer(string[] sources, string destination, bool move, bool clearClipboard = false, Action? completed = null)
     {
+        var target = FolderKey(destination);
+        if (move && sources.All(source => string.Equals(Path.GetDirectoryName(FolderKey(source)), target, StringComparison.OrdinalIgnoreCase)))
+        {
+            Notify("Those items are already in this folder.");
+            return;
+        }
+        var finished = new List<TransferredItem>();
         RunFileAction(move ? "Move complete." : "Copy complete.", () =>
         {
+            var requests = new List<TransferRequest>();
             foreach (var raw in sources)
             {
-                var source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(raw));
+                var source = FolderKey(raw);
                 var name = Path.GetFileName(source);
                 if (name.Length == 0) throw new IOException("A drive cannot be copied as a folder.");
-                var target = UniqueTarget(destination, name, Directory.Exists(source));
-                if (source.Equals(target, StringComparison.OrdinalIgnoreCase) ||
-                    target.StartsWith(source + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-                    throw new IOException("Choose a destination outside the source folder.");
-                if (new DirectoryInfo(destination).ResolveLinkTarget(true) is { } resolved &&
-                    (resolved.FullName.Equals(source, StringComparison.OrdinalIgnoreCase) ||
-                     resolved.FullName.StartsWith(source + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
-                    throw new IOException("Choose a destination outside the source folder.");
-                if (move)
-                {
-                    if (Path.GetPathRoot(source)?.Equals(Path.GetPathRoot(target), StringComparison.OrdinalIgnoreCase) == true)
-                    {
-                        if (Directory.Exists(source)) Directory.Move(source, target);
-                        else File.Move(source, target);
-                    }
-                    else
-                    {
-                        CopyThenCommit(source, target);
-                        DeleteItem(source);
-                    }
-                    Dispatcher.Invoke(() => Remap(source, target));
-                }
-                else CopyThenCommit(source, target);
+                var sameFolder = string.Equals(Path.GetDirectoryName(source), target, StringComparison.OrdinalIgnoreCase);
+                // Pasting a copy into its own folder makes "name - Copy", as Explorer does, without asking.
+                requests.Add(new TransferRequest(source, sameFolder && !move ? ShellFileOperations.CopyName(destination, name, Directory.Exists(source)) : null));
             }
+            var owner = Dispatcher.Invoke(() => new WindowInteropHelper(BrowserOwner).Handle);
+            var outcome = ShellFileOperations.TransferAsync(owner, requests, destination, move ? TransferKind.Move : TransferKind.Copy).GetAwaiter().GetResult();
+            finished.AddRange(outcome.Items);
+            if (move) Dispatcher.Invoke(() => { foreach (var item in outcome.Items) Remap(item.Source, item.Target); });
+            if (outcome.Aborted) throw new OperationCanceledException(move ? "Move canceled." : "Copy canceled.");
+            if (!outcome.Completed) throw new IOException("Windows could not " + (move ? "move" : "copy") + " every item.");
             if (clearClipboard) Dispatcher.Invoke(() =>
             {
                 if (FileClipboard.Paths.SequenceEqual(sources, StringComparer.OrdinalIgnoreCase)) FileClipboard = ([], false);
@@ -534,24 +639,60 @@ sealed partial class FylrWindow
                 }
                 catch (ExternalException) { }
             });
-        }, FeedbackCue.Paste, completed);
+        }, FeedbackCue.Paste, () =>
+        {
+            // Partial results count too: whatever Windows finished before an error or a cancel can be undone.
+            RecordTransfer(finished, destination, move);
+            Reveal(finished.Select(item => item.Target));
+            completed?.Invoke();
+        });
     }
 
-    static void CopyThenCommit(string source, string target)
+    void RecordTransfer(IReadOnlyList<TransferredItem> items, string destination, bool move)
     {
-        var temporary = Path.Combine(Path.GetDirectoryName(target)!, ".fylr-" + Guid.NewGuid().ToString("N"));
-        try
+        if (items.Count == 0) return;
+        var label = (move ? "move" : "copy") + (items.Count == 1 ? "" : " of " + items.Count + " items");
+        var repeat = items.Select(item => new TransferRequest(item.Source,
+            string.Equals(Path.GetFileName(item.Source), Path.GetFileName(item.Target), StringComparison.OrdinalIgnoreCase) ? null : Path.GetFileName(item.Target))).ToList();
+        if (move)
         {
-            CopyItem(source, temporary);
-            if (Directory.Exists(source)) Directory.Move(temporary, target);
-            else File.Move(temporary, target);
+            UndoHistory.Record(label,
+                // Put each item back in its original folder under its original name.
+                async () =>
+                {
+                    var allMoved = true;
+                    foreach (var group in items.GroupBy(item => Path.GetDirectoryName(item.Source)!, StringComparer.OrdinalIgnoreCase))
+                    {
+                        var back = group.Select(item => new TransferRequest(item.Target, Path.GetFileName(item.Source))).ToList();
+                        var outcome = await ShellFileOperations.TransferAsync(ShellOwner(), back, group.Key, TransferKind.Move);
+                        foreach (var item in outcome.Items) Remap(item.Source, item.Target);
+                        allMoved &= outcome.Completed;
+                    }
+                    return allMoved;
+                },
+                async () =>
+                {
+                    var outcome = await ShellFileOperations.TransferAsync(ShellOwner(), repeat, destination, TransferKind.Move);
+                    foreach (var item in outcome.Items) Remap(item.Source, item.Target);
+                    return outcome.Completed;
+                });
+            return;
         }
-        catch
-        {
-            try { DeleteItem(temporary); }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-            throw;
-        }
+        // Undoing a copy recycles the copies it made. A copy that replaced an existing file is left alone,
+        // because the original it overwrote cannot be brought back.
+        var copies = items.Where(item => !item.Replaced).Select(item => item.Target).ToList();
+        if (copies.Count == 0) return;
+        UndoHistory.Record(label, () => RecyclePathsAsync(copies),
+            async () => (await ShellFileOperations.TransferAsync(ShellOwner(), repeat, destination, TransferKind.Copy)).Completed);
+    }
+
+    IntPtr ShellOwner() => new WindowInteropHelper(BrowserOwner).Handle;
+
+    async Task<bool> RecyclePathsAsync(IReadOnlyList<string> paths)
+    {
+        var existing = paths.Where(path => File.Exists(path) || Directory.Exists(path)).ToList();
+        if (existing.Count == 0) return false;
+        return (await ShellFileOperations.RecycleAsync(ShellOwner(), existing)).Completed;
     }
 
     static string UniqueTarget(string destination, string name, bool folder)
@@ -562,24 +703,6 @@ sealed partial class FylrWindow
         for (var index = 2; File.Exists(result) || Directory.Exists(result); index++)
             result = Path.Combine(destination, $"{stem} ({index}){extension}");
         return result;
-    }
-
-    static void CopyItem(string source, string destination)
-    {
-        var attributes = File.GetAttributes(source);
-        if (attributes.HasFlag(FileAttributes.ReparsePoint))
-        {
-            if (attributes.HasFlag(FileAttributes.Directory) && new DirectoryInfo(source).LinkTarget is string folderTarget)
-                Directory.CreateSymbolicLink(destination, folderTarget);
-            else if (new FileInfo(source).LinkTarget is string fileTarget)
-                File.CreateSymbolicLink(destination, fileTarget);
-            else throw new IOException("Windows could not copy this reparse point.");
-            return;
-        }
-        if (!attributes.HasFlag(FileAttributes.Directory)) { File.Copy(source, destination); return; }
-        Directory.CreateDirectory(destination);
-        foreach (var entry in Directory.EnumerateFileSystemEntries(source))
-            CopyItem(entry, Path.Combine(destination, Path.GetFileName(entry)));
     }
 
     static void DeleteItem(string path)
@@ -595,17 +718,28 @@ sealed partial class FylrWindow
         var phrase = paths.Length == 1 ? $"“{LabelFor(paths[0])}”" : $"{paths.Length} items";
         if (!recycle && !ConfirmAction("Delete permanently", $"Delete {phrase} permanently?",
             "Permanent deletion bypasses the Recycle Bin.", "Delete", "\uEA39", destructive: true, primaryIsDefault: true)) return;
+        var recycled = new List<RecycledItem>();
         RunFileAction(recycle ? "Moved to Trash." : "Deleted permanently.", () =>
         {
             if (recycle)
             {
                 if (paths.Any(p => new DriveInfo(Path.GetPathRoot(p)!).DriveType != DriveType.Fixed))
                     throw new IOException("This drive does not support moving items to Trash.");
-                if (!Dispatcher.Invoke(() => Native.SendToTrash(new WindowInteropHelper(BrowserOwner).Handle, paths)))
-                    throw new IOException("Windows could not move the selected items to Trash.");
+                var owner = Dispatcher.Invoke(ShellOwner);
+                var outcome = ShellFileOperations.RecycleAsync(owner, paths).GetAwaiter().GetResult();
+                recycled.AddRange(outcome.Items);
+                if (!outcome.Completed) throw new IOException("Windows could not move the selected items to Trash.");
             }
             else foreach (var path in paths) DeleteItem(path);
-        }, recycle ? FeedbackCue.Trash : FeedbackCue.Delete, completed);
+        }, recycle ? FeedbackCue.Trash : FeedbackCue.Delete, () =>
+        {
+            // Permanent deletion cannot be undone, as in File Explorer.
+            if (recycled.Count > 0)
+                UndoHistory.Record(recycled.Count == 1 ? "delete" : "delete of " + recycled.Count + " items",
+                    async () => await ShellFileOperations.RestoreAsync(recycled.Select(item => item.RecycledPath).ToList()),
+                    async () => (await ShellFileOperations.RecycleAsync(ShellOwner(), recycled.Select(item => item.Original).Where(path => File.Exists(path) || Directory.Exists(path)).ToList())).Completed);
+            completed?.Invoke();
+        });
     }
 
     void CreateLink(string path)
@@ -723,11 +857,20 @@ sealed partial class FylrWindow
         if (!ValidName(name)) { Notify("Enter a valid file or folder name."); return; }
         if (!folder && !Path.HasExtension(name)) name += ".txt";
         var path = Path.Combine(parent, name);
-        RunFileAction("Created " + name, () =>
+        var created = false;
+        void Create()
         {
             if (File.Exists(path) || Directory.Exists(path)) throw new IOException("An item with that name already exists.");
             if (folder) Directory.CreateDirectory(path);
             else File.Open(path, FileMode.CreateNew).Dispose();
+        }
+        RunFileAction("Created " + name, () => { Create(); created = true; }, completed: () =>
+        {
+            if (!created) return;
+            // Undo recycles the new item, so nothing the user typed into it can be lost; redo makes it again.
+            UndoHistory.Record(folder ? "new folder" : "new file", () => RecyclePathsAsync([path]),
+                () => Task.Run(() => { try { Create(); return true; } catch (IOException) { return false; } }));
+            Reveal([path]);
         });
     }
 
@@ -971,12 +1114,22 @@ sealed partial class FylrWindow
         else if (key == Key.F5) Refresh();
         else if (key == Key.Escape && search.Text.Length > 0) search.Clear();
         else if (key == Key.Escape && selection.Count > 0) ClearFileSelection();
+        else if (key == Key.F4 || (alt && key == Key.D)) BeginAddressEdit(selectAll: true);
+        else if (key == Key.F3 || (ctrl && key == Key.E)) { search.Focus(); search.SelectAll(); }
         else if (text) return;
+        else if (ctrl && key == Key.Z && !shift) UndoOrRedo(redo: false);
+        else if (ctrl && (key == Key.Y || (shift && key == Key.Z))) UndoOrRedo(redo: true);
+        else if (ctrl && shift && key >= Key.D1 && key <= Key.D8) SetBrowserView(Views[key - Key.D1]);
         else if (ctrl && key == Key.A) SelectAllFiles();
-        else if (ctrl && key is Key.C or Key.X) Stage(selection.ToArray(), key == Key.X);
-        else if (ctrl && key == Key.V) Paste(Location);
+        else if (ctrl && shift && key == Key.C && selection.Count > 0) CopyText(string.Join(Environment.NewLine, selection.Select(path => "\"" + path + "\"")));
+        else if ((ctrl && key is Key.C or Key.X) || (ctrl && key == Key.Insert)) Stage(selection.ToArray(), key == Key.X);
+        else if ((ctrl && key == Key.V) || (shift && key == Key.Insert)) Paste(Location);
+        else if (alt && key == Key.Enter && selection.Count > 0) ShellExecute(selection.First(), "properties");
+        else if (ctrl && key == Key.D && selection.Count > 0) Remove(selection.ToArray(), !shift);
+        else if (key == Key.Back && Keyboard.Modifiers == ModifierKeys.None) History(false);
         else if (ctrl && shift && key == Key.N && Directory.Exists(Location)) CreateItem(Location, true);
         else if (key == Key.F2 && selection.Count == 1) Rename(selection.First());
+        else if (key == Key.F2 && selection.Count > 1) RenameMany(selection.ToArray());
         else if (key == Key.Delete && selection.Count > 0) Remove(selection.ToArray(), !shift);
         else if (key == Key.Space && selection.Count == 1) QuickView(selection.First());
         else if (key == Key.Enter && selection.Count == 1) OpenPath(selection.First());

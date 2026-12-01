@@ -30,9 +30,18 @@ static class Native
     [DllImport("shlwapi", CharSet = CharSet.Unicode, ExactSpelling = true)]
     static extern int AssocQueryStringW(uint flags, uint kind, string association, string? extra, IntPtr buffer, ref uint characters);
     [DllImport("gdi32")] static extern bool DeleteObject(IntPtr handle);
+    [DllImport("user32")] static extern uint GetDpiForSystem();
+
+    // Windows' display scale (1.5 at 150%). File Explorer sizes its largest icons in physical pixels, so views need it.
+    public static double SystemDpiScale
+    {
+        get
+        {
+            try { return Math.Max(1d, GetDpiForSystem() / 96d); }
+            catch (EntryPointNotFoundException) { return 1d; }
+        }
+    }
     [DllImport("shell32", CharSet = CharSet.Unicode)] static extern int SHCreateItemFromParsingName(string path, IntPtr context, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out ShellImage result);
-    [DllImport("shell32", CharSet = CharSet.Unicode, ExactSpelling = true, EntryPoint = "SHCreateItemFromParsingName")]
-    static extern int OpenShellItem(string path, IntPtr context, ref Guid iid, out IntPtr item);
     [DllImport("shell32", CharSet = CharSet.Unicode)] static extern int SHGetKnownFolderPath(ref Guid folder, uint flags, IntPtr token, out IntPtr path);
 
     [StructLayout(LayoutKind.Sequential)] struct CompositionData { public int Attribute; public IntPtr Data; public int Size; }
@@ -53,31 +62,6 @@ static class Native
     }
     [ComImport, Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface ShellImage { [PreserveSig] int GetImage(ImageSize size, int flags, out IntPtr bitmap); }
-
-    [ComImport, Guid("947aab5f-0a5c-4c13-b4d6-4bf7836fc9f8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface FileOperation
-    {
-        void Advise();
-        void Unadvise();
-        [PreserveSig] int SetOperationFlags(uint flags);
-        void SetProgressMessage();
-        void SetProgressDialog();
-        void SetProperties();
-        [PreserveSig] int SetOwnerWindow(IntPtr owner);
-        void ApplyPropertiesToItem();
-        void ApplyPropertiesToItems();
-        void RenameItem();
-        void RenameItems();
-        void MoveItem();
-        void MoveItems();
-        void CopyItem();
-        void CopyItems();
-        [PreserveSig] int DeleteItem(IntPtr item, IntPtr progress);
-        void DeleteItems();
-        void NewItem();
-        [PreserveSig] int PerformOperations();
-        [PreserveSig] int GetAnyOperationsAborted([MarshalAs(UnmanagedType.Bool)] out bool aborted);
-    }
 
     public static IntPtr FitMaximizedWindow(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
@@ -211,30 +195,6 @@ static class Native
         }
         catch (Exception error) when (error is ArgumentException or ExternalException or InvalidOperationException) { return null; }
         finally { DestroyIcon(handle); }
-    }
-
-    public static bool SendToTrash(IntPtr owner, IEnumerable<string> paths)
-    {
-        const uint recycleOnDelete = 0x00080000, allowUndo = 0x0040, noErrorUi = 0x0400, noConfirmation = 0x0010;
-        FileOperation? operation = null;
-        try
-        {
-            var fileOperationClass = Type.GetTypeFromCLSID(new Guid("3ad05575-8857-4850-9277-11b85bdb8e09"));
-            if (fileOperationClass == null) return false;
-            operation = (FileOperation?)Activator.CreateInstance(fileOperationClass);
-            if (operation == null || operation.SetOperationFlags(recycleOnDelete | allowUndo | noErrorUi | noConfirmation) < 0) return false;
-            operation.SetOwnerWindow(owner);
-            var shellItemId = new Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe");
-            foreach (var path in paths)
-            {
-                if (OpenShellItem(path, IntPtr.Zero, ref shellItemId, out var item) < 0 || item == IntPtr.Zero) return false;
-                try { if (operation.DeleteItem(item, IntPtr.Zero) < 0) return false; }
-                finally { Marshal.Release(item); }
-            }
-            return operation.PerformOperations() >= 0 && operation.GetAnyOperationsAborted(out var aborted) >= 0 && !aborted;
-        }
-        catch (COMException) { return false; }
-        finally { if (operation != null) Marshal.ReleaseComObject(operation); }
     }
 
     const int ShellMayReturnLargerImage = 0x01, ShellIconOnly = 0x04, ShellThumbnailOnly = 0x08;

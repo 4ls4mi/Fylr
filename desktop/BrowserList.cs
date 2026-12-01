@@ -49,7 +49,7 @@ sealed partial class FylrWindow
     {
         var row = BrowserListColumns();
         var title = Horizontal();
-        FrameworkElement icon = drive ? Glyph("\uEDA2", 13.6, Muted) : CompactEntryGraphic(entry, 14.4);
+        FrameworkElement icon = drive ? Glyph("\uEDA2", 13.6, Muted) : CompactEntryGraphic(entry, 16);
         icon.Margin = new Thickness(0, 0, 8, 0);
         icon.VerticalAlignment = VerticalAlignment.Center;
         Put(title, icon);
@@ -77,7 +77,7 @@ sealed partial class FylrWindow
         return new BrowserListItem
         {
             Child = line, Background = Brushes.Transparent, BorderBrush = Brushes.Transparent,
-            BorderThickness = new Thickness(2, 0, 0, 0), MinHeight = 25,
+            BorderThickness = new Thickness(2, 0, 0, 0), MinHeight = 32,
             SnapsToDevicePixels = true
         };
     }

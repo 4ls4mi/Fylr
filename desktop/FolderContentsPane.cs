@@ -254,6 +254,8 @@ sealed partial class FylrWindow
             if (ctrl && key is Key.C or Key.X) window.Stage(Paths(), key == Key.X);
             else if (ctrl && key == Key.V) window.Paste(directory);
             else if (ctrl && key == Key.A) list.SelectAll();
+            else if (ctrl && key == Key.Z) window.UndoOrRedo(redo: false);
+            else if (ctrl && key == Key.Y) window.UndoOrRedo(redo: true);
             else if (key == Key.Delete) window.Remove(Paths(), true);
             else if (!list.IsKeyboardFocusWithin) return false; // Keep keyboard activation of the focused action button.
             else if (key == Key.Enter) OpenSelected();

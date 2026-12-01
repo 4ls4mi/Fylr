@@ -99,6 +99,7 @@ sealed partial class FylrWindow
         BeginBrowserScrollRender(keepCount);
         RenderContentView(refreshCommands);
         RestoreBrowserScroll();
+        ApplyPendingReveal();
     }
 
     void RenderContentView(bool refreshCommands)
@@ -670,18 +671,7 @@ sealed partial class FylrWindow
             Prepare(stack);
             return stack;
         }
-        if (UsesArtworkTiles(layout, driveCards) && entries.Count > 0)
-        {
-            var tiles = entries.Select(entry => FileTile(entry, layout, false)).ToList();
-            var adaptive = new AdaptiveTilePanel(tiles[0].Width, tiles[0].Height / tiles[0].Width, prefs.WiderItems ? 12 : 7) { Tag = fileItemsPanel };
-            foreach (var tile in tiles)
-            {
-                tile.Margin = new Thickness(0);
-                adaptive.Children.Add(new Viewbox { Child = tile, Stretch = Stretch.Uniform });
-            }
-            Prepare(adaptive);
-            return adaptive;
-        }
+        if (layout == "Small icons") smallIconWidth = NameWidth(entries, 12);
         var grid = new WrapPanel { Orientation = Orientation.Horizontal, Tag = fileItemsPanel };
         foreach (var entry in entries) grid.Children.Add(FileTile(entry, layout, driveCards));
         Prepare(grid);
@@ -711,6 +701,7 @@ sealed partial class FylrWindow
             menu.Items.Clear();
             if (!Directory.Exists(Location)) return;
             var folder = Location;
+            selectionBeforeMenu = new HashSet<string>(selection, StringComparer.OrdinalIgnoreCase);
             ClearFileSelection();
             var create = MenuEntry("New");
             create.Items.Add(MenuAction("Folder", () => CreateItem(folder, true), "Ctrl+Shift+N", "\uE8F4"));
@@ -720,10 +711,15 @@ sealed partial class FylrWindow
             var paste = MenuAction("Paste", () => Paste(folder), "Ctrl+V", "\uE77F");
             paste.IsEnabled = HasFileClipboard();
             menu.Items.Add(paste);
+            menu.Items.Add(MenuAction("Undo", () => UndoOrRedo(redo: false), "Ctrl+Z", "\uE7A7"));
+            menu.Items.Add(MenuAction("Redo", () => UndoOrRedo(redo: true), "Ctrl+Y", "\uE7A6"));
             menu.Items.Add(new Separator());
             var selectAll = MenuAction("Select all", SelectAllFiles, "Ctrl+A", "\uE8B3");
             selectAll.IsEnabled = drawnItems.Count > 0;
             menu.Items.Add(selectAll);
+            var invert = MenuAction("Invert selection", InvertFileSelection, null, "\uE8B3");
+            invert.IsEnabled = drawnItems.Count > 0;
+            menu.Items.Add(invert);
 
             var sort = MenuEntry("Sort by");
             foreach (var (label, value) in new[] { ("Name", "Name"), ("Date modified", "Modified"), ("Size", "Size"), ("Type", "Type") })
@@ -822,111 +818,61 @@ sealed partial class FylrWindow
         return button;
     }
 
+    // Item sizes copied from File Explorer in device-independent pixels (measured on Windows 11 at 150% display
+    // scale), so every view matches Windows one to one. NaN means the item sizes itself: icon views grow with
+    // their caption, and List, Small icons and Details rows are as wide as their column.
     static (double width, double height, double iconSize) FileTileDimensions(string layout, bool folder)
     {
-        var dimensions = layout switch
+        // Explorer's Extra large icons are 256 physical pixels at any display scale.
+        var extraLarge = 256 / Native.SystemDpiScale;
+        return layout switch
         {
-            "Extra large icons" => (188d, 140d, 76d), "Large icons" => (148d, 112d, 59d),
-            "Medium icons" => (112d, 91d, 42d), "Small icons" => (140d, 118d, 45d),
-            "List" => (222d, 36d, 20d), "Tiles" => (128d, 112d, 43d),
-            "Content" => (double.NaN, 67d, 44d), _ => (double.NaN, folder ? 44d : 33d, 20d)
+            "Extra large icons" => (extraLarge + 12.6, double.NaN, extraLarge),
+            "Large icons" => (105.3, double.NaN, 96d),
+            "Medium icons" => (74d, double.NaN, 48d),
+            "Small icons" => (double.NaN, 39.3, 16d),
+            "List" => (double.NaN, 32d, 16d),
+            "Tiles" => (250d, 78d, 48d),
+            "Content" => (double.NaN, 67.3, 32d),
+            _ => (double.NaN, 31.3, 16d)
         };
-        static double Scale(double value) => double.IsNaN(value) ? value : Math.Round(value * .8, 1);
-        return (Scale(dimensions.Item1), Scale(dimensions.Item2), Scale(dimensions.Item3));
     }
 
     static bool UsesArtworkTiles(string layout, bool isDrive) =>
-        !isDrive && layout is ("Extra large icons" or "Large icons" or "Medium icons" or "Tiles");
+        !isDrive && layout is ("Extra large icons" or "Large icons" or "Medium icons");
+
+    // Width of a Small icons item: the longest name plus the icon, like Explorer's column. Set when a folder is laid out.
+    double smallIconWidth = 220;
+
+    static double NameWidth(IEnumerable<FileEntry> entries, double fontSize)
+    {
+        var width = 0d;
+        foreach (var entry in entries.OrderByDescending(entry => entry.Name.Length).Take(24))
+        {
+            var probe = new TextBlock { Text = entry.Name, FontSize = fontSize, FontWeight = FontWeights.SemiBold };
+            probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            width = Math.Max(width, probe.DesiredSize.Width);
+        }
+        return Math.Clamp(width + 25, 90, 300);
+    }
 
     Border FileTileVisual(FileEntry entry, string layout, bool isDrive)
     {
         if (layout == "List") return BrowserListRow(entry, isDrive);
         var accent = isDrive ? DriveAccent(Math.Max(0, drives.FindIndex(d => d.Name == entry.Path))) : FileAccent(entry);
         var (width, height, iconSize) = FileTileDimensions(layout, entry.Folder);
-        var glyph = isDrive ? "\uEDA2" : entry.Folder ? "\uE8B7" : entry.Kind == "ZIP file" ? "\uF012" : "\uE7C3";
+        if (layout == "Small icons") width = smallIconWidth;
+        var glyph = isDrive ? "" : entry.Folder ? "" : entry.Kind == "ZIP file" ? "" : "";
         var useBackdrop = UsesArtworkTiles(layout, isDrive);
-        var panel = layout == "Small icons" && !isDrive ? SmallIconMaterialTile(entry, width, height, iconSize) :
-            useBackdrop ? FileBackdrop(entry, width) :
+        var panel = useBackdrop ? FileBackdrop(entry, width, iconSize) :
             Pill(FileTileContent(entry, layout, isDrive, glyph, iconSize, accent), Clear, layout == "Details" ? 6 : 9,
                 Box(layout == "Details" ? 10 : 7, 3), Clear);
         panel.Width = width;
-        panel.Height = useBackdrop ? width + 57 : height;
-        var spacing = layout == "Small icons" ? 2 : prefs.WiderItems ? 7 : 3;
-        panel.Margin = new Thickness(0, spacing, double.IsNaN(width) ? 0 : spacing + 4, spacing);
+        panel.Height = useBackdrop ? double.NaN : height;
+        // Explorer leaves about 4 DIP between items.
+        var spacing = prefs.WiderItems ? 5 : 2;
+        panel.Margin = new Thickness(0, spacing, double.IsNaN(width) ? 0 : spacing * 2, spacing);
         return panel;
-    }
-
-    Border SmallIconMaterialTile(FileEntry entry, double width, double height, double iconSize)
-    {
-        var style = prefs.TileStyle;
-        var palette = TileStyles.Palette(style);
-        var (_, idleColor, hoverColor, hoverAccent) = CaptionStyle(style, palette, iconSize);
-        Brush idleText = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : ThemeColors.TextBrush(idleColor, idleColor);
-        Brush litText = SystemParameters.HighContrast ? SystemColors.HotTrackBrush : ThemeColors.TextBrush(hoverAccent, hoverColor);
-        var row = new Grid();
-        row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        var art = new Grid
-        {
-            Width = iconSize, Height = iconSize, Margin = new Thickness(0, 0, 0, 6),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            IsHitTestVisible = false
-        };
-        var picture = new Image
-        {
-            Source = MaterialFace(style, entry.Folder, alternate: AlternateFace(entry)),
-            Stretch = Stretch.Uniform
-        };
-        art.Children.Add(picture);
-        var extension = entry.Folder ? null : ExtensionMark(entry.Path, iconSize, true, style);
-        if (extension != null) art.Children.Add(extension);
-        var lighting = new NeonTileLighting(style, entry.Folder);
-        Panel.SetZIndex(lighting, 1);
-        art.Children.Add(lighting);
-        Grid.SetRow(art, 0);
-        row.Children.Add(art);
-
-        var details = new StackPanel { VerticalAlignment = VerticalAlignment.Center, MinWidth = 0 };
-        var title = Text(entry.Name, 11.5, idleText, FontWeights.SemiBold);
-        title.TextWrapping = TextWrapping.Wrap;
-        title.TextAlignment = TextAlignment.Center;
-        title.LineHeight = 14;
-        title.MaxHeight = 28;
-        title.TextTrimming = TextTrimming.CharacterEllipsis;
-        title.Margin = new Thickness(0);
-        title.ToolTip = entry.Name;
-        var note = Text(entry.Folder ? "…" : SizeText(entry.Bytes), 9.5, ThemeColors.TextBrush("#D5DCE3"));
-        note.TextTrimming = TextTrimming.CharacterEllipsis;
-        note.Margin = new Thickness(0, 3, 0, 0);
-        note.TextAlignment = TextAlignment.Center;
-        if (entry.Folder) BindFolderMetrics(note, entry, note);
-        details.Children.Add(title);
-        details.Children.Add(note);
-        Grid.SetRow(details, 1);
-        row.Children.Add(details);
-
-        var frame = new MaterialTile
-        {
-            Child = row, Artwork = art, Picture = picture, Lighting = lighting, NameLabel = title,
-            IdleText = idleText, LitText = litText, UnderlineSelection = false,
-            Background = Brushes.Transparent, BorderBrush = Brushes.Transparent,
-            BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(7, 3, 7, 3), Width = width, Height = height
-        };
-        ResolveArtwork(entry, frame, true, (source, _) =>
-        {
-            if (entry.Folder)
-            {
-                ShowFolderCover(art, style, source, Stretch.Uniform);
-                return;
-            }
-            if (extension != null) art.Children.Remove(extension);
-            lighting.UseLogo();
-            picture.Source = source;
-            frame.RefreshLight();
-        }, allowStockFallback: false, allowSystemArtwork: false);
-        frame.SetResourceReference(VividMotion.EnabledProperty, "FylrAnimateHighlights");
-        return frame;
     }
 
     Border FileTile(FileEntry entry, string layout, bool isDrive)
@@ -999,8 +945,10 @@ sealed partial class FylrWindow
     {
         var graphic = isDrive ? (FrameworkElement)Glyph(glyph, iconSize, accent) :
             CompactEntryGraphic(entry, iconSize, themeConsistentSmallView: layout == "Small icons");
-        var name = Text(entry.Name, layout is "Small icons" or "List" ? 11.5 : 12.5, Ink, FontWeights.SemiBold);
+        // File Explorer draws names in 9 pt (12 DIP) Segoe UI.
+        var name = Text(entry.Name, 12, Ink, FontWeights.SemiBold);
         name.Margin = Box(8, 0);
+        name.TextTrimming = TextTrimming.CharacterEllipsis;
         FrameworkElement content;
         if (layout is "Extra large icons" or "Large icons" or "Medium icons")
         {
@@ -1024,9 +972,13 @@ sealed partial class FylrWindow
                 if (isDrive) column.Children.Add(DriveMeter(entry, accent, layout == "Details"));
                 else if (layout != "Details")
                 {
-                    var info = Text(entry.Folder ? "…" : SizeText(entry.Bytes), 11, Muted);
-                    if (entry.Folder) BindFolderMetrics(info, entry, info);
-                    info.Margin = new Thickness(8, 4, 0, 0);
+                    // Tiles and Content list the type first and the size below it, as Explorer does.
+                    var kind = Text(entry.Kind, 11, Muted);
+                    kind.Margin = new Thickness(8, 2, 0, 0);
+                    kind.TextTrimming = TextTrimming.CharacterEllipsis;
+                    column.Children.Add(kind);
+                    var info = Text(entry.Folder ? "" : SizeText(entry.Bytes), 11, Muted);
+                    info.Margin = new Thickness(8, 1, 0, 0);
                     column.Children.Add(info);
                 }
                 Put(namePanel, column);
@@ -1036,7 +988,8 @@ sealed partial class FylrWindow
                 var column = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
                 column.Children.Add(name);
                 if (isDrive) column.Children.Add(DriveMeter(entry, accent, true));
-                else
+                // Small icons show just the icon and the name, like Explorer.
+                else if (layout != "Small icons")
                 {
                     var info = Text(entry.Folder ? "…" : SizeText(entry.Bytes), 9.5, Muted);
                     if (entry.Folder) BindFolderMetrics(info, entry, info);

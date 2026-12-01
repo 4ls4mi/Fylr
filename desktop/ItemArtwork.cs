@@ -306,40 +306,44 @@ sealed partial class FylrWindow
         }
     }
 
-    Border FileBackdrop(FileEntry entry, double size)
+    // An icon-view item: the artwork at exactly the Explorer icon size, centred, with only the name below it.
+    Border FileBackdrop(FileEntry entry, double cellWidth, double iconSize)
     {
         var style = prefs.TileStyle;
         var palette = TileStyles.Palette(style);
         var layers = new Grid { Background = Brushes.Transparent };
-        layers.RowDefinitions.Add(new RowDefinition { Height = new GridLength(size) });
-        layers.RowDefinitions.Add(new RowDefinition { Height = new GridLength(53) });
-        var art = new Grid { Margin = new Thickness(5, 7, 5, 6), IsHitTestVisible = false };
+        layers.RowDefinitions.Add(new RowDefinition { Height = new GridLength(iconSize + 5) });
+        layers.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var art = new Grid
+        {
+            Width = iconSize, Height = iconSize, Margin = new Thickness(0, 3, 0, 2),
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false
+        };
         var picture = new Image { Source = MaterialFace(style, entry.Folder, alternate: AlternateFace(entry)), Stretch = Stretch.Fill };
         art.Children.Add(picture);
-        var extension = entry.Folder ? null : ExtensionMark(entry.Path, size, false, style);
+        var extension = entry.Folder ? null : ExtensionMark(entry.Path, iconSize, false, style);
         if (extension != null) art.Children.Add(extension);
         var lighting = new NeonTileLighting(style, entry.Folder);
         Panel.SetZIndex(lighting, 1);
         art.Children.Add(lighting);
         layers.Children.Add(art);
 
-        var (margin, labelColor, hoverColor, hoverAccent) = CaptionStyle(style, palette, size);
-        var footer = new StackPanel { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(4, 2, 4, 0), IsHitTestVisible = false };
+        var (margin, labelColor, hoverColor, hoverAccent) = CaptionStyle(style, palette, iconSize);
+        var footer = new StackPanel { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(3, 0, 3, 3), IsHitTestVisible = false };
         Brush idleText = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : ThemeColors.TextBrush(labelColor, labelColor);
         Brush litText = SystemParameters.HighContrast ? SystemColors.HotTrackBrush : ThemeColors.TextBrush(hoverAccent, hoverColor);
-        var title = Text(entry.Name, 13, idleText, FontWeights.SemiBold);
+        // 9 pt (12 DIP) like Explorer; long names wrap to a second line and then end in an ellipsis.
+        var title = Text(entry.Name, 12, idleText, FontWeights.SemiBold);
         title.TextWrapping = TextWrapping.Wrap;
+        title.TextTrimming = TextTrimming.CharacterEllipsis;
         title.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
-        title.LineHeight = Math.Max(15, title.FontSize * 1.22);
+        title.LineHeight = 16;
         title.MaxHeight = title.LineHeight * 2;
         title.ToolTip = entry.Name;
-        var note = Text(entry.Folder ? "…" : SizeText(entry.Bytes), 11, ThemeColors.TextBrush("#ECEDF3"));
         footer.Children.Add(title);
-        footer.Children.Add(note);
         Grid.SetRow(footer, 1);
-        title.TextAlignment = note.TextAlignment = TextAlignment.Center;
+        title.TextAlignment = TextAlignment.Center;
         layers.Children.Add(footer);
-        if (entry.Folder) BindFolderMetrics(footer, entry, note);
 
         var frame = new MaterialTile
         {
@@ -350,16 +354,12 @@ sealed partial class FylrWindow
         ResolveArtwork(entry, frame, false, (source, _) =>
         {
             if (entry.Folder) { ShowFolderCover(art, style, source, Stretch.Fill); return; }
-            // Keep the embedded logo's alpha silhouette and natural proportions; reserve its own caption area.
+            // Keep the embedded logo's alpha silhouette and natural proportions inside the icon square.
             if (extension != null) art.Children.Remove(extension);
             lighting.UseLogo();
             picture.Source = source;
             frame.RefreshLight();
             picture.Stretch = Stretch.Uniform;
-            art.Margin = new Thickness(4, 2, 4, 4);
-            footer.HorizontalAlignment = HorizontalAlignment.Center;
-            footer.Margin = new Thickness(3, 0, 3, 2);
-            title.TextAlignment = note.TextAlignment = TextAlignment.Center;
         });
         frame.SetResourceReference(VividMotion.EnabledProperty, "FylrAnimateHighlights");
         return frame;

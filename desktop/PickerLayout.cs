@@ -14,7 +14,6 @@ sealed partial class FylrWindow
         readonly Func<FileEntry, string, bool, Border> createTile;
         string layout = "";
         bool drives;
-        bool adaptive;
 
         internal PickerListBox(Func<FileEntry, string, bool, Border> createTile) => this.createTile = createTile;
 
@@ -23,16 +22,8 @@ sealed partial class FylrWindow
             if (layout == view && drives == showDrives) return;
             layout = view;
             drives = showDrives;
-            adaptive = UsesArtworkTiles(view, showDrives);
             var rows = view is "List" or "Details" or "Content";
-            var panel = new FrameworkElementFactory(adaptive ? typeof(AdaptiveTilePanel) : rows ? typeof(VirtualizingStackPanel) : typeof(WrapPanel));
-            if (adaptive)
-            {
-                panel.SetValue(AdaptiveTilePanel.PreferredWidthProperty, FileTileDimensions(view, false).width);
-                panel.SetValue(AdaptiveTilePanel.GapProperty, wider ? 12d : 7d);
-                var width = FileTileDimensions(view, false).width;
-                panel.SetValue(AdaptiveTilePanel.AspectRatioProperty, (width + 57) / width);
-            }
+            var panel = new FrameworkElementFactory(rows ? typeof(VirtualizingStackPanel) : typeof(WrapPanel));
             ItemsPanel = new ItemsPanelTemplate(panel);
             SetValue(ScrollViewer.CanContentScrollProperty, rows);
             SetValue(ScrollViewer.HorizontalScrollBarVisibilityProperty, ScrollBarVisibility.Disabled);
@@ -48,7 +39,7 @@ sealed partial class FylrWindow
             base.PrepareContainerForItemOverride(element, item);
             var row = (PickerListItem)element;
             var entry = (FileEntry)item;
-            row.ShowTile(createTile(entry, layout, drives), adaptive);
+            row.ShowTile(createTile(entry, layout, drives));
             row.ToolTip = entry.Path;
             AutomationProperties.SetName(row, entry.Name);
         }
@@ -66,11 +57,10 @@ sealed partial class FylrWindow
     {
         Border? tile;
 
-        internal void ShowTile(Border value, bool adaptive)
+        internal void ShowTile(Border value)
         {
             tile = value;
-            if (adaptive) value.Margin = new Thickness(0);
-            Content = adaptive ? new Viewbox { Child = value, Stretch = Stretch.Uniform } : value;
+            Content = value;
             Paint();
         }
 

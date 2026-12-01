@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
@@ -44,6 +45,16 @@ sealed partial class FylrWindow
         layer.Children.Add(scroll);
         layer.Children.Add(selectionOverlay);
         selectionOverlay.Children.Add(selectionRectangle);
+        // Ctrl + mouse wheel steps through the view sizes, as in File Explorer.
+        scroll.PreviewMouseWheel += (_, e) =>
+        {
+            if (!Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) return;
+            var index = Array.IndexOf(Views, CurrentView);
+            if (index < 0) return;
+            var next = Math.Clamp(index + (e.Delta > 0 ? -1 : 1), 0, Views.Length - 1);
+            if (next != index) SetBrowserView(Views[next]);
+            e.Handled = true;
+        };
         scroll.PreviewMouseLeftButtonDown += StartFileSelectionGesture;
         scroll.PreviewMouseMove += MoveFileSelectionGesture;
         scroll.PreviewMouseLeftButtonUp += FinishFileSelectionGesture;
@@ -223,6 +234,64 @@ sealed partial class FylrWindow
         ReplaceFileSelection(hit);
     }
 
+    // Items to select once their folder has been listed: what a copy or paste just created, a renamed item,
+    // or the file named by "Open file location". Expires so a missing item cannot linger.
+    (string Folder, HashSet<string> Paths, DateTime Expires)? pendingReveal;
+
+    void Reveal(IEnumerable<string> paths, string? folder = null)
+    {
+        var wanted = paths.Select(path => Path.TrimEndingDirectorySeparator(path)).ToList();
+        if (wanted.Count == 0) return;
+        folder ??= Path.GetDirectoryName(wanted[0]);
+        if (folder == null) return;
+        pendingReveal = (Path.TrimEndingDirectorySeparator(folder), new HashSet<string>(wanted, StringComparer.OrdinalIgnoreCase),
+            DateTime.UtcNow.AddSeconds(15));
+        ApplyPendingReveal();
+    }
+
+    void ApplyPendingReveal()
+    {
+        if (pendingReveal is not { } pending) return;
+        if (DateTime.UtcNow > pending.Expires ||
+            !string.Equals(pending.Folder, Path.TrimEndingDirectorySeparator(Location), StringComparison.OrdinalIgnoreCase))
+        {
+            // Another folder is showing; keep waiting only until the request expires.
+            if (DateTime.UtcNow > pending.Expires) pendingReveal = null;
+            return;
+        }
+        if (visible.Count == 0) return;
+        var found = visible.Select((entry, index) => (entry.Path, index)).Where(item => pending.Paths.Contains(item.Path)).ToList();
+        if (found.Count == 0) return;
+        var last = found.Max(item => item.index);
+        if (last >= shown)
+        {
+            // The item is on a page that is not drawn yet.
+            shown = (last / PageSize + 1) * PageSize;
+            RenderContent(true);
+            return;
+        }
+        pendingReveal = null;
+        var first = visible[found.Min(item => item.index)].Path;
+        ReplaceFileSelection(new HashSet<string>(found.Select(item => item.Path), selection.Comparer));
+        firstSelection = first;
+        focusedFile = first;
+        if (!drawnItems.TryGetValue(first, out var tile)) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            tile.BringIntoView();
+            if (Keyboard.FocusedElement is not TextBox && IsActive) Keyboard.Focus(tile);
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
+    // "Open file location": show the folder that holds the item, with the item selected.
+    void OpenFileLocation(string path)
+    {
+        var folder = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(path));
+        if (folder == null || !Directory.Exists(folder)) { Notify("That location is not available."); return; }
+        Navigate(folder);
+        Reveal([path], folder);
+    }
+
     void ResetFileKeyboardFocus()
     {
         if (fileKeyboardLocation == Location) return;
@@ -288,6 +357,20 @@ sealed partial class FylrWindow
         ReplaceFileSelection(new(paths, selection.Comparer));
         firstSelection = focusedFile ?? drawnItems.Keys.FirstOrDefault();
     }
+
+    // Selects everything that is not selected and clears what was, as Explorer's Invert selection does.
+    // The empty-space menu clears the selection as it opens, so the previous one is remembered.
+    void InvertFileSelection()
+    {
+        keyboardRangeBase = null;
+        var paths = Location is Home or Settings or Network || WindowsLocationPath(Location) != null
+            ? drawnItems.Keys.AsEnumerable()
+            : visible.Select(entry => entry.Path);
+        ReplaceFileSelection(new(paths.Where(path => !selectionBeforeMenu.Contains(path)), selection.Comparer));
+        firstSelection = focusedFile ?? drawnItems.Keys.FirstOrDefault(selection.Contains);
+    }
+
+    HashSet<string> selectionBeforeMenu = new(StringComparer.OrdinalIgnoreCase);
 
     static string? LetterForKey(Key key, ModifierKeys modifiers)
     {

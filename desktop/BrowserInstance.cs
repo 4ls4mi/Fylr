@@ -19,6 +19,8 @@ sealed record BrowserActivation(string? Location, string? Archive, bool Backgrou
 {
     public bool Hidden { get; init; }
     public bool Startup { get; init; }
+    // An item to select once Location is open: the "open the folder and select this file" request.
+    public string? Select { get; init; }
 }
 
 sealed class BrowserInstance : IDisposable

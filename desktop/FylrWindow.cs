@@ -255,6 +255,27 @@ sealed partial class FylrWindow : Window
             var applet = nativeFolder != null ? ControlPanelAppletFromShell(nativeFolder) : null;
             args = ["--show", applet != null ? AppletLocation(applet.Canonical) : folder ?? WindowsLocationPrefix + nativeFolder];
         }
+        // "/select,<path>" is how File Explorer is asked to open a folder with one item selected; "--select <path>" is the same.
+        string? selectItem = null;
+        var selectArg = Array.FindIndex(args, arg => arg == "--select" || arg.StartsWith("/select,", StringComparison.OrdinalIgnoreCase));
+        if (selectArg >= 0)
+        {
+            var value = args[selectArg] == "--select" ? (selectArg + 1 < args.Length ? args[selectArg + 1] : "") : args[selectArg][8..];
+            if (value.Trim().Length == 0 && selectArg + 1 < args.Length) value = args[selectArg + 1];
+            value = value.Trim().Trim('"');
+            if (!Path.IsPathFullyQualified(value) || !(File.Exists(value) || Directory.Exists(value))) return 2;
+            var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(value));
+            var parent = Path.GetDirectoryName(full);
+            // Drop the select tokens but keep every other option, such as --screenshot.
+            var used = args[selectArg] != "--select" && args[selectArg].Length > 8 && args[selectArg][8..].Trim().Length > 0 ? 1 : 2;
+            var rest = args.Where((_, index) => index < selectArg || index >= selectArg + used).ToList();
+            var shot = rest.IndexOf("--screenshot");
+            var folder = parent ?? full;
+            if (shot >= 0 && shot + 1 < rest.Count) rest.Insert(shot + 2, folder);
+            else { rest.Add("--show"); rest.Add(folder); }
+            if (parent != null) selectItem = full;
+            args = [.. rest];
+        }
         string? archive = null;
         if (args.Length != 0 && args[0] == "--open-zip")
         {
@@ -275,7 +296,8 @@ sealed partial class FylrWindow : Window
         var activation = new BrowserActivation(location, archive, hidden || startup || (withoutWindow && args.Contains("--tray")))
         {
             Hidden = hidden,
-            Startup = startup
+            Startup = startup,
+            Select = selectItem
         };
         using var instance = output == null && !savePicker ? new BrowserInstance(DataDirectory) : null;
         if (instance?.Redirect(activation) is int exitCode) return exitCode;
@@ -324,6 +346,7 @@ sealed partial class FylrWindow : Window
             tabs.Clear();
             tabs.Add(new BrowserTab(location));
             SwitchTab(0);
+            if (activation.Select is { } select) Reveal([select]);
         }
     }
 
