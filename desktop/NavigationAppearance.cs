@@ -89,6 +89,8 @@ sealed partial class FylrWindow
         resources["FylrItemSelectedEdge"] = contrast ? SystemColors.HighlightTextBrush : Tone(tileHighlight);
         resources["FylrItemHoverTint"] = contrast ? Brushes.Transparent : Tone(Color.FromArgb(46, tileAccent.R, tileAccent.G, tileAccent.B));
         resources["FylrItemSelectedTint"] = contrast ? Brushes.Transparent : Tone(Color.FromArgb(62, tileAccent.R, tileAccent.G, tileAccent.B));
+        resources["FylrTileCard"] = contrast ? SystemColors.WindowBrush : Tone(Color.FromArgb(40, tileAccent.R, tileAccent.G, tileAccent.B));
+        resources["FylrTileCardEdge"] = contrast ? SystemColors.ControlTextBrush : Tone(Color.FromArgb(105, tileHighlight.R, tileHighlight.G, tileHighlight.B));
 
         // Buttons and command controls use their own preset, never the file/folder tile style.
         var buttonPreset = InterfaceLightingPresets.Find(prefs.ButtonPreset);

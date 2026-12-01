@@ -877,6 +877,7 @@ sealed partial class FylrWindow
         // Explorer leaves about 4 DIP between items.
         var spacing = prefs.WiderItems ? 5 : 2;
         panel.Margin = new Thickness(0, spacing, double.IsNaN(width) ? 0 : spacing * 2, spacing);
+        if (layout == "Tiles" && !isDrive) MakeCard(panel, entry);
         return panel;
     }
 
@@ -1033,6 +1034,40 @@ sealed partial class FylrWindow
 
     void PaintSelection(Border panel, string path, bool hovered) => PaintSelectionState(panel, selection.Contains(path), hovered);
 
+    // Tiles view: every file and folder sits on its own card, tinted by the active material and tile style, with an
+    // accent bar in the item's colour. Hover and selection take over the card's fill and edge.
+    internal const string CardUid = "fylr-card";
+
+    static void MakeCard(Border card, FileEntry entry)
+    {
+        var inner = card.Child;
+        card.Child = null;
+        var bar = new Border
+        {
+            Width = 4, CornerRadius = new CornerRadius(2), Background = FileAccent(entry),
+            Margin = new Thickness(0, 6, 10, 6), VerticalAlignment = VerticalAlignment.Stretch
+        };
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        Grid.SetColumn(bar, 0);
+        grid.Children.Add(bar);
+        if (inner != null) { Grid.SetColumn(inner, 1); grid.Children.Add(inner); }
+        card.Child = grid;
+        card.CornerRadius = new CornerRadius(12);
+        card.BorderThickness = new Thickness(1);
+        card.Padding = new Thickness(7, 3, 9, 3);
+        card.Margin = new Thickness(0, 4, 8, 4);
+        card.Uid = CardUid;
+        PaintCard(card);
+    }
+
+    static void PaintCard(Border card)
+    {
+        card.SetResourceReference(Border.BackgroundProperty, "FylrTileCard");
+        card.SetResourceReference(Border.BorderBrushProperty, "FylrTileCardEdge");
+    }
+
     static void PaintSelectionState(Border panel, bool selected, bool hovered)
     {
         if (panel is MaterialTile tile)
@@ -1042,6 +1077,7 @@ sealed partial class FylrWindow
         }
         if (!selected && !hovered)
         {
+            if (panel.Uid == CardUid) { PaintCard(panel); return; }
             panel.Background = Clear;
             panel.BorderBrush = Clear;
             return;
