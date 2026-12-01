@@ -1006,8 +1006,8 @@ sealed partial class FylrWindow
                 var column = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
                 column.Children.Add(name);
                 if (isDrive) column.Children.Add(DriveMeter(entry, accent, true));
-                // Small icons show just the icon and the name, like Explorer.
-                else if (layout != "Small icons")
+                // Small icons keep the size line under the name.
+                else
                 {
                     var info = Text(entry.Folder ? "…" : SizeText(entry.Bytes), 9.5, Muted);
                     if (entry.Folder) BindFolderMetrics(info, entry, info);

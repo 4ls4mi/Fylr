@@ -341,6 +341,12 @@ sealed partial class FylrWindow
         title.LineHeight = 16;
         title.ToolTip = entry.Name;
         footer.Children.Add(title);
+        // Size under the name: a file's size, or a folder's total once it has been measured.
+        var note = Text(entry.Folder ? "…" : SizeText(entry.Bytes), 11, ThemeColors.TextBrush(labelColor, labelColor));
+        note.TextAlignment = TextAlignment.Center;
+        note.Opacity = .8;
+        footer.Children.Add(note);
+        if (entry.Folder) BindFolderMetrics(footer, entry, note);
         Grid.SetRow(footer, 1);
         title.TextAlignment = TextAlignment.Center;
         layers.Children.Add(footer);
