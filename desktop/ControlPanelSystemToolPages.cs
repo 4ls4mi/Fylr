@@ -30,7 +30,7 @@ sealed partial class FylrWindow
         "MICROSOFT.STORAGESPACES" => BuildStorageSpacesApplet(),
         "MICROSOFT.SYNCCENTER" => BuildSyncCenterApplet(),
         "MICROSOFT.WORKFOLDERS" => BuildWorkFoldersApplet(),
-        "MICROSOFT.MAIL" or "MICROSOFT.MAIL(MICROSOFTOUTLOOK)(32-BIT)" => BuildMailApplet(),
+        "MICROSOFT.MAIL" or "{A0D4CD32-5D5D-4F72-BAAA-767A7AD6BAC5}" => BuildMailApplet(),
         _ => null
     };
 

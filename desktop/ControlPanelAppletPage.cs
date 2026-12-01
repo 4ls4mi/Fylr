@@ -31,24 +31,24 @@ sealed partial class FylrWindow
         var controls = canonical switch
         {
             "MICROSOFT.MOUSE" => BuildMouseApplet(),
-            "MICROSOFT.KEYBOARD" => BuildKeyboardApplet(),
-            "MICROSOFT.SOUND" => BuildSoundApplet(),
+            "MICROSOFT.KEYBOARD" => Compose(BuildKeyboardApplet(), BuildKeyboardOptionsSection()),
+            "MICROSOFT.SOUND" => Compose(BuildSoundApplet(), BuildSoundDevicesSection()),
             "MICROSOFT.POWEROPTIONS" => Compose(BuildPowerApplet(), BuildPowerOptionsSection()),
             "FYLR.POWEROPTIONS" => Compose(BuildPowerApplet(), BuildPowerOptionsSection()),
-            "FYLR.INTERNETOPTIONS" => BuildInternetOptionsApplet(),
-            "FYLR.WINDOWSDEFENDERFIREWALL" => BuildFirewallApplet(),
-            "MICROSOFT.NETWORKANDSHARINGCENTER" => BuildNetworkSharingCenter(),
+            "FYLR.INTERNETOPTIONS" => Compose(BuildInternetOptionsApplet(), BuildInternetOptionsExtras()),
+            "FYLR.WINDOWSDEFENDERFIREWALL" => Compose(BuildFirewallApplet(), BuildFirewallExtrasSection()),
+            "MICROSOFT.NETWORKANDSHARINGCENTER" => Compose(BuildNetworkSharingCenter(), BuildNetworkProfileSection()),
             "FYLR.NETWORKCONNECTIONS" => BuildNetworkConnections(),
             "FYLR.ADVANCEDSHARINGSETTINGS" => BuildAdvancedSharingSettings(),
             "FYLR.MEDIASTREAMINGOPTIONS" => BuildMediaStreamingOptions(),
             "MICROSOFT.FOLDEROPTIONS" => Compose(BuildFolderOptionsApplet(), BuildExplorerOptionsSection()),
             "MICROSOFT.DEVICESANDPRINTERS" => Compose(BuildPrintersApplet(), BuildPrinterListSection()),
-            "MICROSOFT.DEFAULTPROGRAMS" => BuildFylrDefaultsApplet(),
+            "MICROSOFT.DEFAULTPROGRAMS" => Compose(BuildFylrDefaultsApplet(), BuildDefaultAppsReadout()),
             "MICROSOFT.PROGRAMSANDFEATURES" => BuildProgramsApplet(),
             "MICROSOFT.DEVICEMANAGER" => BuildDeviceManagerApplet(),
             "MICROSOFT.BITLOCKERDRIVEENCRYPTION" => BuildBitLockerApplet(),
-            "MICROSOFT.WINDOWSFIREWALL" or "MICROSOFT.WINDOWSDEFENDERFIREWALL" => BuildFirewallApplet(),
-            "MICROSOFT.INTERNETOPTIONS" => BuildInternetOptionsApplet(),
+            "MICROSOFT.WINDOWSFIREWALL" or "MICROSOFT.WINDOWSDEFENDERFIREWALL" => Compose(BuildFirewallApplet(), BuildFirewallExtrasSection()),
+            "MICROSOFT.INTERNETOPTIONS" => Compose(BuildInternetOptionsApplet(), BuildInternetOptionsExtras()),
             _ => BuildAdditionalControlPanelApplet(applet.Canonical) ?? BuildSystemApplet(applet.Canonical)
         };
 
@@ -62,7 +62,7 @@ sealed partial class FylrWindow
         {
             var pageLayout = new DockPanel { Margin = new Thickness(30, 0, 30, 14) };
             Put(pageLayout, identity, Dock.Top);
-            if (canonical is not ("MICROSOFT.PROGRAMSANDFEATURES" or "MICROSOFT.NETWORKANDSHARINGCENTER" or
+            if (controls == null && canonical is not ("MICROSOFT.PROGRAMSANDFEATURES" or "MICROSOFT.NETWORKANDSHARINGCENTER" or
                 "FYLR.NETWORKCONNECTIONS" or "FYLR.ADVANCEDSHARINGSETTINGS" or "FYLR.MEDIASTREAMINGOPTIONS" or
                 "FYLR.INTERNETOPTIONS" or "FYLR.WINDOWSDEFENDERFIREWALL")) Put(pageLayout, windows, Dock.Bottom);
             Put(pageLayout, controls);
@@ -72,7 +72,7 @@ sealed partial class FylrWindow
         var page = PageBody();
         page.Children.Add(identity);
         if (controls != null) page.Children.Add(controls);
-        if (canonical is not ("MICROSOFT.MOUSE" or "MICROSOFT.NETWORKANDSHARINGCENTER" or "FYLR.NETWORKCONNECTIONS" or
+        if (controls == null && canonical is not ("MICROSOFT.MOUSE" or "MICROSOFT.NETWORKANDSHARINGCENTER" or "FYLR.NETWORKCONNECTIONS" or
             "FYLR.ADVANCEDSHARINGSETTINGS" or "FYLR.MEDIASTREAMINGOPTIONS" or "FYLR.INTERNETOPTIONS" or
             "FYLR.WINDOWSDEFENDERFIREWALL")) page.Children.Add(windows);
         return new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };

@@ -21,11 +21,11 @@ sealed partial class FylrWindow
 {
     FrameworkElement? BuildSystemApplet(string canonical) => canonical.ToUpperInvariant() switch
     {
-        "MICROSOFT.SYSTEM" => BuildSystemInformation(),
-        "MICROSOFT.DATEANDTIME" => BuildDateAndTime(),
-        "MICROSOFT.REGIONANDLANGUAGE" or "MICROSOFT.REGION" => BuildRegionInformation(),
-        "MICROSOFT.NETWORKANDSHARINGCENTER" => BuildNetworkSharingCenter(),
-        "MICROSOFT.FONTS" => BuildInstalledFonts(),
+        "MICROSOFT.SYSTEM" => Compose(BuildSystemInformation(), BuildSystemOptionsSection()),
+        "MICROSOFT.DATEANDTIME" => Compose(BuildDateAndTime(), BuildDateTimeOptionsSection()),
+        "MICROSOFT.REGIONANDLANGUAGE" or "MICROSOFT.REGION" => Compose(BuildRegionInformation(), BuildRegionFormatsSection()),
+        "MICROSOFT.NETWORKANDSHARINGCENTER" => Compose(BuildNetworkSharingCenter(), BuildNetworkProfileSection()),
+        "MICROSOFT.FONTS" => Compose(BuildInstalledFonts(), BuildFontInstallSection()),
         _ => null
     };
 

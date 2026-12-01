@@ -14,11 +14,11 @@ sealed partial class FylrWindow
 {
     FrameworkElement? BuildAdditionalControlPanelApplet(string canonical) => canonical.ToUpperInvariant() switch
     {
-        "MICROSOFT.EASEOFACCESSCENTER" => BuildWindowsAccessibilityApplet(),
+        "MICROSOFT.EASEOFACCESSCENTER" => Compose(BuildWindowsAccessibilityApplet(), BuildEaseOfAccessOptionsSection()),
         "MICROSOFT.PERSONALIZATION" => Compose(BuildDesktopPersonalizationApplet(), BuildPersonalizationOptionsSection(), BuildDesktopIconsSection()),
         "MICROSOFT.TASKBAR" or "MICROSOFT.TASKBARANDNAVIGATION" => Compose(BuildWindowsTaskbarApplet(), BuildTaskbarOptionsSection()),
         "MICROSOFT.TEXTTOSPEECH" => BuildWindowsSpeechApplet(),
-        "MICROSOFT.INDEXINGOPTIONS" => BuildWindowsIndexingApplet(),
+        "MICROSOFT.INDEXINGOPTIONS" => Compose(BuildWindowsIndexingApplet(), BuildIndexedLocationsSection()),
         "MICROSOFT.PENANDTOUCH" or "MICROSOFT.TABLETPCSETTINGS" => BuildPenAndTouchApplet(),
         _ => BuildWindowsToolApplet(canonical)
     };

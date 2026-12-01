@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -149,7 +150,7 @@ sealed partial class FylrWindow
         "Microsoft.AdministrativeTools", "Microsoft.CredentialManager", "Microsoft.Troubleshooting", "Microsoft.Recovery", "Microsoft.UserAccounts",
         "Microsoft.AutoPlay", "Microsoft.ColorManagement", "Microsoft.FileHistory", "Microsoft.BackupAndRestore", "Microsoft.PhoneAndModem",
         "Microsoft.RemoteAppAndDesktopConnections", "Microsoft.ActionCenter", "Microsoft.SecurityAndMaintenance", "Microsoft.StorageSpaces",
-        "Microsoft.SyncCenter", "Microsoft.WorkFolders"
+        "Microsoft.SyncCenter", "Microsoft.WorkFolders", "{A0D4CD32-5D5D-4F72-BAAA-767A7AD6BAC5}"
     };
 
     static string WindowsEquivalent(string canonical) => canonical;
@@ -159,6 +160,17 @@ sealed partial class FylrWindow
 
     void OpenControlPanelLocation(string location, bool newWindow)
     {
+        // A vendor's Control Panel item without a canonical name (a graphics or audio panel) has no Fylr page. Start it like Windows does.
+        if (ControlPanelAppletAt(location) is { } vendor && !HasNativeApplet(vendor.Canonical) && vendor.Canonical.StartsWith('{'))
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo("shell:::{21EC2020-3AEA-1069-A2DD-08002B30309D}\\::" + vendor.Canonical) { UseShellExecute = true })?.Dispose();
+                Notify("Opened " + vendor.Label + ".");
+                return;
+            }
+            catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException) { }
+        }
         if (ControlPanelAppletAt(location) is { } applet && !HasNativeApplet(applet.Canonical) &&
             ControlPanelView.OpenControlPanel(WindowsEquivalent(applet.Canonical)))
         {
