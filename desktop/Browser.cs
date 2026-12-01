@@ -474,7 +474,7 @@ sealed partial class FylrWindow
             frame.Clip = new RectangleGeometry(new Rect(e.NewSize), frame.CornerRadius.TopLeft, frame.CornerRadius.TopLeft);
         frame.Margin = new Thickness(0, 0, 12, 9);
         frame.Cursor = Cursors.Hand;
-        frame.ToolTip = "Open " + drive.Name;
+        frame.ToolTip = "Double-click to open " + drive.Name;
         frame.Focusable = true;
         AutomationProperties.SetName(frame, title.Text);
         frame.KeyDown += (_, e) =>
@@ -485,7 +485,11 @@ sealed partial class FylrWindow
         };
         frame.ContextMenu = ItemMenu(drive.Name);
         ConfigureDrop(frame, () => drive.IsReady ? drive.Name : null);
-        frame.MouseLeftButtonDown += (_, e) => { if (e.OriginalSource is not FrameworkElement f || FindButton(f) == null) Navigate(drive.Name); };
+        frame.MouseLeftButtonDown += (_, e) =>
+        {
+            if (e.OriginalSource is FrameworkElement f && FindButton(f) != null) return;
+            if (e.ClickCount >= 2) Navigate(drive.Name); else frame.Focus();
+        };
         void PaintCard()
         {
             var highlighted = frame.IsMouseOver || frame.IsKeyboardFocusWithin;
