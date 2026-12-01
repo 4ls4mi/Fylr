@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -37,10 +38,24 @@ sealed partial class FylrWindow
     string? windowsLocationParent;
     int windowsLocationRequest;
 
+    // Network Connections is the real Windows folder (what ncpa.cpl shows): the same connections, status text,
+    // and native right-click menu with Disable, Status, Diagnose, Bridge and Properties.
+    const string NetworkConnectionsFolder = "shell:::{7007ACC7-3202-11D1-AAD2-00805FC1270E}";
+
+    static bool IsNetworkConnectionsLocation(string location)
+    {
+        if (!location.StartsWith(WindowsLocationPrefix, StringComparison.Ordinal)) return false;
+        var path = location[WindowsLocationPrefix.Length..];
+        return path.Equals(ControlPanelAppletPrefix + "Fylr.NetworkConnections", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("shell:ConnectionsFolder", StringComparison.OrdinalIgnoreCase) ||
+            path.EndsWith("::{7007ACC7-3202-11D1-AAD2-00805FC1270E}", StringComparison.OrdinalIgnoreCase) && path.StartsWith("shell:", StringComparison.OrdinalIgnoreCase);
+    }
+
     static string? WindowsLocationPath(string? location)
     {
         if (location == null || !location.StartsWith(WindowsLocationPrefix, StringComparison.Ordinal)) return null;
         var path = location[WindowsLocationPrefix.Length..];
+        if (IsNetworkConnectionsLocation(location)) return NetworkConnectionsFolder;
         if (path.StartsWith(ControlPanelAppletPrefix, StringComparison.Ordinal))
             return ControlPanelAppletAt(location) == null ? null : path;
         if (Path.IsPathFullyQualified(path) && ((IsWindowsLibrary(path) && File.Exists(path)) ||
@@ -56,6 +71,7 @@ sealed partial class FylrWindow
     {
         var path = WindowsLocationPath(location);
         if (path == null) return null;
+        if (path == NetworkConnectionsFolder) return "Network Connections";
         if (ControlPanelAppletAt(location) is { } applet) return applet.Label;
         if (OpenedArchive(location) is { } archive) return Path.GetFileName(archive);
         if (ControlPanelView.Handles(path)) return ControlPanelView.CategoryLabel(path) ?? "Control Panel";
@@ -69,6 +85,7 @@ sealed partial class FylrWindow
         var path = WindowsLocationPath(location);
         if (path == null) return null;
         if (OpenedArchive(location) != null) return "\uF012";
+        if (path == NetworkConnectionsFolder) return "\uE968";
         if (ControlPanelView.Handles(path)) return "\uE713";
         return WindowsLocations.FirstOrDefault(item => item.Path.Equals(path, StringComparison.OrdinalIgnoreCase)).Glyph ?? "\uE838";
     }
@@ -118,14 +135,36 @@ sealed partial class FylrWindow
         _ = LoadWindowsLocation(path, windowsLocationRequest);
     }
 
+    // Control Panel items Fylr rebuilds with working controls. Everything else opens the real Windows item, exactly as
+    // the default Control Panel does, instead of an empty page that points to Windows Settings.
+    static readonly HashSet<string> NativeApplets = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Microsoft.Mouse", "Microsoft.Keyboard", "Microsoft.Sound", "Microsoft.PowerOptions", "Microsoft.InternetOptions",
+        "Microsoft.WindowsFirewall", "Microsoft.WindowsDefenderFirewall", "Microsoft.NetworkAndSharingCenter",
+        "Microsoft.FolderOptions", "Microsoft.DevicesAndPrinters", "Microsoft.DefaultPrograms", "Microsoft.ProgramsAndFeatures",
+        "Microsoft.DeviceManager", "Microsoft.BitLockerDriveEncryption", "Microsoft.EaseOfAccessCenter", "Microsoft.Personalization",
+        "Microsoft.Taskbar", "Microsoft.TaskbarAndNavigation", "Microsoft.TextToSpeech", "Microsoft.IndexingOptions",
+        "Microsoft.PenAndTouch", "Microsoft.TabletPCSettings", "Microsoft.DateAndTime", "Microsoft.RegionAndLanguage", "Microsoft.Region"
+    };
+
+    static bool HasNativeApplet(string canonical) => canonical.StartsWith("Fylr.", StringComparison.OrdinalIgnoreCase) ||
+        NativeApplets.Contains(canonical);
+
     void OpenControlPanelLocation(string location, bool newWindow)
     {
+        if (ControlPanelAppletAt(location) is { } applet && !HasNativeApplet(applet.Canonical) &&
+            ControlPanelView.OpenControlPanel(applet.Canonical))
+        {
+            Notify("Opened " + applet.Label + " in Windows.");
+            return;
+        }
         if (newWindow) OpenBrowserWindow(location);
         else Navigate(location);
     }
 
     static ControlPanelView.Applet? ControlPanelAppletAt(string location)
     {
+        if (IsNetworkConnectionsLocation(location)) return null;
         var prefix = WindowsLocationPrefix + ControlPanelAppletPrefix;
         return location.StartsWith(prefix, StringComparison.Ordinal) ? ControlPanelView.FindApplet(location[prefix.Length..])
             : location.StartsWith(WindowsLocationPrefix, StringComparison.Ordinal) ? ControlPanelAppletFromShell(location[WindowsLocationPrefix.Length..]) : null;
@@ -133,9 +172,6 @@ sealed partial class FylrWindow
 
     static ControlPanelView.Applet? ControlPanelAppletFromShell(string parsingName)
     {
-        if (parsingName.Equals("shell:ConnectionsFolder", StringComparison.OrdinalIgnoreCase) ||
-            parsingName.EndsWith("::{7007ACC7-3202-11D1-AAD2-00805FC1270E}", StringComparison.OrdinalIgnoreCase))
-            return ControlPanelView.FindApplet("Fylr.NetworkConnections");
         var marker = parsingName.LastIndexOf("::{", StringComparison.Ordinal);
         if (marker < 0) return null;
         var classId = parsingName[(marker + 2)..];
@@ -194,6 +230,8 @@ sealed partial class FylrWindow
             worker.Start();
         }
         WindowsNamespaceResult? result;
+        List<(string Name, string Status, string Device)>? details = null;
+        if (path == NetworkConnectionsFolder) details = await Task.Run(ReadConnectionDetails).ConfigureAwait(false);
         try { result = await work.ConfigureAwait(false); }
         catch (Exception) { result = null; }
         if (Dispatcher.HasShutdownStarted) return;
@@ -203,12 +241,61 @@ sealed partial class FylrWindow
                 windowsLocationLoads.Remove(path);
             if (windowsLocationRequest != request) return;
             windowsLocationParent = result?.ParentParsingName;
-            windowsLocationContent.Content = WindowsItemList(path, result);
+            windowsLocationContent.Content = WindowsItemList(path, result, details);
             QueueBrowserScrollRestore();
         });
     }
 
-    FrameworkElement WindowsItemList(string path, WindowsNamespaceResult? result)
+    // Status and device name for each connection, read from the same columns Windows shows in Network Connections.
+    static List<(string Name, string Status, string Device)> ReadConnectionDetails()
+    {
+        var result = new List<(string, string, string)>();
+        var done = new ManualResetEventSlim();
+        var worker = new Thread(() =>
+        {
+            object? shell = null, folder = null, items = null;
+            try
+            {
+                shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!);
+                folder = ((dynamic)shell!).NameSpace(NetworkConnectionsFolder);
+                if (folder == null) return;
+                items = ((dynamic)folder).Items();
+                foreach (var entry in (System.Collections.IEnumerable)items)
+                {
+                    try
+                    {
+                        string name = ((dynamic)entry).Name;
+                        string status = ((dynamic)folder).GetDetailsOf(entry, 1) ?? "", device = ((dynamic)folder).GetDetailsOf(entry, 2) ?? "";
+                        result.Add((name, status, device));
+                    }
+                    finally { Marshal.ReleaseComObject(entry); }
+                }
+            }
+            catch (Exception error) when (error is COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException or InvalidCastException) { }
+            finally
+            {
+                foreach (var value in new[] { items, folder, shell }) if (value != null) Marshal.ReleaseComObject(value);
+                done.Set();
+            }
+        }) { IsBackground = true, Name = "Fylr connection details" };
+        worker.SetApartmentState(ApartmentState.STA);
+        worker.Start();
+        done.Wait(5000);
+        return result;
+    }
+
+    static string ConnectionGlyph(string name, string device)
+    {
+        var text = name + " " + device;
+        if (text.Contains("Bluetooth", StringComparison.OrdinalIgnoreCase)) return "";
+        if (text.Contains("Wi-Fi", StringComparison.OrdinalIgnoreCase) || text.Contains("Wireless", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("WLAN", StringComparison.OrdinalIgnoreCase) || text.Contains("802.11")) return "";
+        if (text.Contains("vEthernet", StringComparison.OrdinalIgnoreCase) || text.Contains("Virtual", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("VPN", StringComparison.OrdinalIgnoreCase)) return "";
+        return "";
+    }
+
+    FrameworkElement WindowsItemList(string path, WindowsNamespaceResult? result, List<(string Name, string Status, string Device)>? details = null)
     {
         var view = new DockPanel { Margin = new Thickness(29, 0, 30, 18) };
         var tools = Horizontal();
@@ -235,7 +322,17 @@ sealed partial class FylrWindow
             }
             return view;
         }
-        var rows = result.Items.Select(item => new WindowsLocationRow(item, item.IsFolder ? "\uE8B7" : "\uE7C3")).ToArray();
+        static string Plain(string value) => value.Replace("\u200E", "").Replace("\u200F", "").Trim();
+        var rows = result.Items.Select((item, index) =>
+        {
+            if (details != null && index < details.Count && Plain(details[index].Name) == Plain(item.Name))
+            {
+                var info = details[index];
+                return new WindowsLocationRow(item, ConnectionGlyph(item.Name, info.Device),
+                    string.Join("  \u00B7  ", new[] { info.Status, info.Device }.Where(part => part.Length > 0)));
+            }
+            return new WindowsLocationRow(item, item.IsFolder ? "\uE8B7" : "\uE7C3");
+        }).ToArray();
         var list = new ListBox
         {
             ItemsSource = rows,
@@ -336,7 +433,7 @@ sealed partial class FylrWindow
         windowsLocationContent.Content = null;
     }
 
-    sealed record WindowsLocationRow(WindowsNamespaceItem Item, string Glyph)
+    sealed record WindowsLocationRow(WindowsNamespaceItem Item, string Glyph, string Detail = "")
     {
         public string Name => Item.Name;
     }

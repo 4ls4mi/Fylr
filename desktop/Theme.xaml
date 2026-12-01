@@ -84,8 +84,19 @@
         <DockPanel Margin="9,6">
             <TextBlock Text="{Binding Glyph}" FontFamily="Segoe MDL2 Assets" FontSize="15" Effect="{x:Null}"
                        Foreground="{DynamicResource FylrThemeMenuAccent}" VerticalAlignment="Center" Margin="0,0,11,0" DockPanel.Dock="Left"/>
-            <TextBlock Text="{Binding Name}" Foreground="{DynamicResource FylrThemeText}"
-                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock Text="{Binding Name}" Foreground="{DynamicResource FylrThemeText}" TextTrimming="CharacterEllipsis"/>
+                <TextBlock Text="{Binding Detail}" Foreground="{DynamicResource FylrThemeText}" Opacity=".62" FontSize="11.5"
+                           TextTrimming="CharacterEllipsis" Margin="0,2,0,0">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Style.Triggers>
+                                <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </StackPanel>
         </DockPanel>
     </DataTemplate>
     <Style x:Key="FylrWindowsLocationRow" TargetType="ListBoxItem">
