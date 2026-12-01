@@ -20,7 +20,7 @@ sealed partial class FylrWindow
         "MICROSOFT.TEXTTOSPEECH" => BuildWindowsSpeechApplet(),
         "MICROSOFT.INDEXINGOPTIONS" => BuildWindowsIndexingApplet(),
         "MICROSOFT.PENANDTOUCH" or "MICROSOFT.TABLETPCSETTINGS" => BuildPenAndTouchApplet(),
-        _ => null
+        _ => BuildWindowsToolApplet(canonical)
     };
 
     const uint GetKeyboardCues = 0x100A, SetKeyboardCues = 0x100B;
