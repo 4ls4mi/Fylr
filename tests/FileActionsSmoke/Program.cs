@@ -117,6 +117,80 @@ static class Program
             Until(() => File.Exists(copied), "undo did not restore the deleted file");
             Check(File.ReadAllText(copied) == "one", "undo of a delete restores the file with its contents");
 
+            // Fylr's own copy engine: conflicts, folders, speed and permanent delete.
+            var asm = Assembly.Load("Fylr.Desktop");
+            var engine = asm.GetType("Fylr.FileTransferEngine", true)!;
+            var hostType = asm.GetType("Fylr.TransferHost", true)!;
+            var requestType = asm.GetType("Fylr.TransferRequest", true)!;
+            var kindType = asm.GetType("Fylr.TransferKind", true)!;
+            var answerType = asm.GetType("Fylr.ConflictAnswer", true)!;
+            var choiceType = asm.GetType("Fylr.ConflictChoice", true)!;
+            object Host(string choice)
+            {
+                var h = Activator.CreateInstance(hostType)!;
+                var answer = Activator.CreateInstance(answerType, Enum.Parse(choiceType, choice), true)!;
+                var conflictField = hostType.GetField("Conflict")!;
+                var delegateType = conflictField.FieldType;
+                var parameter = System.Linq.Expressions.Expression.Parameter(delegateType.GetGenericArguments()[0]);
+                var lambda = System.Linq.Expressions.Expression.Lambda(delegateType, System.Linq.Expressions.Expression.Constant(answer), parameter).Compile();
+                conflictField.SetValue(h, lambda);
+                return h;
+            }
+            object Run(object h, string kind, string dest, params string[] sources)
+            {
+                var list = Array.CreateInstance(requestType, sources.Length);
+                for (var i = 0; i < sources.Length; i++) list.SetValue(Activator.CreateInstance(requestType, sources[i], null), i);
+                return engine.GetMethod("Transfer", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!
+                    .Invoke(null, [h, list, dest, Enum.Parse(kindType, kind)])!;
+            }
+            bool Completed(object outcome) => (bool)outcome.GetType().GetProperty("Completed")!.GetValue(outcome)!;
+            var big = Path.Combine(root, "enginesrc");
+            Directory.CreateDirectory(Path.Combine(big, "sub", "deep"));
+            for (var i = 0; i < 1500; i++) File.WriteAllText(Path.Combine(big, "sub", $"f{i}.txt"), "x" + i);
+            File.WriteAllText(Path.Combine(big, "sub", "deep", "same.txt"), "new");
+            File.WriteAllBytes(Path.Combine(big, "large.bin"), new byte[60_000_000]);
+            var dest = Path.Combine(root, "enginedst");
+            Directory.CreateDirectory(Path.Combine(dest, "enginesrc", "sub", "deep"));
+            File.WriteAllText(Path.Combine(dest, "enginesrc", "sub", "deep", "same.txt"), "old");
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            Check(Completed(Run(Host("Replace"), "Copy", dest, big)), "engine copies a folder tree and finishes");
+            Console.WriteLine($"  engine copied 1,500 small files and 60 MB in {timer.ElapsedMilliseconds} ms");
+            Check(File.ReadAllText(Path.Combine(dest, "enginesrc", "sub", "deep", "same.txt")) == "new", "Replace overwrites the existing file");
+            Check(File.Exists(Path.Combine(dest, "enginesrc", "sub", "f1499.txt")) && new FileInfo(Path.Combine(dest, "enginesrc", "large.bin")).Length == 60_000_000, "every file arrived intact");
+            File.WriteAllText(Path.Combine(big, "sub", "deep", "same.txt"), "third");
+            Run(Host("KeepBoth"), "Copy", dest, big);
+            Check(File.ReadAllText(Path.Combine(dest, "enginesrc", "sub", "deep", "same (2).txt")) == "third" && File.ReadAllText(Path.Combine(dest, "enginesrc", "sub", "deep", "same.txt")) == "new", "Keep both adds a numbered copy");
+            File.WriteAllText(Path.Combine(big, "sub", "deep", "same.txt"), "fourth");
+            Run(Host("Skip"), "Copy", dest, big);
+            Check(File.ReadAllText(Path.Combine(dest, "enginesrc", "sub", "deep", "same.txt")) == "new", "Skip leaves the existing file");
+            var moved = Path.Combine(root, "enginemove");
+            Directory.CreateDirectory(moved);
+            timer.Restart();
+            Check(Completed(Run(Host("Replace"), "Move", moved, big)) && !Directory.Exists(big) && File.Exists(Path.Combine(moved, "enginesrc", "large.bin")), "move on one drive relocates the whole folder");
+            Console.WriteLine($"  engine moved the folder in {timer.ElapsedMilliseconds} ms");
+            var removeMethod = engine.GetMethod("Delete", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+            removeMethod.Invoke(null, [Activator.CreateInstance(hostType), new[] { Path.Combine(moved, "enginesrc") }]);
+            Check(!Directory.Exists(Path.Combine(moved, "enginesrc")), "permanent delete removes the folder");
+
+            // A slow copy opens Fylr's own progress window, then closes it and selects the result.
+            var slowSource = Path.Combine(root, "slow"); Directory.CreateDirectory(slowSource);
+            for (var i = 0; i < 4000; i++) File.WriteAllText(Path.Combine(slowSource, "slow" + i + ".txt"), new string((char)97, 2000));
+            var slowTarget = Path.Combine(root, "slowdst"); Directory.CreateDirectory(slowTarget);
+            Call(window, "Navigate", slowTarget);
+            Pump(500);
+            Call(window, "Transfer", new[] { slowSource }, slowTarget, false, false, null);
+            var seen = false;
+            var title = "";
+            var until = DateTime.UtcNow.AddSeconds(30);
+            while (DateTime.UtcNow < until && !(Directory.Exists(Path.Combine(slowTarget, "slow")) && Directory.GetFiles(Path.Combine(slowTarget, "slow")).Length == 4000 && !seen == false && Application.Current.Windows.OfType<Window>().Count(w => w.Title.StartsWith("Copying")) == 0))
+            {
+                Pump(100);
+                var progress = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.Title.StartsWith("Copying"));
+                if (progress != null) { seen = true; title = progress.Title; }
+            }
+            Check(seen, "the progress window opened for a slow copy (" + title + ")");
+            Check(Application.Current.Windows.OfType<Window>().All(w => !w.Title.StartsWith("Copying")), "the progress window closed afterwards");
+
             // Nothing left to undo past the start of this test's own history is fine; the history is bounded.
             Console.WriteLine("PASS: file action checks completed.");
             return 0;

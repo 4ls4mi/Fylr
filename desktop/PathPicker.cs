@@ -126,12 +126,13 @@ sealed partial class FylrWindow
         var pathView = new ScrollViewer
         {
             Content = pathCrumbs, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalAlignment = VerticalAlignment.Center,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalAlignment = VerticalAlignment.Center,
             Background = Brushes.Transparent
         };
         var pathHost = new Grid { Background = Brushes.Transparent, ClipToBounds = true, VerticalAlignment = VerticalAlignment.Center };
         pathHost.ToolTip = "Click a path segment to navigate. Click empty space in the path bar to type a path.";
         AutomationProperties.SetHelpText(pathHost, "Click a path segment to navigate. Click empty space in the path bar to edit the path.");
+        WheelScrollsSideways(pathView);
         pathHost.Children.Add(pathView);
         pathHost.Children.Add(path);
         Button? locationMenuButton = null;
@@ -423,9 +424,10 @@ sealed partial class FylrWindow
         places.Children.Add(BuildPickerFolderTree(false, destination => _ = Browse(destination), navigationLifetime.Token));
         var placesScroll = new ScrollViewer
         {
-            Content = places, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto
+            Content = places, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden
         };
+        WheelScrollsSideways(placesScroll, always: false);
         AutomationProperties.SetName(placesScroll, "Quick access, favourites, recent folders, and partitions");
         At(pickerBody, placesScroll, 0, 0);
         At(pickerBody, new Border { Background = Edge }, 0, 1);

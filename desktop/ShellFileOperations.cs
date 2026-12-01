@@ -73,7 +73,7 @@ internal static class ShellFileOperations
     }
 
     internal static Task<ShellOutcome<RecycledItem>> RecycleAsync(IntPtr owner, IReadOnlyList<string> paths) =>
-        OnStaThread(() => Run(owner, AllowUndo | RecycleOnDelete | NoConfirmation | NoErrorUi, sink => sink.Recycled, operation =>
+        OnStaThread(() => Run(owner, AllowUndo | RecycleOnDelete | NoConfirmation | NoErrorUi | 0x0004, sink => sink.Recycled, operation =>
         {
             var items = new List<IntPtr>();
             try

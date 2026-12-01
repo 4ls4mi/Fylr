@@ -58,6 +58,9 @@ sealed partial class FylrWindow
         finally { cancellation.Dispose(); }
     }
 
+    static string ListingSignature(ListingResult listing) =>
+        listing.Error + "\n" + string.Join("\n", listing.Entries.Select(entry => $"{entry.Path}|{entry.Bytes}|{entry.Modified.Ticks}|{entry.Folder}"));
+
     void InvalidateBrowserListing()
     {
         listingCancellation?.Cancel();

@@ -391,7 +391,9 @@ sealed partial class FylrWindow
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { }
     }
 
-    void Refresh()
+    // hard: F5 and explicit refreshes reload every icon and thumbnail. After a file action only the listing is
+    // re-read, so the items that did not change stay on screen instead of flashing as they reload.
+    void Refresh(bool hard = true)
     {
         if (WindowsLocationPath(Location) != null)
         {
@@ -405,14 +407,17 @@ sealed partial class FylrWindow
             RenderContent();
             return;
         }
-        ResetFolderMetrics();
+        if (hard) ResetFolderMetrics();
         RefreshContentsListing();
-        thumbnails.Clear();
-        glimpses.Clear();
-        folderIcons.Clear();
-        systemIcons.Clear();
+        if (hard)
+        {
+            thumbnails.Clear();
+            glimpses.Clear();
+            folderIcons.Clear();
+            systemIcons.Clear();
+        }
         InvalidateBrowserListing();
-        RefreshDrives();
+        if (hard) RefreshDrives();
         RenderAll();
         if (Location == Search) { _ = Match(); ScheduleIndexRefresh(); }
     }

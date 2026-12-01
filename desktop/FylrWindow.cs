@@ -6,6 +6,8 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -421,16 +423,24 @@ sealed partial class FylrWindow : Window
         search.TextChanged += (_, _) => { queryTimer.Stop(); queryTimer.Start(); };
         queryTimer.Tick += (_, _) => { queryTimer.Stop(); ChangeQuery(); };
         toastTimer.Tick += (_, _) => { toastTimer.Stop(); status.Text = defaultStatus; };
-        refreshTimer.Tick += (_, _) =>
+        refreshTimer.Tick += async (_, _) =>
         {
             refreshTimer.Stop();
             if (!fileChangePending) return;
             fileChangePending = false;
-            if (Location != Search)
+            if (Location == Search) return;
+            // Programs touch files in the folder all the time (a launched app, Defender, SmartScreen, a download in progress).
+            // Re-read the folder off the UI thread and redraw only when what the listing shows has really changed.
+            var shown = readyListing;
+            var request = requestedListing;
+            if (shown != null && request != null && WindowsLocationPath(Location) == null)
             {
-                InvalidateBrowserListing();
-                RenderContent();
+                var fresh = await Task.Run(() => ReadListing(request, CancellationToken.None));
+                if (shuttingDown || !ReferenceEquals(requestedListing, request) || fileChangePending) return;
+                if (ListingSignature(fresh) == ListingSignature(shown)) return;
             }
+            InvalidateBrowserListing();
+            RenderContent();
         };
         StateChanged += (_, _) => RenderTabs();
         InitializeUpdateNotifications();
@@ -490,6 +500,16 @@ sealed partial class FylrWindow : Window
 
     static bool IsFolderOrPage(string path) => path is Home or Favorites or Recent or Tags or Network or Settings ||
         WindowsLocationPath(path) != null || Directory.Exists(path);
+
+    // The scroll bars are hidden, so the wheel does the scrolling: Shift+wheel goes sideways, and a strip that only
+    // scrolls sideways (the path bar) follows the plain wheel.
+    static void WheelScrollsSideways(ScrollViewer viewer, bool always = true) =>
+        viewer.PreviewMouseWheel += (_, e) =>
+        {
+            if (!((always && viewer.ScrollableHeight <= 0) || Keyboard.Modifiers == ModifierKeys.Shift)) return;
+            viewer.ScrollToHorizontalOffset(viewer.HorizontalOffset - e.Delta);
+            e.Handled = true;
+        };
 
     static Thickness Box(double x, double y) => new(x, y, x, y);
     static TextBlock Text(string value, double size = 13, Brush? color = null, FontWeight? weight = null)
@@ -588,7 +608,7 @@ sealed partial class FylrWindow : Window
         navigation.Children.Add(IconButton("\uE72B", "Back (Alt+Left)", () => History(false)));
         navigation.Children.Add(IconButton("\uE72A", "Forward (Alt+Right)", () => History(true)));
         navigation.Children.Add(IconButton("\uE74A", "Up one folder (Alt+Up)", GoUp));
-        navigation.Children.Add(IconButton("\uE72C", "Refresh (F5)", Refresh));
+        navigation.Children.Add(IconButton("\uE72C", "Refresh (F5)", () => Refresh()));
         navigation.Children.Add(IconButton("\uE80F", "Home", () => Navigate(Home)));
         At(tools, navigation, 0, 0);
         At(tools, BuildAddressBar(), 0, 1);
@@ -662,7 +682,8 @@ sealed partial class FylrWindow : Window
         Grid.SetColumnSpan(toolbar, 2);
         At(workspace, toolbar, 1, 0);
 
-        var navScroll = new ScrollViewer { Content = sidebar, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        var navScroll = new ScrollViewer { Content = sidebar, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden };
+        WheelScrollsSideways(navScroll, always: false);
         var navSurface = FrameSurface(navScroll, "#19172A", "#22141025", 0, new Thickness(8, 16, 9, 10));
         navSurface.SetResourceReference(Border.BackgroundProperty, "FylrSidebarSurface");
         navSurface.SetResourceReference(Border.BorderBrushProperty, "FylrSidebarEdge");
@@ -775,12 +796,13 @@ sealed partial class FylrWindow : Window
         addressBreadcrumbView = new ScrollViewer
         {
             Content = addressCrumbs, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalAlignment = VerticalAlignment.Center,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalAlignment = VerticalAlignment.Center,
             Background = Brushes.Transparent
         };
         AutomationProperties.SetName(addressBreadcrumbView, "Clickable folder path");
         AutomationProperties.SetHelpText(addressBreadcrumbView, "Click a path segment to navigate. Click empty space in the path bar to type a path.");
         addressBreadcrumbView.ToolTip = "Click a folder segment to navigate. Click empty space in the path bar to type a path.";
+        WheelScrollsSideways(addressBreadcrumbView);
         addressHost.Children.Add(addressBreadcrumbView);
         addressHost.PreviewMouseLeftButtonDown += (_, e) =>
         {
@@ -919,6 +941,8 @@ sealed partial class FylrWindow : Window
             tabSurface.Width = 148;
             tabSurface.Height = 34;
             tabSurface.Margin = new Thickness(0, 0, 5, 0);
+            tabSurface.Background ??= Clear;
+            ConfigureTabDrop(tabSurface, index);
             tabsBar.Children.Add(tabSurface);
         }
         var tabScroll = new ScrollViewer
@@ -1129,6 +1153,8 @@ sealed partial class FylrWindow : Window
         if (selected) activeSidebarLink = destination;
         SetActive(selected);
         if (!destination.StartsWith('@')) button.ContextMenu = ItemMenu(destination);
+        if (destination.Length >= 2 && destination[1] == ':') ConfigureDrop(button, () => Directory.Exists(destination) ? destination : null);
+        else if (destination.Equals(WindowsLocationPrefix + "shell:RecycleBinFolder", StringComparison.OrdinalIgnoreCase)) ConfigureRecycleDrop(button);
         if (destination.StartsWith("@work:", StringComparison.Ordinal))
         {
             button.ContextMenu = AcrylicMenu();

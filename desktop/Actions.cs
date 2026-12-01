@@ -7,6 +7,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Threading.Tasks;
+using System.Windows.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -555,6 +556,55 @@ sealed partial class FylrWindow
         };
     }
 
+    // Dragging files onto the Recycle Bin in the left panel recycles them, as in File Explorer.
+    void ConfigureRecycleDrop(UIElement target)
+    {
+        target.AllowDrop = true;
+        target.DragOver += (_, args) =>
+        {
+            if (args.Data.GetData(DataFormats.FileDrop) is not string[] { Length: > 0 }) return;
+            args.Effects = args.AllowedEffects.HasFlag(DragDropEffects.Move) ? DragDropEffects.Move : DragDropEffects.None;
+            args.Handled = true;
+        };
+        target.Drop += (_, args) =>
+        {
+            if (args.Data.GetData(DataFormats.FileDrop) is not string[] { Length: > 0 } paths) return;
+            args.Handled = true;
+            Remove(paths, true);
+        };
+    }
+
+    DispatcherTimer? tabHoverTimer;
+    int tabHoverIndex = -1;
+
+    // Hold files over a tab to open it, then drop them in its folder; dropping on the tab itself moves or copies them there.
+    void ConfigureTabDrop(UIElement target, int index)
+    {
+        void Hover(object sender, DragEventArgs args)
+        {
+            if (index == currentTab || args.Data.GetData(DataFormats.FileDrop) is not string[] { Length: > 0 }) return;
+            if (tabHoverIndex == index && tabHoverTimer?.IsEnabled == true) return;
+            tabHoverTimer?.Stop();
+            tabHoverIndex = index;
+            tabHoverTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(600), DispatcherPriority.Normal, (timer, _) =>
+            {
+                ((DispatcherTimer)timer!).Stop();
+                tabHoverIndex = -1;
+                if (index < tabs.Count && index != currentTab) SwitchTab(index);
+            }, Dispatcher);
+            tabHoverTimer.Start();
+        }
+        target.DragEnter += Hover;
+        target.DragOver += Hover;
+        target.DragLeave += (_, _) =>
+        {
+            if (tabHoverIndex != index) return;
+            tabHoverTimer?.Stop();
+            tabHoverIndex = -1;
+        };
+        ConfigureDrop(target, () => index < tabs.Count && Directory.Exists(tabs[index].Location) ? tabs[index].Location : null);
+    }
+
     void Paste(string target, Action? completed = null)
     {
         if (!Directory.Exists(target)) { PlayFeedback(FeedbackCue.Error); Notify("Open a destination folder first."); return; }
@@ -611,7 +661,7 @@ sealed partial class FylrWindow
             return;
         }
         var finished = new List<TransferredItem>();
-        RunFileAction(move ? "Move complete." : "Copy complete.", () =>
+        RunFileActionAsync(move ? "Move complete." : "Copy complete.", async () =>
         {
             var requests = new List<TransferRequest>();
             foreach (var raw in sources)
@@ -623,13 +673,12 @@ sealed partial class FylrWindow
                 // Pasting a copy into its own folder makes "name - Copy", as Explorer does, without asking.
                 requests.Add(new TransferRequest(source, sameFolder && !move ? ShellFileOperations.CopyName(destination, name, Directory.Exists(source)) : null));
             }
-            var owner = Dispatcher.Invoke(() => new WindowInteropHelper(BrowserOwner).Handle);
-            var outcome = ShellFileOperations.TransferAsync(owner, requests, destination, move ? TransferKind.Move : TransferKind.Copy).GetAwaiter().GetResult();
+            var outcome = await TransferInWindow(requests, destination, move ? TransferKind.Move : TransferKind.Copy);
             finished.AddRange(outcome.Items);
-            if (move) Dispatcher.Invoke(() => { foreach (var item in outcome.Items) Remap(item.Source, item.Target); });
+            if (move) foreach (var item in outcome.Items) Remap(item.Source, item.Target);
             if (outcome.Aborted) throw new OperationCanceledException(move ? "Move canceled." : "Copy canceled.");
-            if (!outcome.Completed) throw new IOException("Windows could not " + (move ? "move" : "copy") + " every item.");
-            if (clearClipboard) Dispatcher.Invoke(() =>
+            if (!outcome.Completed) throw new IOException("Fylr could not " + (move ? "move" : "copy") + " every item.");
+            if (clearClipboard)
             {
                 if (FileClipboard.Paths.SequenceEqual(sources, StringComparer.OrdinalIgnoreCase)) FileClipboard = ([], false);
                 try
@@ -638,10 +687,10 @@ sealed partial class FylrWindow
                         Clipboard.Clear();
                 }
                 catch (ExternalException) { }
-            });
+            }
         }, FeedbackCue.Paste, () =>
         {
-            // Partial results count too: whatever Windows finished before an error or a cancel can be undone.
+            // Partial results count too: whatever finished before an error or a cancel can be undone.
             RecordTransfer(finished, destination, move);
             Reveal(finished.Select(item => item.Target));
             completed?.Invoke();
@@ -664,7 +713,7 @@ sealed partial class FylrWindow
                     foreach (var group in items.GroupBy(item => Path.GetDirectoryName(item.Source)!, StringComparer.OrdinalIgnoreCase))
                     {
                         var back = group.Select(item => new TransferRequest(item.Target, Path.GetFileName(item.Source))).ToList();
-                        var outcome = await ShellFileOperations.TransferAsync(ShellOwner(), back, group.Key, TransferKind.Move);
+                        var outcome = await TransferInWindow(back, group.Key, TransferKind.Move);
                         foreach (var item in outcome.Items) Remap(item.Source, item.Target);
                         allMoved &= outcome.Completed;
                     }
@@ -672,7 +721,7 @@ sealed partial class FylrWindow
                 },
                 async () =>
                 {
-                    var outcome = await ShellFileOperations.TransferAsync(ShellOwner(), repeat, destination, TransferKind.Move);
+                    var outcome = await TransferInWindow(repeat, destination, TransferKind.Move);
                     foreach (var item in outcome.Items) Remap(item.Source, item.Target);
                     return outcome.Completed;
                 });
@@ -683,7 +732,7 @@ sealed partial class FylrWindow
         var copies = items.Where(item => !item.Replaced).Select(item => item.Target).ToList();
         if (copies.Count == 0) return;
         UndoHistory.Record(label, () => RecyclePathsAsync(copies),
-            async () => (await ShellFileOperations.TransferAsync(ShellOwner(), repeat, destination, TransferKind.Copy)).Completed);
+            async () => (await TransferInWindow(repeat, destination, TransferKind.Copy)).Completed);
     }
 
     IntPtr ShellOwner() => new WindowInteropHelper(BrowserOwner).Handle;
@@ -692,7 +741,7 @@ sealed partial class FylrWindow
     {
         var existing = paths.Where(path => File.Exists(path) || Directory.Exists(path)).ToList();
         if (existing.Count == 0) return false;
-        return (await ShellFileOperations.RecycleAsync(ShellOwner(), existing)).Completed;
+        return (await RecycleInWindow(existing)).Completed;
     }
 
     static string UniqueTarget(string destination, string name, bool folder)
@@ -719,25 +768,35 @@ sealed partial class FylrWindow
         if (!recycle && !ConfirmAction("Delete permanently", $"Delete {phrase} permanently?",
             "Permanent deletion bypasses the Recycle Bin.", "Delete", "\uEA39", destructive: true, primaryIsDefault: true)) return;
         var recycled = new List<RecycledItem>();
-        RunFileAction(recycle ? "Moved to Trash." : "Deleted permanently.", () =>
+        // Removable and network drives have no Recycle Bin; File Explorer offers to delete permanently instead.
+        if (recycle && paths.Any(p => { try { return new DriveInfo(Path.GetPathRoot(p)!).DriveType != DriveType.Fixed; } catch (ArgumentException) { return true; } }))
+        {
+            if (!ConfirmAction("Delete permanently", $"{phrase} can’t be moved to the Recycle Bin.",
+                "It is on a drive without a Recycle Bin, so deleting it is permanent.", "Delete", "", destructive: true, primaryIsDefault: true)) return;
+            recycle = false;
+        }
+        RunFileActionAsync(recycle ? "Moved to Trash." : "Deleted permanently.", async () =>
         {
             if (recycle)
             {
-                if (paths.Any(p => new DriveInfo(Path.GetPathRoot(p)!).DriveType != DriveType.Fixed))
-                    throw new IOException("This drive does not support moving items to Trash.");
-                var owner = Dispatcher.Invoke(ShellOwner);
-                var outcome = ShellFileOperations.RecycleAsync(owner, paths).GetAwaiter().GetResult();
+                var outcome = await RecycleInWindow(paths);
                 recycled.AddRange(outcome.Items);
+                if (outcome.Aborted) throw new OperationCanceledException("Delete canceled.");
                 if (!outcome.Completed) throw new IOException("Windows could not move the selected items to Trash.");
             }
-            else foreach (var path in paths) DeleteItem(path);
+            else
+            {
+                var outcome = await DeleteInWindow(paths);
+                if (outcome.Aborted) throw new OperationCanceledException("Delete canceled.");
+                if (!outcome.Completed) throw new IOException("Fylr could not delete every selected item.");
+            }
         }, recycle ? FeedbackCue.Trash : FeedbackCue.Delete, () =>
         {
             // Permanent deletion cannot be undone, as in File Explorer.
             if (recycled.Count > 0)
                 UndoHistory.Record(recycled.Count == 1 ? "delete" : "delete of " + recycled.Count + " items",
                     async () => await ShellFileOperations.RestoreAsync(recycled.Select(item => item.RecycledPath).ToList()),
-                    async () => (await ShellFileOperations.RecycleAsync(ShellOwner(), recycled.Select(item => item.Original).Where(path => File.Exists(path) || Directory.Exists(path)).ToList())).Completed);
+                    async () => (await RecycleInWindow(recycled.Select(item => item.Original).Where(path => File.Exists(path) || Directory.Exists(path)).ToList())).Completed);
             completed?.Invoke();
         });
     }
@@ -765,6 +824,16 @@ sealed partial class FylrWindow
 
     static bool IsTar(string path) => path.EndsWith(".tar", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase);
 
+    // Shows the folder that now holds a new item (an extracted folder, a new archive) and selects it.
+    void RevealResult(string path)
+    {
+        if (!File.Exists(path) && !Directory.Exists(path)) return;
+        var parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(path));
+        if (parent == null) return;
+        if (!string.Equals(Path.TrimEndingDirectorySeparator(Location), parent, StringComparison.OrdinalIgnoreCase)) Navigate(parent);
+        Reveal([path]);
+    }
+
     void Extract(string path)
     {
         var target = PickFolder("Choose where to extract the archive", Path.GetDirectoryName(path));
@@ -786,7 +855,7 @@ sealed partial class FylrWindow
                     System.Formats.Tar.TarFile.ExtractToDirectory(gzip, target, false);
                 }
             }
-        });
+        }, FeedbackCue.Done, () => RevealResult(target));
     }
 
     void Compress(string path)
@@ -817,7 +886,7 @@ sealed partial class FylrWindow
                 try { File.Delete(pending); }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
             }
-        });
+        }, FeedbackCue.Done, () => RevealResult(target));
     }
 
     static void CompressFolder(string path, string archive, string name)
@@ -1021,7 +1090,10 @@ sealed partial class FylrWindow
         ShellExecute(path, "print");
     }
 
-    async void RunFileAction(string done, Action action, FeedbackCue cue = FeedbackCue.Done, Action? completed = null)
+    void RunFileAction(string done, Action action, FeedbackCue cue = FeedbackCue.Done, Action? completed = null) =>
+        RunFileActionAsync(done, () => Task.Run(action), cue, completed);
+
+    async void RunFileActionAsync(string done, Func<Task> action, FeedbackCue cue = FeedbackCue.Done, Action? completed = null)
     {
         Notify("Working…");
         var operations = browserSession?.FileActions ?? fileActions;
@@ -1029,23 +1101,23 @@ sealed partial class FylrWindow
         await operations.WaitAsync();
         try
         {
-            await Task.Run(action);
+            await action();
             await Dispatcher.InvokeAsync(() =>
             {
                 if (!shuttingDown || browserSession?.IndexHost != null) ScheduleIndexRefresh();
                 if (shuttingDown) return;
-                Refresh();
+                Refresh(false);
                 completed?.Invoke();
                 PlayFeedback(cue);
                 Notify(done);
             });
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or OperationCanceledException)
+        catch (Exception error) when (error is not (OutOfMemoryException or StackOverflowException))
         {
             await Dispatcher.InvokeAsync(() =>
             {
                 if (shuttingDown) return;
-                Refresh();
+                Refresh(false);
                 completed?.Invoke();
                 PlayFeedback(FeedbackCue.Error);
                 Notify(error.Message);
