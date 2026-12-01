@@ -30,7 +30,7 @@ function Capture-Tiles([string] $Folder, [string] $ImagePath) {
     $start.FileName = $AppPath
     $start.UseShellExecute = $false
     $start.WorkingDirectory = $temp
-    $start.Arguments = '--screenshot "{0}" "{1}" --view Tiles --offscreen --capture-info' -f $ImagePath, $Folder
+    $start.Arguments = '--screenshot "{0}" "{1}" --view "Large icons" --offscreen --capture-info' -f $ImagePath, $Folder
     $process = [Diagnostics.Process]::Start($start)
     try {
         if (!$process.WaitForExit(60000)) {
@@ -96,7 +96,7 @@ try {
     $currentCapture = $baseline
     Capture-Tiles $folder $baseline
     $before = @(Get-MarkerCenters $baseline)
-    if ($before.Count -ne 4) { throw "Expected 4 full-size custom folder faces in Tiles, saw $($before.Count)." }
+    if ($before.Count -ne 4) { throw "Expected 4 full-size custom folder faces in Large icons, saw $($before.Count)." }
 
     # Deliberately omit the optional Windows system/read-only attributes.
     $resourceName = "Caf$([char]0xE9), games.ico"
