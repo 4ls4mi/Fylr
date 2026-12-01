@@ -37,8 +37,10 @@ namespace Fylr
                 VerifyOwnership(user, ZipClass, launcher);
                 VerifyOwnership(user, LibraryClass, launcher);
 
-                RegisterType(user, launcher, ZipClass, ZipOpenWith, ZipProgId, "ZIP archive", ZipCommand(launcher));
-                RegisterType(user, launcher, LibraryClass, LibraryOpenWith, LibraryProgId, "Windows library", AssociatedCommand(launcher));
+                RegisterType(user, launcher, ZipClass, ZipOpenWith, ZipProgId, "ZIP archive", ZipCommand(launcher),
+                    ZipIconLocation());
+                RegisterType(user, launcher, LibraryClass, LibraryOpenWith, LibraryProgId, "Windows library", AssociatedCommand(launcher),
+                    Quote(launcher) + ",0");
                 using (var capabilities = user.CreateSubKey(Capabilities))
                 {
                     capabilities.SetValue(LauncherValue, launcher);
@@ -57,13 +59,13 @@ namespace Fylr
         }
 
         static void RegisterType(RegistryKey user, string launcher, string classKey, string openWithPath,
-            string progId, string displayName, string openCommand)
+            string progId, string displayName, string openCommand, string iconLocation)
         {
             using (var type = user.CreateSubKey(classKey))
             {
                 type.SetValue(LauncherValue, launcher);
                 type.SetValue("", displayName);
-                using (var icon = type.CreateSubKey("DefaultIcon")) icon.SetValue("", Quote(launcher) + ",0");
+                using (var icon = type.CreateSubKey("DefaultIcon")) icon.SetValue("", iconLocation);
                 using (var command = type.CreateSubKey(OpenCommand)) command.SetValue("", openCommand);
             }
             using (var openWith = user.CreateSubKey(openWithPath))
@@ -166,6 +168,12 @@ namespace Fylr
         {
             using (var key = user.OpenSubKey(path))
                 return key != null && Same(key.GetValue(LauncherValue) ?? "", launcher);
+        }
+
+        // ZIP files keep the familiar Windows compressed-folder icon instead of the Fylr app icon.
+        static string ZipIconLocation()
+        {
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "zipfldr.dll") + ",0";
         }
 
         static string Quote(string value) { return "\"" + value + "\""; }

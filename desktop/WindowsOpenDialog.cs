@@ -12,7 +12,8 @@ namespace Fylr;
 sealed record FileDialogInspection(WindowsOpenDialog? Dialog, string Reason);
 
 sealed record WindowsOpenDialog(IntPtr Handle, uint Thread, uint Process, IntPtr OpenButton, int[] RuntimeId,
-    string? InitialDirectory, string[] Extensions, bool AllowMultiple, string OriginalName, string ActionLabel)
+    string? InitialDirectory, string[] Extensions, bool AllowMultiple, string OriginalName, string ActionLabel,
+    bool FolderOnly = false)
 {
     const uint CommandMessage = 0x0111;
     const uint SetTextMessage = 0x000C;
@@ -84,7 +85,8 @@ sealed record WindowsOpenDialog(IntPtr Handle, uint Thread, uint Process, IntPtr
             if (parts.Button == IntPtr.Zero || parts.Cancel == IntPtr.Zero)
                 return new(null, "The standard file-dialog actions are unavailable; child controls: " + DescribeNativeChildren(window));
             // This bridge handles native file choosers, not arbitrary dialogs with an OK button.
-            // Folder-only pickers and custom application pickers remain with their original app.
+            // Folder pickers built on the standard Windows dialog are bridged too; custom
+            // application pickers without a shell view remain with their original app.
             if (!parts.HasShellView)
                 return new(null, "This window does not expose a standard Windows file view; child controls: " + DescribeNativeChildren(window));
             if (parts.NameEdit == IntPtr.Zero)
@@ -102,8 +104,12 @@ sealed record WindowsOpenDialog(IntPtr Handle, uint Thread, uint Process, IntPtr
             // Keep the caller's label; it can be translated or customized to Upload/Attach/etc.
             // Open and Save have the same controls. The original dialog retains its mode and validation.
             var action = string.IsNullOrWhiteSpace(caption) ? "Choose" : caption.Replace("&", "").Trim();
+            // A folder picker (FOS_PICKFOLDERS) labels its name field "Folder:" and its button "Select Folder".
+            var folderOnly = LooksLikeFolderPicker(Optional(() => FromNative(parts.NameEdit)?.Current.Name) ?? "",
+                caption ?? "", Optional(() => root.Current.Name) ?? "");
             return new(new WindowsOpenDialog(window, thread, process, controls.Button, root.GetRuntimeId(),
-                directory, FileExtensions(filter), multiple, controls.Name.Current.Value, action), "Recognized a native Windows file dialog.");
+                directory, folderOnly ? [] : FileExtensions(filter), !folderOnly && multiple, controls.Name.Current.Value, action,
+                folderOnly), folderOnly ? "Recognized a native Windows folder picker." : "Recognized a native Windows file dialog.");
         }
         catch (Exception error) when (AutomationFailure(error))
         {
@@ -126,6 +132,24 @@ sealed record WindowsOpenDialog(IntPtr Handle, uint Thread, uint Process, IntPtr
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
         { return "Application"; }
+    }
+
+    // A non-blank file-name label decides alone: it is a folder picker only when it mentions
+    // "folder" and not "file" ("Folder:" yes, "File name:" and "File or folder:" no). A blank
+    // label falls back to the accept-button caption, then the window title, judged the same way
+    // except that text mentioning neither word moves on to the next source.
+    internal static bool LooksLikeFolderPicker(string nameLabel, string actionCaption, string title)
+    {
+        static bool Mentions(string text, string word) => text.Contains(word, StringComparison.OrdinalIgnoreCase);
+        static bool? Judge(string? text, bool decisive)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return null;
+            var clean = text.Replace("&", "");
+            if (Mentions(clean, "file")) return false;
+            if (Mentions(clean, "folder")) return true;
+            return decisive ? false : null;
+        }
+        return Judge(nameLabel, true) ?? Judge(actionCaption, false) ?? Judge(title, false) ?? false;
     }
 
     static T? Optional<T>(Func<T> read)
@@ -157,7 +181,13 @@ sealed record WindowsOpenDialog(IntPtr Handle, uint Thread, uint Process, IntPtr
 
     public bool Submit(string[] files, CancellationToken cancellation = default)
     {
-        if (files.Length == 0 || (!AllowMultiple && files.Length != 1) ||
+        if (FolderOnly)
+        {
+            // A folder picker accepts exactly one existing folder typed into its "Folder:" field.
+            if (files.Length != 1 || files[0].Contains('"') || !Path.IsPathFullyQualified(files[0]) ||
+                !Directory.Exists(files[0])) return false;
+        }
+        else if (files.Length == 0 || (!AllowMultiple && files.Length != 1) ||
             files.Any(file => file.Contains('"') || !Path.IsPathFullyQualified(file) || Directory.Exists(file) ||
                 !Directory.Exists(Path.GetDirectoryName(file))) ||
             (files.Length > 1 && files.Any(file => !File.Exists(file)))) return false;

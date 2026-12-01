@@ -62,6 +62,10 @@ sealed partial class FylrWindow
             request.ReportFailure("The native picker could not be safely hidden. Complete the request in its original window.");
             return null;
         }
+        // No filters and no save name puts ChoosePickerPaths in its folder mode.
+        if (request.FolderOnly)
+            return ChoosePickerPaths("Choose a folder with Fylr", request.InitialDirectory, [], allowMultiple: false,
+                externalOwner: request.Handle, hiddenOwner: hidden, nativeActionLabel: request.ActionLabel);
         var original = request.OriginalName.Trim().Trim('"');
         var initialName = original.Contains('"') ? "" : Path.GetFileName(original);
         if (!ValidDownloadFileName(initialName)) initialName = "";
