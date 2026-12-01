@@ -45,14 +45,14 @@ sealed partial class FylrWindow
     {
         if (visualTest || indexStopped || indexStarted) return;
         indexStarted = true;
-        reindexTimer.Tick += (_, _) => { reindexTimer.Stop(); BuildIndex(); };
+        reindexTimer.Tick += (_, _) => ReindexTick();
         indexPulse.Tick += (_, _) =>
         {
             if (!indexing) return;
             lock (indexGuard) { if (lastSearchRefreshRevision == indexRevision) return; }
             RefreshOpenSearches();
         };
-        periodicIndex.Tick += (_, _) => { if (prefs.SearchAutoRefresh) ScheduleIndexRefresh(); };
+        periodicIndex.Tick += (_, _) => { if (prefs.SearchAutoRefresh) ScheduleIndexRefresh(immediate: true); };
         periodicIndex.Start();
         indexing = true;
         var drivesToIndex = IndexRoots();
@@ -151,13 +151,49 @@ sealed partial class FylrWindow
         }
     }
 
-    void ScheduleIndexRefresh()
+    // Index rebuilds walk every drive, so ordinary file changes (a running program writing logs, a copy) only schedule one
+    // after things have been quiet for a minute and at most every ten minutes. "Rescan drives" starts one right away.
+    DateTime lastIndexFinished = DateTime.MinValue;
+    bool immediateIndex;
+
+    void ScheduleIndexRefresh(bool immediate = false)
     {
-        if (IndexHost != this) { IndexHost.ScheduleIndexRefresh(); return; }
+        if (IndexHost != this) { IndexHost.ScheduleIndexRefresh(immediate); return; }
         if (indexStopped) return;
+        immediateIndex |= immediate;
         if (indexing) { refreshIndexAfterScan = true; return; }
         reindexTimer.Stop();
+        reindexTimer.Interval = immediateIndex ? TimeSpan.FromSeconds(3) : TimeSpan.FromSeconds(60);
         reindexTimer.Start();
+    }
+
+    void ReindexTick()
+    {
+        reindexTimer.Stop();
+        var wait = TimeSpan.FromMinutes(10) - (DateTime.UtcNow - lastIndexFinished);
+        if (!immediateIndex && wait > TimeSpan.Zero)
+        {
+            reindexTimer.Interval = wait;
+            reindexTimer.Start();
+            return;
+        }
+        immediateIndex = false;
+        BuildIndex();
+    }
+
+    [System.Runtime.InteropServices.DllImport("ntdll.dll")]
+    static extern int NtSetInformationProcess(IntPtr process, int informationClass, ref int value, int size);
+
+    // The search engine is a background job: lowest CPU and disk priority so browsing never waits for it.
+    static void LowerPriority(Process process)
+    {
+        try
+        {
+            process.PriorityClass = ProcessPriorityClass.BelowNormal;
+            var lowIo = 0; // ProcessIoPriority: very low
+            NtSetInformationProcess(process.Handle, 33, ref lowIo, sizeof(int));
+        }
+        catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
     }
 
     async void BuildIndex()
@@ -185,6 +221,7 @@ sealed partial class FylrWindow
         {
             indexProcess = Process.Start(start);
             if (indexProcess == null) throw new InvalidOperationException("Could not start the search engine.");
+            LowerPriority(indexProcess);
             var reader = indexProcess.StandardOutput;
             var (refreshed, count) = await Task.Run(() =>
             {
@@ -231,6 +268,7 @@ sealed partial class FylrWindow
         }
         finally
         {
+            lastIndexFinished = DateTime.UtcNow;
             indexProcess?.Dispose();
             indexProcess = null;
             indexPulse.Stop();
@@ -364,24 +402,43 @@ sealed partial class FylrWindow
         {
             var active = Location;
             watcher = new FileSystemWatcher(active) { NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size };
-            FileSystemEventHandler change = (sender, change) => Dispatcher.BeginInvoke(() =>
+            // Busy folders can raise hundreds of events a second. Collect them and handle each batch once on the UI thread.
+            var changes = new System.Collections.Concurrent.ConcurrentQueue<FileSystemEventArgs>();
+            var drainQueued = 0;
+            void Drain()
             {
-                if (Location != active) return;
-                InvalidateArtwork(change.FullPath);
-                InvalidateFolderMetrics(change.FullPath);
-                if (change is RenamedEventArgs renamed)
+                System.Threading.Interlocked.Exchange(ref drainQueued, 0);
+                var indexNeeded = false;
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                while (changes.TryDequeue(out var change))
                 {
-                    InvalidateArtwork(renamed.OldFullPath);
-                    InvalidateFolderMetrics(renamed.OldFullPath);
+                    if (Location != active) continue;
+                    if (seen.Add(change.FullPath))
+                    {
+                        InvalidateArtwork(change.FullPath);
+                        InvalidateFolderMetrics(change.FullPath);
+                        thumbnails.TryRemove(change.FullPath, out _);
+                        glimpses.TryRemove(change.FullPath, out _);
+                    }
+                    if (change is RenamedEventArgs renamed && seen.Add(renamed.OldFullPath))
+                    {
+                        InvalidateArtwork(renamed.OldFullPath);
+                        InvalidateFolderMetrics(renamed.OldFullPath);
+                    }
+                    fileChangePending = true;
+                    if (change.ChangeType is WatcherChangeTypes.Created or WatcherChangeTypes.Deleted or WatcherChangeTypes.Renamed) indexNeeded = true;
                 }
-                thumbnails.TryRemove(change.FullPath, out _);
-                glimpses.TryRemove(change.FullPath, out _);
-                fileChangePending = true;
+                if (!fileChangePending) return;
                 refreshTimer.Stop();
                 refreshTimer.Start();
-                if (change.ChangeType is WatcherChangeTypes.Created or WatcherChangeTypes.Deleted or WatcherChangeTypes.Renamed)
-                    ScheduleIndexRefresh();
-            });
+                if (indexNeeded) ScheduleIndexRefresh();
+            }
+            FileSystemEventHandler change = (sender, args) =>
+            {
+                changes.Enqueue(args);
+                if (System.Threading.Interlocked.Exchange(ref drainQueued, 1) == 0)
+                    Dispatcher.BeginInvoke(Drain, System.Windows.Threading.DispatcherPriority.Background);
+            };
             watcher.Changed += change;
             watcher.Created += change;
             watcher.Deleted += change;

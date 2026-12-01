@@ -55,7 +55,7 @@ sealed partial class FylrWindow
         }
         var monitor = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
         {
-            Interval = TimeSpan.FromSeconds(4)
+            Interval = TimeSpan.FromSeconds(20)
         };
         monitor.Tick += (_, _) => RefreshFolderDefaultStatus();
         IsVisibleChanged += (_, _) =>

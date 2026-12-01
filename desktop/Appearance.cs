@@ -55,7 +55,7 @@ sealed partial class FylrWindow
             Save();
             RenderContent();
         }));
-        actions.Children.Add(Capsule("\uE72C", "Rescan drives", () => { ScheduleIndexRefresh(); Notify("The drive index will refresh shortly."); }));
+        actions.Children.Add(Capsule("\uE72C", "Rescan drives", () => { ScheduleIndexRefresh(immediate: true); Notify("The drive index will refresh shortly."); }));
         actions.Children.Add(Capsule("\uE8CB", $"Result limit · {prefs.SearchLimit:N0}", () =>
         {
             var result = Prompt("Search result limit", "Choose a whole number from 25 to 5,000.", prefs.SearchLimit.ToString());
