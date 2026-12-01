@@ -910,6 +910,9 @@ sealed partial class FylrWindow
     Border FileTile(FileEntry entry, string layout, bool isDrive)
     {
         var panel = FileTileVisual(entry, layout, isDrive);
+        // Each item is drawn once into a bitmap and then only moved. Redrawing every tile's vector artwork on each frame
+        // held scrolling to 8 to 30 frames per second; cached, it keeps up with a 144 Hz display.
+        panel.CacheMode = new BitmapCache(Native.SystemDpiScale);
         panel.Cursor = Cursors.Hand;
         panel.Focusable = true;
         panel.Tag = entry.Path;

@@ -53,6 +53,7 @@ static class Program
     [STAThread]
     static int Main(string[] args)
     {
+        if (Environment.GetEnvironmentVariable("FPS") is { } fps) System.Windows.Media.Animation.Timeline.DesiredFrameRateProperty.OverrideMetadata(typeof(System.Windows.Media.Animation.Timeline), new FrameworkPropertyMetadata(int.Parse(fps)));
         var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         application.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("pack://application:,,,/Fylr.Desktop;component/Theme.xaml") });
         System.Threading.SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
@@ -110,6 +111,18 @@ static class Program
                     window.Dispatcher.Invoke(() => { }, DispatcherPriority.Render);
                 }
                 Console.WriteLine($"{view}: {steps} scroll steps avg {total.ElapsedMilliseconds / (double)Math.Max(1, steps):0.0} ms/step");
+                if (Environment.GetEnvironmentVariable("MODE") == "raf")
+                {
+                    var rafGaps = new List<double>(); var sw2 = System.Diagnostics.Stopwatch.StartNew(); var prev = 0.0; var offset = 0.0;
+                    EventHandler tick = (_, _) => { var t = sw2.Elapsed.TotalMilliseconds; rafGaps.Add(t - prev); prev = t; offset = (offset + 12) % Math.Max(1, scroll.ScrollableHeight); scroll.ScrollToVerticalOffset(offset); };
+                    System.Windows.Media.CompositionTarget.Rendering += tick;
+                    var stop = DateTime.UtcNow.AddSeconds(3); while (DateTime.UtcNow < stop) Pump(50);
+                    System.Windows.Media.CompositionTarget.Rendering -= tick;
+                    rafGaps.RemoveRange(0, Math.Min(10, rafGaps.Count)); rafGaps.Sort();
+                    foreach (var kv in agg.OrderByDescending(k => k.Value.Item1).Take(6)) Console.WriteLine($"   OP {kv.Value.Item1:0} ms x{kv.Value.Item2} {kv.Key}"); agg.Clear();
+                    Console.WriteLine($"RAF {view}: {rafGaps.Count / 3.0:0} fps, median gap {rafGaps[rafGaps.Count / 2]:0.0} ms, 95th {rafGaps[(int)(rafGaps.Count * .95)]:0.0} ms, worst {rafGaps[^1]:0.0} ms");
+                    continue;
+                }
                 for (var round = 0; round < 3; round++)
                 {
                     var build = System.Diagnostics.Stopwatch.StartNew();
