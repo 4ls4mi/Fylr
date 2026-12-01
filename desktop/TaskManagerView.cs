@@ -65,7 +65,7 @@ sealed partial class FylrWindow
         static readonly (string Id, string Label, string Glyph)[] Tabs =
         [
             ("Processes", "Processes", ""), ("Performance", "Performance", ""), ("History", "App history", ""),
-            ("Startup", "Startup apps", ""), ("Users", "Users", ""), ("Details", "Details", ""), ("Services", "Services", "")
+            ("Startup", "Startup apps", ""), ("Users", "Users", ""), ("Details", "Details", ""), ("Services", "Services", ""), ("Limits", "App limits", "\uE72E")
         ];
 
         readonly Brush ink = Ink, muted = Muted, faint = Faint, edge = Edge;
@@ -567,6 +567,7 @@ sealed partial class FylrWindow
             menu.Items.Add(MenuAction("Suspend", () => Suspend(items, true), null, ""));
             menu.Items.Add(MenuAction("Resume", () => Suspend(items, false), null, ""));
             menu.Items.Add(MenuAction("Create memory dump file…", () => CreateDump(lead), null, ""));
+            AddPowerEntries(menu, row, items, lead);
             menu.Items.Add(new Separator());
             if (!details) menu.Items.Add(MenuAction("Go to details", () => { selectedPid = lead.Pid.ToString(); GoTo("Details", "d:" + lead.Pid); }, null, ""));
             menu.Items.Add(MenuAction("Go to service(s)", () => GoToServices(lead), null, ""));

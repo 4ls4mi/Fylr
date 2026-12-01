@@ -115,6 +115,40 @@ static class Program
             Check(speed < 480_000, "a download limited through the helper stays near 0.3 MB/s");
             Check(Ask("clear " + curl.Id) == "ok", "the helper removes the limit");
         }
+        // The right-click menu of a process must offer Limits (it was missing from two releases).
+        string[]? menuItems = null;
+        Exception? menuError = null;
+        var sta = new Thread(() =>
+        {
+            try
+            {
+                var application = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
+                application.Resources.MergedDictionaries.Add(new System.Windows.ResourceDictionary { Source = new Uri("pack://application:,,,/Fylr.Desktop;component/Theme.xaml") });
+                var windowType = T("FylrWindow");
+                var window = (System.Windows.Window)windowType.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Single(c => c.GetParameters().Length == 4).Invoke(["task-menu-smoke", true, null, false]);
+                windowType.GetMethod("BuildFrame", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, null);
+                var pageType = windowType.GetNestedType("TaskManagerPage", BindingFlags.NonPublic)!;
+                var page = Activator.CreateInstance(pageType, window)!;
+                var processType = T("TaskProcess");
+                var process = Activator.CreateInstance(processType)!;
+                processType.GetField("Pid")!.SetValue(process, Environment.ProcessId);
+                processType.GetField("Name")!.SetValue(process, "smoke.exe");
+                processType.GetField("Path")!.SetValue(process, Environment.ProcessPath);
+                processType.GetField("Group")!.SetValue(process, "Apps");
+                var group = Array.CreateInstance(processType, 1);
+                group.SetValue(process, 0);
+                var row = Activator.CreateInstance(T("TmRow"))!;
+                T("TmRow").GetField("Tag")!.SetValue(row, group);
+                var menu = (System.Windows.Controls.ContextMenu)pageType.GetMethod("ProcessMenu", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, [row])!;
+                menuItems = menu.Items.OfType<System.Windows.Controls.MenuItem>().Select(item => item.Header?.ToString() ?? "").ToArray();
+            }
+            catch (Exception error) { menuError = error; }
+        });
+        sta.SetApartmentState(ApartmentState.STA);
+        sta.Start();
+        sta.Join();
+        if (menuError != null) throw new InvalidOperationException("building the process menu failed: " + (menuError.InnerException ?? menuError));
+        Check(menuItems!.Contains("Limits"), "the process right-click menu has a Limits entry (" + string.Join(", ", menuItems!) + ")");
         Console.WriteLine("PASS: Task Manager data checks completed.");
         return 0;
     }
