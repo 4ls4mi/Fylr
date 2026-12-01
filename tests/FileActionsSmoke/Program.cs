@@ -208,6 +208,56 @@ static class Program
             Until(() => File.Exists(Path.Combine(renameRoot, "short.txt")), "Enter did not save the new name");
             Check(!File.Exists(longName), "the old name is gone after the in-place rename");
 
+            // Batch rename: the naming engine, then a swap (a to b, b to a) in two steps and its undo.
+            {
+                var nested = Browser.GetNestedTypes(BindingFlags.NonPublic);
+                var ruleType = nested.Single(type => type.Name == "RenameRule");
+                var ruleKindType = nested.Single(type => type.Name == "RuleKind");
+                var itemType = nested.Single(type => type.Name == "BatchItem");
+                object Rule(string kind, Action<object> set) { var rule = Activator.CreateInstance(ruleType)!; ruleType.GetField("Kind")!.SetValue(rule, Enum.Parse(ruleKindType, kind)); set(rule); return rule; }
+                void Set(object rule, string field, object value) => ruleType.GetField(field)!.SetValue(rule, value);
+                var itemList = (System.Collections.IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(itemType))!;
+                foreach (var (stem, ext) in new[] { ("IMG 001", ".JPG"), ("holiday  photo", ".jpg"), ("Report (final) v2", ".docx") })
+                    itemList.Add(Activator.CreateInstance(itemType, @"C:\x\" + stem + ext, @"C:\x", stem, ext, false, new DateTime(2026, 3, 9), new DateTime(2026, 1, 2), 10L)!);
+                var ruleList = (System.Collections.IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(ruleType))!;
+                ruleList.Add(Rule("Remove", rule => { Set(rule, "Mode", 5); }));
+                ruleList.Add(Rule("Clean", rule => { Set(rule, "F1", true); Set(rule, "Mode", 1); }));
+                ruleList.Add(Rule("Case", rule => { Set(rule, "Mode", 0); Set(rule, "F1", true); }));
+                ruleList.Add(Rule("Date", rule => { Set(rule, "A", "yyyyMMdd"); Set(rule, "B", "_"); Set(rule, "I1", 1); }));
+                var names = (string[])Browser.GetMethod("BatchNames", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, [itemList, ruleList, false, 0])!;
+                Check(names[0] == "img_001_20260309.jpg" && names[1] == "holiday_photo_20260309.jpg" && names[2] == "report_v2_20260309.docx", "batch rules combine: remove brackets, clean spaces, lower case, add date (" + string.Join(" | ", names) + ")");
+                var template = (System.Collections.IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(ruleType))!;
+                template.Add(Rule("Template", rule => { Set(rule, "A", "Trip {n:3} {name}"); Set(rule, "I1", 7); Set(rule, "I2", 5); Set(rule, "I3", 1); }));
+                var numbered = (string[])Browser.GetMethod("BatchNames", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, [itemList, template, false, 0])!;
+                Check(numbered[0] == "Trip 007 IMG 001.JPG" && numbered[2] == "Trip 017 Report (final) v2.docx", "a name template numbers the items from 7 in steps of 5");
+
+                var swap = Path.Combine(root, "swap"); Directory.CreateDirectory(swap);
+                var x = Path.Combine(swap, "x.txt"); var y = Path.Combine(swap, "y.txt"); var z = Path.Combine(swap, "z.txt");
+                File.WriteAllText(x, "was x"); File.WriteAllText(y, "was y"); File.WriteAllText(z, "was z");
+                var plan = new List<(string From, string Parent, string To)> { (x, swap, y), (y, swap, x), (z, swap, Path.Combine(swap, "z2.txt")) };
+                Call(window, "ApplyBatchRename", plan);
+                Until(() => File.Exists(Path.Combine(swap, "z2.txt")), "batch rename did not finish");
+                Check(File.ReadAllText(x) == "was y" && File.ReadAllText(y) == "was x" && File.Exists(Path.Combine(swap, "z2.txt")) && !File.Exists(z), "batch rename swaps two names and renames a third without losing anything");
+                Call(window, "UndoOrRedo", false);
+                Until(() => File.Exists(z), "undo did not restore the batch rename");
+                Check(File.ReadAllText(x) == "was x" && File.ReadAllText(y) == "was y" && !File.Exists(Path.Combine(swap, "z2.txt")), "one undo restores every name from the batch");
+                Call(window, "OpenBatchRename", (object)new[] { x, y, z });
+                Pump(600);
+                var batchWindow = Application.Current.Windows.OfType<Window>().FirstOrDefault(candidate => candidate.Title.StartsWith("Batch rename"));
+                Check(batchWindow != null, "the batch rename window opens");
+                if (Environment.GetEnvironmentVariable("FYLR_BATCH_SHOT") is { Length: > 0 } shot)
+                {
+                    batchWindow!.Left = 0; batchWindow.Top = 0; batchWindow.UpdateLayout(); Pump(300);
+                    var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap((int)batchWindow.ActualWidth, (int)batchWindow.ActualHeight, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                    bitmap.Render(batchWindow);
+                    var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                    encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+                    using var stream = File.Create(shot);
+                    encoder.Save(stream);
+                }
+                batchWindow!.Close();
+            }
+
             // Nothing left to undo past the start of this test's own history is fine; the history is bounded.
             Console.WriteLine("PASS: file action checks completed.");
             return 0;

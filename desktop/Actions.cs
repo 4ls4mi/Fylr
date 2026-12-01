@@ -390,6 +390,7 @@ sealed partial class FylrWindow
     void Rename(string path, Action? completed = null)
     {
         // The name under the item becomes editable in place; the dialog is only the fallback for items that are not on screen.
+        if (selection.Count > 1 && selection.Contains(path)) { RenameMany(selection.ToArray()); return; }
         if (BeginInlineRename(path, typed => RenameTo(path, typed, completed))) return;
         var name = Prompt("Rename", "Enter a new name.", Path.GetFileName(path), "Rename");
         if (!string.IsNullOrWhiteSpace(name)) RenameTo(path, name, completed);
@@ -422,40 +423,8 @@ sealed partial class FylrWindow
         });
     }
 
-    // F2 with several items selected: they share one name and are numbered, "name (1).txt", "name (2).txt", like Explorer.
-    void RenameMany(string[] paths)
-    {
-        var first = paths.OrderBy(path => path, StringComparer.OrdinalIgnoreCase).First();
-        var name = Prompt("Rename items", $"Enter a name for the {paths.Length} selected items. They will be numbered.",
-            Directory.Exists(first) ? Path.GetFileName(first) : Path.GetFileNameWithoutExtension(first), "Rename");
-        if (string.IsNullOrWhiteSpace(name)) return;
-        if (!ValidName(name)) { Notify("Enter a valid file or folder name."); return; }
-        var plan = paths.OrderBy(path => path, StringComparer.OrdinalIgnoreCase).Select((path, index) =>
-            (From: path, To: Path.Combine(Path.GetDirectoryName(path)!, $"{name} ({index + 1})" + (Directory.Exists(path) ? "" : Path.GetExtension(path))))).ToList();
-        var done = new List<(string From, string To)>();
-        RunFileAction($"Renamed {plan.Count} items.", () =>
-        {
-            // Refuse up front rather than leave the selection half renamed.
-            foreach (var step in plan)
-                if (!string.Equals(step.From, step.To, StringComparison.OrdinalIgnoreCase) && (File.Exists(step.To) || Directory.Exists(step.To)))
-                    throw new IOException("An item named “" + Path.GetFileName(step.To) + "” already exists.");
-            foreach (var step in plan)
-            {
-                if (string.Equals(step.From, step.To, StringComparison.OrdinalIgnoreCase)) continue;
-                if (Directory.Exists(step.From)) Directory.Move(step.From, step.To);
-                else File.Move(step.From, step.To);
-                done.Add(step);
-                Dispatcher.Invoke(() => Remap(step.From, step.To));
-            }
-        }, completed: () =>
-        {
-            if (done.Count == 0) return;
-            UndoHistory.Record($"rename of {done.Count} items",
-                async () => { var ok = true; foreach (var step in Enumerable.Reverse(done)) ok &= await RenamePathAsync(step.To, step.From); return ok; },
-                async () => { var ok = true; foreach (var step in done) ok &= await RenamePathAsync(step.From, step.To); return ok; });
-            Reveal(done.Select(step => step.To));
-        });
-    }
+    // F2 or Rename with several items selected opens the batch rename window.
+    void RenameMany(string[] paths) => OpenBatchRename(paths);
 
     // Used by undo and redo, which run on the UI thread after their own refresh.
     async Task<bool> RenamePathAsync(string from, string to)
