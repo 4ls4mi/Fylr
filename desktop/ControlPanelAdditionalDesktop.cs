@@ -15,8 +15,8 @@ sealed partial class FylrWindow
     FrameworkElement? BuildAdditionalControlPanelApplet(string canonical) => canonical.ToUpperInvariant() switch
     {
         "MICROSOFT.EASEOFACCESSCENTER" => BuildWindowsAccessibilityApplet(),
-        "MICROSOFT.PERSONALIZATION" => BuildDesktopPersonalizationApplet(),
-        "MICROSOFT.TASKBAR" or "MICROSOFT.TASKBARANDNAVIGATION" => BuildWindowsTaskbarApplet(),
+        "MICROSOFT.PERSONALIZATION" => Compose(BuildDesktopPersonalizationApplet(), BuildPersonalizationOptionsSection(), BuildDesktopIconsSection()),
+        "MICROSOFT.TASKBAR" or "MICROSOFT.TASKBARANDNAVIGATION" => Compose(BuildWindowsTaskbarApplet(), BuildTaskbarOptionsSection()),
         "MICROSOFT.TEXTTOSPEECH" => BuildWindowsSpeechApplet(),
         "MICROSOFT.INDEXINGOPTIONS" => BuildWindowsIndexingApplet(),
         "MICROSOFT.PENANDTOUCH" or "MICROSOFT.TABLETPCSETTINGS" => BuildPenAndTouchApplet(),

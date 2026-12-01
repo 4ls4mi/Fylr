@@ -25,7 +25,7 @@ sealed partial class FylrWindow
         "MICROSOFT.TROUBLESHOOTING" => BuildTroubleshootingApplet(),
         "MICROSOFT.RECOVERY" => BuildRecoveryApplet(),
         "MICROSOFT.USERACCOUNTS" => BuildUserAccountsApplet(),
-        _ => null
+        _ => BuildSystemToolApplet(canonical)
     };
 
     // A card that starts a Windows tool.

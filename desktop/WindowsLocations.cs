@@ -146,7 +146,10 @@ sealed partial class FylrWindow
         "Microsoft.Taskbar", "Microsoft.TaskbarAndNavigation", "Microsoft.TextToSpeech", "Microsoft.IndexingOptions",
         "Microsoft.PenAndTouch", "Microsoft.TabletPCSettings", "Microsoft.DateAndTime", "Microsoft.RegionAndLanguage", "Microsoft.Region",
         "Microsoft.System", "Microsoft.Fonts",
-        "Microsoft.AdministrativeTools", "Microsoft.CredentialManager", "Microsoft.Troubleshooting", "Microsoft.Recovery", "Microsoft.UserAccounts"
+        "Microsoft.AdministrativeTools", "Microsoft.CredentialManager", "Microsoft.Troubleshooting", "Microsoft.Recovery", "Microsoft.UserAccounts",
+        "Microsoft.AutoPlay", "Microsoft.ColorManagement", "Microsoft.FileHistory", "Microsoft.BackupAndRestore", "Microsoft.PhoneAndModem",
+        "Microsoft.RemoteAppAndDesktopConnections", "Microsoft.ActionCenter", "Microsoft.SecurityAndMaintenance", "Microsoft.StorageSpaces",
+        "Microsoft.SyncCenter", "Microsoft.WorkFolders"
     };
 
     static string WindowsEquivalent(string canonical) => canonical;
