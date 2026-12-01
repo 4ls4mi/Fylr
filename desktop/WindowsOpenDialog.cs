@@ -211,12 +211,47 @@ sealed record WindowsOpenDialog(IntPtr Handle, uint Thread, uint Process, IntPtr
                 if (controls.Name.Current.Value == value && IsWindowEnabled(OpenButton))
                 {
                     cancellation.ThrowIfCancellationRequested();
-                    return PostMessage(Handle, CommandMessage, (IntPtr)OpenControlId, OpenButton);
+                    if (!PostMessage(Handle, CommandMessage, (IntPtr)OpenControlId, OpenButton)) return false;
+                    return !FolderOnly || ConfirmFolder(controls.Edit, controls.Name, files[0], cancellation);
                 }
                 System.Threading.Thread.Sleep(25);
             }
         }
         catch (Exception error) when (AutomationFailure(error)) { }
+        return false;
+    }
+
+    // A folder picker treats a typed folder path as navigation: the first Select Folder press
+    // opens that folder, and a second press with an empty name selects the folder now shown.
+    // Only press again once the picker shows the requested folder, so nothing else is chosen.
+    bool ConfirmFolder(IntPtr edit, ValuePattern name, string folder, CancellationToken cancellation)
+    {
+        var target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        for (var attempt = 0; attempt < 80; attempt++)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            System.Threading.Thread.Sleep(25);
+            if (!IsWindow(Handle)) return true; // Windows accepted the folder on the first press.
+            if (!IsChild(Handle, OpenButton) || !IsChild(Handle, edit) ||
+                !RuntimeId.SequenceEqual(AutomationElement.FromHandle(Handle).GetRuntimeId())) return false;
+            if (!IsWindowEnabled(Handle) || !IsWindowEnabled(OpenButton)) continue;
+            var shown = Optional(() => ReadFolder(FromNative(FindNativeParts(Handle).Toolbar)?.Current.Name));
+            // Without a readable address, the name field showing the folder's own name is the evidence.
+            var arrived = shown != null
+                ? string.Equals(Path.TrimEndingDirectorySeparator(shown), target, StringComparison.OrdinalIgnoreCase)
+                : string.Equals(Optional(() => name.Current.Value)?.Trim(), Path.GetFileName(target), StringComparison.OrdinalIgnoreCase);
+            if (!arrived) continue;
+            if (SendMessageTimeout(edit, SetTextMessage, IntPtr.Zero, "", StopIfUnresponsive, 500, out var cleared) == IntPtr.Zero ||
+                cleared == IntPtr.Zero) return false;
+            for (var retry = 0; retry < 10; retry++)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                if (name.Current.Value.Length == 0 && IsWindowEnabled(OpenButton))
+                    return PostMessage(Handle, CommandMessage, (IntPtr)OpenControlId, OpenButton);
+                System.Threading.Thread.Sleep(25);
+            }
+            return false;
+        }
         return false;
     }
 
@@ -381,6 +416,7 @@ sealed record WindowsOpenDialog(IntPtr Handle, uint Thread, uint Process, IntPtr
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)]
     static extern bool EnumChildWindows(IntPtr window, ChildWindowProc callback, IntPtr parameter);
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] static extern bool IsChild(IntPtr parent, IntPtr window);
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] static extern bool IsWindow(IntPtr window);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int capacity);
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] static extern bool IsWindowEnabled(IntPtr window);
