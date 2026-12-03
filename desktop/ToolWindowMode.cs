@@ -11,14 +11,14 @@ sealed partial class FylrWindow
     UIElement? toolSidebar, toolDivider, toolStatus, toolSearch, toolCommands, toolBar;
 
     static bool IsToolLocation(string location) =>
-        location == Settings || ControlPanelAppletAt(location) != null ||
+        ControlPanelAppletAt(location) != null ||
         (WindowsLocationPath(location) is { } path && ControlPanelView.Handles(path));
 
     bool ToolWindowActive => splitOwner == null && tabs.Count > 0 && IsToolLocation(Location);
 
-    bool ToolWindowHasAddress => ToolWindowActive && Location != Settings && ControlPanelAppletAt(Location)?.Canonical != "Fylr.TaskManager";
+    bool ToolWindowHasAddress => ToolWindowActive && ControlPanelAppletAt(Location)?.Canonical != "Fylr.TaskManager";
 
-    string ToolWindowTitle => Location == Settings ? "Settings" : ControlPanelAppletAt(Location)?.Label ?? LabelFor(Location);
+    string ToolWindowTitle => ControlPanelAppletAt(Location)?.Label ?? LabelFor(Location);
 
     void ApplyToolWindowChrome()
     {

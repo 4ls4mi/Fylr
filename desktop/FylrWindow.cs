@@ -988,7 +988,9 @@ sealed partial class FylrWindow : Window
         Put(tabHost, IconButton("\uE710", "New tab (Ctrl+T)", () => NewTab(Home), Violet), Dock.Right);
         Put(tabHost, tabScroll);
         WindowChrome.SetIsHitTestVisibleInChrome(tabHost, true);
+        // The last DockPanel child fills the bar; without the tab strip a spacer must do it or the window buttons slide left.
         if (!ToolWindowActive) Put(chrome, tabHost);
+        else Put(chrome, new Border { Background = Brushes.Transparent });
         ResizeTabHost();
         tabScroll.PreviewMouseWheel += (_, e) => { tabScroll.ScrollToHorizontalOffset(tabScroll.HorizontalOffset - e.Delta); e.Handled = true; };
         tabScroll.Loaded += (_, _) =>
