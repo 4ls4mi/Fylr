@@ -90,6 +90,7 @@ sealed class Preferences
     public string MediaPlayerId { get; set; } = "windows-media-player";
     public List<MediaPlayerChoice> CustomMediaPlayers { get; set; } = new();
     public bool ThumbnailSoundEnabled { get; set; }
+    public bool UseBuiltInViewers { get; set; } = true;
     public bool InterfaceSounds { get; set; } = true;
     public string FeedbackSoundSet { get; set; } = "Soft";
     public double FeedbackVolume { get; set; } = 65;
@@ -610,10 +611,12 @@ sealed partial class FylrWindow : Window
         At(workspace, bar, 0, 0);
 
         var tools = new Grid { Margin = new Thickness(14, 0, 14, 0) };
+        // The path owns the first row so it stays long at any window width; search and the icon commands share the second row.
         tools.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        tools.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star), MinWidth = 210 });
-        tools.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star), MinWidth = 140, MaxWidth = 405 });
+        tools.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 120 });
         tools.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        tools.RowDefinitions.Add(new RowDefinition { Height = new GridLength(50) });
+        tools.RowDefinitions.Add(new RowDefinition { Height = new GridLength(48) });
         var navigation = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true };
         navigation.Children.Add(IconButton("\uE72B", "Back (Alt+Left)", () => History(false)));
         navigation.Children.Add(IconButton("\uE72A", "Forward (Alt+Right)", () => History(true)));
@@ -621,7 +624,9 @@ sealed partial class FylrWindow : Window
         navigation.Children.Add(IconButton("\uE72C", "Refresh (F5)", () => Refresh()));
         navigation.Children.Add(IconButton("\uE80F", "Home", () => Navigate(Home)));
         At(tools, navigation, 0, 0);
-        At(tools, BuildAddressBar(), 0, 1);
+        var addressRow = BuildAddressBar();
+        Grid.SetColumnSpan(addressRow, 2);
+        At(tools, addressRow, 0, 1);
         var searchLine = Horizontal();
         var magnifier = NavigationGlyph("\uE721", null);
         magnifier.Margin = new Thickness(13, 0, 3, 0);
@@ -659,7 +664,10 @@ sealed partial class FylrWindow : Window
         searchSurface.Margin = new Thickness(8, 0, 8, 0);
         searchSurface.SizeChanged += (_, args) =>
             shortcut.Visibility = args.NewSize.Width < 245 ? Visibility.Collapsed : Visibility.Visible;
-        At(tools, searchSurface, 0, 2);
+        searchSurface.Margin = new Thickness(0, 0, 8, 0);
+        Grid.SetColumnSpan(searchSurface, 2);
+        toolSearch = searchSurface;
+        At(tools, searchSurface, 1, 0);
         var topRight = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         fileCommands.Margin = new Thickness(0, 0, 6, 0);
         topRight.Children.Add(fileCommands);
@@ -679,16 +687,18 @@ sealed partial class FylrWindow : Window
         topRight.Children.Add(navigationMode);
         topRight.Children.Add(IconButton("\uE713", "Settings", OpenSettings));
         topRight.Children.Add(BuildMainMenuButton());
-        At(tools, topRight, 0, 3);
+        toolCommands = topRight;
+        toolsGrid = tools;
+        At(tools, topRight, 1, 2);
         tools.SizeChanged += (_, _) => ResizeFolderCommands();
         var toolSurface = FrameSurface(tools, "#19172A", "#18181229");
         toolSurface.SetResourceReference(Border.BackgroundProperty, "FylrToolbarSurface");
         toolSurface.SetResourceReference(Border.BorderBrushProperty, "FylrChromeEdge");
         toolSurface.BorderThickness = new Thickness(0, 0, 0, 1);
-        toolSurface.Height = 61;
         var toolbar = new StackPanel();
         toolbar.Children.Add(toolSurface);
         toolbar.Children.Add(BuildFolderDefaultBanner());
+        toolBar = toolbar;
         Grid.SetColumnSpan(toolbar, 2);
         At(workspace, toolbar, 1, 0);
 
@@ -697,6 +707,7 @@ sealed partial class FylrWindow : Window
         var navSurface = FrameSurface(navScroll, "#19172A", "#22141025", 0, new Thickness(8, 16, 9, 10));
         navSurface.SetResourceReference(Border.BackgroundProperty, "FylrSidebarSurface");
         navSurface.SetResourceReference(Border.BorderBrushProperty, "FylrSidebarEdge");
+        toolSidebar = navSurface;
         At(workspace, navSurface, 2, 0);
 
         var contentGrid = new Grid();
@@ -736,6 +747,7 @@ sealed partial class FylrWindow : Window
         System.Windows.Automation.AutomationProperties.SetName(divider, "Resize sidebar");
         divider.DragCompleted += (_, _) => SaveSidebarWidth(sidebarColumn.ActualWidth);
         divider.KeyUp += (_, args) => { if (args.Key is Key.Left or Key.Right) SaveSidebarWidth(sidebarColumn.ActualWidth); };
+        toolDivider = divider;
         At(workspace, divider, 2, 0);
 
         var strip = Horizontal();
@@ -750,7 +762,9 @@ sealed partial class FylrWindow : Window
         statusSurface.SetResourceReference(Border.BorderBrushProperty, "FylrChromeEdge");
         statusSurface.BorderThickness = new Thickness(0, 1, 0, 0);
         Grid.SetColumnSpan(statusSurface, 2);
+        toolStatus = statusSurface;
         At(workspace, statusSurface, 3, 0);
+        ApplyToolWindowChrome();
     }
 
     Grid BuildAddressBar()
@@ -875,6 +889,7 @@ sealed partial class FylrWindow : Window
 
     void RenderBrowserPage()
     {
+        ApplyToolWindowChrome();
         ResetAddress();
         RenderContent();
         ObserveFolder();
@@ -908,7 +923,13 @@ sealed partial class FylrWindow : Window
         var mark = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 24, 0) };
         titleBarIcon = new Image { Source = Icon, Width = 34, Height = 34 };
         mark.Children.Add(titleBarIcon);
-        var word = Text("Fylr", 21, Ink, FontWeights.SemiBold);
+        var toolTitle = ToolWindowActive;
+        if (toolTitle && ControlPanelAppletAt(Location) is { } toolApplet)
+        {
+            titleBarIcon.Source = ControlPanelIcons.Create(toolApplet.Canonical);
+            titleBarIcon.Width = titleBarIcon.Height = 28;
+        }
+        var word = Text(toolTitle ? ToolWindowTitle : "Fylr", toolTitle ? 17 : 21, Ink, FontWeights.SemiBold);
         word.Margin = new Thickness(8, 0, 0, 2);
         mark.Children.Add(word);
         AttachWindowDockingHandle(mark);
@@ -967,7 +988,7 @@ sealed partial class FylrWindow : Window
         Put(tabHost, IconButton("\uE710", "New tab (Ctrl+T)", () => NewTab(Home), Violet), Dock.Right);
         Put(tabHost, tabScroll);
         WindowChrome.SetIsHitTestVisibleInChrome(tabHost, true);
-        Put(chrome, tabHost);
+        if (!ToolWindowActive) Put(chrome, tabHost);
         ResizeTabHost();
         tabScroll.PreviewMouseWheel += (_, e) => { tabScroll.ScrollToHorizontalOffset(tabScroll.HorizontalOffset - e.Delta); e.Handled = true; };
         tabScroll.Loaded += (_, _) =>
@@ -1189,6 +1210,12 @@ sealed partial class FylrWindow : Window
 
     void Navigate(string destination, bool preserveSearch = false)
     {
+        // Tools never replace the folder you are browsing: they open in their own window.
+        if (!ToolWindowActive && IsToolLocation(destination) && splitOwner == null && Location != destination)
+        {
+            OpenBrowserWindow(destination);
+            return;
+        }
         RememberPath(destination);
         if (Location == destination) return;
         var tab = tabs[currentTab];
@@ -1203,6 +1230,8 @@ sealed partial class FylrWindow : Window
         BrowserLocationChanged(preserveSearch);
     }
 
+    bool toolChromeShown;
+
     void BrowserLocationChanged(bool preserveSearch = false, bool tabsChanged = false)
     {
         PlayFeedback(FeedbackCue.Navigation);
@@ -1215,13 +1244,14 @@ sealed partial class FylrWindow : Window
             previousQuery = "";
             search.Text = "";
         }
-        if (tabsChanged || currentTabButton == null) RenderTabs();
+        if (tabsChanged || currentTabButton == null || ToolWindowActive || toolChromeShown) RenderTabs();
         else
         {
             UpdateWindowTaskbarLocation();
             if (titleBarIcon != null) titleBarIcon.Source = Icon;
             SetTabCaption(currentTabButton, tabs[currentTab], true);
         }
+        toolChromeShown = ToolWindowActive;
         UpdateSidebarSelection();
         RenderBrowserPage();
         (splitOwner ?? this).SaveSplitWorkspace();

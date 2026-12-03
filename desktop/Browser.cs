@@ -261,7 +261,7 @@ sealed partial class FylrWindow
 
     void ResizeFolderCommands()
     {
-        var compact = ActualWidth < 1060;
+        const bool compact = true; // Commands are icon-only; each one keeps a tooltip and accessible name.
         foreach (var button in fileCommands.Children.OfType<Button>())
         {
             if (button.Content is Panel panel && panel.Children[^1] is TextBlock caption)
@@ -995,7 +995,7 @@ sealed partial class FylrWindow
     FrameworkElement FileTileContent(FileEntry entry, string layout, bool isDrive, string glyph, double iconSize, Brush accent)
     {
         var graphic = isDrive ? (FrameworkElement)Glyph(glyph, iconSize, accent) :
-            CompactEntryGraphic(entry, iconSize, themeConsistentSmallView: layout == "Small icons");
+            CompactEntryGraphic(entry, iconSize, themeConsistentSmallView: layout == "Small icons", thumbnails: true);
         // File Explorer draws names in 9 pt (12 DIP) Segoe UI.
         var name = Text(Breakable(entry.Name), 12, Ink, FontWeights.SemiBold);
         name.Tag = NameTag;

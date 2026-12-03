@@ -169,7 +169,7 @@ sealed partial class FylrWindow
     }
 
     void ResolveArtwork(FileEntry entry, FrameworkElement host, bool compact, Action<ImageSource, bool> display,
-        bool allowStockFallback = true, bool allowSystemArtwork = true)
+        bool allowStockFallback = true, bool allowSystemArtwork = true, bool allowThumbnails = true)
     {
         // Read the mutable preferences on the dispatcher, then resolve icons only for visible items.
         prefs.Icons.TryGetValue(entry.Path, out var overridePath);
@@ -188,6 +188,8 @@ sealed partial class FylrWindow
             if (picture == null && !string.IsNullOrEmpty(extensionOverride)) picture = await CachedFileImage(extensionOverride);
             if (picture == null && allowSystemArtwork && !entry.Folder && HasExtension(entry.Path, ".ico"))
                 picture = await CachedFileImage(entry.Path);
+            if (picture == null && allowThumbnails && !entry.Folder && HasContentThumbnail(entry.Path))
+                picture = await systemIcons.Get("thumb:" + entry.Path, () => PreviewWork(() => ReadContentThumbnail(entry.Path)));
             if (picture == null && allowSystemArtwork)
             {
                 var cache = entry.Folder ? folderIcons : systemIcons;
@@ -217,6 +219,19 @@ sealed partial class FylrWindow
         });
     }
 
+    // Pictures, videos and PDFs show their own content in tiles, like Windows Explorer's large icon views.
+    static bool HasContentThumbnail(string path) => (IsImage(path) && !HasExtension(path, ".ico")) || IsVideo(path) || HasExtension(path, ".pdf");
+
+    static ImageSource? ReadContentThumbnail(string path)
+    {
+        try
+        {
+            if (IsImage(path) && Bitmap(path, 256, true) is { } decoded) return decoded;
+            return Native.Thumbnail(path, 256);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
+    }
+
     static ImageSource? ReadNativeFileLogo(string path)
     {
         // Some executable resources do not register a distinct shell image-list index.
@@ -224,7 +239,7 @@ sealed partial class FylrWindow
         return Native.HasGenericFileIcon(path) ? null : Native.SystemIcon(path, 256);
     }
 
-    FrameworkElement CompactEntryGraphic(FileEntry entry, double size, bool themeConsistentSmallView = false)
+    FrameworkElement CompactEntryGraphic(FileEntry entry, double size, bool themeConsistentSmallView = false, bool thumbnails = false)
     {
         var style = prefs.TileStyle;
         var host = new Grid { Width = size, Height = size, VerticalAlignment = VerticalAlignment.Center };
@@ -236,7 +251,7 @@ sealed partial class FylrWindow
             if (host.Children.Count > 1) host.Children.RemoveAt(1);
             if (entry.Folder && !stock) ShowFolderCover(host, style, picture, Stretch.Uniform);
             else graphic.Source = picture;
-        }, allowStockFallback: !themeConsistentSmallView, allowSystemArtwork: !themeConsistentSmallView);
+        }, allowStockFallback: !themeConsistentSmallView, allowSystemArtwork: !themeConsistentSmallView, allowThumbnails: thumbnails);
         return host;
     }
 

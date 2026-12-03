@@ -189,10 +189,10 @@ sealed partial class FylrWindow
 
     void AddPreviewPlayButton(string path, StackPanel host, bool video)
     {
-        var play = Capsule("\uE768", video ? "Quick view (inline)" : "Preview audio", () => PlayInfoMedia(path, host, video));
+        var play = Capsule("\uE768", video ? "Play here" : "Preview audio", () => PlayInfoMedia(path, host, video));
         play.HorizontalAlignment = HorizontalAlignment.Left;
         host.Children.Add(play);
-        if(video) host.Children.Add(Capsule("\uE768","Play video",()=>PlayInMediaPlayer(path)));
+        if(video) host.Children.Add(Capsule("\uE768","Open video in your player",()=>PlayInMediaPlayer(path)));
     }
 
     void PlayInfoMedia(string path, StackPanel host, bool video)

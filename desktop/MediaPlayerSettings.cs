@@ -36,7 +36,7 @@ sealed partial class FylrWindow
         var panel = new StackPanel();
         var choice = new ComboBox { MinWidth=240, HorizontalAlignment=HorizontalAlignment.Left, DisplayMemberPath="Name", SelectedValuePath="Id" };
         AutomationProperties.SetName(choice,"Video playback application");
-        panel.Children.Add(Text("Play opens the selected application. Inline Quick View uses the embedded Windows Media Player control when available, with a Windows preview fallback.",12,Muted));
+        panel.Children.Add(Text("Pictures and videos open in the built-in viewer and player. The Open video buttons send the file to the application chosen here.",12,Muted));
         panel.Children.Add(choice);
         choice.SelectionChanged += (_,_) => { if(choice.SelectedValue is string id) { prefs.MediaPlayerId=id; Save(); } };
         async void Refresh()
@@ -62,6 +62,7 @@ sealed partial class FylrWindow
             var player=new MediaPlayerChoice("custom:"+Path.GetFullPath(file),Path.GetFileNameWithoutExtension(file),Path.GetFullPath(file));
             prefs.CustomMediaPlayers.RemoveAll(p=>string.Equals(p.Id,player.Id,StringComparison.OrdinalIgnoreCase));prefs.CustomMediaPlayers.Add(player);prefs.MediaPlayerId=player.Id;Save();Refresh();
         }));
+        panel.Children.Add(Toggle("Open pictures and videos in the built-in viewer and player",prefs.UseBuiltInViewers,value=>{prefs.UseBuiltInViewers=value;Save();}));
         panel.Children.Add(Toggle("Enable sound in thumbnail and Quick View videos",prefs.ThumbnailSoundEnabled,value=>{prefs.ThumbnailSoundEnabled=value;prefs.MuteVideoPreviews=!value;}));
         return panel;
     }

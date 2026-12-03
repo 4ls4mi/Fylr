@@ -265,6 +265,7 @@ sealed partial class FylrWindow
         }
         else if (entry != null || File.Exists(path))
         {
+            if (UsesBuiltInViewer(path)) { OpenInBuiltInViewer(path); return; }
             if (IsVideo(path)) { PlayInMediaPlayer(path); return; }
             if (ShellExecute(path)) { PlayFeedback(FeedbackCue.Open); TrackRecent(path); }
         }
