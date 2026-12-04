@@ -28,7 +28,14 @@ sealed partial class FylrWindow
     bool restoringSplits;
     FylrWindow? activeSplitBrowser;
     FylrWindow ActiveSplitBrowser => activeSplitBrowser ?? this;
-    Window BrowserOwner => splitOwner ?? this;
+    // While a picker is open, every dialog it spawns (delete confirmation, rename, properties, shell menus) must belong to the
+    // picker. A picker-only window is never shown, and WPF throws when a dialog is owned by a window that was never shown.
+    Window BrowserOwner => openPicker is { IsVisible: true } picker ? picker : splitOwner ?? this;
+    Window? openPicker;
+
+    // The owner a new dialog can safely use, or null when the candidate has never been shown.
+    static Window? ShownOwner(Window? candidate) =>
+        candidate is { IsVisible: true } && new System.Windows.Interop.WindowInteropHelper(candidate).Handle != IntPtr.Zero ? candidate : null;
     sealed class SplitNode
     {
         internal FylrWindow? Browser;

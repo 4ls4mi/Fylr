@@ -49,6 +49,17 @@ sealed class HiddenOpenDialog : IDisposable
 
     public static bool IsRecoveryProcess(int processId) => recoveryProcesses.ContainsKey(processId);
 
+    // Some applications re-show their dialog when they are activated. Hide it again instead of abandoning Fylr's
+    // picker; the request is posted to the dialog's thread, so it never blocks.
+    public bool RequestRehide()
+    {
+        lock (state)
+        {
+            if (!hidePosted || guardExited || disposed || !target.IsVisible) return false;
+            return ShowWindowAsync(target.Window, Hide);
+        }
+    }
+
     public void CancelOriginal()
     {
         if (!IsActive) return;

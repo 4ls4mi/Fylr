@@ -284,8 +284,24 @@ sealed partial class FylrWindow
                     ? new System.ComponentModel.Win32Exception(error)
                     : new InvalidOperationException("Windows could not open Properties for this item.");
             }
-            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true, Verb = verb ?? "" });
+            // Start programs in their own folder, as File Explorer does. Without this they inherit Fylr's install folder
+            // as the working directory, which breaks apps that load files relative to themselves.
+            var folder = Directory.Exists(path) ? path : Path.GetDirectoryName(path);
+            var start = new ProcessStartInfo(path) { UseShellExecute = true, Verb = verb ?? "" };
+            if (!string.IsNullOrEmpty(folder) && Directory.Exists(folder)) start.WorkingDirectory = folder;
+            try { Process.Start(start)?.Dispose(); }
+            catch (System.ComponentModel.Win32Exception elevation) when (elevation.NativeErrorCode == 740 && string.IsNullOrEmpty(verb))
+            {
+                // The program always needs administrator rights; ask Windows for them explicitly.
+                start.Verb = "runas";
+                Process.Start(start)?.Dispose();
+            }
             return true;
+        }
+        catch (System.ComponentModel.Win32Exception error) when (error.NativeErrorCode == 1223)
+        {
+            Notify("Windows approval was canceled, so " + Path.GetFileName(path) + " was not started.");
+            return false;
         }
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
@@ -356,9 +372,9 @@ sealed partial class FylrWindow
     {
         var dialog = new Window
         {
-            Owner = BrowserOwner, Title = title, Width = width, Height = height,
+            Owner = ShownOwner(BrowserOwner), Title = title, Width = width, Height = height,
             Background = SurfaceBrush("#1F1B32", "#78201A33"), Foreground = Ink, FontFamily = FontFamily,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            WindowStartupLocation = ShownOwner(BrowserOwner) != null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen,
             ShowInTaskbar = false, Icon = Icon, ResizeMode = ResizeMode.CanResize
         };
         AppTypography.SetBaseSize(dialog, 13);

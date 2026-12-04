@@ -41,6 +41,8 @@ sealed partial class FylrWindow
         bool resizable = true, IntPtr nativeOwner = default)
     {
         if (owner is FylrWindow browser) owner = browser.BrowserOwner;
+        // A window that was never shown (the hidden picker host, a tray-only window) cannot own a dialog.
+        owner = ShownOwner(owner) ?? ShownOwner(openPicker);
         const double titleHeight = 53;
         var owned = owner != null || nativeOwner != IntPtr.Zero;
         var dialog = new Window

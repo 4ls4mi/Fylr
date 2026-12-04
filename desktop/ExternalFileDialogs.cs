@@ -20,6 +20,7 @@ sealed class ExternalFileDialogs
     readonly HashSet<(IntPtr Window, uint Thread)> handled = [];
     readonly Dictionary<(IntPtr Window, uint Thread), long> lastInspected = [];
     readonly HashSet<(IntPtr Window, uint Thread)> deferredInspection = [];
+    readonly HashSet<(IntPtr Window, uint Thread)> concealAttempted = [];
     CancellationTokenSource? pendingSubmission;
     readonly DispatcherTimer foregroundCheck;
     Task<FileDialogInspection>? inspectionTask;
@@ -84,6 +85,8 @@ sealed class ExternalFileDialogs
         handled.Clear();
         lastInspected.Clear();
         deferredInspection.Clear();
+        concealAttempted.Clear();
+        DialogConcealment.ReleaseAll();
         HiddenOpenDialog.SetGuardPrewarmingEnabled(false);
         Status = "File-picker replacement is off.";
     }
@@ -104,6 +107,8 @@ sealed class ExternalFileDialogs
         {
             if (objectId != 0 || childId != 0) return;
             handled.RemoveWhere(item => item.Window == window);
+            concealAttempted.RemoveWhere(item => item.Window == window);
+            DialogConcealment.Release(window);
             foreach (var key in new List<(IntPtr Window, uint Thread)>(lastInspected.Keys))
                 if (key.Window == window) lastInspected.Remove(key);
             if (observedWindow == window) observedWindow = IntPtr.Zero;
@@ -119,8 +124,16 @@ sealed class ExternalFileDialogs
 
     void Consider(IntPtr window)
     {
-        if (!IsRunning || WindowsOpenDialog.GetDialogCandidateThread(window) == 0) return;
+        var thread = WindowsOpenDialog.GetDialogCandidateThread(window);
+        if (!IsRunning || thread == 0) return;
         pendingWindow = window;
+        // Get a recognizable file dialog out of sight right away, once per dialog, instead of leaving the Windows
+        // picker on screen while the slower inspection runs. It is always released again (see InspectForeground).
+        var identity = (window, thread);
+        if (!processing && !handled.Contains(identity) && !lastInspected.ContainsKey(identity) &&
+            WindowsOpenDialog.IsForegroundWindow(window) && WindowsOpenDialog.LooksLikeFileDialog(window) &&
+            concealAttempted.Add(identity))
+            DialogConcealment.Conceal(window);
         QueueInspection();
     }
 
@@ -265,6 +278,8 @@ sealed class ExternalFileDialogs
         }
         finally
         {
+            // Never leave the dialog parked off-screen once Fylr has hidden it or decided not to take it over.
+            DialogConcealment.Release(window);
             if (currentGeneration == generation)
             {
                 foreach (var key in new List<(IntPtr Window, uint Thread)>(lastInspected.Keys))

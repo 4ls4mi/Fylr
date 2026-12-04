@@ -57,6 +57,8 @@ sealed partial class FylrWindow
     string[]? ChooseFilesForExternalDialog(WindowsOpenDialog request)
     {
         using var hidden = HiddenOpenDialog.TryHide(request.Handle);
+        // Hidden for real now (or left to the user): the temporary off-screen concealment has done its job.
+        DialogConcealment.Release(request.Handle);
         if (hidden == null)
         {
             request.ReportFailure("The native picker could not be safely hidden. Complete the request in its original window.");
@@ -195,15 +197,36 @@ sealed partial class FylrWindow
 
         var dialog = PickerWindow(title, content, 780, 550, owner ?? (saving || externalOwner.HasValue ? null : this),
             nativeOwner: externalOwner.GetValueOrDefault());
+        // Dialogs opened from inside the picker (delete, rename, new folder, properties) are owned by the picker.
+        var previousPicker = openPicker;
+        dialog.Loaded += (_, _) => openPicker = dialog;
+        // An unexpected error in a picker action must never take Fylr down: that would hand the user back to the
+        // Windows dialog mid-task. Report it in the picker and keep it open instead.
+        void PickerActionFailed(object? sender, DispatcherUnhandledExceptionEventArgs args)
+        {
+            if (!dialog.IsVisible) return;
+            args.Handled = true;
+            PlayFeedback(FeedbackCue.Error);
+            message.Text = "That action could not be completed: " + args.Exception.Message;
+        }
+        dialog.Dispatcher.UnhandledException += PickerActionFailed;
+        dialog.Closed += (_, _) =>
+        {
+            dialog.Dispatcher.UnhandledException -= PickerActionFailed;
+            if (openPicker == dialog) openPicker = previousPicker;
+        };
         if (hiddenOwner != null)
         {
             var visibilityCheck = new DispatcherTimer(DispatcherPriority.Background, dialog.Dispatcher)
             {
                 Interval = TimeSpan.FromMilliseconds(150)
             };
+            var rehides = 0;
             visibilityCheck.Tick += (_, _) =>
             {
                 if (hiddenOwner.IsActive) return;
+                // The app showed its dialog again on its own: put it back out of sight a few times before giving up.
+                if (rehides < 5 && hiddenOwner.RequestRehide()) { rehides++; return; }
                 useWindowsPicker = true;
                 dialog.Close();
             };

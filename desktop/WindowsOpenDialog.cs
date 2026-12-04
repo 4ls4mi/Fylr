@@ -67,6 +67,18 @@ sealed record WindowsOpenDialog(IntPtr Handle, uint Thread, uint Process, IntPtr
 
     public static bool HasThread(IntPtr window, uint thread) => GetWindowThreadProcessId(window, out _) == thread;
 
+    // A cheap Win32-only check (no UI Automation) for the same controls Inspect requires. It lets Fylr get a
+    // recognizable file dialog out of sight immediately instead of after the slower automation inspection.
+    internal static bool LooksLikeFileDialog(IntPtr window)
+    {
+        try
+        {
+            var parts = FindNativeParts(window);
+            return parts.Button != IntPtr.Zero && parts.Cancel != IntPtr.Zero && parts.HasShellView && parts.NameEdit != IntPtr.Zero;
+        }
+        catch (Exception error) when (AutomationFailure(error)) { return false; }
+    }
+
     public static void PrepareAutomation()
     {
         try { _ = AutomationElement.RootElement; }
