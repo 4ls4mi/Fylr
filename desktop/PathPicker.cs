@@ -17,6 +17,56 @@ namespace Fylr;
 sealed partial class FylrWindow
 {
     string? filePickerDirectory;
+    int lastPickerFilter;
+    bool wantedWindowsPicker;
+
+    // Answers a request from the stand-in Windows file dialog (fylrdlg.dll) loaded into another program.
+    // Reply: "ok<TAB>filterIndex<TAB>path...", "cancel", or "windows" (the user asked for the Windows dialog).
+    internal string AnswerDialogRequest(FileDialogRequest request)
+    {
+        lastPickerFilter = 1;
+        wantedWindowsPicker = false;
+        var owner = request.Owner != IntPtr.Zero && IsWindow(request.Owner) ? request.Owner : IntPtr.Zero;
+        var folder = Directory.Exists(request.Folder) ? request.Folder : null;
+        string[]? chosen;
+        // The program's own button text when it set one, otherwise what the Windows dialog would show.
+        var action = request.OkLabel.Length > 0 ? request.OkLabel :
+            request.Kind == "folder" ? "Select Folder" : request.Kind == "save" ? "Save" : "Open";
+        if (request.Kind == "folder")
+            chosen = ChoosePickerPaths(request.Title.Length > 0 ? request.Title : "Choose a folder with Fylr", folder, [],
+                allowMultiple: false, externalOwner: owner, nativeActionLabel: action,
+                ownerIsApplication: true);
+        else
+        {
+            var filters = request.Filters.Select(item => (item.Name, ExtensionsFromSpec(item.Spec))).ToArray();
+            if (filters.Length == 0) filters = [("All files", [])];
+            var name = request.FileName.Trim().Trim('"');
+            chosen = ChoosePickerPaths(request.Title.Length > 0 ? request.Title :
+                request.Multiple ? "Select files with Fylr" : request.Kind == "save" ? "Save with Fylr" : "Choose a file with Fylr",
+                folder, filters, saveName: ValidDownloadFileName(name) ? name : "", allowMultiple: request.Multiple && request.Kind == "open",
+                externalOwner: owner, nativeActionLabel: action,
+                ownerIsApplication: true, initialFilter: request.FilterIndex - 1);
+        }
+        if (chosen is not { Length: > 0 }) return wantedWindowsPicker ? "windows" : "cancel";
+        // A Save dialog adds the program's default extension when the typed name has none, as the Windows dialog does.
+        if (request.Kind == "save" && request.DefaultExtension.Length > 0 && chosen.Length == 1 &&
+            !Path.HasExtension(chosen[0]) && !Directory.Exists(chosen[0]))
+            chosen[0] += "." + request.DefaultExtension.TrimStart('.');
+        return "ok	" + lastPickerFilter + "	" + string.Join('	', chosen);
+    }
+
+    // "*.png;*.jpg" -> [".png", ".jpg"]; anything that is not a plain extension mask means every file.
+    static string[] ExtensionsFromSpec(string spec)
+    {
+        var masks = spec.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        if (masks.Length == 0 || masks.Any(mask => !mask.StartsWith("*.", StringComparison.Ordinal) || mask.Length <= 2 ||
+            !mask.Skip(2).All(char.IsLetterOrDigit))) return [];
+        return masks.Select(mask => mask[1..]).ToArray();
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    static extern bool IsWindow(IntPtr window);
 
     string? ChoosePath(string title, string? initialDirectory, params (string Label, string[] Extensions)[] filters) =>
         ChoosePickerPath(title, initialDirectory, filters);
@@ -63,13 +113,8 @@ sealed partial class FylrWindow
         HiddenOpenDialog? HideOriginal()
         {
             hidden = HiddenOpenDialog.TryHide(request.Handle);
-            // The cover stays up until the picker has drawn its first frame (released from ContentRendered below);
-            // if the dialog could not be hidden it is released now so the Windows dialog is usable.
             if (hidden == null)
-            {
-                DialogConcealment.Release(request.Handle);
                 request.ReportFailure("The native picker could not be safely hidden. Complete the request in its original window.");
-            }
             return hidden;
         }
         try
@@ -88,18 +133,18 @@ sealed partial class FylrWindow
         finally
         {
             hidden?.Dispose();
-            DialogConcealment.Release(request.Handle);
         }
     }
 
     string[]? ChoosePickerPaths(string title, string? initialDirectory, (string Label, string[] Extensions)[] filters,
         string? saveName = null, Window? owner = null, bool allowMultiple = false, IntPtr? externalOwner = null,
-        Func<HiddenOpenDialog?>? hideOriginal = null, string? nativeActionLabel = null)
+        Func<HiddenOpenDialog?>? hideOriginal = null, string? nativeActionLabel = null, bool ownerIsApplication = false,
+        int initialFilter = 0)
     {
         HiddenOpenDialog? hiddenOwner = null;
         var saving = saveName != null;
         var chooseFolder = !saving && filters.Length == 0;
-        var filter = 0;
+        var filter = Math.Clamp(initialFilter, 0, Math.Max(0, filters.Length - 1));
         var request = 0;
         var loading = false;
         string? folder = null;
@@ -318,9 +363,10 @@ sealed partial class FylrWindow
             newFolder.IsEnabled = false;
             Put(footer, newFolder);
         }
-        else if (filters.Length > 1)
+        // A file-type list, as in the Windows dialog (an external request keeps it even though it uses the name field).
+        if (!chooseFolder && filters.Length > 1 && (!saving || externalOwner.HasValue))
         {
-            var filterButton = PickerAction("\uE71C", filters[0].Label, () => { });
+            var filterButton = PickerAction("\uE71C", filters[filter].Label, () => { });
             void SetFilterMenu()
             {
                 var menu = filterButton.ContextMenu!;
@@ -594,8 +640,6 @@ sealed partial class FylrWindow
             dialog.ContentRendered += (_, _) =>
             {
                 PickerFocus.Bring(dialog);
-                // The picker has drawn: take down the cover that hid the Windows dialog while it was being built.
-                DialogConcealment.Release(externalOwner.Value);
             };
         if (hideOriginal != null)
         {
@@ -632,15 +676,18 @@ sealed partial class FylrWindow
         }
         if (dialog.ShowDialog() != true || result == null)
         {
+            wantedWindowsPicker = useWindowsPicker;
             if (!useWindowsPicker)
             {
-                var returnOwner = externalOwner.HasValue ? WindowsOpenDialog.DialogOwner(externalOwner.Value) : IntPtr.Zero;
+                var returnOwner = !externalOwner.HasValue ? IntPtr.Zero :
+                    ownerIsApplication ? externalOwner.Value : WindowsOpenDialog.DialogOwner(externalOwner.Value);
                 hiddenOwner?.CancelOriginal();
                 WindowsOpenDialog.ReturnFocusToOwner(returnOwner);
             }
             return null;
         }
         if (!chooseFolder && !saving) filePickerDirectory = Path.GetDirectoryName(result[0]);
+        lastPickerFilter = filter + 1;
         return result;
 
         async Task Browse(string? destination)

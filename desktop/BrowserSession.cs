@@ -72,6 +72,12 @@ sealed partial class FylrWindow
                 finally { picker.Close(); }
             });
             if (Preferences.UseFylrForOpenDialogs) openDialogs.Start();
+            if (Preferences.ReplaceWindowsFileDialogs)
+            {
+                StartDialogServer();
+                // Point the registration at this version's copy of the component (an update installs a new one).
+                _ = System.Threading.Tasks.Task.Run(() => ShellDialogReplacement.Enable(AppContext.BaseDirectory, DialogComponentVersion, out _));
+            }
             preferencesSave = new DispatcherTimer(DispatcherPriority.Background, application.Dispatcher)
             {
                 Interval = TimeSpan.FromMilliseconds(350)
@@ -87,6 +93,38 @@ sealed partial class FylrWindow
                 foreach (var window in windows) window.sessionEnding = true;
                 if (windows.LastOrDefault() is { } last) last.RememberTabs();
             };
+        }
+
+        FileDialogServer? dialogServer;
+        static string DialogComponentVersion => typeof(BrowserSession).Assembly.GetName().Version?.ToString(3) ?? "0";
+
+        void StartDialogServer()
+        {
+            dialogServer ??= new FileDialogServer(application.Dispatcher, AnswerDialog);
+            dialogServer.Start();
+        }
+
+        string AnswerDialog(FileDialogRequest request)
+        {
+            var picker = new FylrWindow(null, pickerOnly: true, this, restoreTabs: false);
+            try { return picker.AnswerDialogRequest(request); }
+            finally { picker.Close(); }
+        }
+
+        // Turns Fylr's replacement of the Windows Open/Save dialogs on or off for this user; returns a reason on failure.
+        public string? SetReplaceDialogsEnabled(bool enabled)
+        {
+            if (enabled)
+            {
+                if (!ShellDialogReplacement.Enable(AppContext.BaseDirectory, DialogComponentVersion, out var problem))
+                    return problem ?? "Fylr could not register its file dialog.";
+                StartDialogServer();
+                return null;
+            }
+            ShellDialogReplacement.Disable();
+            dialogServer?.Dispose();
+            dialogServer = null;
+            return null;
         }
 
         public bool SetOpenDialogsEnabled(bool enabled)
@@ -274,7 +312,7 @@ sealed partial class FylrWindow
 
         void ShutdownWhenIdle()
         {
-            if (HasFileActions || (!exiting && openDialogs.IsRunning)) return;
+            if (HasFileActions || (!exiting && (openDialogs.IsRunning || dialogServer != null))) return;
             exiting = true;
             openDialogs.Stop();
             application.Shutdown();
@@ -284,6 +322,7 @@ sealed partial class FylrWindow
         {
             exiting = true;
             openDialogs.Stop();
+            dialogServer?.Dispose();
             foreach (var item in windows) item.FlushPendingWindowLayout();
             FlushPreferences();
             window.RememberTabs();

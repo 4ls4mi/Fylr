@@ -429,6 +429,7 @@ internal static class Setup
                 Fylr.FolderAssociation.SetEnabled(Launcher, false);
                 Fylr.WindowsStartupIntegration.SetEnabled(Launcher, false);
                 Fylr.WindowsDefaultApps.Unregister(Launcher);
+                Fylr.ShellDialogReplacement.Disable();
                 LegacyBrowserBridge.Unregister(DataRoot);
                 RemoveDirectory(Bin);
                 UpdateShortcut(DesktopLink, false);
@@ -650,7 +651,7 @@ internal static class Setup
         {
             foreach (var file in new[] {
                 "Fylr.exe", "fylr-engine.exe", "Fylr.Desktop.dll", "Fylr.Desktop.deps.json", "Fylr.Desktop.runtimeconfig.json",
-                "WinDivert.dll", "WinDivert64.sys", "WinDivert-LICENSE.txt"
+                "WinDivert.dll", "WinDivert64.sys", "WinDivert-LICENSE.txt", "fylrdlg.dll", "fylrdlg32.dll"
             })
             {
                 var entry = archive.GetEntry(file);

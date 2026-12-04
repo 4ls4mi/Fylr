@@ -7,3 +7,4 @@
 /tests/**/obj/
 /checks/
 /shots/
+/shell-dialog/target/

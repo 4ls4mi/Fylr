@@ -201,6 +201,33 @@ sealed partial class FylrWindow
         openDialogsHelp.TextWrapping = TextWrapping.Wrap;
         openDialogsHelp.Margin = new Thickness(5, 4, 0, 0);
         options.Children.Add(openDialogsHelp);
+        var replaceDialogs = new CheckBox
+        {
+            Content = "Replace the Windows file dialogs in every app",
+            IsEnabled = browserSession != null,
+            IsChecked = prefs.ReplaceWindowsFileDialogs,
+            Padding = new Thickness(5, 0, 0, 0),
+            Margin = new Thickness(0, 14, 0, 0)
+        };
+        replaceDialogs.Click += (_, _) =>
+        {
+            var enabled = replaceDialogs.IsChecked == true;
+            var problem = browserSession?.SetReplaceDialogsEnabled(enabled);
+            if (problem != null)
+            {
+                replaceDialogs.IsChecked = prefs.ReplaceWindowsFileDialogs;
+                Notify(problem);
+                return;
+            }
+            prefs.ReplaceWindowsFileDialogs = enabled;
+            Save();
+            Notify(enabled ? "Apps you open from now on get Fylr's picker directly." : "The Windows file dialogs are back for apps you open from now on.");
+        };
+        options.Children.Add(replaceDialogs);
+        var replaceDialogsHelp = Text("Fylr's picker opens directly, with no Windows dialog shown first. It works for apps that use the standard Windows Open, Save and Select Folder dialogs, such as browsers and most programs; apps with their own pickers are not affected. This is a per-user setting that does not change Windows itself, and turning it off removes it. Apps that are already open keep the Windows dialog until you reopen them. If Fylr is not running, apps use the normal Windows dialog. Some security software may flag a per-user file dialog replacement.", 12, Muted);
+        replaceDialogsHelp.TextWrapping = TextWrapping.Wrap;
+        replaceDialogsHelp.Margin = new Thickness(5, 4, 0, 0);
+        options.Children.Add(replaceDialogsHelp);
         var pickerStatus = Text(browserSession?.FileDialogStatus ?? "File-picker detection is unavailable in this preview.", 12, Muted);
         pickerStatus.TextWrapping = TextWrapping.Wrap;
         pickerStatus.Margin = new Thickness(5, 5, 0, 0);

@@ -21,6 +21,19 @@ try {
     Pop-Location
 }
 
+# Fylr's stand-in for the Windows Open/Save dialogs: a small native component loaded by other programs, 64-bit and 32-bit.
+Push-Location (Join-Path $app 'shell-dialog')
+try {
+    rustup target add i686-pc-windows-msvc
+    if ($LASTEXITCODE -ne 0) { throw 'The 32-bit Rust target could not be installed.' }
+    cargo build --release
+    if ($LASTEXITCODE -ne 0) { throw 'The file dialog component (64-bit) failed to build.' }
+    cargo build --release --target i686-pc-windows-msvc
+    if ($LASTEXITCODE -ne 0) { throw 'The file dialog component (32-bit) failed to build.' }
+} finally {
+    Pop-Location
+}
+
 New-Item -ItemType Directory -Force -Path $payload | Out-Null
 Set-Content -LiteralPath $assemblyInfo -Encoding Ascii -Value @"
 [assembly: System.Reflection.AssemblyTitle("Fylr Setup")]
@@ -34,6 +47,8 @@ $files = [ordered]@{
     'WinDivert.dll' = Join-Path $app 'desktop/native/WinDivert.dll'
     'WinDivert64.sys' = Join-Path $app 'desktop/native/WinDivert64.sys'
     'WinDivert-LICENSE.txt' = Join-Path $app 'desktop/native/WinDivert-LICENSE.txt'
+    'fylrdlg.dll' = Join-Path $app 'shell-dialog/target/release/fylrdlg.dll'
+    'fylrdlg32.dll' = Join-Path $app 'shell-dialog/target/i686-pc-windows-msvc/release/fylrdlg.dll'
 }
 foreach ($file in 'Fylr.Desktop.dll', 'Fylr.Desktop.deps.json', 'Fylr.Desktop.runtimeconfig.json') {
     $files[$file] = Join-Path $release "desktop/$file"
@@ -59,6 +74,6 @@ try {
 
 $languageCatalog = Join-Path $PSScriptRoot 'installer-languages.psv'
 $defaultPreferences = Join-Path $PSScriptRoot 'default-preferences.json'
-& $compiler /nologo /target:winexe /platform:x64 /optimize+ "/win32icon:$icon" "/out:$setup" "/resource:$archive,Fylr.zip" "/resource:$languageCatalog,installer-languages.psv" "/resource:$defaultPreferences,default-preferences.json" /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:Microsoft.CSharp.dll /reference:System.Drawing.dll (Join-Path $PSScriptRoot 'Setup.cs') (Join-Path $PSScriptRoot 'InstallerLanguage.cs') (Join-Path $app 'desktop/BadgedIcons.cs') (Join-Path $app 'desktop/ControlPanelStartShortcut.cs') (Join-Path $app 'desktop/FolderAssociation.cs') (Join-Path $app 'desktop/WindowsDefaultApps.cs') (Join-Path $app 'desktop/WindowsStartupIntegration.cs') (Join-Path $PSScriptRoot 'LegacyBrowserBridge.cs') $assemblyInfo
+& $compiler /nologo /target:winexe /platform:x64 /optimize+ "/win32icon:$icon" "/out:$setup" "/resource:$archive,Fylr.zip" "/resource:$languageCatalog,installer-languages.psv" "/resource:$defaultPreferences,default-preferences.json" /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:Microsoft.CSharp.dll /reference:System.Drawing.dll (Join-Path $PSScriptRoot 'Setup.cs') (Join-Path $PSScriptRoot 'InstallerLanguage.cs') (Join-Path $app 'desktop/BadgedIcons.cs') (Join-Path $app 'desktop/ControlPanelStartShortcut.cs') (Join-Path $app 'desktop/FolderAssociation.cs') (Join-Path $app 'desktop/WindowsDefaultApps.cs') (Join-Path $app 'desktop/WindowsStartupIntegration.cs') (Join-Path $app 'desktop/ShellDialogReplacement.cs') (Join-Path $PSScriptRoot 'LegacyBrowserBridge.cs') $assemblyInfo
 if ($LASTEXITCODE -ne 0) { throw 'Fylr installer build failed.' }
 Get-Item -LiteralPath $setup

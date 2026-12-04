@@ -120,6 +120,8 @@ sealed class Preferences
     public bool StartHidden { get; set; } = true;
     public bool StartInTray { get; set; }
     public bool UseFylrForOpenDialogs { get; set; } = true;
+    // Registers Fylr's stand-in for the Windows Open/Save dialogs for this user, so every program gets Fylr's picker directly.
+    public bool ReplaceWindowsFileDialogs { get; set; }
     public bool OpenDesktopRecycleBinInFylr { get; set; } = true;
     public string TaskManagerTab { get; set; } = "Processes";
     public string TaskManagerSpeed { get; set; } = "Normal";
@@ -182,7 +184,9 @@ sealed partial class FylrWindow : Window
     static readonly string[] Views = ["Extra large icons", "Large icons", "Medium icons", "Small icons", "List", "Details", "Tiles", "Content"];
     static readonly string[] Materials = ["Carbon Satin", "Midnight Glass", "Ocean Glass", "Copper Glass", "Graphite", "Solid", "Translucent", "Mica", "Mica light", "Mica dark", "Mica Alt", "Mica Alt light", "Mica Alt dark", "Acrylic", "Acrylic light", "Acrylic dark", "Frosted", "Blur", "Glass"];
     static readonly string[] Accents = ["#B594FB", "#75D7CE", "#F6B382", "#83ABFF", "#F196BB"];
-    static readonly string DataDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Fylr");
+    // FYLR_DATA_DIR runs a separate copy with its own settings and instance (used for testing); normal launches never set it.
+    static readonly string DataDirectory = Environment.GetEnvironmentVariable("FYLR_DATA_DIR") is { Length: > 0 } dataOverride && Path.IsPathFullyQualified(dataOverride)
+        ? dataOverride : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Fylr");
     static readonly string SettingsFile = Path.Combine(DataDirectory, "preferences.json");
     static readonly Brush Ink = ThemeColors.TextBrush("#F0EFF8"), Muted = ThemeColors.TextBrush("#A6A3BE"), Faint = ThemeColors.TextBrush("#8C89A5"),
         Edge = ThemeBrush("#2E2B45"), Violet = ThemeBrush(ThemeColors.DefaultAccent), Hover = ThemeBrush("#32284F"), Clear = Brushes.Transparent;
