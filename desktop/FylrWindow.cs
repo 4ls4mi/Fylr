@@ -246,6 +246,10 @@ sealed partial class FylrWindow : Window
     [STAThread]
     public static int Main(string[] args)
     {
+        // Never run from the install folder. A process's working directory keeps that folder in use, which stops
+        // Windows from renaming it during an update, and every program Fylr starts would inherit it.
+        try { Environment.CurrentDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { }
         var resumeUpdate = args is ["--resume-update", "--show" or "--tray" or "--hidden"];
         if (resumeUpdate) args = args[1..];
         // The elevated helper that holds the WinDivert driver for per-app download limits.

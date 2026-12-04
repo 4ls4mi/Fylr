@@ -293,10 +293,14 @@ sealed partial class FylrWindow
         {
             if (!loaded || sampling || paused) return;
             sampling = true;
+            // The first sample only lists the processes so the table appears at once; a full sample follows right away.
+            var quick = sys == null;
             _ = Task.Run(() =>
             {
                 try
                 {
+                    if (quick) return (TaskManagerData.ReadProcesses(null, quick: true), TaskManagerData.ReadSystem(), new List<TaskDisk>(),
+                        new List<TaskNetwork>(), new List<TaskGpu>(), new List<NetConnection>());
                     var (adapters, byProcess) = TaskManagerData.ReadGpu();
                     var list = TaskManagerData.ReadProcesses(byProcess);
                     return (list, TaskManagerData.ReadSystem(), TaskManagerData.ReadDisks(), TaskManagerData.ReadNetwork(w.prefs.TaskManagerVirtualAdapters), adapters, TaskManagerLimits.ReadConnections());
@@ -313,6 +317,7 @@ sealed partial class FylrWindow
                 if (DownloadLimits.All.Count > 0) _ = DownloadLimits.Sync(procs);
                 Record();
                 Refresh();
+                if (quick) Tick();
             }, TaskScheduler.FromCurrentSynchronizationContext());
         }
 

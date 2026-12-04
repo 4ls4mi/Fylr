@@ -13,7 +13,7 @@ namespace Fylr;
 static class DialogConcealment
 {
     const int Hidden = -32000;
-    const int ReleaseAfterMilliseconds = 1500;
+    const int ReleaseAfterMilliseconds = 4000;
     const uint NoSize = 0x0001, NoZOrder = 0x0004, NoActivate = 0x0010, AsyncPosition = 0x4000;
     static readonly object gate = new();
     static readonly Dictionary<IntPtr, Concealed> active = [];

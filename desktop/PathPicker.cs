@@ -56,30 +56,44 @@ sealed partial class FylrWindow
 
     string[]? ChooseFilesForExternalDialog(WindowsOpenDialog request)
     {
-        using var hidden = HiddenOpenDialog.TryHide(request.Handle);
-        // Hidden for real now (or left to the user): the temporary off-screen concealment has done its job.
-        DialogConcealment.Release(request.Handle);
-        if (hidden == null)
+        // The Windows dialog stays where it is (parked off-screen) while Fylr builds its picker, and is hidden only
+        // at the moment the picker is about to appear. Hiding it earlier lets Windows hand focus to whichever other
+        // window is next in line for the whole time the picker takes to build.
+        HiddenOpenDialog? hidden = null;
+        HiddenOpenDialog? HideOriginal()
         {
-            request.ReportFailure("The native picker could not be safely hidden. Complete the request in its original window.");
-            return null;
+            hidden = HiddenOpenDialog.TryHide(request.Handle);
+            // Hidden for real now (or left to the user): the temporary off-screen concealment has done its job.
+            DialogConcealment.Release(request.Handle);
+            if (hidden == null)
+                request.ReportFailure("The native picker could not be safely hidden. Complete the request in its original window.");
+            return hidden;
         }
-        // No filters and no save name puts ChoosePickerPaths in its folder mode.
-        if (request.FolderOnly)
-            return ChoosePickerPaths("Choose a folder with Fylr", request.InitialDirectory, [], allowMultiple: false,
-                externalOwner: request.Handle, hiddenOwner: hidden, nativeActionLabel: request.ActionLabel);
-        var original = request.OriginalName.Trim().Trim('"');
-        var initialName = original.Contains('"') ? "" : Path.GetFileName(original);
-        if (!ValidDownloadFileName(initialName)) initialName = "";
-        return ChoosePickerPaths(request.AllowMultiple ? "Select files with Fylr" : "Choose a file with Fylr", request.InitialDirectory,
-            [("Files", request.Extensions)], saveName: initialName, allowMultiple: request.AllowMultiple,
-            externalOwner: request.Handle, hiddenOwner: hidden, nativeActionLabel: request.ActionLabel);
+        try
+        {
+            // No filters and no save name puts ChoosePickerPaths in its folder mode.
+            if (request.FolderOnly)
+                return ChoosePickerPaths("Choose a folder with Fylr", request.InitialDirectory, [], allowMultiple: false,
+                    externalOwner: request.Handle, hideOriginal: HideOriginal, nativeActionLabel: request.ActionLabel);
+            var original = request.OriginalName.Trim().Trim('"');
+            var initialName = original.Contains('"') ? "" : Path.GetFileName(original);
+            if (!ValidDownloadFileName(initialName)) initialName = "";
+            return ChoosePickerPaths(request.AllowMultiple ? "Select files with Fylr" : "Choose a file with Fylr", request.InitialDirectory,
+                [("Files", request.Extensions)], saveName: initialName, allowMultiple: request.AllowMultiple,
+                externalOwner: request.Handle, hideOriginal: HideOriginal, nativeActionLabel: request.ActionLabel);
+        }
+        finally
+        {
+            hidden?.Dispose();
+            DialogConcealment.Release(request.Handle);
+        }
     }
 
     string[]? ChoosePickerPaths(string title, string? initialDirectory, (string Label, string[] Extensions)[] filters,
         string? saveName = null, Window? owner = null, bool allowMultiple = false, IntPtr? externalOwner = null,
-        HiddenOpenDialog? hiddenOwner = null, string? nativeActionLabel = null)
+        Func<HiddenOpenDialog?>? hideOriginal = null, string? nativeActionLabel = null)
     {
+        HiddenOpenDialog? hiddenOwner = null;
         var saving = saveName != null;
         var chooseFolder = !saving && filters.Length == 0;
         var filter = 0;
@@ -215,7 +229,7 @@ sealed partial class FylrWindow
             dialog.Dispatcher.UnhandledException -= PickerActionFailed;
             if (openPicker == dialog) openPicker = previousPicker;
         };
-        if (hiddenOwner != null)
+        if (hideOriginal != null)
         {
             var visibilityCheck = new DispatcherTimer(DispatcherPriority.Background, dialog.Dispatcher)
             {
@@ -224,7 +238,7 @@ sealed partial class FylrWindow
             var rehides = 0;
             visibilityCheck.Tick += (_, _) =>
             {
-                if (hiddenOwner.IsActive) return;
+                if (hiddenOwner == null || hiddenOwner.IsActive) return;
                 // The app showed its dialog again on its own: put it back out of sight a few times before giving up.
                 if (rehides < 5 && hiddenOwner.RequestRehide()) { rehides++; return; }
                 useWindowsPicker = true;
@@ -573,6 +587,18 @@ sealed partial class FylrWindow
             if (!dialog.IsVisible || request != initialRequest) return;
             _ = Browse(string.IsNullOrWhiteSpace(initial) ? null : initial);
         };
+        if (externalOwner.HasValue) dialog.ContentRendered += (_, _) => PickerFocus.Bring(dialog);
+        if (hideOriginal != null)
+        {
+            // Hide the Windows dialog only now, right before the picker appears, so no other window gets focus in between.
+            hiddenOwner = hideOriginal();
+            if (hiddenOwner == null)
+            {
+                dialog.Dispatcher.UnhandledException -= PickerActionFailed;
+                navigationLifetime.Cancel();
+                return null;
+            }
+        }
         if (dialog.ShowDialog() != true || result == null)
         {
             if (!useWindowsPicker)

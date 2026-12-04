@@ -477,6 +477,7 @@ internal static class Setup
         var stagingUninstaller = staging + ".exe";
         var backupUninstaller = backup + ".exe";
         bool swappedBin = false;
+        bool filesSwapped = false;
         bool swappedUninstaller = false;
         try
         {
@@ -484,8 +485,24 @@ internal static class Setup
             if (start == true) RequireShortcutAvailable(StartLink);
             ExtractPayload(staging);
             File.Copy(Application.ExecutablePath, stagingUninstaller);
-            if (Directory.Exists(Bin)) Directory.Move(Bin, backup);
-            Directory.Move(staging, Bin);
+            bool folderMoved = false;
+            if (Directory.Exists(Bin))
+            {
+                try { Directory.Move(Bin, backup); folderMoved = true; }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+            if (folderMoved || !Directory.Exists(Bin))
+            {
+                Directory.Move(staging, Bin);
+            }
+            else
+            {
+                // Windows will not rename a folder that a running program uses as its working directory (a program
+                // started from an older Fylr can). Its files are not locked, so replace them one by one instead.
+                SwapBinFiles(staging, backup);
+                filesSwapped = true;
+            }
             swappedBin = true;
             if (File.Exists(Uninstaller)) File.Replace(stagingUninstaller, Uninstaller, backupUninstaller);
             else File.Move(stagingUninstaller, Uninstaller);
@@ -514,8 +531,12 @@ internal static class Setup
                 if (File.Exists(backupUninstaller)) File.Replace(backupUninstaller, Uninstaller, null);
                 else File.Delete(Uninstaller);
             }
-            if (swappedBin) Directory.Move(Bin, staging);
-            if (Directory.Exists(backup)) Directory.Move(backup, Bin);
+            if (swappedBin)
+            {
+                if (filesSwapped) UndoFileSwap(backup);
+                else Directory.Move(Bin, staging);
+            }
+            if (!filesSwapped && Directory.Exists(backup)) Directory.Move(backup, Bin);
             TryDelete(staging);
             TryDelete(stagingUninstaller);
             throw;
@@ -557,6 +578,42 @@ internal static class Setup
         catch (UnauthorizedAccessException) { }
         catch (System.Security.SecurityException) { }
         return missed.ToArray();
+    }
+
+    static void SwapBinFiles(string staging, string backup)
+    {
+        Directory.CreateDirectory(backup);
+        var saved = new List<string>();
+        var placed = new List<string>();
+        try
+        {
+            foreach (var file in Directory.GetFiles(Bin))
+            {
+                var name = Path.GetFileName(file);
+                File.Move(file, Path.Combine(backup, name));
+                saved.Add(name);
+            }
+            foreach (var file in Directory.GetFiles(staging))
+            {
+                var name = Path.GetFileName(file);
+                File.Move(file, Path.Combine(Bin, name));
+                placed.Add(name);
+            }
+        }
+        catch
+        {
+            foreach (var name in placed) TryDelete(Path.Combine(Bin, name));
+            foreach (var name in saved) File.Move(Path.Combine(backup, name), Path.Combine(Bin, name));
+            TryDelete(backup);
+            throw;
+        }
+    }
+
+    static void UndoFileSwap(string backup)
+    {
+        foreach (var file in Directory.GetFiles(Bin)) File.Delete(file);
+        foreach (var file in Directory.GetFiles(backup)) File.Move(file, Path.Combine(Bin, Path.GetFileName(file)));
+        TryDelete(backup);
     }
 
     static void ApplyIntegration(bool? choice, InstallerText name, List<InstallerText> missed, Action<bool> change, Func<bool> read)
@@ -752,7 +809,7 @@ internal static class Setup
     static void Open(string file, string arguments)
     {
         var start = new ProcessStartInfo(file, arguments) { UseShellExecute = true };
-        if (string.Equals(file, Launcher, StringComparison.OrdinalIgnoreCase)) start.WorkingDirectory = Bin;
+        if (string.Equals(file, Launcher, StringComparison.OrdinalIgnoreCase)) start.WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         using (var process = Process.Start(start)) { }
     }
 

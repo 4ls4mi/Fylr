@@ -138,7 +138,9 @@ internal static class TaskManagerData
 
     // ---- Processes ----
 
-    public static List<TaskProcess> ReadProcesses(Dictionary<int, GpuShare>? gpuByProcess)
+    // quick: list every process now without the slow per-program lookups (publisher descriptions, account names);
+    // anything already known is still filled in, and the next full sample completes the rest.
+    public static List<TaskProcess> ReadProcesses(Dictionary<int, GpuShare>? gpuByProcess, bool quick = false)
     {
         var now = DateTime.UtcNow;
         var windows = ReadWindows();
@@ -157,7 +159,7 @@ internal static class TaskManagerData
                 var handle = pid == 0 ? IntPtr.Zero : OpenProcess(0x1000, false, entry.ProcessId);
                 if (handle != IntPtr.Zero)
                 {
-                    try { Fill(item, handle, now); }
+                    try { Fill(item, handle, now, quick); }
                     finally { CloseHandle(handle); }
                 }
                 else if (pid == 0) item.Name = "System Idle Process";
@@ -178,7 +180,7 @@ internal static class TaskManagerData
         return result;
     }
 
-    static void Fill(TaskProcess item, IntPtr handle, DateTime now)
+    static void Fill(TaskProcess item, IntPtr handle, DateTime now, bool quick)
     {
         var name = new StringBuilder(1024);
         var size = (uint)name.Capacity;
@@ -220,16 +222,21 @@ internal static class TaskManagerData
             0x100 => "Realtime", 0x80 => "High", 0x8000 => "Above normal", 0x20 => "Normal", 0x4000 => "Below normal", 0x40 => "Low", _ => "Normal"
         };
         if (GetProcessHandleCount(handle, out var handles)) item.Handles = (int)handles;
-        if (!identities.TryGetValue(item.Pid, out var identity) || identity.Started != item.Started)
+        if (identities.TryGetValue(item.Pid, out var identity) && identity.Started == item.Started)
+        {
+            item.User = identity.User;
+            item.Elevated = identity.Elevated;
+        }
+        else if (!quick)
         {
             identities[item.Pid] = identity = (item.Started, ReadUser(handle, out var elevated), elevated);
+            item.User = identity.User;
             item.Elevated = elevated;
         }
-        item.User = identity.User;
-        item.Elevated = identity.Elevated;
         if (item.Path != null)
         {
-            if (!descriptions.TryGetValue(item.Path, out var text))
+            (string? Description, string? Product) text = (null, null);
+            if (!descriptions.TryGetValue(item.Path, out text) && !quick)
             {
                 try
                 {
