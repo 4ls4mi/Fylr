@@ -590,12 +590,34 @@ sealed partial class FylrWindow
         if (externalOwner.HasValue) dialog.ContentRendered += (_, _) => PickerFocus.Bring(dialog);
         if (hideOriginal != null)
         {
-            // Hide the Windows dialog only now, right before the picker appears, so no other window gets focus in between.
+            // Hiding the focused Windows dialog makes Windows activate whichever window is next in line, which is how
+            // another app briefly came to the front. Give focus to a tiny invisible Fylr window first, so hiding the
+            // dialog changes nothing about who is active; the picker takes over from it a moment later.
+            var focusHolder = new Window
+            {
+                Width = 1, Height = 1, Left = -32000, Top = -32000, WindowStyle = WindowStyle.None, ShowInTaskbar = false,
+                AllowsTransparency = true, Background = Brushes.Transparent, ShowActivated = true, ResizeMode = ResizeMode.NoResize
+            };
+            try { focusHolder.Show(); PickerFocus.Bring(focusHolder); }
+            catch (InvalidOperationException) { }
+            var holderClosed = false;
+            void CloseFocusHolder()
+            {
+                if (holderClosed) return;
+                holderClosed = true;
+                focusHolder.Close();
+            }
+            dialog.ContentRendered += (_, _) => CloseFocusHolder();
+            dialog.Closed += (_, _) => CloseFocusHolder();
+            // Hide the Windows dialog only now, right before the picker appears.
             hiddenOwner = hideOriginal();
             if (hiddenOwner == null)
             {
+                CloseFocusHolder();
                 dialog.Dispatcher.UnhandledException -= PickerActionFailed;
                 navigationLifetime.Cancel();
+                // The Windows dialog stays; hand focus straight back to it.
+                if (externalOwner.HasValue) WindowsOpenDialog.ReturnFocusToOwner(externalOwner.Value);
                 return null;
             }
         }

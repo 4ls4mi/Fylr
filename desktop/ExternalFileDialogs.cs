@@ -117,7 +117,10 @@ sealed class ExternalFileDialogs
         // Native controls often appear after the top-level dialog's foreground event.
         // Resolve their show events back to that dialog instead of discarding them.
         var root = WindowsOpenDialog.RootWindow(window);
-        if (root == IntPtr.Zero || !WindowsOpenDialog.IsForegroundWindow(root)) return;
+        if (root == IntPtr.Zero) return;
+        // Do not wait for the dialog to become the foreground window: that comes later than its first appearance.
+        TryConceal(root);
+        if (!WindowsOpenDialog.IsForegroundWindow(root)) return;
         observedWindow = root;
         Consider(root);
     }
@@ -129,12 +132,20 @@ sealed class ExternalFileDialogs
         pendingWindow = window;
         // Get a recognizable file dialog out of sight right away, once per dialog, instead of leaving the Windows
         // picker on screen while the slower inspection runs. It is always released again (see InspectForeground).
+        TryConceal(window);
+        QueueInspection();
+    }
+
+    void TryConceal(IntPtr window)
+    {
+        if (!IsRunning || processing) return;
+        var thread = WindowsOpenDialog.GetDialogCandidateThread(window);
+        if (thread == 0) return;
         var identity = (window, thread);
-        if (!processing && !handled.Contains(identity) && !lastInspected.ContainsKey(identity) &&
-            WindowsOpenDialog.IsForegroundWindow(window) && WindowsOpenDialog.LooksLikeFileDialog(window) &&
+        if (!handled.Contains(identity) && !lastInspected.ContainsKey(identity) &&
+            !concealAttempted.Contains(identity) && WindowsOpenDialog.LooksLikeFileDialogEarly(window) &&
             concealAttempted.Add(identity))
             DialogConcealment.Conceal(window);
-        QueueInspection();
     }
 
     void QueueInspection()
