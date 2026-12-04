@@ -12,7 +12,13 @@ using System.Windows.Threading;
 namespace Fylr;
 
 sealed record FileDialogRequest(string Kind, bool Multiple, IntPtr Owner, string Title, string OkLabel, string FileName,
-    string Folder, string DefaultExtension, int FilterIndex, IReadOnlyList<(string Name, string Spec)> Filters);
+    string Folder, string DefaultExtension, int FilterIndex, IReadOnlyList<(string Name, string Spec)> Filters)
+{
+    // Tell the other program when the picker is on screen and just before it closes, so it can block and unblock its
+    // own window without Windows handing focus to some other program in between.
+    public Action? Shown { get; set; }
+    public Action? Closing { get; set; }
+}
 
 // Answers the stand-in file dialog (fylrdlg.dll) that other programs load: one request, one answer, over a per-user
 // named pipe. The answer is "ok<TAB>filterIndex<TAB>path...", "cancel", or "windows" (use the Windows dialog).
@@ -31,7 +37,8 @@ sealed class FileDialogServer : IDisposable
 
     public static string PipeName()
     {
-        var user = Environment.GetEnvironmentVariable("USERNAME") ?? "";
+        // FYLR_DIALOG_PIPE lets a test copy of Fylr use its own pipe instead of the real one; normal launches never set it.
+        var user = Environment.GetEnvironmentVariable("FYLR_DIALOG_PIPE") is { Length: > 0 } custom ? custom : Environment.GetEnvironmentVariable("USERNAME") ?? "";
         var clean = new StringBuilder();
         foreach (var letter in user)
             if (char.IsLetterOrDigit(letter) || letter is '_' or '-') clean.Append(letter);
@@ -74,6 +81,14 @@ sealed class FileDialogServer : IDisposable
                 var reply = "windows";
                 if (request != null)
                 {
+                    request.Shown = () => Tell(pipe, "shown");
+                    request.Closing = () =>
+                    {
+                        if (!Tell(pipe, "closing")) return;
+                        // The program answers with one byte once its window is enabled again.
+                        try { pipe.ReadAsync(new byte[2]).AsTask().Wait(TimeSpan.FromMilliseconds(500)); }
+                        catch (Exception error) when (error is AggregateException or IOException or ObjectDisposedException) { }
+                    };
                     try { reply = await dispatcher.InvokeAsync(() => answer(request)).Task; }
                     catch (Exception error) when (error is InvalidOperationException or IOException) { reply = "windows"; }
                 }
@@ -83,6 +98,18 @@ sealed class FileDialogServer : IDisposable
             }
             catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException) { }
         }
+    }
+
+    static bool Tell(Stream pipe, string message)
+    {
+        try
+        {
+            var bytes = new UTF8Encoding(false).GetBytes(message + "\n");
+            pipe.Write(bytes, 0, bytes.Length);
+            pipe.Flush();
+            return true;
+        }
+        catch (Exception error) when (error is IOException or ObjectDisposedException) { return false; }
     }
 
     static async Task<FileDialogRequest?> ReadRequest(Stream pipe, CancellationToken token)

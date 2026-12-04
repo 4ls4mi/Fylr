@@ -56,7 +56,8 @@ impl Request {
 }
 
 fn pipe_name() -> Vec<u16> {
-    let user = std::env::var("USERNAME").unwrap_or_default();
+    // FYLR_DIALOG_PIPE lets a test copy of Fylr use its own pipe; normal programs never have it set.
+    let user = std::env::var("FYLR_DIALOG_PIPE").or_else(|_| std::env::var("USERNAME")).unwrap_or_default();
     let user: String = user.chars().filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-').collect();
     format!("\\\\.\\pipe\\fylr-file-dialog-{user}\0").encode_utf16().collect()
 }
@@ -121,10 +122,13 @@ fn write_all(pipe: HANDLE, event: HANDLE, bytes: &[u8]) -> bool {
     unsafe { GetOverlappedResult(pipe, &overlapped, &mut written, false) }.is_ok() && written as usize == bytes.len()
 }
 
-fn read_line(pipe: HANDLE, event: HANDLE) -> Option<String> {
-    let mut collected: Vec<u8> = Vec::new();
+fn read_line(pipe: HANDLE, event: HANDLE, pending: &mut Vec<u8>) -> Option<String> {
     let mut chunk = vec![0u8; 8192];
     loop {
+        if let Some(end) = pending.iter().position(|b| *b == b'\n') {
+            let line: Vec<u8> = pending.drain(..=end).collect();
+            return Some(String::from_utf8_lossy(&line[..line.len() - 1]).trim_end_matches('\r').to_string());
+        }
         let mut overlapped = OVERLAPPED { hEvent: event, ..Default::default() };
         let started = unsafe { ReadFile(pipe, Some(&mut chunk), None, Some(&mut overlapped)) };
         if started.is_err() {
@@ -137,12 +141,8 @@ fn read_line(pipe: HANDLE, event: HANDLE) -> Option<String> {
         if unsafe { GetOverlappedResult(pipe, &overlapped, &mut read, false) }.is_err() || read == 0 {
             return None;
         }
-        collected.extend_from_slice(&chunk[..read as usize]);
-        if let Some(end) = collected.iter().position(|b| *b == b'\n') {
-            collected.truncate(end);
-            return Some(String::from_utf8_lossy(&collected).trim_end_matches('\r').to_string());
-        }
-        if collected.len() > 1 << 20 {
+        pending.extend_from_slice(&chunk[..read as usize]);
+        if pending.len() > 1 << 20 {
             return None;
         }
     }
@@ -160,19 +160,47 @@ pub fn ask(request: &str, owner: HWND) -> Reply {
             return Reply::Unavailable;
         }
     };
-    // The dialog is modal to its owner: keep the owner from receiving input while Fylr's picker is open.
+    // The dialog is modal to its owner, but disabling the owner while it is the active window makes Windows activate some
+    // other program for a moment. So the owner is only disabled once Fylr reports that its picker is on screen and has
+    // focus ("shown"), and enabled again before the picker closes ("closing"), so focus always goes picker -> owner.
     let owner_window = if !owner.0.is_null() && unsafe { IsWindow(Some(owner)).as_bool() } { Some(owner) } else { None };
-    let reenable = owner_window.map(|w| unsafe { IsWindowEnabled(w).as_bool() }).unwrap_or(false);
-    if reenable {
-        unsafe { let _ = EnableWindow(owner_window.unwrap_or_default(), false); }
-    }
-    let answer = if write_all(pipe, event, request.as_bytes()) { read_line(pipe, event) } else { None };
-    if reenable {
-        if let Some(window) = owner_window {
-            unsafe {
-                let _ = EnableWindow(window, true);
-                let _ = SetForegroundWindow(window);
+    let mut disabled = false;
+    let mut pending: Vec<u8> = Vec::new();
+    let mut answer: Option<String> = None;
+    if write_all(pipe, event, request.as_bytes()) {
+        loop {
+            let Some(line) = read_line(pipe, event, &mut pending) else { break };
+            match line.as_str() {
+                "shown" => {
+                    if let Some(window) = owner_window {
+                        if !disabled && unsafe { IsWindowEnabled(window).as_bool() } {
+                            unsafe { let _ = EnableWindow(window, false); }
+                            disabled = true;
+                        }
+                    }
+                }
+                "closing" => {
+                    if disabled {
+                        if let Some(window) = owner_window {
+                            unsafe { let _ = EnableWindow(window, true); }
+                        }
+                        disabled = false;
+                    }
+                    let _ = write_all(pipe, event, b"k\n");
+                }
+                _ => {
+                    answer = Some(line);
+                    break;
+                }
             }
+        }
+    }
+    if let Some(window) = owner_window {
+        unsafe {
+            if disabled {
+                let _ = EnableWindow(window, true);
+            }
+            let _ = SetForegroundWindow(window);
         }
     }
     unsafe {

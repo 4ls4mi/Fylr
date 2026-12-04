@@ -35,7 +35,7 @@ sealed partial class FylrWindow
         if (request.Kind == "folder")
             chosen = ChoosePickerPaths(request.Title.Length > 0 ? request.Title : "Choose a folder with Fylr", folder, [],
                 allowMultiple: false, externalOwner: owner, nativeActionLabel: action,
-                ownerIsApplication: true);
+                ownerIsApplication: true, onShown: request.Shown, onClosing: () => { request.Closing?.Invoke(); if (owner != IntPtr.Zero) PickerFocus.Return(owner); });
         else
         {
             var filters = request.Filters.Select(item => (item.Name, ExtensionsFromSpec(item.Spec))).ToArray();
@@ -45,7 +45,7 @@ sealed partial class FylrWindow
                 request.Multiple ? "Select files with Fylr" : request.Kind == "save" ? "Save with Fylr" : "Choose a file with Fylr",
                 folder, filters, saveName: ValidDownloadFileName(name) ? name : "", allowMultiple: request.Multiple && request.Kind == "open",
                 externalOwner: owner, nativeActionLabel: action,
-                ownerIsApplication: true, initialFilter: request.FilterIndex - 1);
+                ownerIsApplication: true, initialFilter: request.FilterIndex - 1, onShown: request.Shown, onClosing: () => { request.Closing?.Invoke(); if (owner != IntPtr.Zero) PickerFocus.Return(owner); });
         }
         if (chosen is not { Length: > 0 }) return wantedWindowsPicker ? "windows" : "cancel";
         // A Save dialog adds the program's default extension when the typed name has none, as the Windows dialog does.
@@ -139,7 +139,7 @@ sealed partial class FylrWindow
     string[]? ChoosePickerPaths(string title, string? initialDirectory, (string Label, string[] Extensions)[] filters,
         string? saveName = null, Window? owner = null, bool allowMultiple = false, IntPtr? externalOwner = null,
         Func<HiddenOpenDialog?>? hideOriginal = null, string? nativeActionLabel = null, bool ownerIsApplication = false,
-        int initialFilter = 0)
+        int initialFilter = 0, Action? onShown = null, Action? onClosing = null)
     {
         HiddenOpenDialog? hiddenOwner = null;
         var saving = saveName != null;
@@ -636,10 +636,21 @@ sealed partial class FylrWindow
             if (!dialog.IsVisible || request != initialRequest) return;
             _ = Browse(string.IsNullOrWhiteSpace(initial) ? null : initial);
         };
+        if (onClosing != null)
+        {
+            var closingSent = false;
+            dialog.Closing += (_, _) =>
+            {
+                if (closingSent) return;
+                closingSent = true;
+                onClosing();
+            };
+        }
         if (externalOwner.HasValue)
             dialog.ContentRendered += (_, _) =>
             {
                 PickerFocus.Bring(dialog);
+                onShown?.Invoke();
             };
         if (hideOriginal != null)
         {
