@@ -63,10 +63,13 @@ sealed partial class FylrWindow
         HiddenOpenDialog? HideOriginal()
         {
             hidden = HiddenOpenDialog.TryHide(request.Handle);
-            // Hidden for real now (or left to the user): the temporary off-screen concealment has done its job.
-            DialogConcealment.Release(request.Handle);
+            // The cover stays up until the picker has drawn its first frame (released from ContentRendered below);
+            // if the dialog could not be hidden it is released now so the Windows dialog is usable.
             if (hidden == null)
+            {
+                DialogConcealment.Release(request.Handle);
                 request.ReportFailure("The native picker could not be safely hidden. Complete the request in its original window.");
+            }
             return hidden;
         }
         try
@@ -587,7 +590,13 @@ sealed partial class FylrWindow
             if (!dialog.IsVisible || request != initialRequest) return;
             _ = Browse(string.IsNullOrWhiteSpace(initial) ? null : initial);
         };
-        if (externalOwner.HasValue) dialog.ContentRendered += (_, _) => PickerFocus.Bring(dialog);
+        if (externalOwner.HasValue)
+            dialog.ContentRendered += (_, _) =>
+            {
+                PickerFocus.Bring(dialog);
+                // The picker has drawn: take down the cover that hid the Windows dialog while it was being built.
+                DialogConcealment.Release(externalOwner.Value);
+            };
         if (hideOriginal != null)
         {
             // Hiding the focused Windows dialog makes Windows activate whichever window is next in line, which is how

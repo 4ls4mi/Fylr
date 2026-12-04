@@ -62,6 +62,7 @@ sealed class ExternalFileDialogs
                 return false;
             }
             showHook = SetWinEventHook(ObjectDestroyEvent, ObjectShowEvent, IntPtr.Zero, onForegroundChanged, 0, 0, SkipOwnProcess);
+            DialogConcealment.Prewarm();
             HiddenOpenDialog.SetGuardPrewarmingEnabled(true);
             _ = Task.Run(WindowsOpenDialog.PrepareAutomation);
             Status = "Watching for supported Windows file dialogs.";
