@@ -374,13 +374,25 @@ sealed partial class FylrWindow
         return true;
     }
 
-    void ShowWindowsItemMenu(FrameworkElement element, string path, WindowsNamespaceItem? item)
+    void ShowWindowsItemMenu(FrameworkElement element, string path, WindowsNamespaceItem? item,
+        IReadOnlyList<WindowsNamespaceItem>? selectedItems = null)
+    {
+        var menu = BuildWindowsItemMenu(path, item, selectedItems);
+        menu.PlacementTarget = element;
+        menu.IsOpen = true;
+    }
+
+    ContextMenu BuildWindowsItemMenu(string path, WindowsNamespaceItem? item, IReadOnlyList<WindowsNamespaceItem>? selectedItems)
     {
         var menu = AcrylicMenu();
+        var recycle = IsRecycleBinFolder(path);
+        IReadOnlyList<WindowsNamespaceItem> selection = selectedItems is { Count: > 0 } ? selectedItems : item == null ? [] : [item];
         var owner = new WindowInteropHelper(BrowserOwner).Handle;
-        var native = item == null ? ShellMenu.Open(owner, path) : ShellMenu.Open(owner, item.IdList);
-        menu.Items.Add(MenuAction("Open", () => OpenWindowsItem(path, item), null, "\uE8E5"));
-        if (item == null && SupportsWindowsItemViews(path))
+        var native = selection.Count > 1 ? ShellMenu.OpenSelection(owner, selection) : item != null ? ShellMenu.Open(owner, item.IdList) :
+            recycle ? null : ShellMenu.Open(owner, path);
+        if (selection.Count <= 1 && !(recycle && item == null))
+            menu.Items.Add(MenuAction("Open", () => OpenWindowsItem(path, item), null, "\uE8E5"));
+        if (selection.Count == 0 && SupportsWindowsItemViews(path))
         {
             var view = MenuEntry("View");
             foreach (var choice in WindowsItemViewMenu(path)) view.Items.Add(choice);
@@ -388,21 +400,66 @@ sealed partial class FylrWindow
         }
         if (native?.Actions.Count > 0)
         {
-            foreach (var action in native.Actions.Where(action => !action.Label.Equals("Open", StringComparison.OrdinalIgnoreCase)))
+            foreach (var action in native.Actions)
+            {
+                var label = action.Label;
+                if (label.Equals("Open", StringComparison.OrdinalIgnoreCase)) continue;
+                if (recycle && (label.Equals("Delete", StringComparison.OrdinalIgnoreCase) ||
+                    native.CanonicalVerb(action.Command).Equals("delete", StringComparison.OrdinalIgnoreCase))) continue;
                 menu.Items.Add(ShellAction(native, action, "", () =>
                 {
                     if (shownWindowsLocation == path) Refresh();
                 }));
+            }
         }
-        if (item != null && SupportsWindowsItemViews(path))
+        if (recycle)
+        {
+            if (selection.Count > 0)
+                menu.Items.Add(MenuAction("Delete permanently…", () => DeleteRecycleBinItems(selection), "Delete", "\uE74D"));
+            else
+            {
+                var selectAll = MenuAction("Select all", () => SelectAllRecycleBinItems(), "Ctrl+A", "\uE8B3");
+                selectAll.IsEnabled = activeWindowsItemList is { Items.Count: > 0 };
+                menu.Items.Add(selectAll);
+                var empty = MenuAction("Empty Recycle Bin…", EmptyRecycleBin, null, "\uE74D");
+                empty.IsEnabled = selectAll.IsEnabled;
+                menu.Items.Add(empty);
+            }
+        }
+        if (item != null && selection.Count == 1 && SupportsWindowsItemViews(path))
         {
             menu.Items.Add(new Separator());
             foreach (var choice in NamespaceItemIconMenu(path, item)) menu.Items.Add(choice);
         }
         if (native != null)
             menu.Closed += (_, _) => Dispatcher.BeginInvoke(native.Dispose, System.Windows.Threading.DispatcherPriority.ContextIdle);
-        menu.PlacementTarget = element;
-        menu.IsOpen = true;
+        return menu;
+    }
+
+    void EmptyRecycleBin()
+    {
+        if (!ConfirmAction("Empty Recycle Bin", "Empty the Recycle Bin?",
+            "All items in the Recycle Bin will be permanently deleted.", "Empty Recycle Bin", "\uE74D", destructive: true)) return;
+        var owner = new WindowInteropHelper(BrowserOwner).Handle;
+        RunFileActionAsync("Recycle Bin emptied.", async () =>
+        {
+            if (!await ShellFileOperations.EmptyRecycleBinAsync(owner))
+                throw new IOException("Windows could not empty the Recycle Bin.");
+        }, FeedbackCue.Delete);
+    }
+
+    void DeleteRecycleBinItems(IReadOnlyList<WindowsNamespaceItem> items)
+    {
+        if (items.Count == 0) return;
+        var summary = items.Count == 1 ? $"“{items[0].Name}”" : $"{items.Count:N0} items";
+        if (!ConfirmAction("Delete permanently", $"Permanently delete {summary}?",
+            "Items deleted from the Recycle Bin cannot be restored.", "Delete", "\uE74D", destructive: true)) return;
+        var owner = new WindowInteropHelper(BrowserOwner).Handle;
+        RunFileActionAsync("Deleted permanently.", async () =>
+        {
+            if (!await ShellFileOperations.DeleteRecycledItemsAsync(items, owner))
+                throw new IOException("Windows could not delete every selected item.");
+        }, FeedbackCue.Delete);
     }
 
     bool RefreshWindowsLocation() =>
@@ -414,6 +471,7 @@ sealed partial class FylrWindow
         shownWindowsScroll = null;
         windowsLocationParent = null;
         repaintWindowsItemList = null;
+        activeWindowsItemList = null;
         windowsLocationRequest++;
         windowsLocationContent.Visibility = Visibility.Collapsed;
         windowsLocationContent.Content = null;

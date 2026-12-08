@@ -28,6 +28,8 @@ Security and Sharing use selectable Windows accounts, permission presets, and in
 
 Open the Recycle Bin in Fylr and choose **View** for Details, Tiles, Content, List, or the four icon sizes. Details shows each item's original location, deletion date, type, and size. Use **Item icons** to choose Fylr artwork or Windows icons, or customize the location icon and item-type icons separately.
 
+Drag a selection rectangle, use **Ctrl** or **Shift** to select several items, or press **Ctrl+A** to select the whole bin. **Empty Recycle Bin** and permanent deletion of selected items both ask for confirmation in Fylr.
+
 ## A right panel you can work in
 
 Select a folder and its contents appear on the right **without leaving the folder you are browsing in the main view**. Open a subfolder inside that panel, go back up, and keep the main listing in place.

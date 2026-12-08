@@ -21,8 +21,9 @@ internal sealed record ShellOutcome<T>(bool Completed, bool Aborted, IReadOnlyLi
 // so that Fylr can select the new items and undo them precisely.
 internal static class ShellFileOperations
 {
-    const uint AllowUndo = 0x0040, NoConfirmation = 0x0010, NoErrorUi = 0x0400;
+    const uint Silent = 0x0004, AllowUndo = 0x0040, NoConfirmation = 0x0010, NoErrorUi = 0x0400;
     const uint ShowElevationPrompt = 0x00040000, RecycleOnDelete = 0x00080000;
+    const uint EmptyNoConfirmation = 0x0001, EmptyNoProgressUi = 0x0002, EmptyNoSound = 0x0004;
     const uint OverwriteExisting = 0x2; // TSF_OVERWRITE_EXIST
     const uint FileSystemPath = 0x80058000; // SIGDN_FILESYSPATH
     static readonly Guid FileOperationClass = new("3ad05575-8857-4850-9277-11b85bdb8e09");
@@ -73,7 +74,7 @@ internal static class ShellFileOperations
     }
 
     internal static Task<ShellOutcome<RecycledItem>> RecycleAsync(IntPtr owner, IReadOnlyList<string> paths) =>
-        OnStaThread(() => Run(owner, AllowUndo | RecycleOnDelete | NoConfirmation | NoErrorUi | 0x0004, sink => sink.Recycled, operation =>
+        OnStaThread(() => Run(owner, AllowUndo | RecycleOnDelete | NoConfirmation | NoErrorUi | Silent, sink => sink.Recycled, operation =>
         {
             var items = new List<IntPtr>();
             try
@@ -89,6 +90,54 @@ internal static class ShellFileOperations
             }
             finally { foreach (var item in items) Marshal.Release(item); }
         }));
+
+    internal static Task<bool> EmptyRecycleBinAsync(IntPtr owner) => OnStaThread(() =>
+        SHEmptyRecycleBinW(owner, null, EmptyNoConfirmation | EmptyNoProgressUi | EmptyNoSound) == 0);
+
+    internal static Task<bool> DeleteRecycledItemsAsync(IReadOnlyList<WindowsNamespaceItem> items, IntPtr owner)
+    {
+        if (items.Count == 0) return Task.FromResult(false);
+        var selections = items.Select(item => (byte[])item.IdList.Clone()).ToArray();
+        return OnStaThread(() =>
+        {
+            try
+            {
+                var result = Run(owner, NoConfirmation | NoErrorUi | Silent, sink => sink.Recycled, operation =>
+                {
+                    var handles = new List<IntPtr>();
+                    var parsed = SHParseDisplayName("shell:RecycleBinFolder", IntPtr.Zero, out var recycleBin, 0, out _);
+                    try
+                    {
+                        if (parsed < 0 || recycleBin == IntPtr.Zero) return (false, false);
+                        foreach (var selection in selections)
+                        {
+                            var id = WindowsNamespaceItems.AllocateIdList(selection);
+                            if (id == IntPtr.Zero) return (false, false);
+                            try
+                            {
+                                // Generic Windows namespace items can also identify live files. Require a child of
+                                // the Recycle Bin and open that exact Shell object, without resolving its original path.
+                                if (!ILIsParent(recycleBin, id, true)) return (false, false);
+                                var opened = SHCreateItemFromIDList(id, in ShellItemId, out var item);
+                                if (item != IntPtr.Zero) handles.Add(item);
+                                if (opened < 0 || item == IntPtr.Zero || operation.DeleteItem(item, IntPtr.Zero) < 0)
+                                    return (false, false);
+                            }
+                            finally { Marshal.FreeCoTaskMem(id); }
+                        }
+                        return Perform(operation);
+                    }
+                    finally
+                    {
+                        foreach (var item in handles) Marshal.Release(item);
+                        Marshal.FreeCoTaskMem(recycleBin);
+                    }
+                });
+                return result.Completed && !result.Aborted;
+            }
+            catch (COMException) { return false; }
+        });
+    }
 
     // Puts items back where they were deleted from, as the Recycle Bin's own Restore command does.
     internal static Task<bool> RestoreAsync(IReadOnlyList<string> recycledPaths) => OnStaThread(() =>
@@ -147,9 +196,8 @@ internal static class ShellFileOperations
     static (bool Completed, bool Aborted) Perform(IFileOperation operation)
     {
         var result = operation.PerformOperations();
-        var aborted = false;
-        operation.GetAnyOperationsAborted(out aborted);
-        return (result >= 0 && !aborted, aborted);
+        var inspected = operation.GetAnyOperationsAborted(out var aborted);
+        return (result >= 0 && inspected >= 0 && !aborted, aborted);
     }
 
     static IntPtr Open(string path)
@@ -276,6 +324,19 @@ internal static class ShellFileOperations
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     static extern int SHCreateItemFromParsingName(string path, IntPtr context, ref Guid iid, out IntPtr item);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    static extern int SHEmptyRecycleBinW(IntPtr owner, string? rootPath, uint flags);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    static extern int SHParseDisplayName(string path, IntPtr bind, out IntPtr item, uint mask, out uint attributes);
+
+    [DllImport("shell32.dll", ExactSpelling = true)]
+    static extern int SHCreateItemFromIDList(IntPtr path, in Guid iid, out IntPtr item);
+
+    [DllImport("shell32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool ILIsParent(IntPtr parent, IntPtr child, [MarshalAs(UnmanagedType.Bool)] bool immediate);
 
     [DllImport("shell32.dll")]
     static extern int SHGetIDListFromObject(IntPtr unknown, out IntPtr list);

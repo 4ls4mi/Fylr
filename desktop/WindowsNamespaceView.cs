@@ -16,6 +16,14 @@ sealed partial class FylrWindow
     const int NamespaceTilePageSize = 150;
     static readonly StringComparer NamespaceTextOrder = StringComparer.CurrentCultureIgnoreCase;
     Action? repaintWindowsItemList;
+    NamespaceListBox? activeWindowsItemList;
+
+    bool SelectAllRecycleBinItems()
+    {
+        if (activeWindowsItemList is not { IsLoaded: true, IsVisible: true, SelectEveryRow: { } select }) return false;
+        select();
+        return true;
+    }
 
     static bool IsRecycleBinFolder(string path) => path.Equals(RecycleBinFolder, StringComparison.OrdinalIgnoreCase) ||
         path.Equals("shell:::{645FF040-5081-101B-9F08-00AA002F954E}", StringComparison.OrdinalIgnoreCase);
@@ -111,6 +119,8 @@ sealed partial class FylrWindow
         List<(string Name, string Status, string Device)>? details = null)
     {
         repaintWindowsItemList = null;
+        activeWindowsItemList = null;
+        var recycle = IsRecycleBinFolder(path);
         var view = new DockPanel { Margin = new Thickness(14, 3, 14, 10) };
         AutomationProperties.SetAutomationId(view, "FylrWindowsItemsPane");
         var tools = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
@@ -118,6 +128,12 @@ sealed partial class FylrWindow
         var actions = Capsule("\uE712", "Actions", () => { });
         var refresh = Capsule("\uE72C", "Refresh", () => Refresh());
         foreach (var button in new[] { open, refresh, actions }) tools.Children.Add(button);
+        if (recycle)
+        {
+            var empty = Capsule("\uE74D", "Empty Recycle Bin", EmptyRecycleBin);
+            empty.IsEnabled = result is { Success: true } && result.Items.Count > 0;
+            tools.Children.Add(empty);
+        }
         Put(view, tools, Dock.Top);
         if (result?.Success != true || result.Items.Count == 0)
         {
@@ -131,14 +147,14 @@ sealed partial class FylrWindow
             actions.IsEnabled = result?.Success == true || !IsWindowsLibrary(path);
             actions.Click += (_, _) => ShowWindowsItemMenu(actions, path, null);
             var message = result?.Success != true ? "Windows could not load the items here." :
-                IsRecycleBinFolder(path) ? "The Recycle Bin is empty." : "No items are available here.";
+                recycle ? "The Recycle Bin is empty." : "No items are available here.";
             Put(view, Text(message, 13, Muted));
             return view;
         }
         var rows = CreateNamespaceRows(path, result.Items, details);
         var columns = WindowsItemColumns(path);
-        var sortColumn = IsRecycleBinFolder(path) ? 2 : 0;
-        var descending = IsRecycleBinFolder(path);
+        var sortColumn = recycle ? 2 : 0;
+        var descending = recycle;
         var heading = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch };
         Put(view, heading, Dock.Top);
         var paging = new WrapPanel();
@@ -148,48 +164,109 @@ sealed partial class FylrWindow
         paging.Children.Add(more);
         Put(view, paging, Dock.Bottom);
         NamespaceListBox? list = null;
+        var offscreenSelection = new HashSet<NamespaceRow>();
+        NamespaceRow[] displayed = [];
         var shown = NamespaceTilePageSize;
         var mode = WindowsItemView(path);
         more.Click += (_, _) => { shown += NamespaceTilePageSize; UpdateRows(); };
         open.Click += (_, _) => OpenSelected();
-        actions.Click += (_, _) => ShowWindowsItemMenu(actions, path, (list?.SelectedItem as NamespaceRow)?.Item);
+        actions.Click += (_, _) => ShowWindowsItemMenu(actions, path, (list?.SelectedItem as NamespaceRow)?.Item, SelectedItems());
         repaintWindowsItemList = Redraw;
         Redraw();
         return view;
 
-        void OpenSelected()
+        NamespaceRow[] SelectedRows() => list?.SelectedItems.Cast<NamespaceRow>().Concat(offscreenSelection).ToArray() ?? [];
+
+        IReadOnlyList<WindowsNamespaceItem>? SelectedItems() =>
+            recycle ? SelectedRows().Select(row => row.Item).ToArray() : null;
+
+        void SelectEveryRow()
         {
-            if (list?.SelectedItem is NamespaceRow selected) OpenWindowsItem(path, selected.Item);
+            list?.EndMarquee();
+            offscreenSelection = rows.Except(displayed).ToHashSet();
+            list?.SelectAll();
+            UpdateStatus();
+        }
+
+        void ClearOffscreenSelection()
+        {
+            if (offscreenSelection.Count == 0) return;
+            offscreenSelection.Clear();
+            UpdateStatus();
+        }
+
+        void UpdateStatus()
+        {
+            open.IsEnabled = list?.SelectedItem != null;
+            var selectionCount = (list?.SelectedItems.Count ?? 0) + offscreenSelection.Count;
+            var count = displayed.Length == rows.Length ? $"{rows.Length:N0} items" : $"{displayed.Length:N0} of {rows.Length:N0} items";
+            counter.Text = recycle && selectionCount > 0 ? $"{count} · {selectionCount:N0} selected" : count;
+        }
+
+        void OpenSelected(NamespaceRow? selected = null)
+        {
+            selected ??= list?.SelectedItem as NamespaceRow;
+            if (selected != null) OpenWindowsItem(path, selected.Item);
         }
 
         void Redraw()
         {
-            var selected = list?.SelectedItem as NamespaceRow;
+            var selected = SelectedRows();
             var focus = list?.IsKeyboardFocusWithin == true;
-            if (list != null) view.Children.Remove(list);
+            if (list != null)
+            {
+                list.EndMarquee();
+                view.Children.Remove(list);
+            }
             mode = WindowsItemView(path);
-            list = new NamespaceListBox(row => BuildNamespaceTile(path, mode, row, columns));
+            list = new NamespaceListBox(row => BuildNamespaceTile(path, mode, row, columns), recycle)
+            {
+                SelectEveryRow = recycle ? SelectEveryRow : null,
+                ClearOffscreenSelection = ClearOffscreenSelection
+            };
             list.Configure(mode);
+            activeWindowsItemList = list;
             AutomationProperties.SetAutomationId(list, "FylrWindowsItemsList");
             AutomationProperties.SetName(list, LabelFor(Location) + " items");
-            list.SelectionChanged += (_, _) => open.IsEnabled = list.SelectedItem != null;
+            list.SelectionChanged += (_, _) => UpdateStatus();
             list.MouseDoubleClick += (_, args) =>
             {
-                if (args.OriginalSource is DependencyObject target && ItemsControl.ContainerFromElement(list, target) is ListBoxItem)
-                    OpenSelected();
+                if (args.OriginalSource is DependencyObject target && list.RowAt(target) is { } row)
+                    OpenSelected(row);
             };
             list.KeyDown += (_, args) =>
             {
-                if (args.Key == Key.Enter) { OpenSelected(); args.Handled = true; }
+                if (!list.IsKeyboardFocusWithin) return;
+                var focused = Keyboard.FocusedElement as DependencyObject;
+                var focusRow = list.RowAt(focused);
+                if (args.Key == Key.Enter) { OpenSelected(focusRow); args.Handled = true; }
+                else if (recycle && args.Key == Key.Delete && Keyboard.Modifiers is ModifierKeys.None or ModifierKeys.Shift)
+                {
+                    if (SelectedItems() is { Count: > 0 } items) DeleteRecycleBinItems(items);
+                    args.Handled = true;
+                }
                 else if (args.Key == Key.Apps || args.Key == Key.F10 && Keyboard.Modifiers == ModifierKeys.Shift)
-                { ShowWindowsItemMenu(list, path, (list.SelectedItem as NamespaceRow)?.Item); args.Handled = true; }
+                {
+                    var target = focusRow != null && list.SelectedItems.Contains(focusRow) ? focusRow : list.SelectedItem as NamespaceRow;
+                    ShowWindowsItemMenu(list, path, target?.Item, SelectedItems());
+                    args.Handled = true;
+                }
+            };
+            list.PreviewMouseRightButtonDown += (_, args) =>
+            {
+                if (list.RowAt(args.OriginalSource as DependencyObject) is { } row && !list.SelectedItems.Contains(row))
+                    ClearOffscreenSelection();
             };
             list.PreviewMouseRightButtonUp += (_, args) =>
             {
                 var container = args.OriginalSource is DependencyObject target ? ItemsControl.ContainerFromElement(list, target) as ListBoxItem : null;
-                var row = container != null ? list.ItemContainerGenerator.ItemFromContainer(container) as NamespaceRow : null;
-                if (row != null) list.SelectedItem = row;
-                ShowWindowsItemMenu((FrameworkElement?)container ?? list, path, row?.Item);
+                var row = list.RowAt(container);
+                if (row != null && !list.SelectedItems.Contains(row))
+                {
+                    ClearOffscreenSelection();
+                    list.SelectRows([row]);
+                }
+                ShowWindowsItemMenu((FrameworkElement?)container ?? list, path, row?.Item, row != null ? SelectedItems() : null);
                 args.Handled = true;
             };
             Put(view, list);
@@ -197,22 +274,27 @@ sealed partial class FylrWindow
             if (focus) list.Focus();
         }
 
-        void UpdateRows(NamespaceRow? keep = null)
+        void UpdateRows(NamespaceRow[]? keep = null)
         {
             if (list == null) return;
-            keep ??= list.SelectedItem as NamespaceRow;
+            list.EndMarquee();
+            keep ??= SelectedRows();
+            var retained = keep.ToHashSet();
             var key = columns[sortColumn].Sort;
             var ordered = (descending ? rows.OrderByDescending(key, NamespaceColumnOrder.Instance) : rows.OrderBy(key, NamespaceColumnOrder.Instance))
                 .ThenBy(row => row.Item.Name, NamespaceTextOrder).ToArray();
             var rowMode = NamespaceRowMode(mode);
-            if (!rowMode && keep != null && Array.IndexOf(ordered, keep) is var selectedIndex && selectedIndex >= shown)
+            if (!rowMode && !recycle && keep.FirstOrDefault() is { } previous &&
+                Array.IndexOf(ordered, previous) is var selectedIndex && selectedIndex >= shown)
                 shown = (selectedIndex / NamespaceTilePageSize + 1) * NamespaceTilePageSize;
-            var items = rowMode ? ordered : ordered.Take(shown).ToArray();
-            list.ItemsSource = items;
-            list.SelectedItem = keep != null && items.Contains(keep) ? keep : null;
-            open.IsEnabled = list.SelectedItem != null;
-            counter.Text = items.Length == rows.Length ? $"{rows.Length:N0} items" : $"{items.Length:N0} of {rows.Length:N0} items";
-            more.Visibility = items.Length < rows.Length ? Visibility.Visible : Visibility.Collapsed;
+            displayed = rowMode ? ordered : ordered.Take(shown).ToArray();
+            var visibleSelection = displayed.Where(retained.Contains).ToArray();
+            retained.ExceptWith(visibleSelection);
+            offscreenSelection = retained;
+            list.ItemsSource = displayed;
+            list.SelectRows(visibleSelection);
+            UpdateStatus();
+            more.Visibility = displayed.Length < rows.Length ? Visibility.Visible : Visibility.Collapsed;
             heading.Content = null;
             if (mode != "Details") return;
             var header = NamespaceGrid(columns);
@@ -358,11 +440,17 @@ sealed partial class FylrWindow
         return grid;
     }
 
-    sealed class NamespaceListBox(Func<NamespaceRow, Border> create) : ListBox
+    sealed class NamespaceListBox(Func<NamespaceRow, Border> create, bool recycle) : MarqueeListBox
     {
+        internal Action? SelectEveryRow { get; init; }
+        internal Action? ClearOffscreenSelection { get; init; }
+        protected override bool CanStartMarqueeOnItem => recycle;
+        protected override void ReplaceOffscreenSelection() => ClearOffscreenSelection?.Invoke();
+
         internal void Configure(string mode)
         {
             var rows = NamespaceRowMode(mode);
+            SelectionMode = recycle ? SelectionMode.Extended : SelectionMode.Single;
             Background = Clear;
             Foreground = Ink;
             BorderThickness = new Thickness(0);
@@ -372,6 +460,30 @@ sealed partial class FylrWindow
             ScrollViewer.SetVerticalScrollBarVisibility(this, ScrollBarVisibility.Auto);
             VirtualizingPanel.SetVirtualizationMode(this, VirtualizationMode.Recycling);
             VirtualizingPanel.SetScrollUnit(this, ScrollUnit.Pixel);
+        }
+
+        internal NamespaceRow? RowAt(DependencyObject? element) =>
+            element != null && ItemsControl.ContainerFromElement(this, element) is ListBoxItem container
+                ? ItemContainerGenerator.ItemFromContainer(container) as NamespaceRow : null;
+
+        internal void SelectRows(NamespaceRow[] rows)
+        {
+            if (recycle) SetSelectedItems(rows);
+            else SelectedItem = rows.FirstOrDefault();
+        }
+
+        protected override void OnPreviewKeyDown(KeyEventArgs e)
+        {
+            base.OnPreviewKeyDown(e);
+            if (e.Handled || !recycle || !IsKeyboardFocusWithin) return;
+            if (e.Key == Key.A && Keyboard.Modifiers == ModifierKeys.Control)
+            {
+                SelectEveryRow?.Invoke();
+                e.Handled = true;
+            }
+            else if (Keyboard.Modifiers == ModifierKeys.None &&
+                e.Key is Key.Up or Key.Down or Key.Left or Key.Right or Key.PageUp or Key.PageDown or Key.Home or Key.End or Key.Space)
+                ClearOffscreenSelection?.Invoke();
         }
 
         protected override DependencyObject GetContainerForItemOverride() => new PickerListItem { Template = PickerListBox.RowTemplate };

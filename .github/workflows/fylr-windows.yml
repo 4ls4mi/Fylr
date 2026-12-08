@@ -167,6 +167,15 @@ jobs:
           & (Join-Path $output 'SettingsSmoke.exe') $captures
           if ($LASTEXITCODE) { throw 'A native Settings layout or interaction check failed.' }
 
+      - name: Verify system views and Recycle Bin selection
+        if: ${{ !cancelled() && steps.settings.outcome == 'success' }}
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $output = Join-Path $env:RUNNER_TEMP 'fylr-settings-smoke'
+          & (Join-Path $output 'SettingsSmoke.exe') --system-views
+          if ($LASTEXITCODE) { throw 'A system view or Recycle Bin selection check failed.' }
+
       - name: Upload native Settings captures
         if: ${{ !cancelled() && steps.settings.outcome != 'skipped' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

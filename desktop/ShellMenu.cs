@@ -40,7 +40,26 @@ sealed class ShellMenu : IDisposable
         finally { Marshal.FreeCoTaskMem(absolute); }
     }
 
-    static ShellMenu? Open(IntPtr owner, IntPtr absolute, bool extended = false)
+    public static ShellMenu? OpenSelection(IntPtr owner, IReadOnlyList<WindowsNamespaceItem> items)
+    {
+        if (items.Count == 0) return null;
+        var absolute = new IntPtr[items.Count];
+        try
+        {
+            for (var index = 0; index < items.Count; index++)
+            {
+                absolute[index] = WindowsNamespaceItems.AllocateIdList(items[index].IdList);
+                if (absolute[index] == IntPtr.Zero) return null;
+            }
+            return Open(owner, absolute[0], selection: absolute);
+        }
+        finally
+        {
+            foreach (var id in absolute) Marshal.FreeCoTaskMem(id);
+        }
+    }
+
+    static ShellMenu? Open(IntPtr owner, IntPtr absolute, bool extended = false, IntPtr[]? selection = null)
     {
         Folder? folder = null;
         Context? menu = null;
@@ -50,7 +69,9 @@ sealed class ShellMenu : IDisposable
             var folderId = typeof(Folder).GUID;
             if (SHBindToParent(absolute, ref folderId, out folder, out var relative) < 0 || folder == null) return null;
             var menuId = typeof(Context).GUID;
-            if (folder.GetUIObjectOf(owner, 1, [relative], ref menuId, IntPtr.Zero, out menu) < 0 || menu == null) return null;
+            // The selected PIDLs come from one namespace listing, so they have the same parent.
+            var children = selection == null ? new[] { relative } : Array.ConvertAll(selection, ILFindLastID);
+            if (folder.GetUIObjectOf(owner, (uint)children.Length, children, ref menuId, IntPtr.Zero, out menu) < 0 || menu == null) return null;
             popup = CreatePopupMenu();
             if (popup == IntPtr.Zero || menu.QueryContextMenu(popup, 0, FirstCommand, 0x4000, extended ? ExtendedVerbs : 0) < 0) return null;
             var result = new ShellMenu(owner, menu, popup);
@@ -110,6 +131,15 @@ sealed class ShellMenu : IDisposable
         finally { Marshal.FreeHGlobal(directory); }
     }
 
+    public string CanonicalVerb(uint command)
+    {
+        if (command < FirstCommand || command == uint.MaxValue) return "";
+        const uint unicodeVerb = 4;
+        var verb = new StringBuilder(128);
+        return context.GetCommandString(new UIntPtr(command - FirstCommand), unicodeVerb, IntPtr.Zero, verb, (uint)verb.Capacity) == 0
+            ? verb.ToString() : "";
+    }
+
     public void Dispose()
     {
         if (popup == IntPtr.Zero) return;
@@ -122,6 +152,7 @@ sealed class ShellMenu : IDisposable
     static extern int SHParseDisplayName(string path, IntPtr bind, out IntPtr pidl, uint attributes, out uint flags);
     [DllImport("shell32")]
     static extern int SHBindToParent(IntPtr pidl, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out Folder shellFolder, out IntPtr child);
+    [DllImport("shell32", ExactSpelling = true)] static extern IntPtr ILFindLastID(IntPtr pidl);
     [DllImport("user32")] static extern IntPtr CreatePopupMenu();
     [DllImport("user32")] static extern bool DestroyMenu(IntPtr menu);
     [DllImport("user32")] static extern int GetMenuItemCount(IntPtr menu);
@@ -161,7 +192,7 @@ sealed class ShellMenu : IDisposable
     {
         [PreserveSig] int QueryContextMenu(IntPtr menu, uint position, uint first, uint last, uint flags);
         [PreserveSig] int InvokeCommand(ref InvokeInfo command);
-        void GetCommandString();
+        [PreserveSig] int GetCommandString(UIntPtr command, uint flags, IntPtr reserved, [MarshalAs(UnmanagedType.LPWStr)] StringBuilder verb, uint capacity);
     }
 
     [ComImport, Guid("000214f4-0000-0000-c000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using System.Windows.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -1291,6 +1292,8 @@ sealed partial class FylrWindow
         }
         if (contentsPane?.IsKeyboardFocusWithin == true && key != Key.F5 && !(alt && key is Key.Left or Key.Right or Key.Up))
             return contentsPane.HandleKey(key, modifiers);
+        if (key == Key.A && modifiers == ModifierKeys.Control && Keyboard.FocusedElement is not TextBoxBase && SelectAllRecycleBinItems())
+            return true;
         if (!alt && Keyboard.FocusedElement is not TextBox && HandleFileSelectionKey(key, modifiers)) return true;
         if (alt && key == Key.Left) History(false);
         else if (alt && key == Key.Right) History(true);

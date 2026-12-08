@@ -52,7 +52,8 @@ sealed partial class FylrWindow
 
     void FocusExplorerListing()
     {
-        if (focusedFile != null && drawnItems.TryGetValue(focusedFile, out var tile) && tile.IsVisible)
+        if (activeWindowsItemList?.IsVisible == true) activeWindowsItemList.Focus();
+        else if (focusedFile != null && drawnItems.TryGetValue(focusedFile, out var tile) && tile.IsVisible)
             tile.Focus();
         else if (scroll.IsVisible) scroll.Focus();
     }
@@ -73,7 +74,7 @@ sealed partial class FylrWindow
         Add(search, () => { search.Focus(); search.SelectAll(); });
         if (fileCommands.Children.OfType<Button>().FirstOrDefault() is { } command) Add(toolCommands, () => command.Focus());
         if (sidebar.Children.OfType<Button>().FirstOrDefault() is { } location) Add(toolSidebar, () => location.Focus());
-        Add(pane.scroll, pane.FocusExplorerListing);
+        Add(pane.activeWindowsItemList?.IsVisible == true ? pane.activeWindowsItemList : pane.scroll, pane.FocusExplorerListing);
         if (pane.previewBorder?.IsVisible == true)
         {
             pane.preview.Focusable = true;

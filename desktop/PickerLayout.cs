@@ -8,7 +8,7 @@ namespace Fylr;
 
 sealed partial class FylrWindow
 {
-    sealed partial class PickerListBox : ListBox
+    sealed class PickerListBox : MarqueeListBox
     {
         internal static readonly ControlTemplate RowTemplate = CreateRowTemplate();
         readonly Func<FileEntry, string, bool, Border> createTile;
