@@ -8,7 +8,7 @@
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square)](https://github.com/4ls4mi/Fylr/releases/latest)
 [![Donate on Patreon](https://img.shields.io/badge/Donate-Patreon-C83740?style=flat-square&logo=patreon&logoColor=white)](https://www.patreon.com/c/Alsamii)
 
-[**Download Fylr**](https://github.com/4ls4mi/Fylr/releases/latest) · [Release history](https://github.com/4ls4mi/Fylr/releases) · [Report an issue](https://github.com/4ls4mi/Fylr/issues)
+[**Download Fylr**](https://github.com/4ls4mi/Fylr/releases/latest) · [User guides and languages](docs/guides/README.md) · [Release history](https://github.com/4ls4mi/Fylr/releases) · [Report an issue](https://github.com/4ls4mi/Fylr/issues)
 
 </div>
 
@@ -16,9 +16,30 @@ Fylr is a native Windows file manager that brings folder browsing, file previews
 
 ![Fylr 0.3.79 browsing a sample workspace in Acrylic dark with Corner Light folders and the Donate heart beside Minimize](docs/media/current-files.webp)
 
-The workspace, Properties, Recycle Bin, Control Panel and Network captures show the published **Fylr 0.3.79** with sample data. [Capture notes](docs/media/README.md)
+The screenshots and walkthroughs use sample data in the published **Fylr 0.3.79**, with Acrylic dark and Corner Light selected. [Capture notes and media archive](docs/media/README.md)
 
-[Properties](#compact-file-and-folder-properties) · [Recycle Bin](#recycle-bin-views-and-icons) · [Windows tools](#windows-integration-and-control-panel) · [Split workspace](#up-to-ten-tasks-in-one-workspace) · [Picker](#your-file-picker-in-the-same-theme) · [Install](#install) · [Appearance](#make-fylr-your-own) · [Shortcuts](#keyboard-shortcuts) · [Build](#build-from-source)
+| Find a feature | Jump to the details |
+| --- | --- |
+| Browse and organize | [File views](#browse-files-your-way) · [Preview pane](#a-right-panel-you-can-work-in) · [Split workspaces](#up-to-ten-tasks-in-one-workspace) · [Search](#local-indexed-search) |
+| Work with files | [Hide and reveal](#hide-and-reveal-files-folders-and-apps) · [Password locks](#password-locks) · [Properties](#compact-file-and-folder-properties) · [Actions and context menus](#selection-and-file-actions) · [Recycle Bin](#recycle-bin-views-and-icons) |
+| Windows tools | [Task Manager](#task-manager) · [Control Panel and Network](#windows-integration-and-control-panel) · [File picker](#the-fylr-file-picker) |
+| Set up Fylr | [Install](#install) · [Appearance](#make-fylr-your-own) · [Preferences and updates](#preferences-backups-and-updates) · [Shortcuts](#keyboard-shortcuts) · [Build](#build-from-source) |
+
+## Hide and reveal files, folders, and apps
+
+Right-click a file, folder, executable, or shortcut and choose **Hide**. To see it again, enable **View → Show → Hidden items**. Fylr dims hidden artwork and text so you can identify it in the listing. Right-click it and choose **Unhide** to restore normal visibility. Hide changes the item's Windows Hidden attribute.
+
+![A sample folder before hiding, after it disappears, and dimmed with Hidden items enabled](docs/media/current-hide.gif)
+
+## Password locks
+
+Right-click a file or folder and choose **Lock with password…** to encrypt the item at its existing path. Opening it in Fylr prompts for the password. Unlocking restores the item at that path, where it stays accessible until you lock it again. Keep the password somewhere you can retrieve it. Use **Protect copy with password…** when you want a separate encrypted copy and an open original.
+
+![Fylr prompts for a password when opening a sample file locked at its original location](docs/media/current-unlock-password-prompt.webp)
+
+[Set a password](docs/media/current-lock-password-prompt.webp) · [See the locked file in its original folder](docs/media/current-locked-file.webp)
+
+For an executable or a shortcut to an executable, **Require password to launch in Fylr…** prompts each time Fylr launches it. The executable remains available to launch directly from Windows.
 
 ## Compact file and folder Properties
 
@@ -40,7 +61,7 @@ Drag a selection rectangle, use **Ctrl** or **Shift** to select several items, o
 
 Select a folder and its contents appear on the right **without leaving the folder you are browsing in the main view**. Open a subfolder inside that panel, go back up, and keep the main listing in place.
 
-![Walkthrough of folder contents, selection, nested folders, text and image previews in the right panel](docs/media/preview-panel.gif)
+![Fylr’s right pane showing image and text preview for sample files](docs/media/current-preview.gif)
 
 | In the right panel | What you can do |
 | --- | --- |
@@ -58,10 +79,6 @@ For a video, **Quick view in the right panel plays it inline**, muted by default
 <details>
 <summary>See the image preview and media-player settings</summary>
 
-![An image shown in Fylr's right preview panel](docs/media/preview-image.png)
-
-![Installed-player selection and thumbnail sound settings in Acrylic dark](docs/media/media-player-settings.png)
-
 Inline video uses the Windows Media Player control when installed, with a Windows preview fallback. The selected external player is used by Play; selecting a player does not embed that application's own interface. Supported formats depend on the installed playback components and codecs.
 
 </details>
@@ -70,7 +87,7 @@ Inline video uses the Windows Media Player control when installed, with a Window
 
 Use **Split**, beside Sort and View, to add side-by-side or stacked panes. Split a pane again to arrange up to **10 independent tasks** inside one window.
 
-![Real Fylr split workspace: two folders, a resized divider, and a third independent pane](docs/media/split-workspace.gif)
+![Two independent file panes in Fylr’s split workspace](docs/media/current-split-workspace.webp)
 
 - Give each pane its own folder and view: for example, artwork in one pane, a Details listing in another, and documents below it.
 - Mix horizontal and vertical splits, then drag the dividers to give each task the space it needs.
@@ -84,15 +101,11 @@ The walkthrough shows two and three panes for readability; the workspace support
 
 Fylr can replace supported Windows **Open and Save** dialogs with its own themed chooser while the originating app keeps validation and overwrite checks.
 
-![Fylr's Acrylic dark file picker with a multiple-file selection](docs/media/file-picker.png)
-
 Use Ctrl-click, Shift-click and drag selection for multi-file requests; right-click for file and folder actions; click breadcrumbs or blank address-field space to navigate or edit a path. The picker remembers its view, dimensions and maximized state separately for Open, Save and folder requests. [Read about compatibility and cancellation](#the-fylr-file-picker).
 
 ## One appearance across the app
 
 Whole-app presets coordinate navigation icons, buttons, menus, selection highlights and window controls across Fylr-owned windows, including the picker and Windows-management pages. You can fine-tune the sidebar, buttons, text, accent colors, folder artwork and drive meters, then export your setup as a preference backup.
-
-![Appearance, file display, navigation, integration, sound and backup settings, all captured in Acrylic dark](docs/media/settings.gif)
 
 Choose Acrylic, Mica, frosted and glass finishes, or a solid material. Add a still or video background, a separate Home banner, custom item/file-type icons and imported fonts. [Explore the appearance options](#make-fylr-your-own).
 
@@ -100,22 +113,18 @@ Choose Acrylic, Mica, frosted and glass finishes, or a solid material. Add a sti
 
 Open Fylr's Control Panel pages, Programs and Features, Device Manager, BitLocker and network tools from the app. Programs and Features puts available **Uninstall / Change / Repair** actions in the program's context menu, with a confirmation popup before uninstall starts.
 
-![Programs and Features list, program context menu and uninstall confirmation in Acrylic dark](docs/media/programs.gif)
-
 Keep the desktop Recycle Bin's native Windows icon (with a small Fylr badge) and context menu—including Empty Recycle Bin—while opening its contents in Fylr. Supported Network Connections shell launches can also open Fylr's connections page. [See integration details](#windows-integration-and-control-panel).
 
 ## Navigation and feedback that adapt to you
 
 Switch the **left navigation panel** between Full, Icons only and Hidden. Icons-only mode keeps drive-letter badges so partitions remain distinguishable. Window placement, pane sizes, picker views and workspace choices are remembered.
 
-![Full navigation, drive-letter icons and hidden navigation in Acrylic dark](docs/media/navigation.gif)
+![Fylr switching between Full, Icons only, and Hidden navigation modes](docs/media/current-navigation.gif)
 
 Under **Feedback**, choose from six sound sets, set a master volume, and independently mute or configure the available events—from selecting, opening and copying files to questions, completion, errors, tab changes, resizing and split panes.
 
 <details>
 <summary>See per-event sound controls</summary>
-
-![Fylr per-event sound controls with mute, sound set and relative volume](docs/media/settings-feedback.png)
 
 </details>
 
@@ -148,7 +157,7 @@ Fresh installs are configured to start Fylr in the background after Setup and at
 
 ## Browse files your way
 
-![Screenshot walkthrough of Fylr file views using sample folders and files](docs/media/views.gif)
+![Fylr displaying a sample workspace in Details, Tiles, and Large icons](docs/media/current-views.gif)
 
 *Screenshot walkthrough: the same sample directory in different views.*
 
@@ -196,8 +205,6 @@ Use **View → Show** to manage file name extensions, hidden items, and selectio
 
 ## Selection and file actions
 
-![Screenshot walkthrough showing selection in the file manager and picker](docs/media/selection.gif)
-
 - **Click:** select a file or folder with a full-item highlight.
 - **Ctrl-click:** add or remove individual items from the selection.
 - **Shift-click:** select a range.
@@ -207,16 +214,11 @@ Use **View → Show** to manage file name extensions, hidden items, and selectio
 
 ### Context menus
 
-<table>
-<tr><th>Selected item</th><th>Blank folder space</th></tr>
-<tr><td><img src="docs/media/file-menu.png" alt="Fylr selected-folder context menu with its top action strip" width="390"></td><td><img src="docs/media/folder-menu.png" alt="Fylr empty-space context menu with New, Paste, Sort, View and folder actions" width="350"></td></tr>
-</table>
-
 The selected-item menu provides a compact action strip for **Rename, Copy, Move, and Create link**, with **Copy path** in the top strip for files. Move an item to the Recycle Bin or delete it permanently; folders can open in new tabs or windows. Available Windows shell actions are included where Windows supplies them.
 
-Choose **Hide** or **Unhide** to change an item's Windows Hidden attribute. Use **View → Show → Hidden items** to show ordinary hidden files and folders. **Properties** or **Alt+Enter** opens Fylr's item details and available settings. **More options** includes Quick View, extraction, printing, LAN sharing, favourites, tags, ZIP creation, and Terminal commands where applicable. Folder **Copy path** is available here too.
+**Properties** or **Alt+Enter** opens Fylr's item details and available settings. **More options** includes Quick View, extraction, printing, LAN sharing, favourites, tags, ZIP creation, and Terminal commands where applicable. Folder **Copy path** is available here too.
 
-Right-click a file or folder and select **Lock with password** to encrypt it at its current path. Opening it in Fylr asks for the password. Lock it again when you finish using the restored item. **Protect copy with password** creates a separate encrypted `.fylrlock` file that you can unlock into a folder you choose. To require a password each time you launch an executable through Fylr, choose **Require password to launch in Fylr**. Windows can still launch the app directly.
+See the steps for [hiding items](#hide-and-reveal-files-folders-and-apps) and [using password locks](#password-locks).
 
 Right-click blank space for **New folder**, **New text document**, **Paste**, **Select all**, **Sort by**, **View**, **Copy folder path**, **Open in Terminal**, **Properties**, and **Refresh**. Similar file and background actions are available in Fylr’s picker. Commands depend on the current item and location.
 
@@ -230,8 +232,6 @@ Right-click blank space for **New folder**, **New text document**, **Paste**, **
 - Choose **Share over LAN** to create a private download link lasting **15 minutes**. Folders are packaged as ZIP files. Anyone on the same network with that link can download the shared item until it expires.
 
 ## The Fylr file picker
-
-![Fylr’s actual themed picker with two sample folders selected](docs/media/file-picker.png)
 
 Enable **Settings → Integrations → Windows replacement → Use Fylr for Windows replacements**. While Fylr is running, compatible Windows **Open**, **Save**, and **Select Folder** requests go straight to the Fylr picker. Reopen applications that already had a chooser loaded when you changed the switch.
 
@@ -249,7 +249,7 @@ Custom pickers, older tree-style folder browsers, and other callers that bypass 
 
 ## Local indexed search
 
-![Screenshot walkthrough of name and extension searches against a sample index](docs/media/search.gif)
+![Fylr searches a sample file index by name and by file extension](docs/media/current-search.gif)
 
 Press **Ctrl+K** or **Ctrl+F**, or use the toolbar search field. Fylr indexes accessible file and folder names and paths on ready local drives, saves the index on the device, and reuses it on later launches. Results become available while the initial scan progresses.
 
@@ -289,7 +289,13 @@ Windows items that Fylr opens keep their native icon with a small Fylr badge in 
 
 Open **Task Manager** from the Fylr sidebar, or use **Ctrl+Shift+Esc** while Windows replacement is enabled. Task Manager opens in its own window. It has top tabs, live CPU, memory, disk, network and GPU cards, and a side inspector for the PC or selected processes.
 
-The built-in manager offers **Apps**, **Process tree**, and **List** views, multiple process selection, priority and efficiency controls, and a **Find window** tool. **Resource history** records resource use while Task Manager is open and lets you select a time to inspect the busiest apps. **Connections** lists local TCP and UDP endpoints. Drop a file or folder into Task Manager to check **File locks**. **Startup apps** includes scheduled tasks triggered at boot or sign-in. The process views and tools follow the workflows in [Argus](https://github.com/Ray-lea/Argus).
+![The packaged Fylr Task Manager showing Processes, Details, and Connections with fictional data](docs/media/current-task-manager.gif)
+
+[Open the full-resolution Processes screenshot](docs/media/current-task-manager-processes.webp)
+
+The built-in manager offers **Apps**, **Process tree**, and **List** views, multiple process selection, priority and efficiency controls, and a **Find window** tool. **Resource history** records resource use while Task Manager is open and lets you select a time to inspect the busiest apps. **Connections** lists local TCP and UDP endpoints. Drop a file or folder into Task Manager to check **File locks**. **Startup apps** includes scheduled tasks triggered at boot or sign-in.
+
+Fylr implements its Task Manager in C# and WPF using Windows APIs. Its process views and tools take inspiration from Argus, a separate app built with Rust and GPUI. Fylr uses Rust for its launcher, file index scanner, and Windows file-dialog bridge. [Argus project](https://github.com/Ray-lea/Argus)
 
 Drag a column divider in **Processes** or **Details** to resize a column. **Processes** shows separate **Download**, **Upload**, and **TCP** columns. Task Manager starts monitoring automatically and asks for approval if Windows requires it. Use **Enable network rates** to try again after declining the prompt.
 
@@ -300,10 +306,6 @@ From **Performance → Mini monitor**, open a floating window with live CPU, mem
 In **Task Manager → Settings**, you can allow local MCP clients to read Fylr’s Task Manager data. **Copy MCP configuration** sets up a client to run `Fylr.exe --mcp` over standard input and output. Access starts off and exposes read-only resource, process, service, startup and history tools when enabled.
 
 ### Programs and Features
-
-![Screenshot walkthrough of the installed-program list, context menu and uninstall confirmation](docs/media/programs.gif)
-
-*Screenshot walkthrough with fictitious sample applications. The confirmation was canceled; no program was removed.*
 
 Search and sort the installed-program list by the available metadata, such as publisher, date, size and version. **Right-click a program** for **Uninstall, Change, or Repair**. Only actions registered by that program are enabled. Uninstall first opens a **confirmation popup**, then launches the program’s uninstaller if you approve. Install from file and Refresh remain available above the list. Related pages provide Installed updates and Windows Features.
 
@@ -321,8 +323,6 @@ Search and sort the installed-program list by the available metadata, such as pu
 Some pages offer **Open additional controls in Windows** for controls outside Fylr’s interface. Features and permissions depend on the Windows edition, hardware, installed components and policy; Windows may request administrator approval for management changes.
 
 ## Make Fylr your own
-
-![Fylr appearance settings and preset choices captured with Acrylic dark selected](docs/media/appearance.png)
 
 ### Coordinated whole-app presets
 
@@ -362,7 +362,7 @@ Transparency depends on Windows transparency settings and compositor support. Th
 
 ## Preferences, backups and updates
 
-![Screenshot walkthrough of Fylr’s Settings sections](docs/media/settings.gif)
+![Fylr Settings showing Appearance, Feedback, and Updates & backup](docs/media/current-settings.gif)
 
 ### Keep and restore your setup
 

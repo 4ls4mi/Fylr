@@ -2,17 +2,26 @@
 
 ## Fylr 0.3.79
 
-Captured on **2026-12-08** after **0.3.79** was publicly released. The released WPF controls were rendered offscreen at **150% display scale** with **Corner Light** artwork and Acrylic dark. The capture host uses charcoal surfaces to approximate Windows’ desktop blur. The folders, document metadata, shortcut, recycle entries and network shares are examples. Control Panel shows a selection of built-in applets. The GIFs alternate between captured views.
+Captured after **0.3.79** was publicly released. The released WPF controls were rendered offscreen at **150% display scale** with **Corner Light** artwork and Acrylic dark. The capture host uses charcoal surfaces to approximate Windows’ desktop blur. File paths under Public Documents are temporary fixtures. Task Manager uses fictional processes, hardware readings and network endpoints. Control Panel shows a selection of built-in applets. The GIFs alternate between captured views.
 
 | Capture | Demonstrates |
 | --- | --- |
 | [current-files.webp](current-files.webp) | Sample workspace, Corner Light folders, two tabs, and the Donate heart beside Minimize |
+| [current-hide.gif](current-hide.gif) | Sample folder before hiding, after hiding, and dimmed with Hidden items enabled |
+| [current-lock-password-prompt.webp](current-lock-password-prompt.webp) · [current-locked-file.webp](current-locked-file.webp) · [current-unlock-password-prompt.webp](current-unlock-password-prompt.webp) | Setting a password, the same sample file encrypted in place, and the password prompt when opening it |
+| [current-task-manager.gif](current-task-manager.gif) · [current-task-manager-processes.webp](current-task-manager-processes.webp) | Processes, Details and Connections, including download and upload rates in the Processes table |
 | [current-properties.gif](current-properties.gif) | General attributes, editable image metadata, and Shortcut options |
 | [current-recycle-bin.gif](current-recycle-bin.gif) | Details, Tiles, and Large icons with sample deleted files and original locations |
+| [current-preview.gif](current-preview.gif) | Image and text preview in the right pane |
+| [current-split-workspace.webp](current-split-workspace.webp) | Two independent workspace panes |
+| [current-navigation.gif](current-navigation.gif) | Full, Icons only, and Hidden sidebar modes |
+| [current-views.gif](current-views.gif) | Details, Tiles, and Large icons |
+| [current-search.gif](current-search.gif) | Name and extension queries against a sample index |
+| [current-settings.gif](current-settings.gif) | Appearance, Feedback and Updates & backup |
 | [current-control-panel.webp](current-control-panel.webp) | Large icons with built-in Control Panel applets |
 | [current-network.webp](current-network.webp) | Local SMB share cards and the separate Fylr sharing links section |
 
-## Walkthroughs from earlier builds
+## Media archive
 
 - Captured on **2026-11-30** from the **0.3.47-based source**, including the correction that displays media-player names as readable labels.
 - Production WPF windows and controls were rendered in an offscreen documentation host. The host used sample folders, text, artwork and a generated test video, with the visual-test preferences guard enabled. Saved user preferences were not changed.
@@ -23,7 +32,7 @@ Captured on **2026-12-08** after **0.3.79** was publicly released. The released 
 - GIFs are labelled sequences of real UI states, with held frames. They illustrate workflows and available layouts rather than input latency or animation speed. The right-panel and navigation GIFs use crops of the corresponding full-window captures for readability.
 - GIF frames share a palette and store changes between frames to reduce download size. PNG originals retain full-resolution captures.
 
-## Featured walkthroughs
+### Earlier walkthroughs
 
 | GIF | Demonstrates |
 | --- | --- |
@@ -36,7 +45,7 @@ Captured on **2026-12-08** after **0.3.79** was publicly released. The released 
 | [settings.gif](settings.gif) | Appearance, files, navigation, integrations, per-event sound and backup settings |
 | [search.gif](search.gif) | Name and extension queries against the sample index |
 
-## Right panel and split workspace
+### Earlier right panel and split workspace
 
 | Capture | Demonstrates |
 | --- | --- |
@@ -53,7 +62,7 @@ Captured on **2026-12-08** after **0.3.79** was publicly released. The released 
 
 The split workspace supports up to ten panes. Two and three panes are shown so the contents stay readable. Video frames show the thumbnail and actions; the GIF does not claim to record live video playback.
 
-## Browser, picker and Windows tools
+### Earlier browser, picker and Windows tools
 
 | Capture | Demonstrates |
 | --- | --- |
@@ -72,7 +81,7 @@ The split workspace supports up to ten panes. Two and three panes are shown so t
 | [navigation-icons.png](navigation-icons.png) | Drive-letter badges in Icons only mode |
 | [navigation-hidden.png](navigation-hidden.png) | Hidden left navigation |
 
-## Views and settings
+### Earlier views and settings
 
 | Capture | Demonstrates |
 | --- | --- |
