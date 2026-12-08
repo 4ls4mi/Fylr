@@ -14,7 +14,9 @@
 
 Fylr is a native Windows file manager that brings folder browsing, file previews, multiple tasks, a themed file picker, and Windows management into one customizable app. Its right panel can act as a second place to work with files, while split workspaces let you arrange up to ten independent folder views.
 
-The walkthroughs below use sample data and show earlier releases of Fylr. [Capture notes](docs/media/README.md)
+![Fylr 0.3.79 browsing a sample workspace in Acrylic dark with Corner Light folders and the Donate heart beside Minimize](docs/media/current-files.webp)
+
+The workspace, Properties, Recycle Bin, Control Panel and Network captures show the published **Fylr 0.3.79** with sample data. [Capture notes](docs/media/README.md)
 
 [Properties](#compact-file-and-folder-properties) · [Recycle Bin](#recycle-bin-views-and-icons) · [Windows tools](#windows-integration-and-control-panel) · [Split workspace](#up-to-ten-tasks-in-one-workspace) · [Picker](#your-file-picker-in-the-same-theme) · [Install](#install) · [Appearance](#make-fylr-your-own) · [Shortcuts](#keyboard-shortcuts) · [Build](#build-from-source)
 
@@ -24,11 +26,15 @@ Open **Properties** from an item’s menu or press **Alt+Enter**. General keeps 
 
 Security and Sharing use selectable Windows accounts, permission presets, and inheritance scopes. Use **Find account** to look up a specific user or group. The Shortcut tab lets you edit the target and working directory, select the starting window mode, and choose a replacement icon. Details exposes editable metadata where the file type supports it.
 
+![Fylr Properties walkthrough showing General attributes, editable image metadata, and the Shortcut settings](docs/media/current-properties.gif)
+
 ## Recycle Bin views and icons
 
 Open the Recycle Bin in Fylr and choose **View** for Details, Tiles, Content, List, or the four icon sizes. Details shows each item's original location, deletion date, type, and size. Use **Item icons** to choose Fylr artwork or Windows icons, or customize the location icon and item-type icons separately.
 
 Drag a selection rectangle, use **Ctrl** or **Shift** to select several items, or press **Ctrl+A** to select the whole bin. **Empty Recycle Bin** and permanent deletion of selected items both ask for confirmation in Fylr.
+
+![Fylr Recycle Bin showing Details, Tiles, and Large icons with sample deleted files](docs/media/current-recycle-bin.gif)
 
 ## A right panel you can work in
 
@@ -261,6 +267,10 @@ In **Settings → Navigation → Global search**, choose files and/or folders, e
 
 The themed Control Panel supports Category, Large icons, Small icons, and Details views where applicable. Search for an applet and right-click its entry to change its icon. The Network page separates locally hosted SMB shares from temporary Fylr sharing links and offers quick actions to open a share, copy its path, or see its folder properties.
 
+![Fylr Control Panel in Large icons view](docs/media/current-control-panel.webp)
+
+![Fylr Network showing three sample SMB shares and the separate Fylr sharing links section](docs/media/current-network.webp)
+
 ### Folder and desktop integration
 
 The **Windows replacement** switch in **Settings → Integrations** controls supported Windows folder launch points, This PC, the Control Panel and File Explorer Start shortcuts, **Win+E**, **Ctrl+Alt+E**, Recycle Bin, Network Connections, file dialogs, and Task Manager together. **Win+E** opens Fylr’s selected start page while the installed app is running. Windows can request administrator approval for Task Manager.
@@ -387,7 +397,7 @@ Fylr verifies the signed release manifest and the installer’s SHA-256 before l
 | Ctrl+Shift+C | Copy the selection's full paths |
 | Ctrl+Shift+N | New folder |
 | F2 | Rename the selected item; with several selected, rename them as a numbered set |
-| Alt+Enter | Windows Properties for the selected item |
+| Alt+Enter | Open Fylr Properties for the selected item |
 | Ctrl+Shift+1 to 8 | Extra large, Large, Medium, Small, List, Details, Tiles and Content views |
 | Ctrl+Num + | Fit all Details columns to their contents |
 | Ctrl+Shift+E | Reveal the current folder in the navigation tree |

@@ -1,10 +1,20 @@
 # Screenshots and GIF walkthroughs
 
-The current README uses the real Fylr interface with **Acrylic dark** selected.
+## Fylr 0.3.79
 
-## How these captures were made
+Captured on **2026-12-08** after **0.3.79** was publicly released. The released WPF controls were rendered offscreen at **150% display scale** with **Corner Light** artwork and Acrylic dark. The capture host uses charcoal surfaces to approximate Windows’ desktop blur. The folders, document metadata, shortcut, recycle entries and network shares are examples. Control Panel shows a selection of built-in applets. The GIFs alternate between captured views.
 
-- Captured on **2026-11-30** from the current **0.3.47-based source**, including the correction that displays media-player names as readable labels.
+| Capture | Demonstrates |
+| --- | --- |
+| [current-files.webp](current-files.webp) | Sample workspace, Corner Light folders, two tabs, and the Donate heart beside Minimize |
+| [current-properties.gif](current-properties.gif) | General attributes, editable image metadata, and Shortcut options |
+| [current-recycle-bin.gif](current-recycle-bin.gif) | Details, Tiles, and Large icons with sample deleted files and original locations |
+| [current-control-panel.webp](current-control-panel.webp) | Large icons with built-in Control Panel applets |
+| [current-network.webp](current-network.webp) | Local SMB share cards and the separate Fylr sharing links section |
+
+## Walkthroughs from earlier builds
+
+- Captured on **2026-11-30** from the **0.3.47-based source**, including the correction that displays media-player names as readable labels.
 - Production WPF windows and controls were rendered in an offscreen documentation host. The host used sample folders, text, artwork and a generated test video, with the visual-test preferences guard enabled. Saved user preferences were not changed.
 - The Acrylic dark material and the fresh-install appearance settings were applied, with the documentation font scale set to 100% for readable captures. The screenshots preserve the app's actual controls, artwork and layouts.
 - Offscreen WPF rendering captures Fylr's surfaces and styling; it does not reproduce the desktop wallpaper blur supplied by Windows composition. Desktop translucency depends on Windows settings and the compositor.
@@ -52,7 +62,7 @@ The split workspace supports up to ten panes. Two and three panes are shown so t
 | [selection.png](selection.png) | Selected browser items |
 | [file-menu.png](file-menu.png) | Selected-item context menu |
 | [folder-menu.png](folder-menu.png) | Blank-space context menu |
-| [control-panel.png](control-panel.png) | Control Panel overview |
+| [control-panel.png](control-panel.png) | Earlier Control Panel overview |
 | [programs.png](programs.png) | Sample installed-program inventory |
 | [programs-menu.png](programs-menu.png) | Available program actions |
 | [uninstall-confirm.png](uninstall-confirm.png) | Confirmation before uninstall |
