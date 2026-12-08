@@ -18,7 +18,7 @@ internal static class DefaultAppearanceSmoke
         var factory = FylrWindow.LoadDefaultPreferences();
         var current = FylrWindow.LoadDefaultPreferences();
         Check(factory.AppearanceDesignVersion == 2 && factory.WholeAppPreset == "custom" &&
-            factory.Material == "Acrylic dark" && factory.TileStyle == "violet_echo" && factory.Font == "system|Janna LT" && factory.FontScale == 105,
+            factory.Material == "Acrylic dark" && factory.TileStyle == TileStyles.InkAndEnamel && factory.Font == "system|Janna LT" && factory.FontScale == 105,
             "the default design uses the actual installer and runtime appearance");
         Check(factory.Layouts["folders"] == "Medium icons" && factory.Layouts["@home"] == "Medium icons" &&
             factory.Layouts["@this-pc"] == "Medium icons" && factory.PickerViews["save"] == "List" &&
@@ -132,6 +132,7 @@ internal static class DefaultAppearanceSmoke
             {
               "AppearanceDesignVersion": 2,
               "AppearanceBeforeDefault": null,
+              "TileStyle": "violet_echo",
               "Layouts": { "folders": "Large icons", "@home": "Tiles", "@this-pc": "Details", "namespace:shell:RecycleBinFolder": "List" },
               "PickerViews": { "open": "Details", "save": "Tiles" },
               "ExplorerFolderViews": [ { "Path": "C:\\Samples", "Profile": { "Layout": "List", "Sort": "Name", "Group": "None" } } ],
@@ -150,7 +151,7 @@ internal static class DefaultAppearanceSmoke
             """;
         var updated = PreferenceViewDefaults.Read(before, out var changed);
         Check(changed && updated.Layouts["folders"] == "Medium icons" && updated.Layouts["@home"] == "Medium icons" &&
-            updated.PickerViews["folder"] == "Medium icons" && updated.Font == "system|Janna LT" &&
+            updated.PickerViews["folder"] == "Medium icons" && updated.TileStyle == TileStyles.InkAndEnamel && updated.Font == "system|Janna LT" &&
             !updated.Preview && !updated.Group, "older default-valued settings receive the new portable views once");
         Check(updated.Layouts["@this-pc"] == "Details" && updated.Layouts["namespace:shell:RecycleBinFolder"] == "List" &&
             updated.PickerViews["open"] == "Details" && updated.PickerViews["save"] == "Tiles" &&

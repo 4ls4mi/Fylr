@@ -358,7 +358,7 @@ Export a **`.fylrbackup`** under **Settings → Updates & backup → Settings ba
 
 Import takes effect after closing and reopening Fylr. **Restore previous preferences** returns to the pre-import setup.
 
-Fresh installs use Acrylic dark, Violet Echo artwork, Lightpipe drive bars, and Janna LT at 105% when that font is installed. Home, This PC, ordinary folders, and folder pickers start in Medium icons. Save dialogs start in List, and Control Panel opens in Large icons. The full sidebar starts with Windows tools expanded, and you can open the right preview pane as needed.
+Fresh installs use Acrylic dark, Corner Light artwork, Lightpipe drive bars, and Janna LT at 105% when that font is installed. Home, This PC, ordinary folders, and folder pickers start in Medium icons. Save dialogs start in List, and Control Panel opens in Large icons. The full sidebar starts with Windows tools expanded, and you can open the right preview pane as needed.
 
 ### Update behavior
 

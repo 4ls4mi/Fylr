@@ -14,6 +14,7 @@ internal static class PreferenceViewDefaults
         {
           "Layouts": { "folders": "Large icons", "@home": "Tiles", "@this-pc": "Tiles" },
           "PickerViews": { "save": null, "folder": null },
+          "TileStyle": "violet_echo",
           "WindowsSidebarExpanded": false,
           "Font": "system|Gill Sans MT",
           "FontScale": 125,
@@ -39,7 +40,7 @@ internal static class PreferenceViewDefaults
     // values that profile never set, including the version marker.
     static readonly string[] PortableMissingDefaults =
     [
-        "Material", "TileStyle", "PartitionStyle", "WholeAppPreset", "AccentColor", "SidebarPreset",
+        "Material", "PartitionStyle", "WholeAppPreset", "AccentColor", "SidebarPreset",
         "SidebarIconColor", "SidebarTextColor", "SidebarHoverColor", "SidebarSelectedColor",
         "ButtonPreset", "ButtonHoverColor", "ButtonPressedColor", "ButtonGlow", "ButtonShape",
         "TextPreset", "TextHighlightColor", "TextShadow", "VividHighlights", "AnimatedHighlights",
