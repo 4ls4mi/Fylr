@@ -24,6 +24,8 @@ namespace Fylr;
 sealed class Preferences
 {
     public Dictionary<string, string> Layouts { get; set; } = new();
+    public List<RememberedExplorerView>? ExplorerFolderViews { get; set; }
+    public ExplorerViewProfile? ExplorerFolderDefaults { get; set; }
     public Dictionary<string, string> Icons { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, string> Tags { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, string> Workspaces { get; set; } = new();
@@ -155,6 +157,7 @@ sealed class Preferences
     public int SearchLimit { get; set; } = 600;
     public bool Group { get; set; }
     public bool Hidden { get; set; }
+    public bool ShowProtectedSystemFiles { get; set; }
     public bool ShowFileNameExtensions { get; set; } = true;
     public bool ShowItemCheckBoxes { get; set; }
     public List<string>? QuickAccessFolders { get; set; }
@@ -204,9 +207,11 @@ sealed partial class FylrWindow : Window
     static readonly string[] Views = ["Extra large icons", "Large icons", "Medium icons", "Small icons", "List", "Details", "Tiles", "Content"];
     static readonly string[] Materials = ["Carbon Satin", "Midnight Glass", "Ocean Glass", "Copper Glass", "Graphite", "Solid", "Translucent", "Mica", "Mica light", "Mica dark", "Mica Alt", "Mica Alt light", "Mica Alt dark", "Acrylic", "Acrylic light", "Acrylic dark", "Frosted", "Blur", "Glass"];
     static readonly string[] Accents = ["#B594FB", "#75D7CE", "#F6B382", "#83ABFF", "#F196BB"];
+    static readonly string StandardDataDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Fylr");
     // FYLR_DATA_DIR runs a separate copy with its own settings and instance (used for testing); normal launches never set it.
     static readonly string DataDirectory = Environment.GetEnvironmentVariable("FYLR_DATA_DIR") is { Length: > 0 } dataOverride && Path.IsPathFullyQualified(dataOverride)
-        ? dataOverride : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Fylr");
+        ? dataOverride : StandardDataDirectory;
+    static string TaskMcpDirectory => InstalledForUpdates ? StandardDataDirectory : DataDirectory;
     static readonly string SettingsFile = Path.Combine(DataDirectory, "preferences.json");
     static readonly Brush Ink = ThemeColors.TextBrush("#F0EFF8"), Muted = ThemeColors.TextBrush("#A6A3BE"), Faint = ThemeColors.TextBrush("#8C89A5"),
         Edge = ThemeBrush("#2E2B45"), Violet = ThemeBrush(ThemeColors.DefaultAccent), Hover = ThemeBrush("#32284F"), Clear = Brushes.Transparent;
@@ -274,6 +279,7 @@ sealed partial class FylrWindow : Window
         // Windows from renaming it during an update, and every program Fylr starts would inherit it.
         try { Environment.CurrentDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { }
+        if (args is ["--mcp"]) return TaskManagerMcp.Run(TaskMcpDirectory);
         var resumeUpdate = args is ["--resume-update", "--show" or "--tray" or "--hidden"];
         if (resumeUpdate) args = args[1..];
         // The elevated helper that holds the WinDivert driver for per-app download limits.

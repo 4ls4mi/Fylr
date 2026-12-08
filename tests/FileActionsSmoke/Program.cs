@@ -147,7 +147,49 @@ static class Program
             Action refresh = () => Call(window, "RenderContent", true, true);
             Call(window, "SetSort", "Name", true, refresh);
             Check(drawn.Keys.Select(Path.GetFileName).SequenceEqual(["File10.txt", "File2.txt"]), "descending order reverses the name column");
-            Call(window, "SetSort", "Name", null, refresh);
+            Call(window, "SetBrowserView", "Small icons");
+            Call(window, "SetGroup", "Size", refresh);
+            var settings = Settings();
+            var settingsType = settings.GetType();
+            var views = settingsType.GetProperty("ExplorerFolderViews")!;
+            string CurrentView() => (string)Browser.GetProperty("CurrentView", F)!.GetValue(window)!;
+            string CurrentGroup()
+            {
+                var profile = Browser.GetProperty("CurrentExplorerView", F)!.GetValue(window)!;
+                return (string)profile.GetType().GetProperty("Group")!.GetValue(profile)!;
+            }
+            Call(window, "Navigate", destination);
+            Check(CurrentView() == "Details" && CurrentGroup() == "None", "a customized view does not change another folder");
+            var serialized = System.Text.Json.JsonSerializer.Serialize(settings, settingsType);
+            views.SetValue(settings, views.GetValue(System.Text.Json.JsonSerializer.Deserialize(serialized, settingsType)));
+            Call(window, "Navigate", sortFolder + Path.DirectorySeparatorChar);
+            Check(CurrentView() == "Small icons" && CurrentGroup() == "Size" &&
+                drawn.Keys.Select(Path.GetFileName).SequenceEqual(["File10.txt", "File2.txt"]),
+                "folder layout, grouping and sort round trip in preferences and recognize an alternate trailing separator");
+
+            var visibilityFolder = Path.Combine(root, "visibility");
+            Directory.CreateDirectory(visibilityFolder);
+            foreach (var (name, attributes) in new[] { ("visible.txt", FileAttributes.Normal), ("ordinary.txt", FileAttributes.Hidden),
+                         ("protected.txt", FileAttributes.Hidden | FileAttributes.System) })
+            {
+                var fixture = Path.Combine(visibilityFolder, name);
+                File.WriteAllText(fixture, name);
+                File.SetAttributes(fixture, attributes);
+            }
+            Call(window, "Navigate", visibilityFolder);
+            Check(drawn.Keys.Select(Path.GetFileName).SequenceEqual(["visible.txt"]), "default listing hides ordinary and protected hidden files");
+            settingsType.GetProperty("Hidden")!.SetValue(settings, true);
+            refresh();
+            Check(drawn.Keys.Select(Path.GetFileName).SequenceEqual(["ordinary.txt", "visible.txt"]), "showing hidden files leaves protected operating system files hidden");
+            settingsType.GetProperty("ShowProtectedSystemFiles")!.SetValue(settings, true);
+            refresh();
+            Check(drawn.Keys.Select(Path.GetFileName).SequenceEqual(["ordinary.txt", "protected.txt", "visible.txt"]), "protected operating system files can be shown independently");
+            settingsType.GetProperty("Hidden")!.SetValue(settings, false);
+            refresh();
+            Check(drawn.Keys.Select(Path.GetFileName).SequenceEqual(["protected.txt", "visible.txt"]), "ordinary hidden files can be hidden while protected ones are visible");
+            settingsType.GetProperty("ShowProtectedSystemFiles")!.SetValue(settings, false);
+            Check((string)Call(window, "HiddenExtension", "Sample.lnk")! == ".lnk" &&
+                (string)Call(window, "HiddenExtension", "Sample.txt")! == "", "shortcut extension honors its Shell registration even when other extensions are shown");
             Call(window, "Navigate", destination);
 
             // Copy and paste, then the new file is selected for the user.

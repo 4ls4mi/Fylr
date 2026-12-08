@@ -74,8 +74,8 @@ sealed partial class FylrWindow
             node.Requested = true;
             try
             {
-                var hidden = prefs.Hidden;
-                var folders = await Task.Run(() => ReadPickerSubfolders(path, hidden, token), token);
+                var visibility = CurrentFileVisibility;
+                var folders = await Task.Run(() => ReadPickerSubfolders(path, visibility, token), token);
                 if (token.IsCancellationRequested) return;
                 RemoveLoading();
                 var shown = 0;

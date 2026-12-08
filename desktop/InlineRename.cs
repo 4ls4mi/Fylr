@@ -52,7 +52,8 @@ sealed partial class FylrWindow
             finished = true;
             var text = box.Text.Trim();
             layer.Remove(adorner);
-            if (save && text.Length > 0 && !string.Equals(text, displayName, StringComparison.Ordinal)) commit(text + hiddenExtension);
+            if (save && text.Length > 0 && !string.Equals(text, displayName, StringComparison.Ordinal))
+                commit(text.EndsWith(hiddenExtension, StringComparison.OrdinalIgnoreCase) ? text : text + hiddenExtension);
             else if (BrowserFocusTarget() is { } target) Keyboard.Focus(target);
         }
         box.KeyDown += (_, e) =>

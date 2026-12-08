@@ -16,7 +16,10 @@ internal static class WindowsReplacementSmoke
 {
     internal static void Run()
     {
+        CheckShortcutPress();
         using var fixture = new Fixture();
+        fixture.VerifyStartupValueRemoval();
+        fixture.VerifyBackupKeepsReplacementState();
         Require(fixture.Inspect().IsChecked == false, "A fresh profile must show Off.");
 
         fixture.CancelApproval = true;
@@ -87,6 +90,21 @@ internal static class WindowsReplacementSmoke
         Console.WriteLine("Windows replacement switch passed On, Off, mixed migration, persistence, canceled approval, rollback, unavailable shortcuts and foreign ownership.");
     }
 
+    static void CheckShortcutPress()
+    {
+        var press = new WindowsExplorerShortcut.ShortcutPress();
+        var opens = 0;
+        bool Open() { opens++; return true; }
+        Require(press.Handle(false, Open) && press.Handle(false, Open) && opens == 1,
+            "The Win+E chord did not suppress key repeat or opened more than once.");
+        Require(press.Handle(true, Open) && !press.Handle(true, Open),
+            "Only the matching key release should be suppressed.");
+        Require(!press.Handle(false, () => false) && !press.Handle(false, Open) && !press.Handle(true, Open) && opens == 1,
+            "A plain E press or an unavailable Win+E route was swallowed.");
+        Require(press.Handle(false, Open) && opens == 2, "A second Win+E chord did not open Fylr.");
+        Console.WriteLine("Win+E press, repeat, release and pass-through checks passed.");
+    }
+
     static void Require(bool pass, string message)
     {
         if (!pass) throw new InvalidOperationException(message);
@@ -108,7 +126,7 @@ internal static class WindowsReplacementSmoke
         readonly CheckBox toggle;
         readonly Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
         TaskCompletionSource<WindowsReplacement.Result>? completion;
-        bool controlPanel, explorer, recycleBin, network, dialogs, picker;
+        bool controlPanel, explorer, explorerShortcut, recycleBin, network, dialogs, picker;
         public bool TaskActive, LegacyTask, ForeignTask, CancelApproval, FailNetworkChange, FailPreferencesSave, ControlPanelAvailable = true;
         public List<string> Changes { get; } = [];
         public int IndexOfApproval => Changes.FindIndex(change => change.StartsWith("task manager:", StringComparison.Ordinal));
@@ -134,6 +152,7 @@ internal static class WindowsReplacementSmoke
                 Simulated("File Explorer (Start)", () => explorer, wanted => explorer = wanted),
                 new("Ctrl+Alt+E", wanted => ControlPanelStartShortcut.HasBrowserHotkeyAt(launcher, shortcut) == wanted,
                     wanted => { Record("hotkey", wanted); ControlPanelStartShortcut.SetBrowserHotkeyAt(launcher, shortcut, wanted); }),
+                Simulated("Win+E", () => explorerShortcut, wanted => explorerShortcut = wanted),
                 Simulated("Desktop Recycle Bin", () => recycleBin, wanted => recycleBin = wanted),
                 Simulated("Network Connections", () => network, wanted =>
                 {
@@ -186,6 +205,34 @@ internal static class WindowsReplacementSmoke
         public WindowsReplacement.State Inspect() => operation.Inspect(prefs.WindowsReplacementEnabled ?? FolderAssociation.WantsIntegration(user, launcher));
         public bool AllPerUser(bool wanted) => perUser.All(step => step.Matches(wanted));
         public Preferences Reload() => JsonSerializer.Deserialize<Preferences>(File.ReadAllText(settingsPath))!;
+
+        public void VerifyStartupValueRemoval()
+        {
+            const string path = "StartupEntriesTest", name = "Test [startup]", command = @"%SystemRoot%\example.exe --fixture";
+            using var registration = user.CreateSubKey(path);
+            registration.SetValue(name, command, RegistryValueKind.ExpandString);
+            registration.SetValue("Unrelated", 1);
+            Require(!TaskManagerSystem.RemoveStartupValue(user, path, name, command + " --different"),
+                "A stale startup entry was changed.");
+            Require(TaskManagerSystem.RemoveStartupValue(user, path, name, command) && registration.GetValue(name) == null &&
+                registration.GetValue("Unrelated") is 1, "Removing a startup entry did not preserve its neighbors.");
+            Console.WriteLine("Exact startup value removal preserved neighboring values and rejected a changed command.");
+        }
+
+        public void VerifyBackupKeepsReplacementState()
+        {
+            var backup = Path.Combine(temp, "external" + PreferencesBackup.Extension);
+            var source = new Preferences { WindowsReplacementEnabled = true, UseFylrForOpenDialogs = true, FontScale = 125 };
+            var snapshot = PreferencesBackup.Snapshot(source);
+            Require(snapshot.WindowsReplacementEnabled == null && snapshot.UseFylrForOpenDialogs == null,
+                "A portable settings backup exported local replacement consent.");
+            PreferencesBackup.Export(backup, temp, snapshot);
+            PreferencesBackup.Schedule(backup, temp);
+            PreferencesBackup.ApplyScheduled(temp, settingsPath);
+            Require(Reload() is { WindowsReplacementEnabled: false, UseFylrForOpenDialogs: null, FontScale: 125 },
+                "Restoring preferences changed the live machine's replacement choice.");
+            Console.WriteLine("Preferences backup imported appearance settings and preserved local Windows replacement consent.");
+        }
 
         public void SetLegacyMixedState()
         {

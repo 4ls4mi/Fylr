@@ -36,7 +36,10 @@ static class PreferencesBackup
             {
                 if (type.Properties[i].Name is nameof(Preferences.Recent) or nameof(Preferences.PreviousTabs)
                     or nameof(Preferences.PreviousActiveTab) or nameof(Preferences.WindowLayouts) or nameof(Preferences.LastNotifiedUpdate)
-                    or nameof(Preferences.LastUpdateAttempt) or nameof(Preferences.SplitWorkspace) or nameof(Preferences.PickerWindows)) type.Properties.RemoveAt(i);
+                    or nameof(Preferences.LastUpdateAttempt) or nameof(Preferences.SplitWorkspace) or nameof(Preferences.PickerWindows)
+                    or nameof(Preferences.WindowsReplacementEnabled) or nameof(Preferences.UseFylrForOpenDialogs)
+                    or nameof(Preferences.ReplaceWindowsFileDialogs) or nameof(Preferences.OpenDesktopRecycleBinInFylr)
+                    or nameof(Preferences.OpenNetworkConnectionsInFylr)) type.Properties.RemoveAt(i);
             }
         });
         return new JsonSerializerOptions
@@ -182,6 +185,11 @@ static class PreferencesBackup
         target.WindowLayouts = current.WindowLayouts;
         target.LastNotifiedUpdate = current.LastNotifiedUpdate;
         target.LastUpdateAttempt = current.LastUpdateAttempt;
+        target.WindowsReplacementEnabled = current.WindowsReplacementEnabled;
+        target.UseFylrForOpenDialogs = current.UseFylrForOpenDialogs;
+        target.ReplaceWindowsFileDialogs = current.ReplaceWindowsFileDialogs;
+        target.OpenDesktopRecycleBinInFylr = current.OpenDesktopRecycleBinInFylr;
+        target.OpenNetworkConnectionsInFylr = current.OpenNetworkConnectionsInFylr;
     }
 
     static ArchiveContents ReadArchive(ZipArchive zip)

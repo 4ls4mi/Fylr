@@ -26,6 +26,7 @@ static class Program
         CheckConnectionEndpoint();
         CheckCsvExport();
         CheckProcessTree();
+        HardwareTelemetrySmoke.Run();
         var data = T("TaskManagerData");
         var limits = T("TaskManagerLimits");
         var read = data.GetMethod("ReadProcesses", S)!;

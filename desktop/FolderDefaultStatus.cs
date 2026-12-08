@@ -102,7 +102,7 @@ sealed partial class FylrWindow
         status.Margin = new Thickness(5, 5, 0, 9);
         windowsReplacementStatus = status;
 
-        var help = Text("Covers folders, drives, This PC, supported File Explorer and Control Panel Start shortcuts, the Desktop Recycle Bin, Network Connections, Open and Save dialogs, Ctrl+Alt+E, and Task Manager. Windows may ask for administrator approval to change Task Manager. Keep Fylr running for file dialogs.", 12, Muted);
+        var help = Text("Covers folders, drives, This PC, supported File Explorer and Control Panel Start shortcuts, the Desktop Recycle Bin, Network Connections, Open and Save dialogs, Win+E, Ctrl+Alt+E, and Task Manager. Keep Fylr running for Win+E and file dialogs. Windows may ask for administrator approval to change Task Manager.", 12, Muted);
         help.TextWrapping = TextWrapping.Wrap;
         help.TextTrimming = TextTrimming.None;
         help.Margin = new Thickness(5, 0, 0, 10);
@@ -153,6 +153,7 @@ sealed partial class FylrWindow
             enabled => ControlPanelStartShortcut.HasBrowserHotkey(FolderLauncher) == enabled,
             enabled => ControlPanelStartShortcut.SetBrowserHotkey(FolderLauncher, enabled),
             () => ControlPanelStartShortcut.IsBrowserHotkeyAvailable(FolderLauncher)),
+        new("Win+E", enabled => session.WindowsExplorerShortcutRunning == enabled, session.SetWindowsExplorerShortcut),
         new("Desktop Recycle Bin",
             enabled => enabled ? ControlPanelStartShortcut.IsDesktopRecycleBinEnabled(FolderLauncher) : !ControlPanelStartShortcut.HasDesktopRecycleBinIntegration(FolderLauncher),
             enabled => ControlPanelStartShortcut.SetDesktopRecycleBin(FolderLauncher, DataDirectory, enabled),

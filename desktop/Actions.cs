@@ -474,6 +474,9 @@ sealed partial class FylrWindow
         for (var i = 0; i < prefs.Favorites.Count; i++) prefs.Favorites[i] = MovedPath(prefs.Favorites[i]);
         if (prefs.QuickAccessFolders is { } pins)
             for (var i = 0; i < pins.Count; i++) pins[i] = MovedPath(pins[i]);
+        if (prefs.ExplorerFolderViews != null)
+            prefs.ExplorerFolderViews = prefs.ExplorerFolderViews.Where(entry => entry?.Path != null)
+                .Select(entry => entry with { Path = MovedPath(entry.Path) }).DistinctBy(entry => entry.Path, StringComparer.OrdinalIgnoreCase).ToList();
         foreach (var map in new[] { prefs.Icons, prefs.Tags })
         {
             foreach (var (key, value) in map.ToArray())

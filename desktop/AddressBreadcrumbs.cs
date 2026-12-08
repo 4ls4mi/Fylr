@@ -141,18 +141,18 @@ sealed partial class FylrWindow
             }
             var request = load = new CancellationTokenSource();
             menu.Items.Add(BranchMessage("Loading…"));
-            _ = PopulateBranch(request, prefs.Hidden);
+            _ = PopulateBranch(request, CurrentFileVisibility);
         };
         menu.Items.Add(BranchMessage("Loading…"));
         return button;
 
-        async Task PopulateBranch(CancellationTokenSource request, bool hidden)
+        async Task PopulateBranch(CancellationTokenSource request, ExplorerFileVisibility visibility)
         {
             BreadcrumbBranchEntry[] items;
             var inaccessible = false;
             try
             {
-                items = await Task.Run(() => ReadBreadcrumbBranch(destination, hidden, request.Token), request.Token).ConfigureAwait(false);
+                items = await Task.Run(() => ReadBreadcrumbBranch(destination, visibility, request.Token), request.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (request.IsCancellationRequested) { items = []; }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
@@ -188,17 +188,18 @@ sealed partial class FylrWindow
 
     sealed record BreadcrumbBranchEntry(string Path, string Name, bool IsArchive);
 
-    static BreadcrumbBranchEntry[] ReadBreadcrumbBranch(string path, bool hidden, CancellationToken cancellation)
+    static BreadcrumbBranchEntry[] ReadBreadcrumbBranch(string path, ExplorerFileVisibility visibility, CancellationToken cancellation)
     {
         var options = new EnumerationOptions
         {
             IgnoreInaccessible = false,
-            AttributesToSkip = hidden ? 0 : FileAttributes.Hidden | FileAttributes.System,
+            AttributesToSkip = visibility.AttributesToSkip,
         };
         var entries = new List<BreadcrumbBranchEntry>();
         foreach (var entry in new DirectoryInfo(path).EnumerateFileSystemInfos("*", options))
         {
             cancellation.ThrowIfCancellationRequested();
+            if (!visibility.Includes(entry.Attributes)) continue;
             if (entry is DirectoryInfo) entries.Add(new BreadcrumbBranchEntry(entry.FullName, entry.Name, false));
             else if (IsZip(entry.Name) || IsTar(entry.Name) || Path.GetExtension(entry.Name).ToLowerInvariant() is ".rar" or ".7z" or ".gz")
                 entries.Add(new BreadcrumbBranchEntry(entry.FullName, entry.Name, true));

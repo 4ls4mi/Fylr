@@ -13,7 +13,7 @@ sealed partial class FylrWindow
 
     static readonly IComparer<string> ExplorerNameOrder = Comparer<string>.Create(StrCmpLogicalW);
     static bool DefaultDescending(string sort) => sort is "Modified" or "Size";
-    bool FileSortDescending => prefs.SortDescending ?? DefaultDescending(prefs.Sort);
+    bool FileSortDescending => CurrentExplorerView.SortDescending ?? DefaultDescending(CurrentExplorerView.Sort);
 
     static IEnumerable<FileEntry> SortEntries(IEnumerable<FileEntry> entries, string sort,
         bool preserveOrder = false, bool? descending = null)
@@ -33,22 +33,43 @@ sealed partial class FylrWindow
         };
     }
 
-    IEnumerable<object> ExplorerSortMenu(Action refresh)
+    IEnumerable<object> ExplorerSortMenu(Action refresh, bool picker = false)
     {
-        foreach (var (label, value) in new[] { ("Name", "Name"), ("Date modified", "Modified"), ("Size", "Size"), ("Type", "Type") })
-            yield return CheckedMenu(label, prefs.Sort == value, () => SetSort(value, prefs.Sort == value ? prefs.SortDescending : null, refresh));
+        var profile = CurrentExplorerView;
+        var sort = picker ? prefs.Sort : profile.Sort;
+        var direction = picker ? prefs.SortDescending : profile.SortDescending;
+        var descending = direction ?? DefaultDescending(sort);
+        foreach (var (label, value) in ExplorerColumns)
+            yield return CheckedMenu(label, sort == value, () => ChangeSort(value, sort == value ? direction : null));
         yield return new Separator();
-        yield return CheckedMenu("Ascending", !FileSortDescending, () => SetSort(prefs.Sort, false, refresh));
-        yield return CheckedMenu("Descending", FileSortDescending, () => SetSort(prefs.Sort, true, refresh));
+        yield return CheckedMenu("Ascending", !descending, () => ChangeSort(sort, false));
+        yield return CheckedMenu("Descending", descending, () => ChangeSort(sort, true));
         yield return new Separator();
-        yield return CheckedMenu("Group by type", prefs.Group, () => { prefs.Group = !prefs.Group; Save(); refresh(); });
+        if (picker || ExplorerFolderKey(Location) == null)
+            yield return CheckedMenu("Group by type", prefs.Group, () => { prefs.Group = !prefs.Group; Save(); refresh(); });
+        else
+        {
+            var grouping = MenuEntry("Group by");
+            grouping.Items.Add(CheckedMenu("None", profile.Group == NoExplorerGroup, () => SetGroup(NoExplorerGroup, refresh)));
+            foreach (var (label, value) in ExplorerColumns)
+                grouping.Items.Add(CheckedMenu(label, profile.Group == value, () => SetGroup(value, refresh)));
+            yield return grouping;
+        }
+
+        void ChangeSort(string value, bool? reverse)
+        {
+            if (!picker) { SetSort(value, reverse, refresh); return; }
+            prefs.Sort = value;
+            prefs.SortDescending = reverse;
+            Save();
+            refresh();
+        }
     }
 
-    void SetSort(string sort, bool? descending, Action refresh)
-    {
-        prefs.Sort = sort;
-        prefs.SortDescending = descending;
-        Save();
-        refresh();
-    }
+    void SetSort(string sort, bool? descending, Action refresh) => ApplyExplorerFolderSettings(
+        profile => profile with { Sort = sort, SortDescending = descending },
+        () => { prefs.Sort = sort; prefs.SortDescending = descending; }, refresh);
+
+    void SetGroup(string group, Action refresh) => ApplyExplorerFolderSettings(
+        profile => profile with { Group = group }, () => prefs.Group = group == "Type", refresh);
 }

@@ -334,6 +334,7 @@ sealed partial class FylrWindow
         var includeFolders = prefs.SearchFolders;
         var exactMatch = prefs.SearchExact;
         var typoTolerance = prefs.SearchTypos;
+        var visibility = CurrentFileVisibility;
         var limit = Math.Clamp(prefs.SearchLimit, 25, 5000);
         SearchBatch[] sets;
         var host = IndexHost;
@@ -341,7 +342,7 @@ sealed partial class FylrWindow
         try
         {
             var hits = await Task.Run(() => QueryIndex(sets, request, exclusions, includeFiles, includeFolders,
-                exactMatch, typoTolerance, limit, token), token);
+                exactMatch, typoTolerance, limit, token, item => visibility.IncludesPath(item.Path)), token);
             if (token.IsCancellationRequested || search.Text.Trim() != query || Location != Search) return;
             if (!searchResults.SequenceEqual(hits, StringComparer.OrdinalIgnoreCase) || forceSearchStatus)
             {

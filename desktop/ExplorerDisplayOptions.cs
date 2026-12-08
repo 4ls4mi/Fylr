@@ -13,36 +13,49 @@ namespace Fylr;
 
 sealed partial class FylrWindow
 {
-    readonly Dictionary<string, bool> hideableExtensions = new(StringComparer.OrdinalIgnoreCase);
+    enum ExtensionDisplayRule { Unknown, Registered, Always, Never }
+    readonly Dictionary<string, ExtensionDisplayRule> extensionDisplayRules = new(StringComparer.OrdinalIgnoreCase);
+    long extensionDisplayExpires;
     static readonly ConditionalWeakTable<Border, CheckBox> selectionBoxes = new();
     static readonly Style SelectionBoxStyle = new(typeof(CheckBox));
 
-    string DisplayFileName(FileEntry entry) => prefs.ShowFileNameExtensions || entry.Folder
-        ? entry.Name : entry.Name[..(entry.Name.Length - HiddenExtension(entry.Name).Length)];
+    string DisplayFileName(FileEntry entry) => entry.Folder ? entry.Name : entry.Name[..(entry.Name.Length - HiddenExtension(entry.Name).Length)];
 
     string HiddenExtension(string name)
     {
-        if (prefs.ShowFileNameExtensions) return "";
         var extension = Path.GetExtension(name);
         if (extension.Length == 0 || extension.Length == name.Length) return "";
-        if (!hideableExtensions.TryGetValue(extension, out var registered))
+        if (Environment.TickCount64 >= extensionDisplayExpires || extensionDisplayRules.Count >= 256)
         {
-            if (hideableExtensions.Count >= 256) hideableExtensions.Clear();
-            hideableExtensions[extension] = registered = CanHideExtension(extension);
+            extensionDisplayRules.Clear();
+            extensionDisplayExpires = Environment.TickCount64 + 60_000;
         }
-        return registered ? extension : "";
+        if (!extensionDisplayRules.TryGetValue(extension, out var rule))
+        {
+            rule = FileExtensionDisplayRule(extension);
+            extensionDisplayRules[extension] = rule;
+        }
+        return rule == ExtensionDisplayRule.Never || rule == ExtensionDisplayRule.Registered && !prefs.ShowFileNameExtensions ? extension : "";
     }
 
-    static bool CanHideExtension(string extension)
+    static ExtensionDisplayRule FileExtensionDisplayRule(string extension)
     {
         try
         {
             using var key = Registry.ClassesRoot.OpenSubKey(extension);
-            if (key?.GetValue(null) is not string { Length: > 0 } programId) return false;
-            using var type = Registry.ClassesRoot.OpenSubKey(programId);
-            return type != null && key.GetValue("AlwaysShowExt") == null && type.GetValue("AlwaysShowExt") == null;
+            var declared = key?.GetValue(null) as string;
+            var chosen = Native.AssociatedProgramId(extension) ?? declared;
+            using var type = string.IsNullOrWhiteSpace(chosen) ? null : Registry.ClassesRoot.OpenSubKey(chosen);
+            using var defaultType = string.IsNullOrWhiteSpace(declared) || string.Equals(chosen, declared, StringComparison.OrdinalIgnoreCase)
+                ? null : Registry.ClassesRoot.OpenSubKey(declared);
+            if (HasFlag("AlwaysShowExt")) return ExtensionDisplayRule.Always;
+            if (HasFlag("NeverShowExt")) return ExtensionDisplayRule.Never;
+            return type != null || defaultType != null ? ExtensionDisplayRule.Registered : ExtensionDisplayRule.Unknown;
+
+            bool HasFlag(string value) => key?.GetValue(value) != null || type?.GetValue(value) != null || defaultType?.GetValue(value) != null;
         }
-        catch (Exception error) when (error is IOException or SecurityException or UnauthorizedAccessException) { return false; }
+        catch (Exception error) when (error is IOException or SecurityException or UnauthorizedAccessException or ArgumentException)
+        { return ExtensionDisplayRule.Unknown; }
     }
 
     MenuItem ExplorerDisplayMenu()
@@ -58,9 +71,19 @@ sealed partial class FylrWindow
 
     void SetExplorerDisplay(Action change)
     {
+        var previous = CurrentFileVisibility;
         change();
+        var visibilityChanged = previous != CurrentFileVisibility;
         Save();
-        ApplyToBrowsers(window => window.RenderContent(keepCount: true));
+        ApplyToBrowsers(window =>
+        {
+            if (visibilityChanged) window.RenderSidebar();
+            window.ForEachExplorerPane(pane =>
+            {
+                pane.RenderContent(keepCount: true);
+                if (visibilityChanged && pane.Location == Search) _ = pane.Match();
+            });
+        });
     }
 
     void AddFileSelectionCheckBox(Border panel, FileEntry entry, bool iconView)

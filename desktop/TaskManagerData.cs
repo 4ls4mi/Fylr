@@ -36,7 +36,10 @@ internal sealed class TaskProcess
 internal sealed record TaskSystem(
     double Cpu, double[] Cores, double CpuMhz, double BaseMhz, int LogicalProcessors,
     long MemoryTotal, long MemoryAvailable, long MemoryCached, long CommitUsed, long CommitLimit, long PagedPool, long NonPagedPool,
-    int ProcessCount, int ThreadCount, int HandleCount, TimeSpan Uptime);
+    int ProcessCount, int ThreadCount, int HandleCount, TimeSpan Uptime)
+{
+    internal double[] LogicalMhz { get; init; } = [];
+}
 
 internal sealed record TaskDisk(string Instance, string Label, double ActivePercent, double ReadBytesPerSecond, double WriteBytesPerSecond, double ResponseMs);
 internal sealed record TaskNetwork(string Id, string Name, string Kind, double SendBitsPerSecond, double ReceiveBitsPerSecond, long SpeedBits, string Address);
@@ -74,7 +77,7 @@ internal static class TaskManagerData
     [DllImport("ntdll.dll")] static extern int NtQuerySystemInformation(int information, IntPtr buffer, int length, out int returned);
     [DllImport("ntdll.dll")] static extern int NtSuspendProcess(IntPtr process);
     [DllImport("ntdll.dll")] static extern int NtResumeProcess(IntPtr process);
-    [DllImport("powrprof.dll")] static extern int CallNtPowerInformation(int level, IntPtr input, uint inputLength, IntPtr output, uint outputLength);
+    [DllImport("powrprof.dll")] static extern int CallNtPowerInformation(int level, IntPtr input, uint inputLength, [Out] ProcessorPower[] output, uint outputLength);
     [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx(ref MemoryStatus status);
     [DllImport("kernel32.dll", EntryPoint = "K32GetPerformanceInfo")] static extern bool GetPerformanceInfo(out PerformanceInfo info, uint size);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc callback, IntPtr parameter);
@@ -547,18 +550,18 @@ internal static class TaskManagerData
         finally { Marshal.FreeHGlobal(buffer); }
 
         double current = 0, maximum = 0;
-        var powerSize = Marshal.SizeOf<ProcessorPower>();
-        var power = Marshal.AllocHGlobal(powerSize * count);
-        try
+        var logicalMhz = new double[count];
+        var power = new ProcessorPower[count];
+        if (CallNtPowerInformation(11, IntPtr.Zero, 0, power, (uint)(Marshal.SizeOf<ProcessorPower>() * count)) == 0)
         {
-            if (CallNtPowerInformation(11, IntPtr.Zero, 0, power, (uint)(powerSize * count)) == 0)
+            foreach (var processor in power)
             {
-                var first = Marshal.PtrToStructure<ProcessorPower>(power);
-                current = first.CurrentMhz;
-                maximum = first.MaxMhz;
+                if (processor.Number < count && processor.CurrentMhz > 0) logicalMhz[processor.Number] = processor.CurrentMhz;
+                maximum = Math.Max(maximum, processor.MaxMhz);
             }
+            var reported = logicalMhz.Count(clock => clock > 0);
+            current = reported > 0 ? logicalMhz.Sum() / reported : 0;
         }
-        finally { Marshal.FreeHGlobal(power); }
 
         var status = new MemoryStatus { Length = (uint)Marshal.SizeOf<MemoryStatus>() };
         GlobalMemoryStatusEx(ref status);
@@ -572,7 +575,7 @@ internal static class TaskManagerData
             gotInfo ? (long)(ulong)info.CommitLimit * page : (long)status.TotalPageFile,
             gotInfo ? (long)(ulong)info.KernelPaged * page : 0, gotInfo ? (long)(ulong)info.KernelNonPaged * page : 0,
             gotInfo ? (int)info.ProcessCount : 0, gotInfo ? (int)info.ThreadCount : 0, gotInfo ? (int)info.HandleCount : 0,
-            TimeSpan.FromMilliseconds(Environment.TickCount64));
+            TimeSpan.FromMilliseconds(Environment.TickCount64)) { LogicalMhz = logicalMhz };
     }
 
     // ---- Disks, GPU: Windows performance counters ----

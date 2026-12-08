@@ -159,7 +159,7 @@ sealed partial class FylrWindow
                 timer.Start();
                 if (w.visualTest) SampleNow(); else Tick();
             };
-            Root.Unloaded += (_, _) => { loaded = false; timer.Stop(); fileLockScan?.Cancel(); SaveHistory(); };
+            Root.Unloaded += (_, _) => { loaded = false; timer.Stop(); monitor?.Close(); fileLockScan?.Cancel(); SaveHistory(); };
         }
 
         Border RailButton(string id, string label, string glyph)
@@ -227,13 +227,22 @@ sealed partial class FylrWindow
         void BuildActions()
         {
             actions.Children.Clear();
-            var pause = HeaderButton(paused ? "" : "", paused ? "Resume updates" : "Pause updates", () => { paused = !paused; BuildActions(); if (!paused) Tick(); });
+            var pause = HeaderButton(paused ? "" : "", paused ? "Resume updates" : "Pause updates", () =>
+            {
+                paused = !paused;
+                BuildActions();
+                if (!paused) Tick();
+            });
+            monitor?.Refresh();
             switch (tab)
             {
                 case "Processes":
                 case "Details":
                     actions.Children.Add(HeaderButton("", "End task", () => EndSelected(tree: false), primary: true));
                     actions.Children.Add(HeaderButton("", "Efficiency mode", () => ToggleEfficiency()));
+                    break;
+                case "Performance":
+                    actions.Children.Add(HeaderButton("\uE950", "Mini monitor", ShowMiniMonitor));
                     break;
                 case "Startup":
                     actions.Children.Add(HeaderButton("", "Enable or disable", ToggleStartup, primary: true));
@@ -333,6 +342,14 @@ sealed partial class FylrWindow
             foreach (var disk in disks) { Push("disk" + disk.Instance, disk.ActivePercent); Push("diskr" + disk.Instance, disk.ReadBytesPerSecond); Push("diskw" + disk.Instance, disk.WriteBytesPerSecond); }
             foreach (var net in nets) { Push("nets" + net.Id, net.SendBitsPerSecond); Push("netr" + net.Id, net.ReceiveBitsPerSecond); }
             foreach (var gpu in gpus) { Push("gpu" + gpu.Id, gpu.Utilization); Push("gpu3d" + gpu.Id, gpu.Engine3D); }
+            if (gpus.Count > 0) Push("monitorGpu", gpus.Max(item => item.Utilization));
+            if (disks.Count > 0) Push("monitorDisk", disks.Max(item => item.ActivePercent));
+            if (nets.Count > 0)
+            {
+                Push("monitorDownload", nets.Sum(item => item.ReceiveBitsPerSecond));
+                Push("monitorUpload", nets.Sum(item => item.SendBitsPerSecond));
+            }
+            monitor?.Refresh();
             TrackHistory();
         }
 

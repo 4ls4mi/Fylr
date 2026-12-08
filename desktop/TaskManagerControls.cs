@@ -30,7 +30,7 @@ internal sealed class TmGraph : FrameworkElement
         if (width < 4 || height < 4) return;
         dc.DrawRoundedRectangle(BackBrush, null, new Rect(0, 0, width, height), Compact ? 4 : 8, Compact ? 4 : 8);
         var gridPen = new Pen(GridBrush, 1);
-        gridPen.Freeze();
+        if (gridPen.CanFreeze) gridPen.Freeze();
         if (!Compact)
         {
             for (var row = 1; row < 4; row++) dc.DrawLine(gridPen, new Point(0, height * row / 4), new Point(width, height * row / 4));
@@ -66,7 +66,7 @@ internal sealed class TmGraph : FrameworkElement
         }
         stroke.Freeze();
         var pen = new Pen(line, Compact ? 1.2 : 1.8) { LineJoin = PenLineJoin.Round };
-        pen.Freeze();
+        if (pen.CanFreeze) pen.Freeze();
         dc.DrawGeometry(null, pen, stroke);
     }
 }

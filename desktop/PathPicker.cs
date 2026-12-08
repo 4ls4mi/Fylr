@@ -199,6 +199,7 @@ sealed partial class FylrWindow
         WheelScrollsSideways(pathView);
         pathHost.Children.Add(pathView);
         pathHost.Children.Add(path);
+        var go = IconButton("\uE70F", "Edit path", () => { });
         Button? locationMenuButton = null;
         Button? historyMenuButton = null;
         var up = IconButton("\uE74A", "Up one folder", () => { });
@@ -342,7 +343,11 @@ sealed partial class FylrWindow
         SetDropdown(viewButton, []);
         UpdateViewMenu();
         Put(navigation, viewButton, Dock.Right);
-        var go = IconButton("\uE72A", "Go", () => OpenPath(navigateOnly: true));
+        go.Click += (_, _) =>
+        {
+            if (path.Visibility == Visibility.Collapsed) BeginPickerPathEdit(selectAll: true);
+            else OpenPath(navigateOnly: true);
+        };
         AutomationProperties.SetAutomationId(go, "FylrPickerGo");
         go.Margin = new Thickness(0, 0, 7, 0);
         Put(navigation, go, Dock.Right);
@@ -426,7 +431,7 @@ sealed partial class FylrWindow
             selectAll.IsEnabled = displayed.Count > 0;
             menu.Items.Add(selectAll);
             var sort = MenuEntry("Sort by");
-            foreach (var item in ExplorerSortMenu(() => _ = Browse(folder))) sort.Items.Add(item);
+            foreach (var item in ExplorerSortMenu(() => _ = Browse(folder), picker: true)) sort.Items.Add(item);
             menu.Items.Add(sort);
             var view = MenuEntry("View");
             foreach (var value in Views)
@@ -709,7 +714,8 @@ sealed partial class FylrWindow
             {
                 var sort = prefs.Sort;
                 var sortDescending = prefs.SortDescending;
-                var nextEntries = await Task.Run(() => PickerEntries(destination, chooseFolder, extensions, prefs.Hidden, sort, sortDescending));
+                var visibility = CurrentFileVisibility;
+                var nextEntries = await Task.Run(() => PickerEntries(destination, chooseFolder, extensions, visibility, sort, sortDescending));
                 if (generation != request) return;
                 if (!string.Equals(folder, destination, StringComparison.OrdinalIgnoreCase)) PlayFeedback(FeedbackCue.Navigation);
                 if (!string.Equals(folder, destination, StringComparison.OrdinalIgnoreCase)) searchField.Clear();
@@ -760,7 +766,7 @@ sealed partial class FylrWindow
             var local = folderEntries;
             var extensions = filters.Length == 0 ? [] : filters[filter].Extensions.ToArray();
             var exclusions = prefs.SearchExclusions.ToArray();
-            var hidden = prefs.Hidden;
+            var visibility = CurrentFileVisibility;
             var exact = prefs.SearchExact;
             var fuzzy = prefs.SearchTypos;
             var limit = Math.Clamp(prefs.SearchLimit,25,5000);
@@ -772,7 +778,7 @@ sealed partial class FylrWindow
                 var results = await Task.Run(() =>
                 {
                     var available = local.Length == 0 ? batches : batches.Append(new SearchBatch(local.Select(entry => new SearchEntry(entry.Path,entry.Folder)).ToArray())).ToArray();
-                    return PickerIndexedMatches(available,query,extensions,chooseFolder,hidden,exclusions,exact,fuzzy,limit,cancel.Token);
+                    return PickerIndexedMatches(available,query,extensions,chooseFolder,visibility,exclusions,exact,fuzzy,limit,cancel.Token);
                 },cancel.Token);
                 if (cancel.IsCancellationRequested || generation != pickerSearchRequest) return;
                 var selectedPaths = items.SelectedItems.OfType<FileEntry>().Select(entry => entry.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -823,6 +829,7 @@ sealed partial class FylrWindow
         {
             pathView.Visibility = Visibility.Collapsed;
             path.Visibility = Visibility.Visible;
+            UpdatePickerPathAction(editing: true);
             path.Text = folder ?? "";
             path.Focus();
             if (selectAll) path.SelectAll();
@@ -834,6 +841,7 @@ sealed partial class FylrWindow
             pathCrumbs.Children.Clear();
             path.Visibility = Visibility.Collapsed;
             pathView.Visibility = Visibility.Visible;
+            UpdatePickerPathAction(editing: false);
             if (folder == null)
             {
                 AddPickerCrumb("This PC", null);
@@ -874,6 +882,14 @@ sealed partial class FylrWindow
                 button.BorderBrush = Brushes.Transparent;
                 pathCrumbs.Children.Add(button);
             }
+        }
+
+        void UpdatePickerPathAction(bool editing)
+        {
+            var label = editing ? "Go" : "Edit path";
+            go.ToolTip = label;
+            AutomationProperties.SetName(go, label);
+            if (go.Content is TextBlock mark) mark.Text = editing ? "\uE72A" : "\uE70F";
         }
 
         Border PickerFileTileVisual(FileEntry entry, string layout, bool isDrive)
@@ -1070,7 +1086,7 @@ sealed partial class FylrWindow
     static bool PickerMatches(string path, string[] extensions) =>
         extensions.Length == 0 || extensions.Any(extension => extension is "*" or "*.*" or ".*") || extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
 
-    FileEntry[] PickerEntries(string? folder, bool chooseFolder, string[] extensions, bool showHidden, string sort, bool? sortDescending)
+    FileEntry[] PickerEntries(string? folder, bool chooseFolder, string[] extensions, ExplorerFileVisibility visibility, string sort, bool? sortDescending)
     {
         if (folder == null)
             return DriveInfo.GetDrives().Select(drive => ReadItem(drive.Name) ??
@@ -1078,10 +1094,10 @@ sealed partial class FylrWindow
         var options = new EnumerationOptions
         {
             IgnoreInaccessible = false,
-            AttributesToSkip = showHidden ? 0 : FileAttributes.Hidden | FileAttributes.System
+            AttributesToSkip = visibility.AttributesToSkip
         };
         var entries = new DirectoryInfo(folder).EnumerateFileSystemInfos("*", options)
-            .Where(entry => entry is DirectoryInfo || (!chooseFolder && PickerMatches(entry.FullName, extensions)))
+            .Where(entry => visibility.Includes(entry.Attributes) && (entry is DirectoryInfo || (!chooseFolder && PickerMatches(entry.FullName, extensions))))
             .Select(entry => ReadItem(entry.FullName)).OfType<FileEntry>();
         var sorted = SortEntries(entries, sort, descending: sortDescending);
         if (prefs.Group)

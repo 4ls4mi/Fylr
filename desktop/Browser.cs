@@ -83,11 +83,11 @@ sealed partial class FylrWindow
     }
 
     string ViewKey => Location is Home or ThisPc ? Location : "folders";
-    string CurrentView => splitView ?? prefs.Layouts.GetValueOrDefault(ViewKey, Location is Home or ThisPc ? "Tiles" : "Details");
+    string CurrentView => CurrentExplorerView.Layout;
     void SetBrowserView(string view)
     {
         if ((splitOwner ?? this).splitTree != null) splitView = view;
-        else prefs.Layouts[ViewKey] = view;
+        else StoreBrowserLayout(view);
         Save();
         RenderContent();
         (splitOwner ?? this).SaveSplitWorkspace();
@@ -194,11 +194,6 @@ sealed partial class FylrWindow
                 }
                 if (listing == null)
                     body.Children.Add(Text(Location == Search ? "Loading search results…" : "Loading items…", 13, Muted));
-                else if (Location == Tags)
-                {
-                    foreach (var group in visible.Take(shown).GroupBy(entry => prefs.Tags.GetValueOrDefault(entry.Path, "")))
-                        AddFileGroup(body, group.Key, group.ToList());
-                }
                 else if (visible.Count == 0)
                     body.Children.Add(EmptyState(Location == Search ? "\uE721" : IconFor(Location), Location switch
                     {
@@ -209,9 +204,9 @@ sealed partial class FylrWindow
                         Favorites => "Right-click an item and choose Add to favourites.", Search => "Try another name or extension.",
                         Recent => "Items appear as you browse and open them.", _ => ""
                     }));
-                else if (prefs.Group)
+                else if (Location == Tags || CurrentExplorerView.Group != NoExplorerGroup)
                 {
-                    foreach (var group in visible.Take(shown).GroupBy(e => e.Kind).OrderByDescending(g => g.Key == "Folder").ThenBy(g => g.Key))
+                    foreach (var group in GroupExplorerItems(visible.Take(shown)))
                         AddFileGroup(body, group.Key, group.ToList());
                 }
                 else body.Children.Add(FileLayout(visible.Take(shown), CurrentView));
@@ -273,6 +268,7 @@ sealed partial class FylrWindow
             menu.Items.Add(new Separator());
             foreach (var item in browser.ExplorerPaneMenuItems()) menu.Items.Add(item);
             menu.Items.Add(browser.ExplorerDisplayMenu());
+            foreach (var item in browser.ExplorerFolderViewMenu()) menu.Items.Add(item);
         };
         fileCommands.Children.Add(view);
         fileCommands.Children.Add(browser.BuildSplitButton());
@@ -680,6 +676,7 @@ sealed partial class FylrWindow
                 }));
             view.Items.Add(new Separator());
             view.Items.Add(ExplorerDisplayMenu());
+            foreach (var item in ExplorerFolderViewMenu()) view.Items.Add(item);
             menu.Items.Add(view);
             menu.Items.Add(new Separator());
             menu.Items.Add(MenuAction("Copy folder path", () => CopyText(folder), null, "\uE8C8"));
@@ -734,9 +731,9 @@ sealed partial class FylrWindow
 
     Button SortHeading(string label, string sort)
     {
-        var direction = prefs.Sort == sort ? (FileSortDescending ? "  ▾" : "  ▴") : "";
+        var direction = CurrentExplorerView.Sort == sort ? (FileSortDescending ? "  ▾" : "  ▴") : "";
         var button = ButtonFor(Text(label + direction, 11.5, Violet, FontWeights.SemiBold), () =>
-            SetSort(sort, prefs.Sort == sort ? !FileSortDescending : null, () => RenderContent(keepCount: true)));
+            SetSort(sort, CurrentExplorerView.Sort == sort ? !FileSortDescending : null, () => RenderContent(keepCount: true)));
         button.Padding = Box(0, 1);
         button.MinWidth = 0;
         button.MinHeight = 18;

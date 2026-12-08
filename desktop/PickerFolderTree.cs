@@ -47,8 +47,9 @@ sealed partial class FylrWindow
                 reading = true;
                 try
                 {
+                    var visibility = CurrentFileVisibility;
                     var children = path == null ? DriveInfo.GetDrives().Select(drive => drive.Name).ToArray()
-                        : await Task.Run(() => ReadPickerSubfolders(path, prefs.Hidden, cancellation), cancellation);
+                        : await Task.Run(() => ReadPickerSubfolders(path, visibility, cancellation), cancellation);
                     if (cancellation.IsCancellationRequested) return;
                     item.Items.Clear();
                     var shown = 0;
@@ -79,11 +80,14 @@ sealed partial class FylrWindow
         }
     }
 
-    static string[] ReadPickerSubfolders(string path, bool hidden, CancellationToken cancellation)
+    static string[] ReadPickerSubfolders(string path, ExplorerFileVisibility visibility, CancellationToken cancellation)
     {
         var options = new EnumerationOptions { IgnoreInaccessible = false,
-            AttributesToSkip = FileAttributes.ReparsePoint | (hidden ? 0 : FileAttributes.Hidden | FileAttributes.System) };
-        return Directory.EnumerateDirectories(path,"*",options).Select(child => { cancellation.ThrowIfCancellationRequested(); return child; })
-            .OrderBy(Path.GetFileName,StringComparer.CurrentCultureIgnoreCase).ToArray();
+            AttributesToSkip = FileAttributes.ReparsePoint | visibility.AttributesToSkip };
+        return new DirectoryInfo(path).EnumerateDirectories("*", options).Where(child =>
+        {
+            cancellation.ThrowIfCancellationRequested();
+            return visibility.Includes(child.Attributes);
+        }).OrderBy(child => child.Name, ExplorerNameOrder).Select(child => child.FullName).ToArray();
     }
 }

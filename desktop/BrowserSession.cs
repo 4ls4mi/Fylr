@@ -86,6 +86,9 @@ sealed partial class FylrWindow
                 }
             }
             catch (Exception error) when (IsWindowsReplacementError(error)) { }
+            if (Preferences.WindowsReplacementEnabled == true && InstalledForUpdates)
+                try { SetWindowsExplorerShortcut(true); }
+                catch (Exception error) when (IsWindowsReplacementError(error)) { }
             if (Preferences.WindowsReplacementEnabled == null && InstalledForUpdates)
             {
                 // Keep old opt-ins working until the user explicitly changes the combined switch.
@@ -106,6 +109,7 @@ sealed partial class FylrWindow
             {
                 exiting = true;
                 openDialogs.Stop();
+                SetWindowsExplorerShortcut(false);
                 foreach (var window in windows) window.FlushPendingWindowLayout();
                 FlushPreferences();
                 foreach (var window in windows) window.sessionEnding = true;
@@ -170,6 +174,26 @@ sealed partial class FylrWindow
             if (enabled) return openDialogs.Start();
             openDialogs.Stop();
             return true;
+        }
+
+        WindowsExplorerShortcut? explorerShortcut;
+        public bool WindowsExplorerShortcutRunning => explorerShortcut?.IsRunning == true;
+
+        public void SetWindowsExplorerShortcut(bool enabled)
+        {
+            if (enabled && WindowsExplorerShortcutRunning) return;
+            explorerShortcut?.Dispose();
+            explorerShortcut = null;
+            if (!enabled) return;
+            explorerShortcut = WindowsExplorerShortcut.Start(() =>
+            {
+                if (application.Dispatcher.HasShutdownStarted) return false;
+                return application.Dispatcher.BeginInvoke(() =>
+                {
+                    if (!exiting && WindowsExplorerShortcutRunning)
+                        Open(new BrowserActivation(Preferences.ExplorerLanding == Home ? Home : ThisPc, null, false));
+                }, DispatcherPriority.Input).Status != DispatcherOperationStatus.Aborted;
+            });
         }
 
         public void Open(BrowserActivation activation)
@@ -371,9 +395,10 @@ sealed partial class FylrWindow
 
         void ShutdownWhenIdle()
         {
-            if (HasFileActions || WindowsReplacementChangeInProgress || (!exiting && (openDialogs.IsRunning || dialogServer != null))) return;
+            if (HasFileActions || WindowsReplacementChangeInProgress || (!exiting && (openDialogs.IsRunning || dialogServer != null || WindowsExplorerShortcutRunning))) return;
             exiting = true;
             openDialogs.Stop();
+            SetWindowsExplorerShortcut(false);
             application.Shutdown();
         }
 
@@ -381,6 +406,7 @@ sealed partial class FylrWindow
         {
             exiting = true;
             openDialogs.Stop();
+            SetWindowsExplorerShortcut(false);
             dialogServer?.Dispose();
             foreach (var item in windows) item.FlushPendingWindowLayout();
             FlushPreferences();

@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -25,7 +26,10 @@ internal static class EdgePickerSmoke
     static readonly Assembly Desktop = Assembly.Load("Fylr.Desktop");
     static readonly Type NativeDialog = Desktop.GetType("Fylr.WindowsOpenDialog", true)!;
     static readonly Type FylrWindow = Desktop.GetType("Fylr.FylrWindow", true)!;
-    static int allowedBrowserProcess;
+    const uint OwnerWindow = 4;
+    static uint allowedBrowserProcess;
+    static IntPtr allowedBrowserWindow;
+    static string allowedBrowserPath = "";
     static int pickerCount;
     static long nativeHandle;
     static string hostStateFile = "";
@@ -33,8 +37,11 @@ internal static class EdgePickerSmoke
 
     public static int Host(string[] args)
     {
-        if (args.Length != 3 || !int.TryParse(args[1], out allowedBrowserProcess) || allowedBrowserProcess <= 0) return 2;
-        hostStateFile = args[2];
+        if (args.Length != 5 || !uint.TryParse(args[1], out allowedBrowserProcess) || allowedBrowserProcess == 0 ||
+            !long.TryParse(args[2], out var browserHandle) || browserHandle == 0) return 2;
+        allowedBrowserWindow = (IntPtr)browserHandle;
+        allowedBrowserPath = args[3];
+        hostStateFile = args[4];
         var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         application.Resources.MergedDictionaries.Add(new ResourceDictionary
         {
@@ -59,11 +66,12 @@ internal static class EdgePickerSmoke
 
     static string[]? ShowPicker(object request)
     {
-        // The test watcher may read other dialog events, but only this isolated Edge process
-        // is allowed to open a Fylr replacement or receive a test selection.
-        if ((uint)NativeDialog.GetProperty("Process")!.GetValue(request)! != allowedBrowserProcess) return null;
+        // Edge can put a native chooser in a utility process. Require its owner chain to
+        // reach this isolated browser window before allowing the fixture to hide or submit.
+        var window = (IntPtr)NativeDialog.GetProperty("Handle")!.GetValue(request)!;
+        if (!IsFixtureDialog(window, allowedBrowserWindow, allowedBrowserProcess, allowedBrowserPath)) return null;
         pickerCount++;
-        nativeHandle = ((IntPtr)NativeDialog.GetProperty("Handle")!.GetValue(request)!).ToInt64();
+        nativeHandle = window.ToInt64();
         WriteState();
         // A non-null visual-test argument uses default preferences and disables Save().
         // pickerOnly avoids screenshots, indexing, updates, startup, and shell integration.
@@ -84,7 +92,7 @@ internal static class EdgePickerSmoke
         catch (IOException) { } // The parent can briefly be reading the previous state on Windows.
     }
 
-    public static int Run()
+    public static int Run(bool waitForFocus)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Edge picker smoke tests require Windows.");
         var edge = new[]
@@ -142,21 +150,31 @@ internal static class EdgePickerSmoke
             var hostStart = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
             if (Path.GetFileNameWithoutExtension(Environment.ProcessPath!).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
                 hostStart.ArgumentList.Add(Assembly.GetExecutingAssembly().Location);
-            foreach (var value in new[] { "--edge-watcher", browserId.ToString(), stateFile }) hostStart.ArgumentList.Add(value);
+            foreach (var value in new[] { "--edge-watcher", browserId.ToString(), browserWindow.ToInt64().ToString(), edge, stateFile })
+                hostStart.ArgumentList.Add(value);
             host = Process.Start(hostStart)!;
             Wait(() => File.Exists(stateFile), "The Fylr test watcher did not start.");
             var expectedCount = 0;
             foreach (var id in new[] { "any", "text", "multi", "cancel" })
             {
                 cdp.Call("Page.bringToFront", new { });
+                SetForegroundWindow(browserWindow);
+                if (waitForFocus && GetForegroundWindow() != browserWindow)
+                {
+                    Console.WriteLine("Bring the isolated window to the foreground for the " + id + " case: " + title);
+                    Wait(() => GetForegroundWindow() == browserWindow,
+                        () => "The isolated Edge window did not regain foreground focus.", timeoutMilliseconds: 90000);
+                }
                 var point = cdp.Evaluate("(()=>{let r=document.getElementById('" + id + "').getBoundingClientRect();return {x:r.x+30,y:r.y+r.height/2}})()");
                 var x = point.GetProperty("x").GetDouble();
                 var y = point.GetProperty("y").GetDouble();
-                cdp.Call("Input.dispatchMouseEvent", new { type = "mousePressed", x, y, button = "left", clickCount = 1 });
-                cdp.Call("Input.dispatchMouseEvent", new { type = "mouseReleased", x, y, button = "left", clickCount = 1 });
+                cdp.Call("Input.dispatchMouseEvent", new { type = "mousePressed", x, y, button = "left", buttons = 1, clickCount = 1 });
+                cdp.Call("Input.dispatchMouseEvent", new { type = "mouseReleased", x, y, button = "left", buttons = 0, clickCount = 1 });
                 IntPtr pickerWindow = IntPtr.Zero;
                 Wait(() => (pickerWindow = FindWindow(host.Id, "with Fylr")) != IntPtr.Zero,
-                    () => id + ": the real Edge chooser did not become a Fylr picker. " + ReadStatus(stateFile));
+                    () => id + ": the real Edge chooser did not become a Fylr picker. " + ReadStatus(stateFile) +
+                        $" Browser window foreground={GetForegroundWindow() == browserWindow}; " +
+                        $"fixture chooser foreground={IsFixtureDialog(GetForegroundWindow(), browserWindow, browserId, edge)}.");
                 expectedCount++;
                 Wait(() =>
                 {
@@ -169,8 +187,7 @@ internal static class EdgePickerSmoke
                     Check(state.RootElement.GetProperty("pickerCount").GetInt32() == expectedCount, "The browser request was not detected exactly once.");
                     original = (IntPtr)state.RootElement.GetProperty("nativeHandle").GetInt64();
                 }
-                GetWindowThreadProcessId(original, out var nativeOwner);
-                Check(IsWindow(original) && nativeOwner == browserId, "The watcher did not preserve the originating Edge dialog identity.");
+                Check(IsFixtureDialog(original, browserWindow, browserId, edge), "The watcher did not preserve the originating Edge dialog identity.");
                 var root = AutomationElement.FromHandle(pickerWindow);
                 if (id == "cancel")
                 {
@@ -182,7 +199,10 @@ internal static class EdgePickerSmoke
                 else
                 {
                     Wait(() => Find(root, "FylrPickerAccept").Current.IsEnabled, "Fylr did not finish loading its initial folder.");
-                    ((ValuePattern)Find(root, "FylrPickerPath").GetCurrentPattern(ValuePattern.Pattern)).SetValue(files);
+                    Invoke(Find(root, "FylrPickerGo"));
+                    AutomationElement? path = null;
+                    Wait(() => (path = FindOptional(root, "FylrPickerPath")) != null, "Fylr did not reveal the editable path.");
+                    ((ValuePattern)path!.GetCurrentPattern(ValuePattern.Pattern)).SetValue(files);
                     Invoke(Find(root, "FylrPickerGo"));
                     var expected = id == "multi" ? new[] { "existing file.txt", "Unicode-ملف.txt" } : new[] { "existing file.txt" };
                     foreach (var name in expected)
@@ -236,17 +256,40 @@ internal static class EdgePickerSmoke
         catch (Exception error) when (error is IOException or JsonException) { return ""; }
     }
 
-    static AutomationElement Find(AutomationElement root, string id) => root.FindFirst(TreeScope.Descendants,
-        new PropertyCondition(AutomationElement.AutomationIdProperty, id)) ?? throw new InvalidOperationException("Missing Fylr control: " + id);
+    static bool IsFixtureDialog(IntPtr dialog, IntPtr browserWindow, uint browserId, string edgePath)
+    {
+        if (GetWindowThreadProcessId(browserWindow, out var liveBrowser) == 0 || liveBrowser != browserId ||
+            GetWindowThreadProcessId(dialog, out var dialogProcess) == 0) return false;
+        var owner = dialog;
+        for (var depth = 0; depth < 16; depth++)
+        {
+            owner = GetWindow(owner, OwnerWindow);
+            if (owner == IntPtr.Zero) break;
+            if (owner != browserWindow) continue;
+            try
+            {
+                using var process = Process.GetProcessById((int)dialogProcess);
+                return string.Equals(process.MainModule?.FileName, edgePath, StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception error) when (error is ArgumentException or InvalidOperationException or Win32Exception)
+            { return false; }
+        }
+        return false;
+    }
+
+    static AutomationElement Find(AutomationElement root, string id) => FindOptional(root, id)
+        ?? throw new InvalidOperationException("Missing Fylr control: " + id);
+    static AutomationElement? FindOptional(AutomationElement root, string id) => root.FindFirst(TreeScope.Descendants,
+        new PropertyCondition(AutomationElement.AutomationIdProperty, id));
     static AutomationElement? FindRow(AutomationElement root, string name) => root.FindFirst(TreeScope.Descendants,
         new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem),
             new PropertyCondition(AutomationElement.NameProperty, name)));
     static void Invoke(AutomationElement button) => ((InvokePattern)button.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
     static void Wait(Func<bool> predicate, string message) => Wait(predicate, () => message);
-    static void Wait(Func<bool> predicate, Func<string> message)
+    static void Wait(Func<bool> predicate, Func<string> message, int timeoutMilliseconds = 15000)
     {
         var elapsed = Stopwatch.StartNew();
-        while (elapsed.ElapsedMilliseconds < 15000)
+        while (elapsed.ElapsedMilliseconds < timeoutMilliseconds)
         {
             try { if (predicate()) return; }
             catch (Exception error) when (error is IOException or HttpRequestException or ElementNotAvailableException) { }
@@ -313,5 +356,8 @@ internal static class EdgePickerSmoke
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] static extern bool IsWindow(IntPtr window);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window, uint command);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr window, StringBuilder text, int capacity);
 }

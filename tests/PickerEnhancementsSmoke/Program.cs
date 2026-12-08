@@ -16,7 +16,13 @@ static class Program
     static readonly Type B=Assembly.Load("Fylr.Desktop").GetType("Fylr.FylrWindow",true)!;
     sealed record Preset(string Id,string Label);
     static object Field(object obj,string name)=>obj.GetType().GetField(name,F)!.GetValue(obj)!;
-    static object? Call(object obj,string name,params object?[] args)=>obj.GetType().GetMethods(F).Single(m=>m.Name==name&&m.GetParameters().Length==args.Length).Invoke(obj,args);
+    static object? Call(object obj, string name, params object?[] args)
+    {
+        var method = obj.GetType().GetMethods(F).Where(candidate => candidate.Name == name &&
+            candidate.GetParameters().Length >= args.Length && candidate.GetParameters().Skip(args.Length).All(parameter => parameter.IsOptional))
+            .OrderBy(candidate => candidate.GetParameters().Length).First();
+        return method.Invoke(obj, args.Concat(method.GetParameters().Skip(args.Length).Select(parameter => parameter.DefaultValue)).ToArray());
+    }
     static void Check(bool value,string message) { if(!value)throw new InvalidOperationException(message); }
     static void Pump(int ms) { var frame=new DispatcherFrame();var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(ms)};timer.Tick+=(_,_)=>{timer.Stop();frame.Continue=false;};timer.Start();Dispatcher.PushFrame(frame); }
     static System.Collections.Generic.IEnumerable<DependencyObject> Children(DependencyObject p) { yield return p; for(int i=0;i<VisualTreeHelper.GetChildrenCount(p);i++) foreach(var child in Children(VisualTreeHelper.GetChild(p,i)))yield return child; }
@@ -63,8 +69,33 @@ static class Program
             windows.IsExpanded=true;
             for(int i=0;i<20&&!windows.Items.OfType<TreeViewItem>().Any(n=>n.Tag is string);i++)Pump(100);
             Check(windows.Items.OfType<TreeViewItem>().Any(n=>n.Tag is string),"Nested folder expansion did not load its children.");
-            var folders=(string[])B.GetMethod("ReadPickerSubfolders",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,new object[]{folder,false,cancellation.Token})!;
+            var visibilityType=B.Assembly.GetType("Fylr.ExplorerFileVisibility",true)!;
+            object Filter(bool hidden,bool system)=>Activator.CreateInstance(visibilityType,hidden,system)!;
+            var readFolders=B.GetMethod("ReadPickerSubfolders",BindingFlags.Static|BindingFlags.NonPublic)!;
+            string[] Subfolders(bool hidden,bool system)=>(string[])readFolders.Invoke(null,new object[]{folder,Filter(hidden,system),cancellation.Token})!;
+            var folders=Subfolders(false,false);
             Check(folders.Single()==Path.Combine(folder,"Child"),"Folder navigation included files or missed child directories.");
+            var hiddenFolder = Directory.CreateDirectory(Path.Combine(folder,"Hidden child"));
+            var systemFolder = Directory.CreateDirectory(Path.Combine(folder,"Protected child"));
+            try
+            {
+                hiddenFolder.Attributes |= FileAttributes.Hidden;
+                systemFolder.Attributes |= FileAttributes.Hidden | FileAttributes.System;
+                var ordinary = Subfolders(true, false);
+                var protectedFolders = Subfolders(false, true);
+                Check(ordinary.Contains(hiddenFolder.FullName) && !ordinary.Contains(systemFolder.FullName),
+                    "Picker tree exposed protected folders with ordinary hidden items.");
+                Check(protectedFolders.Contains(systemFolder.FullName) && !protectedFolders.Contains(hiddenFolder.FullName),
+                    "Picker tree did not honor independent protected-folder visibility.");
+                Console.WriteLine("PASS: picker tree treats ordinary and protected hidden folders independently.");
+            }
+            finally
+            {
+                hiddenFolder.Attributes &= ~FileAttributes.Hidden;
+                systemFolder.Attributes &= ~(FileAttributes.Hidden | FileAttributes.System);
+                hiddenFolder.Delete();
+                systemFolder.Delete();
+            }
             Console.WriteLine("PASS: This PC expands/collapses to drives; directory enumeration is lazy and folder-only.");
             host.Hide();
             window.Left=-20000;window.Top=0;window.ShowActivated=false;window.ShowInTaskbar=false;window.Show();

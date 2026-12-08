@@ -13,8 +13,15 @@ sealed partial class FylrWindow
     FrameworkElement FileDisplayOptions()
     {
         var switches = new StackPanel();
-        switches.Children.Add(Toggle("Group files by type", prefs.Group, value => prefs.Group = value));
+        switches.Children.Add(Toggle("Default to grouping by type", DefaultExplorerFolderView.Group == "Type", value =>
+        {
+            prefs.Group = value;
+            if (prefs.ExplorerFolderDefaults is { } defaults)
+                prefs.ExplorerFolderDefaults = defaults with { Group = value ? "Type" : NoExplorerGroup };
+        }));
         switches.Children.Add(Toggle("Show hidden items", prefs.Hidden, value => SetExplorerDisplay(() => prefs.Hidden = value)));
+        switches.Children.Add(Toggle("Show protected operating system files", prefs.ShowProtectedSystemFiles,
+            value => SetExplorerDisplay(() => prefs.ShowProtectedSystemFiles = value)));
         switches.Children.Add(Toggle("Show file name extensions", prefs.ShowFileNameExtensions, value => SetExplorerDisplay(() => prefs.ShowFileNameExtensions = value)));
         switches.Children.Add(Toggle("Show item check boxes", prefs.ShowItemCheckBoxes, value => SetExplorerDisplay(() => prefs.ShowItemCheckBoxes = value)));
         switches.Children.Add(Toggle("Show the selected item’s preview", IsPreviewPaneEnabled, SetPreviewPane));

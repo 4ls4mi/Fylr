@@ -32,8 +32,11 @@ sealed partial class FylrWindow
         readonly StackPanel detail = new();
         readonly Dictionary<string, TextBlock> stats = new();
         readonly List<TmGraph> detailGraphs = new();
+        enum CpuGraphMode { Overall, Physical, Logical }
+        sealed record CpuChart(TmGraph Graph, TextBlock Reading, int[] LogicalProcessors);
         string perfKey = "cpu";
-        bool showCores;
+        CpuGraphMode cpuGraphMode;
+        TextBlock? hardwareReadings;
         Dictionary<string, (string Name, string Kind, long Size)> diskInfo = new();
         List<string> gpuNames = [];
         bool perfInfoLoaded;
@@ -145,7 +148,8 @@ sealed partial class FylrWindow
             }
             foreach (var (key, tile) in tiles) tile.Frame.Background = key == perfKey ? selected : Brushes.Transparent;
             if (!tiles.ContainsKey(perfKey)) perfKey = "cpu";
-            if (perfBuilt != perfKey + showCores) { BuildDetail(); perfBuilt = perfKey + showCores; }
+            var detailKey = perfKey + cpuGraphMode;
+            if (perfBuilt != detailKey) { BuildDetail(); perfBuilt = detailKey; }
             UpdateDetail();
         }
 
@@ -178,7 +182,7 @@ sealed partial class FylrWindow
         }
 
         TmGraph mainGraph = new(), secondGraph = new();
-        readonly List<TmGraph> coreGraphs = new();
+        readonly List<CpuChart> coreGraphs = new();
 
         void BuildDetail()
         {
@@ -186,6 +190,7 @@ sealed partial class FylrWindow
             stats.Clear();
             detailGraphs.Clear();
             coreGraphs.Clear();
+            hardwareReadings = null;
             var titleRow = new DockPanel();
             var title = Text("", 22, ink, FontWeights.SemiBold);
             var model = Text("", 12.5, muted);
@@ -201,23 +206,16 @@ sealed partial class FylrWindow
             {
                 case "cpu":
                     title.Text = "CPU"; model.Text = TaskManagerSystem.ProcessorName();
-                    var toggle = new CheckBox { Content = "Show logical processors", IsChecked = showCores, Margin = new Thickness(0, 10, 0, 4) };
-                    toggle.Checked += (_, _) => { showCores = true; perfBuilt = ""; Refresh(); };
-                    toggle.Unchecked += (_, _) => { showCores = false; perfBuilt = ""; Refresh(); };
-                    detail.Children.Add(toggle);
-                    if (showCores)
-                    {
-                        var wrap = new WrapPanel();
-                        for (var core = 0; core < Environment.ProcessorCount; core++)
-                        {
-                            var graph = new TmGraph { Height = 62, Width = 138, Margin = new Thickness(0, 0, 8, 8), LineBrush = CpuColor, FillBrush = new SolidColorBrush(((SolidColorBrush)CpuColor).Color) { Opacity = .2 }, Compact = true };
-                            coreGraphs.Add(graph);
-                            wrap.Children.Add(graph);
-                        }
-                        detail.Children.Add(wrap);
-                    }
+                    var topology = TaskManagerCpuTopology.Current;
+                    var sampleCount = sys?.Cores.Length ?? 0;
+                    var hasCoreMapping = topology.CanLabelSamples(sampleCount);
+                    if (!hasCoreMapping && cpuGraphMode == CpuGraphMode.Physical) cpuGraphMode = CpuGraphMode.Overall;
+                    detail.Children.Add(CpuGraphOptions(hasCoreMapping));
+                    if (cpuGraphMode != CpuGraphMode.Overall) detail.Children.Add(BuildCpuCharts(topology, sampleCount, hasCoreMapping));
                     else { mainGraph = NewGraph(CpuColor); detail.Children.Add(Text("% utilization over 60 seconds", 11.5, faint)); detail.Children.Add(mainGraph); }
-                    detail.Children.Add(StatBlock("Utilization", "Speed", "Base speed", "Processes", "Threads", "Handles", "Up time", "Logical processors"));
+                    detail.Children.Add(StatBlock("Utilization", "Average reported speed", "Reported maximum speed", "Processes", "Threads", "Handles", "Up time",
+                        "Sockets", "Physical cores", "Logical processors", "Processor groups", "Core types"));
+                    AddHardwareReadings("CPU hardware sensors");
                     break;
                 case "mem":
                     title.Text = "Memory"; model.Text = Megabytes(sys?.MemoryTotal ?? 0);
@@ -246,8 +244,146 @@ sealed partial class FylrWindow
                     mainGraph = NewGraph(GpuColor, 170); detail.Children.Add(Text("Overall utilization", 11.5, faint)); detail.Children.Add(mainGraph);
                     secondGraph = NewGraph(GpuColor, 110); detail.Children.Add(Text("3D engine", 11.5, faint)); detail.Children.Add(secondGraph);
                     detail.Children.Add(StatBlock("Utilization", "3D engine", "Dedicated memory in use"));
+                    AddHardwareReadings("GPU hardware sensors");
                     break;
             }
+        }
+
+        FrameworkElement CpuGraphOptions(bool hasCoreMapping)
+        {
+            var options = new WrapPanel { Margin = new Thickness(0, 10, 0, 4) };
+            Add("Overall", CpuGraphMode.Overall);
+            if (hasCoreMapping) Add("Physical cores", CpuGraphMode.Physical);
+            Add("Logical processors", CpuGraphMode.Logical);
+            return options;
+
+            void Add(string label, CpuGraphMode mode)
+            {
+                var button = w.Capsule("\uE9D9", label, () =>
+                {
+                    cpuGraphMode = mode;
+                    perfBuilt = "";
+                    RefreshPerformance();
+                });
+                button.Margin = new Thickness(0, 0, 6, 4);
+                NeonChrome.SetSelected(button, cpuGraphMode == mode);
+                options.Children.Add(button);
+            }
+        }
+
+        FrameworkElement BuildCpuCharts(TaskCpuTopology topology, int sampleCount, bool hasCoreMapping)
+        {
+            var wrap = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+            if (hasCoreMapping)
+            {
+                foreach (var core in topology.Cores)
+                {
+                    var kind = topology.CoreKind(core.EfficiencyClass);
+                    var suffix = kind.Length == 0 ? "" : " · " + kind;
+                    if (cpuGraphMode == CpuGraphMode.Physical) Add("Core " + core.Number + suffix, core.Threads.Select(thread => thread.Number).ToArray());
+                    else
+                        foreach (var thread in core.Threads)
+                            Add("CPU " + thread.Number + suffix, [thread.Number], "Physical core " + core.Number);
+                }
+            }
+            else
+                for (var index = 0; index < sampleCount; index++) Add("CPU " + index, [index]);
+            return wrap;
+
+            void Add(string title, int[] processors, string? tooltip = null)
+            {
+                var chart = new StackPanel { Width = 145, Margin = new Thickness(0, 0, 12, 10), ToolTip = tooltip };
+                chart.Children.Add(Text(title, 12, ink, FontWeights.SemiBold));
+                var graph = NewGraph(CpuColor, 58);
+                graph.Compact = true;
+                chart.Children.Add(graph);
+                var reading = Text("", 11.5, muted);
+                chart.Children.Add(reading);
+                coreGraphs.Add(new(graph, reading, processors));
+                wrap.Children.Add(chart);
+            }
+        }
+
+        void UpdateCpuCharts(TaskSystem system)
+        {
+            var hasCoreMapping = TaskManagerCpuTopology.Current.CanLabelSamples(system.Cores.Length);
+            foreach (var chart in coreGraphs)
+            {
+                var processorHistory = chart.LogicalProcessors.Select(index => Series("core" + index)).ToArray();
+                if (processorHistory.Length == 1) chart.Graph.Primary = processorHistory[0];
+                else
+                {
+                    var length = processorHistory.Min(series => series.Count);
+                    chart.Graph.Primary = Enumerable.Range(0, length)
+                        .Select(sample => processorHistory.Average(series => series[series.Count - length + sample])).ToArray();
+                }
+                var load = chart.LogicalProcessors.Average(index => system.Cores[index]);
+                var mhz = hasCoreMapping ? chart.LogicalProcessors.Where(index => index < system.LogicalMhz.Length).Select(index => system.LogicalMhz[index])
+                    .Where(value => value > 0).DefaultIfEmpty(0).Average() : 0;
+                chart.Reading.Text = Percent(load) + (mhz > 0 ? " · " + FormatSpeed(mhz) : "");
+                chart.Graph.InvalidateVisual();
+            }
+        }
+
+        static string FormatSpeed(double mhz) => (mhz / 1000).ToString("0.00", CultureInfo.CurrentCulture) + " GHz";
+
+        void AddHardwareReadings(string title)
+        {
+            var header = Text(title, 13, ink, FontWeights.SemiBold);
+            header.Margin = new Thickness(0, 4, 0, 4);
+            detail.Children.Add(header);
+            hardwareReadings = Text("", 12, muted);
+            hardwareReadings.TextWrapping = TextWrapping.Wrap;
+            hardwareReadings.Margin = new Thickness(0, 0, 0, 10);
+            detail.Children.Add(hardwareReadings);
+        }
+
+        void UpdateCpuSensors()
+        {
+            if (hardwareReadings == null) return;
+            var sample = TaskManagerHardwareSensors.Latest();
+            if (!sample.CpuPackages.Any(package => package.Celsius != null || package.Watts != null))
+            {
+                hardwareReadings.Text = "Package temperature and power are unavailable. Fylr can read an active local LibreHardwareMonitor provider.";
+                return;
+            }
+            var readings = sample.CpuPackages.Select((package, index) =>
+            {
+                var label = sample.CpuPackages.Length > 1 ? $"CPU package {index + 1} · " : "";
+                var temperature = package.Celsius is { } celsius ? $"{package.TemperatureLabel} {celsius:0.#} °C" : "Temperature unavailable";
+                var power = package.Watts is { } watts ? $"Package power {watts:0.#} W" : "Package power unavailable";
+                return label + temperature + " · " + power;
+            });
+            hardwareReadings.Text = string.Join(Environment.NewLine, readings.Append(sample.Source));
+        }
+
+        void UpdateGpuSensors(TaskGpu gpu)
+        {
+            if (hardwareReadings == null) return;
+            var driver = TaskManagerGpuTelemetry.Latest(gpu.Id);
+            var sample = TaskManagerHardwareSensors.Latest();
+            var local = sample.FindGpu(gpu.Name, gpus.Select(adapter => adapter.Name));
+            var reads = new List<string>();
+            if (driver != null)
+            {
+                var windows = new List<string>();
+                if (driver.Celsius is { } celsius) windows.Add($"Temperature {celsius:0.#} °C");
+                if (driver.MemoryMhz is { } memory) windows.Add("Memory clock " + FormatSpeed(memory));
+                if (driver.FanRpm is { } fan) windows.Add($"Fan {fan:N0} RPM");
+                if (driver.PowerPercent is { } percent) windows.Add($"Driver-reported power {percent:0.#}%");
+                reads.Add(string.Join(" · ", windows) + " (Windows driver)");
+            }
+            if (local != null)
+            {
+                var monitored = new List<string>();
+                if (local.Celsius is { } celsius && driver?.Celsius == null) monitored.Add($"Core temperature {celsius:0.#} °C");
+                if (local.Watts is { } watts) monitored.Add($"GPU power {watts:0.#} W");
+                if (local.CoreMhz is { } core) monitored.Add("Core clock " + FormatSpeed(core));
+                if (local.MemoryMhz is { } memory && driver?.MemoryMhz == null) monitored.Add("Memory clock " + FormatSpeed(memory));
+                if (local.FanRpm is { } fan && driver?.FanRpm == null) monitored.Add($"Fan {fan:N0} RPM");
+                if (monitored.Count != 0) reads.Add(string.Join(" · ", monitored) + " (" + sample.Source + ")");
+            }
+            hardwareReadings.Text = reads.Count == 0 ? "This adapter has no available hardware sensor readings." : string.Join(Environment.NewLine, reads);
         }
 
         void UpdateDetail()
@@ -260,14 +396,22 @@ sealed partial class FylrWindow
             switch (kind)
             {
                 case "cpu":
-                    if (showCores)
-                        for (var core = 0; core < coreGraphs.Count; core++) { coreGraphs[core].Primary = Series("core" + core); coreGraphs[core].InvalidateVisual(); }
+                    if (cpuGraphMode != CpuGraphMode.Overall) UpdateCpuCharts(system);
                     else { mainGraph.Primary = Series("cpu"); mainGraph.InvalidateVisual(); }
-                    Set("Utilization", Percent(system.Cpu)); Set("Speed", system.CpuMhz > 0 ? (system.CpuMhz / 1000).ToString("0.00", CultureInfo.CurrentCulture) + " GHz" : "—");
-                    Set("Base speed", system.BaseMhz > 0 ? (system.BaseMhz / 1000).ToString("0.00", CultureInfo.CurrentCulture) + " GHz" : "—");
+                    Set("Utilization", Percent(system.Cpu));
+                    Set("Average reported speed", system.CpuMhz > 0 ? FormatSpeed(system.CpuMhz) : "—");
+                    Set("Reported maximum speed", system.BaseMhz > 0 ? FormatSpeed(system.BaseMhz) : "—");
                     Set("Processes", system.ProcessCount.ToString("N0")); Set("Threads", system.ThreadCount.ToString("N0")); Set("Handles", system.HandleCount.ToString("N0"));
                     Set("Up time", $"{(int)system.Uptime.TotalDays}:{system.Uptime.Hours:00}:{system.Uptime.Minutes:00}:{system.Uptime.Seconds:00}");
-                    Set("Logical processors", system.LogicalProcessors.ToString());
+                    var topology = TaskManagerCpuTopology.Current;
+                    Set("Sockets", topology.Packages > 0 ? topology.Packages.ToString() : "—");
+                    Set("Physical cores", topology.Cores.Length > 0 ? topology.Cores.Length.ToString() : "—");
+                    Set("Logical processors", (topology.ThreadCount > 0 ? topology.ThreadCount : system.LogicalProcessors).ToString());
+                    Set("Processor groups", topology.GroupCount > 0 ? topology.GroupCount.ToString() : "—");
+                    var classes = topology.Cores.GroupBy(core => core.EfficiencyClass).OrderByDescending(group => group.Key).ToArray();
+                    Set("Core types", classes.Length > 1 ? string.Join(" · ", classes.Select(group => $"{group.Count()} {topology.CoreKind(group.Key).ToLowerInvariant()}")) :
+                        classes.Length == 1 ? "One Windows class" : "—");
+                    UpdateCpuSensors();
                     break;
                 case "mem":
                     mainGraph.Primary = Series("mem"); mainGraph.InvalidateVisual();
@@ -304,6 +448,7 @@ sealed partial class FylrWindow
                     secondGraph.Primary = Series("gpu3d" + id); secondGraph.InvalidateVisual();
                     Set("Utilization", Percent(gpu.Utilization)); Set("3D engine", Percent(gpu.Engine3D));
                     Set("Dedicated memory in use", gpu.MemoryBytes > 0 ? Megabytes((long)gpu.MemoryBytes) + (gpu.TotalMemory > 0 ? " / " + Megabytes(gpu.TotalMemory) : "") : "—");
+                    UpdateGpuSensors(gpu);
                     break;
             }
         }
@@ -463,6 +608,7 @@ sealed partial class FylrWindow
                 var menu = w.AcrylicMenu();
                 menu.Items.Add(MenuAction(item.Enabled ? "Disable" : "Enable", () => ToggleStartup(item), null, item.Enabled ? "" : ""));
                 if (item.Kind == "Scheduled task") menu.Items.Add(MenuAction("Remove scheduled task…", () => _ = RemoveScheduledStartup(item)));
+                else menu.Items.Add(MenuAction("Remove startup entry…", () => _ = RemoveStartupEntry(item)));
                 if (item.FilePath != null) menu.Items.Add(MenuAction("Open file location", () => w.OpenFileLocation(item.FilePath), null, ""));
                 menu.Items.Add(MenuAction("Search online", () => { try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://www.bing.com/search?q=" + Uri.EscapeDataString(item.Name + " startup")) { UseShellExecute = true })?.Dispose(); } catch (Win32Exception) { } }, null, ""));
                 if (item.FilePath != null) menu.Items.Add(MenuAction("Properties", () => w.ShellExecute(item.FilePath, "properties"), null, ""));
@@ -582,6 +728,48 @@ sealed partial class FylrWindow
             Refresh();
         }
 
+        async Task RemoveStartupEntry(StartupItem item)
+        {
+            if (item.Kind == "Folder" && item.FilePath is { } file)
+            {
+                if (!w.ConfirmAction("Remove startup file", $"Move “{item.Name}” to the Recycle Bin?",
+                        "This removes the file itself from the Startup folder.", "Move to Recycle Bin", "\uE74D", destructive: true)) return;
+                w.Remove([file], recycle: true, RefreshStartupAfterChange);
+                return;
+            }
+
+            if (TaskManagerSystem.StartupRegistryPath(item) is not { } path ||
+                !w.ConfirmAction("Remove startup entry", $"Remove “{item.Name}” from startup?",
+                    item.Location + " · This removes the startup registration.", "Remove entry", "\uE74D", destructive: true)) return;
+            var removed = false;
+            if (item.Hive == "HKCU")
+                removed = TaskManagerSystem.RemoveStartupValue(Microsoft.Win32.Registry.CurrentUser, path, item.ApprovalName, item.Command);
+            else
+            {
+                var name = PowerShellQuote(item.ApprovalName);
+                var script = $$"""
+                    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey({{PowerShellQuote(path)}}, $true)
+                    if ($null -eq $key) { exit 1 }
+                    try {
+                        $old = $key.GetValue({{name}}, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+                        if (-not [string]::Equals($old, {{PowerShellQuote(item.Command)}}, [StringComparison]::Ordinal)) { exit 1 }
+                        $key.DeleteValue({{name}})
+                    } finally { $key.Dispose() }
+                    """;
+                try { removed = await RunNetworkPowerShell(script) == 0; }
+                catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error)) { }
+            }
+            w.Notify(removed ? "Startup entry removed." : "Windows could not remove that startup entry. Refresh and verify the item.");
+            RefreshStartupAfterChange();
+        }
+
+        void RefreshStartupAfterChange()
+        {
+            startupRevision++;
+            startupReadAt = DateTime.MinValue;
+            Refresh();
+        }
+
         // ---- Users ----
 
         TmTable? usersTable;
@@ -671,9 +859,10 @@ sealed partial class FylrWindow
                 menu.Items.Add(MenuAction("Stop", () => ServiceAction("Stop", item), null, ""));
                 menu.Items.Add(MenuAction("Restart", () => ServiceAction("Restart", item), null, ""));
                 var startup = MenuEntry("Startup type", "");
-                foreach (var type in new[] { "Automatic", "Manual", "Disabled" })
-                    startup.Items.Add(CheckedMenu(type, item.StartType.StartsWith(type), () => ServiceStartup(item, type)));
+                foreach (var (label, mode) in new[] { ("Automatic", "auto"), ("Automatic (delayed)", "delayed-auto"), ("Manual", "demand"), ("Disabled", "disabled") })
+                    startup.Items.Add(CheckedMenu(label, item.StartType == label, () => ServiceStartup(item, label, mode)));
                 menu.Items.Add(startup);
+                menu.Items.Add(MenuAction("Delete service…", () => _ = DeleteService(item)));
                 menu.Items.Add(new Separator());
                 if (item.Pid > 0) menu.Items.Add(MenuAction("Go to details", () => GoTo("Details", "d:" + item.Pid), null, ""));
                 menu.Items.Add(MenuAction("Search online", () => { try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://www.bing.com/search?q=" + Uri.EscapeDataString(item.Display + " windows service")) { UseShellExecute = true })?.Dispose(); } catch (Win32Exception) { } }, null, ""));
@@ -721,13 +910,27 @@ sealed partial class FylrWindow
             Refresh();
         }
 
-        async void ServiceStartup(ServiceItem item, string type)
+        async void ServiceStartup(ServiceItem item, string type, string mode)
         {
-            if (!w.ConfirmWindowsChange("Fylr.TaskManager", "Change startup type", item.Display, "The service will start as: " + type + ".", "Change")) return;
+            if (!w.ConfirmWindowsChange("Fylr.TaskManager", "Change startup type", item.Display, "The new startup type is " + type + ".", "Change")) return;
             try
             {
-                var exit = await RunNetworkPowerShell($"Set-Service -Name {PowerShellQuote(item.Name)} -StartupType {type}");
+                var exit = await WindowsManagementQuery.RunApprovedTool("sc.exe", ["config", item.Name, "start=", mode]);
                 w.Notify(exit == 0 ? "Startup type set to " + type + "." : "Windows could not change the startup type.");
+            }
+            catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error)) { w.Notify(ManagementOperationFailure(error)); }
+            servicesAt = DateTime.MinValue;
+            Refresh();
+        }
+
+        async Task DeleteService(ServiceItem item)
+        {
+            if (!w.ConfirmAction("Delete service", $"Delete the Windows service “{item.Display}”?",
+                    item.Name + " · Programs that depend on this service can stop working.", "Delete service", "\uE74D", destructive: true)) return;
+            try
+            {
+                var exit = await WindowsManagementQuery.RunApprovedTool("sc.exe", ["delete", item.Name]);
+                w.Notify(exit == 0 ? "Windows accepted the service deletion." : "Windows could not delete that service.");
             }
             catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error)) { w.Notify(ManagementOperationFailure(error)); }
             servicesAt = DateTime.MinValue;
@@ -771,6 +974,32 @@ sealed partial class FylrWindow
             virtualAdapters.Checked += (_, _) => { w.prefs.TaskManagerVirtualAdapters = true; w.Save(); };
             virtualAdapters.Unchecked += (_, _) => { w.prefs.TaskManagerVirtualAdapters = false; w.Save(); };
             card.Children.Add(virtualAdapters);
+
+            var aiAccess = new CheckBox { Content = "Allow local MCP clients to read Task Manager data", IsChecked = TaskManagerMcp.IsEnabled(TaskMcpDirectory) };
+            aiAccess.Click += (_, _) =>
+            {
+                try { TaskManagerMcp.SetEnabled(TaskMcpDirectory, aiAccess.IsChecked == true); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    aiAccess.IsChecked = TaskManagerMcp.IsEnabled(TaskMcpDirectory);
+                    w.Notify("Fylr could not change MCP access. " + error.Message);
+                }
+            };
+            card.Children.Add(aiAccess);
+            var aiDescription = Text("Clients you configure can read resource usage, process names, services, startup entries and saved history.", 12, muted);
+            aiDescription.TextWrapping = TextWrapping.Wrap;
+            aiDescription.Margin = new Thickness(0, 4, 0, 6);
+            card.Children.Add(aiDescription);
+            var aiConfig = w.Capsule("\uE8C8", "Copy MCP configuration", () =>
+            {
+                if (Environment.ProcessPath is not { } executable) return;
+                var config = new { mcpServers = new Dictionary<string, object> { ["fylr-task-manager"] = new { command = executable, args = new[] { "--mcp" } } } };
+                try { Clipboard.SetText(JsonSerializer.Serialize(config, new JsonSerializerOptions { WriteIndented = true })); w.Notify("MCP configuration copied."); }
+                catch (System.Runtime.InteropServices.ExternalException) { w.Notify("Windows could not copy the MCP configuration."); }
+            });
+            aiConfig.HorizontalAlignment = HorizontalAlignment.Left;
+            aiConfig.Margin = new Thickness(0, 0, 0, 14);
+            card.Children.Add(aiConfig);
 
             var replacementSettings = w.Capsule("\uE713", "Windows replacement settings", w.OpenWindowsReplacementSettings);
             replacementSettings.HorizontalAlignment = HorizontalAlignment.Left;

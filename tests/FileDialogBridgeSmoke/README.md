@@ -43,6 +43,8 @@ The test clicks real HTML file inputs using browser input events. It then waits 
 
 The four cases are unfiltered single-file selection, `.txt`-filtered selection, unfiltered multiple selection, and Cancel. The watcher records the originating native dialog's handle before hiding it. Both acceptance and cancellation must destroy that original dialog; merely hiding it cannot pass the check. Cancel must also leave the browser's file input empty.
 
+If Windows declines a foreground request, run the fixture with `--edge --wait-for-focus`. It waits up to 90 seconds for you to switch to the isolated Edge window before a case that needs focus, then automates the picker checks. The fixture accepts a chooser only if its owner chain leads to that browser window and its process runs the same Edge executable. This includes chooser windows hosted by an Edge utility process.
+
 Only files and processes created for the fixture are used. Temporary fixture names are synthetic; the watcher status records only the recognized application, stage, and exception type. Failure output includes the latest path-free watcher status. The isolated browser, test host and temporary profile are cleaned up on completion or failure.
 
 ## Compatibility boundary

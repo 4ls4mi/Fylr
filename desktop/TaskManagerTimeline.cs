@@ -92,7 +92,9 @@ internal sealed class TaskHistoryStore(string directory)
             {
                 var file = Path.Combine(directory, DayName(day));
                 if (!File.Exists(file) || new FileInfo(file).Length > MaxDailySize + 65536) continue;
-                foreach (var line in File.ReadLines(file))
+                using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream);
+                while (reader.ReadLine() is { } line)
                 {
                     if (line.Length is 0 or > 65536) continue;
                     try

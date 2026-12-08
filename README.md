@@ -172,7 +172,9 @@ The address area also offers location and recent-path menus. In the main browser
 | Tiles | 48-pixel artwork with the name, type and size beside it |
 | Content | Reading item information in wider rows |
 
-Sort by name, modification date, size or type. Group items by type, show hidden items, adjust item spacing, and enable the preview pane from Settings. Folder sizes are calculated in the background; `≥` marks a partial total when scanning is limited or some files cannot be read.
+Folders remember their view, sort direction, and grouping by name, date modified, size, or type. Use the View menu to reset a folder or make its current view the default. Split panes keep their own view selections.
+
+Show ordinary hidden items from View. Protected operating system files have a separate control in Settings. File names respect Windows association rules for suffixes that are always shown or hidden, including `.lnk` shortcuts. Folder sizes are calculated in the background, and `≥` marks a partial total when scanning is limited or some files cannot be read.
 
 Use **View → Show** to manage file name extensions, hidden items, and selection check boxes. When extensions are hidden, renaming a file keeps its extension.
 
@@ -247,7 +249,7 @@ In **Settings → Navigation → Global search**, choose files and/or folders, e
 
 ### Folder and desktop integration
 
-The **Windows replacement** switch in **Settings → Integrations** controls supported Windows folder launch points, This PC, the Control Panel and File Explorer Start shortcuts, **Ctrl+Alt+E**, Recycle Bin, Network Connections, file dialogs, and Task Manager together. Windows can request administrator approval for Task Manager.
+The **Windows replacement** switch in **Settings → Integrations** controls supported Windows folder launch points, This PC, the Control Panel and File Explorer Start shortcuts, **Win+E**, **Ctrl+Alt+E**, Recycle Bin, Network Connections, file dialogs, and Task Manager together. **Win+E** opens Fylr’s selected start page while the installed app is running. Windows can request administrator approval for Task Manager.
 
 **Open Fylr in Windows Default apps** opens Fylr’s ZIP and Windows library file associations in Settings. The separate File Explorer entry in Windows Default apps lists its Burn, Erase and Zip command handlers. Use Fylr’s **Windows replacement** switch to route folder browsing.
 
@@ -266,6 +268,10 @@ Open **Task Manager** from the Fylr sidebar, or use **Ctrl+Shift+Esc** while Win
 The built-in manager offers **Apps**, **Process tree**, and **List** views, multiple process selection, priority and efficiency controls, and a **Find window** tool. **Resource history** records resource use while Task Manager is open and lets you select a time to inspect the busiest apps. **Connections** lists local TCP and UDP endpoints. Drop a file or folder into Task Manager to check **File locks**. **Startup apps** includes scheduled tasks triggered at boot or sign-in. The process views and tools follow the workflows in [Argus](https://github.com/Ray-lea/Argus).
 
 Use **App limits** for Fylr’s CPU and memory caps, download limiter, and per-app network controls. You can also open Task Manager directly with `Fylr.exe --fylr-taskmgr`.
+
+From **Performance → Mini monitor**, open a floating window with live CPU, memory, GPU, disk and network graphs. It stays visible while Task Manager is minimized and shares Task Manager’s update and pause settings.
+
+In **Task Manager → Settings**, you can allow local MCP clients to read Fylr’s Task Manager data. **Copy MCP configuration** sets up a client to run `Fylr.exe --mcp` over standard input and output. Access starts off and exposes read-only resource, process, service, startup and history tools when enabled.
 
 ### Programs and Features
 

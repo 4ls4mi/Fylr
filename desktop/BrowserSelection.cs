@@ -275,8 +275,13 @@ sealed partial class FylrWindow
             RenderContent(true);
             return;
         }
-        var first = visible[found.Min(item => item.index)].Path;
-        if (!drawnItems.TryGetValue(first, out var tile)) return;
+        var entry = visible[found.Min(item => item.index)];
+        var first = entry.Path;
+        if (!drawnItems.TryGetValue(first, out var tile))
+        {
+            if (CurrentItemGroup(entry) is { } group && collapsedGroups.Remove(Location + "\0" + group)) RenderContent(keepCount: true);
+            return;
+        }
         pendingReveal = null;
         ReplaceFileSelection(new HashSet<string>(found.Select(item => item.Path), selection.Comparer));
         firstSelection = first;
@@ -414,7 +419,7 @@ sealed partial class FylrWindow
         if (match >= 0)
         {
             var entry = visible[match];
-            if (prefs.Group && collapsedGroups.Remove(Location + "\0" + entry.Kind)) RenderContent(keepCount: true);
+            if (CurrentItemGroup(entry) is { } group && collapsedGroups.Remove(Location + "\0" + group)) RenderContent(keepCount: true);
             if (!drawnItems.TryGetValue(entry.Path, out var tile)) Reveal([entry.Path], Location);
             else
             {
@@ -458,7 +463,8 @@ sealed partial class FylrWindow
         if (key is not (Key.Up or Key.Down or Key.Left or Key.Right or Key.Home or Key.End or Key.PageUp or Key.PageDown)) return false;
         if (key is Key.Home or Key.End && MoveToListingEdge(key == Key.End, modifiers, current)) return true;
         var next = FindNextFile(current, key);
-        if (next == null && (key is Key.Down or Key.PageDown or Key.Right) && !prefs.Group && shown < visible.Count &&
+        if (next == null && (key is Key.Down or Key.PageDown or Key.Right) && Location != Tags &&
+            CurrentExplorerView.Group == NoExplorerGroup && shown < visible.Count &&
             current != null && selection.Comparer.Equals(current, drawnItems.Keys.LastOrDefault()))
             return MoveToFileIndex(visible, shown, modifiers, current);
         if (next == null || !drawnItems.TryGetValue(next, out var tile)) return current != null;
@@ -480,11 +486,9 @@ sealed partial class FylrWindow
     {
         if (visible.Count == 0) return false;
         IReadOnlyList<FileEntry> order = visible;
-        if (Location == Tags || prefs.Group)
+        if (Location == Tags || CurrentExplorerView.Group != NoExplorerGroup)
         {
-            var groups = visible.GroupBy(entry => Location == Tags ? prefs.Tags.GetValueOrDefault(entry.Path, "") : entry.Kind);
-            if (Location != Tags) groups = groups.OrderByDescending(group => group.Key == "Folder").ThenBy(group => group.Key);
-            order = groups.Where(group => !collapsedGroups.Contains(Location + "\0" + group.Key)).SelectMany(group => group).ToArray();
+            order = GroupExplorerItems(visible).Where(group => !collapsedGroups.Contains(Location + "\0" + group.Key)).SelectMany(group => group).ToArray();
         }
         return order.Count > 0 && MoveToFileIndex(order, end ? order.Count - 1 : 0, modifiers, current);
     }

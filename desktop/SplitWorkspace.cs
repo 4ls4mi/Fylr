@@ -158,6 +158,7 @@ sealed partial class FylrWindow
                 view.ContextMenu.Items.Add(new Separator());
                 foreach (var item in browser.ExplorerPaneMenuItems()) view.ContextMenu.Items.Add(item);
                 view.ContextMenu.Items.Add(browser.ExplorerDisplayMenu());
+                foreach (var item in browser.ExplorerFolderViewMenu()) view.ContextMenu.Items.Add(item);
             };
             Put(commands, view, Dock.Right);
             Put(commands, path);
@@ -245,7 +246,7 @@ sealed partial class FylrWindow
         OpenBrowserWindow(browser.Location);
         var detached = Application.Current.Windows.OfType<FylrWindow>().LastOrDefault(window => window != this && window.IsVisible);
         if (detached == null) return;
-        detached.prefs.Layouts[detached.ViewKey] = browser.CurrentView;
+        detached.StoreBrowserLayout(browser.CurrentView);
         detached.splitView = null;
         detached.Save();
         detached.RenderContent();
@@ -281,7 +282,7 @@ sealed partial class FylrWindow
         splitPath = null;
         splitAddressHistory = null;
         splitTree = null; activeSplitBrowser = null; splitWorkspaceHost.Children.Clear(); splitWorkspaceHost.Children.Add(main);
-        if (splitView != null) { prefs.Layouts[ViewKey] = splitView; splitView = null; }
+        if (splitView != null) { StoreBrowserLayout(splitView); splitView = null; }
         prefs.SplitWorkspace = null; Save(); RenderContent();
     }
     void SaveSplitWorkspace()

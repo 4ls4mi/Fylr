@@ -99,7 +99,8 @@ sealed partial class FylrWindow
         CancellationTokenSource? reading;
         string sort, tileStyle;
         bool? sortDescending;
-        bool showHidden, autoLoad, loaded, disposed;
+        ExplorerFileVisibility visibility;
+        bool autoLoad, loaded, disposed, showExtensions;
         Point? dragStart;
         string[] dragPaths = [];
         int watcherDispatchQueued;
@@ -111,7 +112,8 @@ sealed partial class FylrWindow
             sort = window.prefs.Sort;
             sortDescending = window.prefs.SortDescending;
             tileStyle = window.prefs.TileStyle;
-            showHidden = window.prefs.Hidden;
+            visibility = window.CurrentFileVisibility;
+            showExtensions = window.prefs.ShowFileNameExtensions;
             autoLoad = window.prefs.AutoPreviewLists;
             Background = Brushes.Transparent;
             var head = new StackPanel { Margin = new Thickness(0, 0, 0, 6) };
@@ -200,11 +202,12 @@ sealed partial class FylrWindow
         {
             bool requestedAutoLoad = window.prefs.AutoPreviewLists;
             var listingChanged = sort != window.prefs.Sort || sortDescending != window.prefs.SortDescending ||
-                showHidden != window.prefs.Hidden || tileStyle != window.prefs.TileStyle;
+                visibility != window.CurrentFileVisibility || tileStyle != window.prefs.TileStyle || showExtensions != window.prefs.ShowFileNameExtensions;
             sort = window.prefs.Sort;
             sortDescending = window.prefs.SortDescending;
             tileStyle = window.prefs.TileStyle;
-            showHidden = window.prefs.Hidden;
+            visibility = window.CurrentFileVisibility;
+            showExtensions = window.prefs.ShowFileNameExtensions;
             if (autoLoad != requestedAutoLoad)
             {
                 autoLoad = requestedAutoLoad;
@@ -298,7 +301,7 @@ sealed partial class FylrWindow
             reading?.Cancel();
             var cancellation = reading = new CancellationTokenSource();
             summary.Text = "Loading contents…";
-            _ = ReadAsync(new ListingRequest(directory, sort, showHidden, null, sortDescending), cancellation);
+            _ = ReadAsync(new ListingRequest(directory, sort, visibility, null, sortDescending), cancellation);
         }
 
         async Task ReadAsync(ListingRequest request, CancellationTokenSource cancellation)
