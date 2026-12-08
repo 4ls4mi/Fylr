@@ -100,18 +100,24 @@ sealed partial class FylrWindow
         else RevealResult(path);
     }
 
-    async void AddInterruptedFileActions(ContextMenu menu, string folder)
+    async Task AddInterruptedFileActions(ContextMenu menu, string folder)
     {
+        var dispatcher = menu.Dispatcher;
         try
         {
-            var interrupted = await Task.Run(() => ProtectedFiles.GetInterruptedTransactions(folder));
-            if (!menu.IsOpen || interrupted.Count == 0 || !string.Equals(Location, folder, StringComparison.OrdinalIgnoreCase)) return;
-            var recover = MenuEntry("Recover interrupted password lock");
-            foreach (var item in interrupted)
-                recover.Items.Add(MenuAction(Path.GetFileName(item.Path), () => RecoverFileLock(item.Path), null, "\uE7A7"));
-            menu.Items.Add(recover);
+            var interrupted = await Task.Run(() => ProtectedFiles.GetInterruptedTransactions(folder)).ConfigureAwait(false);
+            if (interrupted.Count == 0 || dispatcher.HasShutdownStarted) return;
+            await dispatcher.InvokeAsync(() =>
+            {
+                if (!menu.IsOpen || !string.Equals(Location, folder, StringComparison.OrdinalIgnoreCase)) return;
+                var recover = MenuEntry("Recover interrupted password lock");
+                foreach (var item in interrupted)
+                    recover.Items.Add(MenuAction(Path.GetFileName(item.Path), () => RecoverFileLock(item.Path), null, "\uE7A7"));
+                menu.Items.Add(recover);
+            });
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { }
+        catch (OperationCanceledException) when (dispatcher.HasShutdownStarted) { }
     }
 
     void RecoverFileLock(string path)

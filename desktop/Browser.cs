@@ -699,7 +699,7 @@ sealed partial class FylrWindow
                 RefreshDrives();
                 RenderContent(keepCount: true);
             }, "F5", "\uE72C"));
-            AddInterruptedFileActions(menu, folder);
+            _ = AddInterruptedFileActions(menu, folder);
         };
         return menu;
     }
