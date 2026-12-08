@@ -218,10 +218,14 @@ sealed partial class FylrWindow
     void ApplyFont()
     {
         AppTypography.SetBaseSize(this, 13);
-        FontFamily = FollowsWindowsAppearance ? SystemFonts.MessageFontFamily : ResolveAppFont(prefs.Font);
+        FontFamily = FollowsWindowsAppearance ? WindowsUiFont : ResolveAppFont(prefs.Font);
         if (Application.Current is { } application) application.Resources["FylrAppFontFamily"] = FontFamily;
         if (fontSummary != null) fontSummary.Text = FontSummary();
     }
+
+    // Windows 11 draws File Explorer in Segoe UI Variable; older systems fall back to the message font (Segoe UI).
+    static FontFamily? windowsUiFont;
+    static FontFamily WindowsUiFont => windowsUiFont ??= FindInstalledFont("Segoe UI Variable Text") ?? SystemFonts.MessageFontFamily;
 
     string FontSummary() => prefs.Font == DefaultAppFont && SameFontName(AppFontName, RegularFont.Source)
         ? DefaultFontName + " unavailable · using " + RegularFont.Source : AppFontName;

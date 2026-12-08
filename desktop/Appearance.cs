@@ -227,7 +227,18 @@ sealed partial class FylrWindow
     Brush AppearanceBackgroundFill(bool blend, bool media = false)
     {
         if (FollowsWindowsAppearance)
-            return new SolidColorBrush(blend ? Color.FromArgb(40, WindowsAppearance.Background.R, WindowsAppearance.Background.G, WindowsAppearance.Background.B) : WindowsAppearance.Background);
+        {
+            // As in File Explorer, Mica shows behind the tab strip only; the folder area below stays a solid surface.
+            var solid = WindowsAppearance.Background;
+            if (!blend) return new SolidColorBrush(solid);
+            var clear = Color.FromArgb(0, solid.R, solid.G, solid.B);
+            var strip = new LinearGradientBrush { MappingMode = BrushMappingMode.Absolute, StartPoint = new Point(0, 0), EndPoint = new Point(0, 54) };
+            strip.GradientStops.Add(new GradientStop(clear, 0));
+            strip.GradientStops.Add(new GradientStop(clear, 53 / 54d));
+            strip.GradientStops.Add(new GradientStop(solid, 53 / 54d));
+            strip.GradientStops.Add(new GradientStop(solid, 1));
+            return strip;
+        }
         if (WindowMaterials.IsNew(prefs.Material) && !SystemParameters.HighContrast) return WindowMaterials.Surface(prefs.Material, blend);
         if (ModernDesign.Active) return new SolidColorBrush(ModernDesign.Base);
         if (RGBFill() is Color fill)
