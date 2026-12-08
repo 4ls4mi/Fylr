@@ -17,11 +17,10 @@ sealed partial class FylrWindow
     internal static bool IsAdapterFilter(string description) => new[] { "Npcap", "Packet Scheduler", "NDIS Light", "Lightweight Filter", "Light-Weight Filter", "WFP", "Loopback" }
         .Any(part => description.Contains(part, StringComparison.OrdinalIgnoreCase));
     static bool IsVirtualAdapter(NetworkInterface adapter) => adapter is NetworkConnectionInventory.Connection connection ? !connection.Physical
-        : new[] { "Hyper-V", "VirtualBox", "Virtual Ethernet", "VMware", "WireGuard", "TAP-Windows", "TUN Adapter", "VPN", "Wi-Fi Direct" }
-            .Any(part => adapter.Description.Contains(part,StringComparison.OrdinalIgnoreCase));
+        : NetworkConnectionInventory.LooksVirtual(adapter);
     static bool IsConnectedPhysicalAdapter(NetworkInterface adapter)
     {
-        if (adapter.OperationalStatus != OperationalStatus.Up || IsAdapterFilter(adapter.Description) || IsVirtualAdapter(adapter) ||
+        if (adapter.OperationalStatus != OperationalStatus.Up || NetworkConnectionInventory.IsFilterBinding(adapter.Name, adapter.Description) || IsVirtualAdapter(adapter) ||
             adapter.NetworkInterfaceType is not (NetworkInterfaceType.Ethernet or NetworkInterfaceType.Wireless80211 or NetworkInterfaceType.GigabitEthernet or NetworkInterfaceType.FastEthernetFx or NetworkInterfaceType.FastEthernetT)) return false;
         try { return adapter.GetIPProperties().UnicastAddresses.Any(address => !System.Net.IPAddress.IsLoopback(address.Address)); }
         catch (NetworkInformationException) { return false; }
@@ -107,7 +106,7 @@ sealed partial class FylrWindow
 
         var toolbar = new WrapPanel();
         const string allConnections = "All connections";
-        string[] scopes = [allConnections, "Connected", "Disconnected", "Connected physical adapters"];
+        string[] scopes = [allConnections, "Connected", "Disconnected"];
         var filter = new ComboBox
         {
             ItemsSource = scopes,
@@ -129,6 +128,15 @@ sealed partial class FylrWindow
         toolbar.Children.Add(searchHost);
         var refresh = Capsule("\uE72C", "Refresh adapters", () => { });
         toolbar.Children.Add(refresh);
+        // Physical adapters (Ethernet, Wi-Fi, Bluetooth) show by default; Hyper-V, WAN Miniport, VPN and similar software adapters are opt-in.
+        var showVirtual = new CheckBox
+        {
+            Content = "Show virtual adapters", IsChecked = prefs.NetworkShowVirtualAdapters,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 6, 2)
+        };
+        showVirtual.SetResourceReference(Control.ForegroundProperty, "FylrThemeText");
+        AutomationProperties.SetName(showVirtual, "Show virtual adapters");
+        toolbar.Children.Add(showVirtual);
         var commandBar = ControlPanelPresentation.Card(toolbar, new Thickness(7));
         commandBar.Margin = new Thickness(0, 0, 0, 8);
         page.Children.Add(commandBar);
@@ -423,10 +431,10 @@ sealed partial class FylrWindow
             cards.Clear();
             var query = searchBox.Text.Trim();
             var mode = filter.SelectedItem as string ?? allConnections;
-            var visible = all.Where(adapter =>
+            var includeVirtual = showVirtual.IsChecked == true;
+            var visible = all.Where(adapter => (includeVirtual || !IsVirtualAdapter(adapter)) &&
                 (mode == allConnections || mode == "Connected" && adapter.OperationalStatus == OperationalStatus.Up ||
-                 mode == "Disconnected" && adapter.OperationalStatus != OperationalStatus.Up ||
-                 mode == "Connected physical adapters" && IsConnectedPhysicalAdapter(adapter)) &&
+                 mode == "Disconnected" && adapter.OperationalStatus != OperationalStatus.Up) &&
                 (query.Length == 0 || adapter.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
                     adapter.Description.Contains(query, StringComparison.CurrentCultureIgnoreCase)))
                 .ToArray();
@@ -470,7 +478,9 @@ sealed partial class FylrWindow
                 cards.Add((adapter.Id, card));
                 cardPanel.Children.Add(card);
             }
-            countText.Text = $"{visible.Length} of {all.Length} adapters";
+            var hiddenVirtual = includeVirtual ? 0 : all.Count(IsVirtualAdapter);
+            countText.Text = (visible.Length == 1 ? "1 adapter" : $"{visible.Length} adapters") +
+                (hiddenVirtual > 0 ? $" · {hiddenVirtual} virtual hidden" : "");
             RenderDetails();
             UpdateCardVisuals();
         }
@@ -523,6 +533,9 @@ sealed partial class FylrWindow
             RenderCards();
         };
         filter.SelectionChanged += (_, _) => { prefs.NetworkAdapterFilter = filter.SelectedItem as string ?? allConnections; Save(); RenderCards(); };
+        void ShowVirtualChanged(object sender, RoutedEventArgs args) { prefs.NetworkShowVirtualAdapters = showVirtual.IsChecked == true; Save(); RenderCards(); }
+        showVirtual.Checked += ShowVirtualChanged;
+        showVirtual.Unchecked += ShowVirtualChanged;
         page.Loaded += (_, _) => RefreshAdapters();
         page.Unloaded += (_, _) => inventoryRequest++;
         refresh.Click += (_, _) => RefreshAdapters();

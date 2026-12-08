@@ -98,6 +98,7 @@ sealed class Preferences
     public string NavigationPanelMode { get; set; } = "Full";
     public bool WindowsSidebarExpanded { get; set; }
     public string NetworkAdapterFilter { get; set; } = "All connections";
+    public bool NetworkShowVirtualAdapters { get; set; }
     public string MediaPlayerId { get; set; } = "windows-media-player";
     public List<MediaPlayerChoice> CustomMediaPlayers { get; set; } = new();
     public bool ThumbnailSoundEnabled { get; set; }

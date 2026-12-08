@@ -10,18 +10,6 @@ internal static class ControlPanelIcons
 {
     const string MicrosoftPrefix = "Microsoft.";
     static readonly RectangleGeometry Tile = new(new Rect(.75, .75, 30.5, 30.5), 8, 8);
-    static readonly (string Fill, string Rim, string Main, string Detail)[] IconColors =
-    [
-        ("#322056", "#8B5DE6", "#CAAAFF", "#FAE6FF"),
-        ("#123947", "#258990", "#60E7DB", "#E0FFFD"),
-        ("#422445", "#BB5E96", "#FF9BCA", "#FFE3EF"),
-        ("#44302B", "#BA7250", "#FFB579", "#FFEFD3"),
-        ("#24355C", "#527ED8", "#90C8FF", "#DAEDFF"),
-        ("#263B2B", "#579D69", "#A0EAA9", "#E9FFE7"),
-        ("#432637", "#C15D73", "#FF97A8", "#FFDFE7"),
-        ("#433825", "#B5974D", "#F8D982", "#FFF8E0")
-    ];
-
     // Each symbol is drawn specifically for Fylr on the same 32-point canvas. The second path adds identifying details.
     static readonly Dictionary<string, (string Outline, string Detail)> Symbols = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -56,8 +44,8 @@ internal static class ControlPanelIcons
             "M 7,8 H 25 V 25 H 7 Z M 10,13 H 22 M 10,20 H 22",
             "M 14,11 V 15 M 19,18 V 22"),
         ["ActionCenter"] = (
-            "M 7,8 H 25 V 21 H 17 L 12,25 V 21 H 7 Z",
-            "M 11,14 L 14.5,17.5 L 21,11 M 20,18 H 22"),
+            "M 16,6 L 24,9 V 16 C 24,21 20,24 16,26 C 12,24 8,21 8,16 V 9 Z",
+            "M 12,16 L 15,19 L 20,13 M 16,9.5 V 10"),
         ["AdministrativeTools"] = (
             "M 9,21 L 17,13 A 5,5 0 0 1 23,7 L 20,10 L 22,12 L 25,9 A 5,5 0 0 1 19,15 L 11,24 A 2,2 0 0 1 8,22 Z",
             "M 7,8 L 10,10 L 11,9 L 9,6 Z M 10.5,9.5 L 14,13 M 19,18 L 24,23"),
@@ -114,7 +102,7 @@ internal static class ControlPanelIcons
             "M 9,14 H 10 M 13,14 H 14 M 17,14 H 18 M 21,14 H 22 M 9,18 H 10 M 13,18 H 19 M 22,18 H 23"),
         ["MobilityCenter"] = (
             "M 8,8 H 24 V 19 H 8 Z M 8,19 L 6,23 H 26 L 24,19",
-            "M 11,15 L 14,13 L 17,15 L 21,11 M 14,21 H 18"),
+            "M 11,11 H 19 V 16 H 11 Z M 19,12.5 H 20.5 V 14.5 H 19 M 12.5,13.5 H 15 M 14,21 H 18"),
         ["Mouse"] = (
             "M 10,13 A 6,6 0 0 1 22,13 V 20 A 6,6 0 0 1 10,20 Z M 10,15 H 22 M 16,8 V 15",
             "M 16,10 V 12 M 24,10 L 26,8 M 25,13 H 27"),
@@ -131,8 +119,8 @@ internal static class ControlPanelIcons
             "M 7,9 H 25 V 23 H 7 Z M 11,13 H 21 M 11,19 H 21",
             "M 16,11 V 15 M 13,17 L 11,19 L 13,21 M 19,17 L 21,19 L 19,21"),
         ["Fylr.MediaStreamingOptions"] = (
-            "M 7,8 H 25 V 22 H 7 Z M 11,25 H 21",
-            "M 14,12 L 20,15 L 14,18 Z"),
+            "M 14,8 A 8,8 0 1 0 14,24 A 8,8 0 1 0 14,8 Z",
+            "M 12,12.5 L 17,16 L 12,19.5 Z M 24.5,11.5 Q 27,16 24.5,20.5 M 27.5,9 Q 31,16 27.5,23"),
         ["Fylr.InternetOptions"] = (
             "M 16,6 A 10,10 0 1 0 16,26 A 10,10 0 1 0 16,6 M 7,16 H 25",
             "M 16,7 C 11,12 11,20 16,25 M 16,7 C 21,12 21,20 16,25"),
@@ -241,40 +229,130 @@ internal static class ControlPanelIcons
         return image;
     }
 
+    // Each applet has its own representative tone, like the side panel artwork. Highlights read this tone from the picture.
+    static readonly Dictionary<string, string> Tones = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["ControlPanel"] = "#7DAADD", ["Fylr.RecycleBin"] = "#DA9198",
+        ["ActionCenter"] = "#7CC79B", ["SecurityAndMaintenance"] = "#7CC79B", ["AdministrativeTools"] = "#A3B3C9",
+        ["AutoPlay"] = "#E895B8", ["BackupAndRestore"] = "#82B2EA", ["BitLockerDriveEncryption"] = "#E6B061",
+        ["ColorManagement"] = "#D49BE3", ["CredentialManager"] = "#D9B66A", ["DateAndTime"] = "#6FC3D8",
+        ["DefaultPrograms"] = "#8DCB80", ["DeviceManager"] = "#A79BE8", ["DevicesAndPrinters"] = "#86BDC0",
+        ["EaseOfAccessCenter"] = "#6FA6EC", ["FileHistory"] = "#62C1B4", ["FolderOptions"] = "#EBC263",
+        ["Fonts"] = "#E39C82", ["FontsAndTypography"] = "#E39C82", ["IndexingOptions"] = "#8DBEE7",
+        ["InternetOptions"] = "#76BD9D", ["Fylr.InternetOptions"] = "#76BD9D", ["Keyboard"] = "#A9B5CC",
+        ["MobilityCenter"] = "#7FB8E0", ["Mouse"] = "#C6A5FF", ["NetworkAndSharingCenter"] = "#9CA9E4",
+        ["Fylr.NetworkConnections"] = "#64C3E3", ["Fylr.AdvancedSharingSettings"] = "#B49BE0",
+        ["Fylr.MediaStreamingOptions"] = "#8F9BF0", ["Fylr.TaskManager"] = "#6EC4AD",
+        ["Fylr.WindowsDefenderFirewall"] = "#E5866F", ["WindowsDefenderFirewall"] = "#E5866F", ["WindowsFirewall"] = "#E5866F",
+        ["Fylr.PowerOptions"] = "#9BD36E", ["PowerOptions"] = "#9BD36E", ["NotificationAreaIcons"] = "#A9B7E8",
+        ["PenAndTouch"] = "#F0A97F", ["Personalization"] = "#E58FC3", ["PhoneAndModem"] = "#7DCFB6",
+        ["ProgramsAndFeatures"] = "#DDA36C", ["Fylr.WindowsFeatures"] = "#8AB0E8", ["Recovery"] = "#F0A35E",
+        ["RegionAndLanguage"] = "#E5C76B", ["RemoteAppAndDesktopConnections"] = "#73B4EF", ["Sound"] = "#F08C7A",
+        ["SpeechRecognition"] = "#E591A6", ["StorageSpaces"] = "#79BEB0", ["SyncCenter"] = "#6CCB9A",
+        ["System"] = "#72B9E8", ["TabletPCSettings"] = "#9FC2E0", ["Taskbar"] = "#8EA6E6", ["TextToSpeech"] = "#B6A2E8",
+        ["Troubleshooting"] = "#F0BE5C", ["UserAccounts"] = "#E6A57E", ["WindowsUpdate"] = "#5FB8E8", ["WorkFolders"] = "#D7B26E"
+    };
+    static readonly string[] FallbackTones = ["#E8B76E", "#97B6E9", "#B8A0DD", "#89BFAD", "#DF9F89", "#B5C88A", "#DCA9C8", "#7FC4D9"];
+    static readonly Dictionary<string, DrawingImage> Cache = new(StringComparer.OrdinalIgnoreCase);
+
     internal static ImageSource Create(string appletId) => CreateVariant(appletId, appletId);
 
     internal static ImageSource CreateVariant(string appletId, string paletteKey)
     {
-        var highContrast = SystemParameters.HighContrast;
-        uint hash = 2166136261u;
-        foreach (var character in paletteKey) hash = unchecked((hash ^ char.ToUpperInvariant(character)) * 16777619u);
-        var palette = IconColors[hash % (uint)IconColors.Length];
-        var fill = highContrast ? SystemColors.WindowBrush : ThemeColors.IconBrush("#342B49", palette.Fill);
-        var rim = highContrast ? SystemColors.WindowTextBrush : ThemeColors.IconBrush("#584872", palette.Rim);
-        var outline = highContrast ? SystemColors.WindowTextBrush : ThemeColors.IconBrush("#CDADFF", palette.Main);
-        var detail = highContrast ? SystemColors.WindowTextBrush : ThemeColors.IconBrush("#F0E9FB", palette.Detail);
-
-        var drawing = new DrawingGroup();
-        drawing.Children.Add(new GeometryDrawing(fill, Stroke(rim, 1), Tile));
         var artwork = appletId.StartsWith(MicrosoftPrefix, StringComparison.OrdinalIgnoreCase) ? appletId[MicrosoftPrefix.Length..] : appletId;
+        if (SystemParameters.HighContrast) return HighContrast(appletId, artwork);
+        var key = artwork + "|" + paletteKey;
+        if (Cache.TryGetValue(key, out var cached)) return cached;
+        var tone = ThemeColors.Parse(Tones.TryGetValue(artwork, out var known) ? known : FallbackTones[Hash(paletteKey) % (uint)FallbackTones.Length]);
+        var rim = new Pen(IconAccent.Brush(Tint(tone, Colors.Black, .52)), 3.3) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
+        var edge = Stroke(new LinearGradientBrush(Tint(tone, Colors.White, .38), tone, 90), 1.75);
+        var material = new LinearGradientBrush(Tint(tone, Colors.White, .30), Tint(tone, Colors.Black, .22), 90);
+        var drawing = new DrawingGroup();
+        using (var dc = drawing.Open())
+        {
+            dc.DrawRectangle(Brushes.Transparent, null, new Rect(3, 3, 26, 26));
+            if (Symbols.TryGetValue(artwork, out var symbol))
+            {
+                var outline = Geometry.Parse(symbol.Outline);
+                dc.DrawGeometry(null, rim, outline);
+                dc.DrawGeometry(material, edge, outline);
+                var detail = Geometry.Parse(symbol.Detail);
+                dc.DrawGeometry(null, Stroke(IconAccent.Brush(Tint(tone, Colors.Black, .45)), 2.7), detail);
+                dc.DrawGeometry(null, Stroke(IconAccent.Brush(Tint(tone, Colors.White, .82)), 1.45), detail);
+            }
+            else
+            {
+                var plate = new RectangleGeometry(new Rect(5, 5, 22, 22), 6, 6);
+                dc.DrawGeometry(material, new Pen(IconAccent.Brush(Tint(tone, Colors.Black, .52)), 1.1), plate);
+                var lettering = Lettering(appletId, IconAccent.Brush(Tint(tone, Colors.White, .86)), 10.5);
+                dc.DrawGeometry(lettering.Brush, new Pen(IconAccent.Brush(Tint(tone, Colors.Black, .45)), .6), lettering.Shape);
+            }
+        }
+        var image = new DrawingImage(drawing);
+        image.Freeze();
+        if (Cache.Count < 256) Cache[key] = image;
+        return image;
+    }
+
+    static readonly Dictionary<string, ImageSource?> WindowsIcons = new(StringComparer.OrdinalIgnoreCase);
+
+    // The icon Windows registers for the applet, used when Fylr follows the Windows appearance.
+    internal static ImageSource? WindowsIcon(string classId)
+    {
+        if (!Guid.TryParse(classId, out var guid)) return null;
+        var key = guid.ToString("B");
+        if (WindowsIcons.TryGetValue(key, out var known)) return known;
+        ImageSource? icon = null;
+        try
+        {
+            using var registration = Microsoft.Win32.Registry.ClassesRoot.OpenSubKey(@"CLSID\" + key + @"\DefaultIcon");
+            if (registration?.GetValue("") is string value && value.Length > 0)
+            {
+                var comma = value.LastIndexOf(',');
+                var file = Environment.ExpandEnvironmentVariables((comma > 0 ? value[..comma] : value).Trim().Trim('"'));
+                var index = comma > 0 && int.TryParse(value[(comma + 1)..].Trim(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var parsed) ? parsed : 0;
+                if (System.IO.Path.IsPathFullyQualified(file) && System.IO.File.Exists(file)) icon = Native.ExtractIcon(file, index);
+            }
+        }
+        catch (Exception error) when (error is System.Security.SecurityException or UnauthorizedAccessException or System.IO.IOException) { }
+        icon?.Freeze();
+        WindowsIcons[key] = icon;
+        return icon;
+    }
+
+    static ImageSource HighContrast(string appletId, string artwork)
+    {
+        var drawing = new DrawingGroup();
+        drawing.Children.Add(new GeometryDrawing(SystemColors.WindowBrush, Stroke(SystemColors.WindowTextBrush, 1), Tile));
         if (Symbols.TryGetValue(artwork, out var symbol))
         {
-            drawing.Children.Add(new GeometryDrawing(null, Stroke(outline, 1.7), Geometry.Parse(symbol.Outline)));
-            drawing.Children.Add(new GeometryDrawing(null, Stroke(detail, 1.55), Geometry.Parse(symbol.Detail)));
+            drawing.Children.Add(new GeometryDrawing(null, Stroke(SystemColors.WindowTextBrush, 1.7), Geometry.Parse(symbol.Outline)));
+            drawing.Children.Add(new GeometryDrawing(null, Stroke(SystemColors.WindowTextBrush, 1.55), Geometry.Parse(symbol.Detail)));
         }
         else
         {
-            var name = appletId[(appletId.LastIndexOf('.') + 1)..];
-            var initials = AppletInitials(name);
-            var lettering = new FormattedText(initials, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
-                new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal),
-                11, detail, 1);
-            drawing.Children.Add(new GeometryDrawing(detail, null,
-                lettering.BuildGeometry(new Point((32 - lettering.Width) / 2, (32 - lettering.Height) / 2))));
+            var lettering = Lettering(appletId, SystemColors.WindowTextBrush, 11);
+            drawing.Children.Add(new GeometryDrawing(lettering.Brush, null, lettering.Shape));
         }
-
         return new DrawingImage(drawing);
     }
+
+    static (Brush Brush, Geometry Shape) Lettering(string appletId, Brush brush, double size)
+    {
+        var name = appletId[(appletId.LastIndexOf('.') + 1)..];
+        var text = new FormattedText(AppletInitials(name), CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
+            new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal), size, brush, 1);
+        return (brush, text.BuildGeometry(new Point((32 - text.Width) / 2, (32 - text.Height) / 2)));
+    }
+
+    static uint Hash(string value)
+    {
+        uint hash = 2166136261u;
+        foreach (var character in value) hash = unchecked((hash ^ char.ToUpperInvariant(character)) * 16777619u);
+        return hash;
+    }
+
+    static Color Tint(Color tone, Color shade, double amount) => FylrWindow.Blend(tone, shade, amount, 255);
 
     static Pen Stroke(Brush brush, double width) => new(brush, width)
     {

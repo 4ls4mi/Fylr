@@ -139,7 +139,7 @@ sealed partial class FylrWindow
             windowsLocationContent.Content = new ControlPanelView((canonical, newWindow) => OpenControlPanelLocation(AppletLocation(canonical), newWindow),
                 path, prefs.ControlPanelView, mode => { prefs.ControlPanelView = mode; Save(); },
                 (category, newWindow) => OpenControlPanelLocation(WindowsLocationPrefix + category, newWindow),
-                (key, isCategory, size) => FindPresetIcon(ControlPanelArtKey(key, isCategory), false, size),
+                (key, isCategory, size) => FindPresetIcon(ControlPanelArtKey(key, isCategory), false, size) ?? (isCategory ? null : WindowsAppletIcon(key)),
                 (key, isCategory) => ChangeIcon(ControlPanelArtKey(key, isCategory)));
             return;
         }

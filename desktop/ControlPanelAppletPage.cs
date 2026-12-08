@@ -79,7 +79,11 @@ sealed partial class FylrWindow
     }
 
     ImageSource AppletArtwork(string canonical, int pixels) =>
-        FindPresetIcon(AppletLocation(canonical), false, pixels) ?? ControlPanelIcons.Create(canonical);
+        FindPresetIcon(AppletLocation(canonical), false, pixels) ?? WindowsAppletIcon(canonical) ?? ControlPanelIcons.Create(canonical);
+
+    // Following the Windows appearance keeps the icons Windows registers; otherwise applets use Fylr artwork.
+    ImageSource? WindowsAppletIcon(string canonical) => !FollowsWindowsAppearance || SystemParameters.HighContrast ? null :
+        ControlPanelIcons.WindowsIcon(canonical == "ControlPanel" ? "{21EC2020-3AEA-1069-A2DD-08002B30309D}" : ControlPanelView.FindApplet(canonical)?.ClassId ?? "");
 
     bool ConfirmWindowsChange(string artwork, string title, string subject, string explanation, string action, bool requiresElevation = true)
     {
