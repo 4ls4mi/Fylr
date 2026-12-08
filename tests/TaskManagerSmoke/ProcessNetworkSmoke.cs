@@ -59,6 +59,14 @@ static class ProcessNetworkSmoke
         var status = pageType.GetField("processNetworkStatus", Instance)!;
         pageType.GetField("hasNetworkAdministratorToken", Instance)!.SetValue(page, false);
         status.SetValue(page, Enum.Parse(status.FieldType, "Denied"));
+        var mayRequest = pageType.GetMethod("ShouldRequestNetworkApproval", Static)!;
+        bool Requests(bool automatic, bool attempted, bool active, bool admin, string sample) =>
+            mayRequest.Invoke(null, [automatic, attempted, active, admin, Enum.Parse(status.FieldType, sample)]) is true;
+        Check(prefs.GetType().GetProperty("TaskManagerAutoNetworkApproval")!.GetValue(prefs) is true &&
+            Requests(true, false, true, false, "Denied") && !Requests(false, false, true, false, "Denied") &&
+            !Requests(true, true, true, false, "Denied") && !Requests(true, false, false, false, "Denied") &&
+            !Requests(true, false, true, true, "Denied") && !Requests(true, false, true, false, "Ready"),
+            "an active Task Manager requests approval by default only after the normal sampler is denied");
         pageType.GetMethod("RefreshDashboardStatus", Instance)!.Invoke(page, null);
         var text = (TextBlock)pageType.GetField("dashboardStatus", Instance)!.GetValue(page)!;
         Check(text.Text.Contains("Windows approval is needed", StringComparison.Ordinal) &&

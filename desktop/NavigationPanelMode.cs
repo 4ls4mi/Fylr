@@ -12,7 +12,7 @@ sealed partial class FylrWindow
 
     Button BuildNavigationPanelDisplayButton()
     {
-        var button = SidebarButton(SidebarGlyph("\uE700", 16), () => { }, "Navigation panel display");
+        var button = SidebarButton(SidebarSymbol("\uE700", "@navigation-mode", 19), () => { }, "Navigation panel display");
         var options = Array.ConvertAll(NavigationPanelModes, mode => CheckedMenu(mode, prefs.NavigationPanelMode == mode, () => ChangeNavigationPanelMode(mode)));
         SetDropdown(button, options);
         button.ContextMenu!.Opened += (_, _) =>
@@ -29,7 +29,7 @@ sealed partial class FylrWindow
 
     Button BuildShowNavigationPanelButton()
     {
-        showNavigationPanel = SidebarButton(SidebarGlyph("\uE700", 16), () => ChangeNavigationPanelMode("Full"), "Show navigation panel");
+        showNavigationPanel = SidebarButton(SidebarSymbol("\uE700", "@navigation-mode", 19), () => ChangeNavigationPanelMode("Full"), "Show navigation panel");
         showNavigationPanel.Width = 34;
         showNavigationPanel.Padding = new Thickness(0);
         showNavigationPanel.Margin = new Thickness(0, 0, 4, 0);

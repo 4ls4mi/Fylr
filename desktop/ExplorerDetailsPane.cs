@@ -66,7 +66,7 @@ sealed partial class FylrWindow
         if (entry.Modified != DateTime.MinValue) AddDetail("Modified: " + entry.Modified.ToString("g", CultureInfo.CurrentCulture));
         if (Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(entry.Path)) is { } folder)
             AddDetail("Location: " + folder);
-        var properties = Capsule("\uE946", "Properties", () => ShellExecute(entry.Path, "properties"));
+        var properties = Capsule("\uE946", "Properties", () => ShowItemProperties(entry.Path));
         properties.Margin = new Thickness(0, 12, 0, 0);
         properties.HorizontalAlignment = HorizontalAlignment.Left;
         pane.Children.Add(properties);

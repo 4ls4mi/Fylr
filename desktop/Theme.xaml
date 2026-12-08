@@ -230,6 +230,7 @@
                             </MultiTrigger.Conditions>
                             <Setter TargetName="Face" Property="Background" Value="{DynamicResource FylrActionHoverFill}"/>
                             <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource FylrActionAccent}"/>
+                            <Setter TargetName="VividContent" Property="Effect" Value="{x:Null}"/>
                         </MultiTrigger>
                         <Trigger Property="fylr:NeonChrome.Selected" Value="True">
                             <Setter TargetName="Lamp" Property="State" Value="Rest"/>
@@ -237,6 +238,15 @@
                             <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource FylrItemSelectedEdge}"/>
                             <Setter TargetName="VividContent" Property="TextElement.Foreground" Value="{DynamicResource FylrPaletteActiveText}"/>
                         </Trigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="fylr:NeonChrome.Selected" Value="True"/>
+                                <Condition Property="fylr:ActionHighlight.HasAccent" Value="True"/>
+                                <Condition Property="fylr:ActionHighlight.HighContrast" Value="False"/>
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="Face" Property="Background" Value="{DynamicResource FylrActionPressedFill}"/>
+                            <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource FylrActionAccent}"/>
+                        </MultiTrigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
                             <Setter TargetName="Lamp" Property="State" Value="Rest"/>
                             <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource FylrThemeWindowFocus}"/>
@@ -268,6 +278,7 @@
         </Setter>
     </Style>
     <Style x:Key="FylrFrameButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="Cursor" Value="{x:Null}"/>
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="BorderBrush" Value="Transparent"/>
         <Style.Triggers>
@@ -294,6 +305,7 @@
         <Setter Property="IsHitTestVisible" Value="False"/>
     </Style>
     <Style x:Key="FylrSidebarTreeItem" TargetType="TreeViewItem" BasedOn="{StaticResource FylrPickerTreeItem}">
+        <Setter Property="fylr:ActionHighlight.HighContrast" Value="{DynamicResource {x:Static SystemParameters.HighContrastKey}}"/>
         <Style.Resources>
             <Style x:Key="FylrTreeHeaderSurface" TargetType="Border" BasedOn="{StaticResource FylrHighlightSurface}">
                 <Setter Property="Background" Value="Transparent"/>
@@ -306,6 +318,25 @@
                     <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource TemplatedParent}}" Value="True">
                         <Setter Property="Background" Value="{DynamicResource FylrSidebarSelectionBacking}"/>
                         <Setter Property="BorderBrush" Value="{DynamicResource FylrSidebarSelected}"/>
+                    </DataTrigger>
+                    <MultiDataTrigger>
+                        <MultiDataTrigger.Conditions>
+                            <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True"/>
+                            <Condition Binding="{Binding Path=(fylr:ActionHighlight.HasAccent), RelativeSource={RelativeSource TemplatedParent}}" Value="True"/>
+                            <Condition Binding="{Binding Path=(fylr:ActionHighlight.HighContrast), RelativeSource={RelativeSource TemplatedParent}}" Value="False"/>
+                        </MultiDataTrigger.Conditions>
+                        <Setter Property="BorderBrush" Value="{DynamicResource FylrActionAccent}"/>
+                    </MultiDataTrigger>
+                    <MultiDataTrigger>
+                        <MultiDataTrigger.Conditions>
+                            <Condition Binding="{Binding IsSelected, RelativeSource={RelativeSource TemplatedParent}}" Value="True"/>
+                            <Condition Binding="{Binding Path=(fylr:ActionHighlight.HasAccent), RelativeSource={RelativeSource TemplatedParent}}" Value="True"/>
+                            <Condition Binding="{Binding Path=(fylr:ActionHighlight.HighContrast), RelativeSource={RelativeSource TemplatedParent}}" Value="False"/>
+                        </MultiDataTrigger.Conditions>
+                        <Setter Property="BorderBrush" Value="{DynamicResource FylrActionAccent}"/>
+                    </MultiDataTrigger>
+                    <DataTrigger Binding="{Binding IsKeyboardFocused, RelativeSource={RelativeSource TemplatedParent}}" Value="True">
+                        <Setter Property="BorderBrush" Value="{DynamicResource FylrThemeSidebarDividerFocus}"/>
                     </DataTrigger>
                 </Style.Triggers>
             </Style>
@@ -320,6 +351,23 @@
                         <Setter Property="Visibility" Value="Visible"/>
                         <Setter Property="Background" Value="{DynamicResource FylrSidebarSelected}"/>
                     </DataTrigger>
+                    <MultiDataTrigger>
+                        <MultiDataTrigger.Conditions>
+                            <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Grid}}" Value="True"/>
+                            <Condition Binding="{Binding Path=(fylr:ActionHighlight.HasAccent), RelativeSource={RelativeSource TemplatedParent}}" Value="True"/>
+                            <Condition Binding="{Binding Path=(fylr:ActionHighlight.HighContrast), RelativeSource={RelativeSource TemplatedParent}}" Value="False"/>
+                        </MultiDataTrigger.Conditions>
+                        <Setter Property="Background" Value="{DynamicResource FylrActionAccent}"/>
+                    </MultiDataTrigger>
+                    <MultiDataTrigger>
+                        <MultiDataTrigger.Conditions>
+                            <Condition Binding="{Binding IsSelected, RelativeSource={RelativeSource TemplatedParent}}" Value="True"/>
+                            <Condition Binding="{Binding Path=(fylr:ActionHighlight.HasAccent), RelativeSource={RelativeSource TemplatedParent}}" Value="True"/>
+                            <Condition Binding="{Binding Path=(fylr:ActionHighlight.HighContrast), RelativeSource={RelativeSource TemplatedParent}}" Value="False"/>
+                        </MultiDataTrigger.Conditions>
+                        <Setter Property="Background" Value="{DynamicResource FylrActionAccent}"/>
+                        <Setter Property="Opacity" Value=".40"/>
+                    </MultiDataTrigger>
                 </Style.Triggers>
             </Style>
         </Style.Resources>
@@ -358,6 +406,34 @@
                             <Setter TargetName="SidebarWash" Property="Background" Value="{DynamicResource FylrSidebarSelected}"/>
                             <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource FylrSidebarSelected}"/>
                         </Trigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsMouseOver" Value="True"/>
+                                <Condition Property="fylr:ActionHighlight.HasAccent" Value="True"/>
+                                <Condition Property="fylr:ActionHighlight.HighContrast" Value="False"/>
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="SidebarWash" Property="Background" Value="{DynamicResource FylrActionAccent}"/>
+                            <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource FylrActionAccent}"/>
+                        </MultiTrigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="fylr:NeonChrome.Selected" Value="True"/>
+                                <Condition Property="fylr:ActionHighlight.HasAccent" Value="True"/>
+                                <Condition Property="fylr:ActionHighlight.HighContrast" Value="False"/>
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="SidebarWash" Property="Opacity" Value=".40"/>
+                            <Setter TargetName="SidebarWash" Property="Background" Value="{DynamicResource FylrActionAccent}"/>
+                            <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource FylrActionAccent}"/>
+                        </MultiTrigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsPressed" Value="True"/>
+                                <Condition Property="fylr:ActionHighlight.HasAccent" Value="True"/>
+                                <Condition Property="fylr:ActionHighlight.HighContrast" Value="False"/>
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="SidebarWash" Property="Background" Value="{DynamicResource FylrActionAccent}"/>
+                            <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource FylrActionAccent}"/>
+                        </MultiTrigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
                             <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource FylrThemeSidebarDividerFocus}"/>
                         </Trigger>

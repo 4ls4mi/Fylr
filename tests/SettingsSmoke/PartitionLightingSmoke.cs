@@ -23,6 +23,7 @@ internal static class PartitionLightingSmoke
             Source = new Uri("pack://application:,,,/Fylr.Desktop;component/Theme.xaml")
         });
         var finishPixels = new HashSet<string>(StringComparer.Ordinal);
+        var trackLayouts = new HashSet<(double Height, Thickness Inset)>();
         foreach (var preset in PartitionStyles.Choices)
         {
             var rail = FylrWindow.CreateDriveCapacityRail(100, 26, 5, true, preset.Id, Brushes.Black, highContrast: false);
@@ -36,8 +37,32 @@ internal static class PartitionLightingSmoke
                 rail.RowDefinitions[0].Height.Value <= 7 && falloff.GradientStops[0].Color.A == 0,
                 preset.Label + " confines reflected light to the used edge");
             finishPixels.Add(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Render(rail))));
+            var housing = Housing(rail);
+            var usedWidth = finish.ActualWidth;
+            Check(rail.RowDefinitions[1].ActualHeight > 0 && Math.Abs(usedWidth - housing.ActualWidth * .74) <= 1,
+                preset.Label + " keeps the measured used proportion after insetting the track");
+            trackLayouts.Add((rail.RowDefinitions[1].ActualHeight, rail.Margin));
         }
         Check(finishPixels.Count == PartitionStyles.Choices.Count, "all partition presets render distinct horizontal finishes");
+        Check(trackLayouts.Count == PartitionStyles.Choices.Count, "all preset meters differ in height or track placement within the tile");
+
+        var twin = Arranged(PartitionStyles.TwinRail);
+        var twinTrack = Housing(twin);
+        Check(twinTrack.Clip.FillContains(new Point(13, twinTrack.ActualHeight * .2)) &&
+            !twinTrack.Clip.FillContains(new Point(13, twinTrack.ActualHeight * .53)) &&
+            twinTrack.Clip.FillContains(new Point(13, twinTrack.ActualHeight * .8)),
+            "Twin Rail uses two physical horizontal rails separated by a gap");
+        var segments = Housing(Arranged(PartitionStyles.Pulse));
+        Check(segments.Clip.FillContains(new Point(6, 3)) && !segments.Clip.FillContains(new Point(10, 3)) &&
+            segments.Clip.FillContains(new Point(15, 3)), "Pulse has separated blocks in both the track and fill");
+        var halo = Housing(Arranged(PartitionStyles.Halo));
+        Check(!halo.Clip.FillContains(new Point(0.2, 0.2)) && halo.Clip.FillContains(new Point(8, 2)),
+            "Halo cuts the track into a rounded pill");
+        var recess = Arranged(PartitionStyles.Afterglow);
+        Check(Fill(recess).Clip.Bounds.Height < Housing(recess).Clip.Bounds.Height,
+            "Afterglow recesses the filled portion vertically inside the housing");
+        var empty = Arranged(PartitionStyles.TwinRail, free: 100);
+        Check(Housing(empty).Clip != null && empty.Children.Count == 1, "empty partitions keep their rail shape without a fill");
 
         Color BaseColor(long free, string style) =>
             ((LinearGradientBrush)Fill(FylrWindow.CreateDriveCapacityRail(100, free, 5, true, style, Brushes.Black, false)).Background)
@@ -93,9 +118,16 @@ internal static class PartitionLightingSmoke
             var gallery = (DependencyObject)options.Invoke(window, null)!;
             return AutomationProperties.GetName(Descendants(gallery).OfType<RadioButton>().Single(button => button.IsChecked == true));
         }
+        Grid Arranged(string id, long free = 26)
+        {
+            var rail = FylrWindow.CreateDriveCapacityRail(100, free, 5, true, id, Brushes.Black, highContrast: false);
+            Render(rail);
+            return rail;
+        }
     }
 
     static Border Fill(Grid rail) => rail.Children.OfType<Border>().Single(border => Grid.GetColumnSpan(border) == 1);
+    static Border Housing(Grid rail) => rail.Children.OfType<Border>().Single(border => Grid.GetColumnSpan(border) == 2);
 
     static void VerifyCards(Application app, FylrWindow window)
     {
@@ -173,7 +205,7 @@ internal static class PartitionLightingSmoke
             "Windows default and high contrast keep a plain drive-card surface");
     }
 
-    static byte[] Render(Grid rail) => Render(rail, new Size(160, rail.Height));
+    static byte[] Render(Grid rail) => Render(rail, new Size(160, rail.Height + rail.Margin.Top + rail.Margin.Bottom));
 
     static byte[] Render(FrameworkElement element, Size size)
     {

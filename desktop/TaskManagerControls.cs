@@ -155,6 +155,7 @@ internal sealed class TmTable
         public TextBlock? Subtitle;
         public Image? Icon;
         public string? IconPath;
+        public Brush? IconEdge, IconHover, IconSelection;
         public TmRow Row = new();
         public bool Hovered;
     }
@@ -904,8 +905,19 @@ internal sealed class TmTable
             var path = row.IconPath;
             view.IconPath = path;
             view.Icon.Source = null;
+            view.IconEdge = view.IconHover = view.IconSelection = null;
             view.Icon.Visibility = path == null ? Visibility.Collapsed : Visibility.Visible;
-            if (path != null) TaskIcons.Get(path, source => { if (string.Equals(view.IconPath, path, StringComparison.OrdinalIgnoreCase)) view.Icon.Source = source; });
+            if (path != null) TaskIcons.Get(path, source =>
+            {
+                if (!string.Equals(view.IconPath, path, StringComparison.OrdinalIgnoreCase)) return;
+                view.Icon.Source = source;
+                if (source == null || SystemParameters.HighContrast || WindowsAppearance.Active) return;
+                var color = IconAccent.ForImage(source, Color.FromRgb(142, 179, 224));
+                view.IconEdge = IconAccent.Brush(color);
+                view.IconHover = IconAccent.Fill(color, selected: false);
+                view.IconSelection = IconAccent.Fill(color, selected: true);
+                if (view.Hovered || selection.Contains(view.Row.Key)) Paint(view);
+            });
         }
         Paint(view);
     }
@@ -940,8 +952,16 @@ internal sealed class TmTable
         var isSelected = selection.Contains(view.Row.Key);
         if (isSelected || view.Hovered)
         {
-            view.Frame.SetResourceReference(Border.BackgroundProperty, isSelected ? "FylrItemSelected" : "FylrItemHover");
-            view.Frame.SetResourceReference(Border.BorderBrushProperty, isSelected ? "FylrItemSelectedEdge" : "FylrItemHoverEdge");
+            if (!SystemParameters.HighContrast && !WindowsAppearance.Active && view.IconEdge != null)
+            {
+                view.Frame.Background = isSelected ? view.IconSelection : view.IconHover;
+                view.Frame.BorderBrush = view.IconEdge;
+            }
+            else
+            {
+                view.Frame.SetResourceReference(Border.BackgroundProperty, isSelected ? "FylrItemSelected" : "FylrItemHover");
+                view.Frame.SetResourceReference(Border.BorderBrushProperty, isSelected ? "FylrItemSelectedEdge" : "FylrItemHoverEdge");
+            }
         }
         else
         {

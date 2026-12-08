@@ -103,6 +103,20 @@ static class Program
                 "The compact drive identity lost its drive letter.");
             shortcuts[1].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(Equals(browsed, shortcuts[1].Tag), "A compact shortcut did not browse its exact path.");
+            var updateLocation = (Action<string?>)body.GetType().GetProperty("SelectLocation", F)!.GetValue(body)!;
+            updateLocation((string)shortcuts[1].Tag);
+            if (!SystemParameters.HighContrast)
+            {
+                var selected = shortcuts[1];
+                selected.ApplyTemplate();
+                var accent = (SolidColorBrush)selected.Resources["FylrActionAccent"];
+                var selectedWash = (Border)selected.Template.FindName("SidebarWash", selected);
+                Check(((StackPanel)selected.Content).Children.OfType<Image>().Single().Source is DrawingImage &&
+                    selectedWash.Visibility == Visibility.Visible && ((SolidColorBrush)selectedWash.Background).Color == accent.Color &&
+                    selectedWash.Opacity == .40, "The picker selected shortcut did not use its own detailed artwork color.");
+            }
+            updateLocation(null);
+            Check(Equals(browsed, shortcuts[1].Tag), "Refreshing the picker's selected path started a second navigation.");
 
             ChooseMode("Hidden");
             Check((string)mode.GetValue(preferences)! == "Hidden" && body.ColumnDefinitions[0].Width.Value == 0 &&
@@ -112,6 +126,18 @@ static class Program
             Check((string)mode.GetValue(preferences)! == "Full" && body.ColumnDefinitions[0].Width.Value == saved &&
                 full.Visibility == Visibility.Visible && treeRoot.IsExpanded,
                 "Restoring navigation lost its prior width or expanded tree.");
+            if (!SystemParameters.HighContrast)
+            {
+                treeRoot.ApplyTemplate();
+                var header = (Grid)treeRoot.Template.FindName("Header", treeRoot);
+                var treeWash = (Border)header.Children[0];
+                var treeOutline = (Border)header.Children[1];
+                var treeAccent = (SolidColorBrush)treeRoot.Resources["FylrActionAccent"];
+                Check(treeRoot.IsSelected && treeWash.Visibility == Visibility.Visible &&
+                    ((SolidColorBrush)treeWash.Background).Color == treeAccent.Color &&
+                    ((SolidColorBrush)treeOutline.BorderBrush).Color == treeAccent.Color && treeWash.Opacity == .40,
+                    "The full picker folder tree did not highlight the current location using its artwork color.");
+            }
 
             var next = (Grid)Call(window, "BuildPickerNavigationPanel", host, new Border(),
                 new Action<string?>(_ => { }), cancellation.Token)!;

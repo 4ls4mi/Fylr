@@ -49,7 +49,6 @@ sealed partial class FylrWindow
     void AttachWindowDockingHandle(Panel handle)
     {
         handle.Background = Brushes.Transparent;
-        handle.Cursor = Cursors.SizeAll;
         handle.ToolTip = WindowDockHelp;
         AutomationProperties.SetHelpText(handle, WindowDockHelp);
         WindowChrome.SetIsHitTestVisibleInChrome(handle, true);

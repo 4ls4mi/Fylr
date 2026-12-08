@@ -25,7 +25,7 @@ sealed partial class FylrWindow
         (ControlPanelRoot, "Control Panel", ControlPanelGlyph),
         ("shell:RecycleBinFolder", "Recycle Bin", "\uE74D"),
         ("shell:PrintersFolder", "Printers", "\uE749"),
-        ("shell:NetworkPlacesFolder", "Windows Network", "\uE968"),
+        ("shell:NetworkPlacesFolder", "Windows Network", "\uE774"),
         ("shell:Libraries", "Windows Libraries", "\uE8F1")
     ];
     readonly ContentControl windowsLocationContent = new()

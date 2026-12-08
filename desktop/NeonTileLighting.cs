@@ -14,9 +14,10 @@ sealed partial class FylrWindow
         readonly string style;
         readonly bool folder;
         bool nativeLogo;
+        Color? logoAccent;
         int level;
         static readonly Dictionary<(string Style, bool Folder, int Level), DrawingGroup> Cache = new();
-        static readonly Dictionary<(string Style, bool Label), DropShadowEffect> Shadows = new();
+        static readonly Dictionary<(string Style, bool Label, Color Tone), DropShadowEffect> Shadows = new();
 
         internal NeonTileLighting(string style, bool folder)
         {
@@ -32,24 +33,27 @@ sealed partial class FylrWindow
             InvalidateVisual();
         }
 
-        internal void UseLogo()
+        internal void UseLogo(Color? tone = null)
         {
             nativeLogo = true;
+            logoAccent = tone;
             InvalidateVisual();
         }
 
         internal DropShadowEffect? HoverShadow(bool label)
         {
             if (level == 0 || (!label && !nativeLogo) || SystemParameters.HighContrast) return null;
-            if (Shadows.TryGetValue((style, label), out var existing)) return existing;
+            var tone = logoAccent ?? LightColors(style).A;
+            if (Shadows.TryGetValue((style, label, tone), out var existing)) return existing;
             var shadow = new DropShadowEffect
             {
-                Color = LightColors(style).A, ShadowDepth = 0,
-                BlurRadius = label ? 2 : TileStyles.IsAfterglowVariant(style) ? 15 : 10, Opacity = label ? .40 : .92,
+                Color = tone, ShadowDepth = 0,
+                BlurRadius = label ? 2 : TileStyles.IsAfterglowVariant(style) ? 15 : 10, Opacity = label ? .40 : .74,
                 RenderingBias = RenderingBias.Performance
             };
             shadow.Freeze();
-            return Shadows[(style, label)] = shadow;
+            if (Shadows.Count > 192) Shadows.Clear();
+            return Shadows[(style, label, tone)] = shadow;
         }
 
         protected override void OnRender(DrawingContext dc)

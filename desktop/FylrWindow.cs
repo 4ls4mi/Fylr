@@ -148,6 +148,7 @@ sealed class Preferences
     public HashSet<string> TaskManagerEfficiencyRules { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public bool TaskManagerTopmost { get; set; }
     public bool TaskManagerVirtualAdapters { get; set; }
+    public bool TaskManagerAutoNetworkApproval { get; set; } = true;
     public bool TaskManagerFullAccount { get; set; }
     public bool AutomaticUpdates { get; set; }
     public UpdateNotificationMode UpdateNotifications { get; set; }
@@ -288,6 +289,8 @@ sealed partial class FylrWindow : Window
     {
         if (args.Length > 0 && args[0] == ElevatedProcessNetwork.Argument)
             return ElevatedProcessNetwork.RunHelper(args).GetAwaiter().GetResult();
+        if (args is ["--property-share-update", var shareRequest])
+            return PropertyShareUpdate.RunWorker(shareRequest);
         // Never run from the install folder. A process's working directory keeps that folder in use, which stops
         // Windows from renaming it during an update, and every program Fylr starts would inherit it.
         try { Environment.CurrentDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile); }
@@ -619,12 +622,14 @@ sealed partial class FylrWindow : Window
     static Button ButtonFor(object child, Action action, string? tooltip = null)
     {
         var result = new Button { Content = child, ToolTip = tooltip };
+        var artwork = child is StackPanel { Children.Count: > 0 } row ? row.Children[0] : child;
         if (tooltip != null)
         {
             AutomationProperties.SetName(result, tooltip);
             if (MenuActionAppearance(tooltip).Tone is { } tone) ActionHighlight.Apply(result, BrushOf(tone));
         }
-        var artwork = child is StackPanel { Children.Count: > 0 } row ? row.Children[0] : child;
+        if (artwork is Image imageAccent && (imageAccent is NavigationArtwork.ArtworkImage || !WindowsAppearance.Active))
+            ApplyArtworkAccent(result, imageAccent);
         if (artwork is Image || artwork is TextBlock icon && icon.FontFamily == IconFont) NeonChrome.SetSigned(result, true);
         if (artwork is Image image) VividMotion.DecorateIcon(result, image);
         else if (artwork is TextBlock glyph && glyph.FontFamily == IconFont) VividMotion.DecorateIcon(result, glyph);
@@ -632,20 +637,22 @@ sealed partial class FylrWindow : Window
         return result;
     }
     static Button IconButton(string glyph, string label, Action action, Brush? color = null) =>
-        ButtonFor(NavigationGlyph(glyph, color), action, label);
+        ButtonFor(NavigationGlyph(glyph, color ?? ActionIconColor(label)), action, label);
+
+    static Brush? ActionIconColor(string label) => MenuActionAppearance(label).Tone is { } tone ? BrushOf(tone) : null;
 
     static FrameworkElement NavigationGlyph(string glyph, Brush? color)
     {
-        if (ModernDesign.Active && glyph is not ("\uE921" or "\uE922" or "\uE923" or "\uE8BB"))
-            return ModernDesign.Symbol(glyph, 19);
+        if (glyph is not ("\uE921" or "\uE922" or "\uE923" or "\uE8BB"))
+            return NavigationArtwork.ThemeCommand(glyph, 19, color);
         var mark = Glyph(glyph, 15, color);
         if (color == null) mark.SetResourceReference(TextBlock.ForegroundProperty, "FylrButtonGlyph");
         return mark;
     }
-    static FrameworkElement Inline(string icon, string label, Brush? color = null, double size = 13)
+    static FrameworkElement Inline(string icon, string label, Brush? color = null, double size = 13, Brush? iconColor = null)
     {
         var panel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        panel.Children.Add(NavigationGlyph(icon, color == Ink ? null : color));
+        panel.Children.Add(NavigationGlyph(icon, iconColor ?? (color == Ink ? null : color)));
         var text = Text(label, size, color);
         if (color == null || color == Ink) text.SetResourceReference(TextBlock.ForegroundProperty, "FylrPaletteLabel");
         text.Margin = new Thickness(9, 0, 0, 0);
@@ -743,7 +750,7 @@ sealed partial class FylrWindow : Window
         topRight.Children.Add(fileCommands);
         previewPaneButton = IconButton("\uE95F", "Show preview pane (Alt+P)", () => ActiveSplitBrowser.ToggleExplorerPane(details: false));
         topRight.Children.Add(previewPaneButton);
-        topRight.Children.Add(ButtonFor(UtilityNavigationGlyph(SettingsGlyph, "FylrSettingsIcon"), OpenSettings, "Settings"));
+        topRight.Children.Add(IconButton(SettingsGlyph, "Settings", OpenSettings));
         topRight.Children.Add(BuildMainMenuButton());
         toolCommands = topRight;
         toolsGrid = tools;
@@ -1006,11 +1013,13 @@ sealed partial class FylrWindow : Window
             var tab = tabs[i];
             var body = Horizontal();
             var action = ButtonFor("", () => SwitchTab(index));
+            action.Cursor = null;
             SetTabCaption(action, tab, index == currentTab);
             if (index == currentTab) currentTabButton = action;
             action.HorizontalContentAlignment = HorizontalAlignment.Left;
             action.Padding = Box(10, 3);
             var remove = IconButton("\uE711", "Close tab", () => CloseTab(index));
+            remove.Cursor = null;
             remove.Width = 25;
             remove.MinWidth = 25;
             remove.Height = 29;
@@ -1039,7 +1048,9 @@ sealed partial class FylrWindow : Window
         tabHost.HorizontalAlignment = HorizontalAlignment.Left;
         tabHost.VerticalAlignment = VerticalAlignment.Center;
         tabHost.Margin = new Thickness(12, 0, 8, 0);
-        Put(tabHost, IconButton("\uE710", "New tab (Ctrl+T)", () => NewTab(PreferredExplorerLanding), Violet), Dock.Right);
+        var newTab = IconButton("\uE710", "New tab (Ctrl+T)", () => NewTab(PreferredExplorerLanding), Violet);
+        newTab.Cursor = null;
+        Put(tabHost, newTab, Dock.Right);
         Put(tabHost, tabScroll);
         WindowChrome.SetIsHitTestVisibleInChrome(tabHost, true);
         var dragHandle = Horizontal();
@@ -1077,18 +1088,26 @@ sealed partial class FylrWindow : Window
         else
         {
             var glyph = IconFor(tab.Location);
-            label = Inline(glyph, LabelFor(tab.Location), brush);
-            if (label is StackPanel row && UtilityIconResource(tab.Location) is { } resource)
+            var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var mark = SidebarSymbol(glyph, tab.Location, 18);
+            if (mark is TextBlock && UtilityIconResource(tab.Location) is { } resource)
             {
-                row.Children.RemoveAt(0);
-                row.Children.Insert(0, UtilityNavigationGlyph(glyph, resource));
+                mark = UtilityNavigationGlyph(glyph, resource);
             }
+            row.Children.Add(mark);
+            var title = Text(LabelFor(tab.Location), 13, brush);
+            title.Margin = new Thickness(8, 0, 0, 0);
+            row.Children.Add(title);
+            label = row;
         }
         if (selected && prefs.BoldActiveTab && label is StackPanel stack && stack.Children[^1] is TextBlock text)
             text.FontWeight = FontWeights.SemiBold;
         button.Content = label;
         if (label is StackPanel { Children.Count: > 0 } caption && caption.Children[0] is FrameworkElement graphic)
+        {
             VividMotion.DecorateIcon(button, graphic);
+            if (!FollowsWindowsAppearance) ApplyArtworkAccent(button, graphic);
+        }
         var tooltip = tab.Location.StartsWith('@') ? LabelFor(tab.Location) : tab.Location;
         button.ToolTip = tooltip;
         System.Windows.Automation.AutomationProperties.SetName(button, tooltip);
@@ -1116,6 +1135,8 @@ sealed partial class FylrWindow : Window
             mark.Foreground = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : FollowsWindowsAppearance ? Ink : BrushOf(accentHex);
             mark.Effect = null;
         }
+        if (!closing && !FollowsWindowsAppearance && !SystemParameters.HighContrast)
+            ActionHighlight.Apply(button, BrushOf(accentHex));
         if (closing && !SystemParameters.HighContrast)
         {
             button.Resources["FylrThemeButtonHover"] = BrushOf(FollowsWindowsAppearance ? "#C42B39" : "#58303B");
@@ -1167,11 +1188,12 @@ sealed partial class FylrWindow : Window
         {
             var workspaceLabel = SidebarLabel("Save workspace");
             var workspaceContent = Horizontal();
-            var workspaceGlyph = SidebarGlyph("\uE710");
+            var workspaceGlyph = SidebarSymbol("\uE710", "@work:save");
             workspaceGlyph.Margin = new Thickness(0, 0, 9, 0);
             Put(workspaceContent, workspaceGlyph);
             Put(workspaceContent, workspaceLabel);
             var saveWorkspace = SidebarButton(workspaceContent, SaveWorkspace, "Save workspace");
+            ApplyArtworkAccent(saveWorkspace, workspaceGlyph);
             saveWorkspace.HorizontalContentAlignment = HorizontalAlignment.Left;
             saveWorkspace.Padding = Box(10, 7);
             sidebar.Children.Add(saveWorkspace);
@@ -1212,9 +1234,8 @@ sealed partial class FylrWindow : Window
         button.Padding = Box(7, 4);
         button.MinHeight = 32;
         button.Margin = new Thickness(0, 0, 0, 2);
-        var mark = !FollowsWindowsAppearance && prefs.Icons.ContainsKey(destination)
-            ? IconVisual(destination, icon, 18, (Brush)FindResource("FylrNavigationGlyph"))
-            : SidebarSymbol(icon, destination);
+        var mark = SidebarSymbol(icon, destination);
+        ApplyArtworkAccent(button, mark);
         mark.Effect = null;
         TextBlock? identity = null;
         if (prefs.NavigationPanelMode == "Icons only")

@@ -399,8 +399,9 @@ internal static class Program
     {
         var tabHost = (DockPanel)Field(window, "tabHost");
         var dragHandle = (DockPanel)chrome.Children[^1];
+        var chromeOutsideTabs = chrome.Children.OfType<FrameworkElement>().Where(child => child != tabHost);
         Check(chrome.Children.Count == 3 && ReferenceEquals(chrome.Children[1], tabHost) &&
-            DockPanel.GetDock(tabHost) == Dock.Left && !Descendants<Image>(chrome).Any() &&
+            DockPanel.GetDock(tabHost) == Dock.Left && !chromeOutsideTabs.SelectMany(Descendants<Image>).Any() &&
             window.Icon != null && window.Title.Contains("Fylr", StringComparison.Ordinal),
             "The tab strip should start at the left without a duplicated app icon, while retaining the native window identity.");
         Check(AutomationProperties.GetAutomationId(dragHandle) == "FylrWindowDragHandle" && dragHandle.ActualWidth > 20 &&
@@ -565,10 +566,34 @@ internal static class Program
         var driveLetters = DriveInfo.GetDrives().Select(drive => drive.Name[..2]).ToHashSet(StringComparer.OrdinalIgnoreCase);
         Check(driveLetters.IsSubsetOf(Descendants<TextBlock>(sidebar).Select(label => label.Text)),
             "Compact drive buttons expose all mounted drive letters.");
-        var settings = Descendants<TextBlock>(Find<Button>(sidebar, "Settings")).Single(mark => mark.Text == "\uE713");
-        var controlPanel = Descendants<TextBlock>(Find<Button>(sidebar, "Control Panel")).Single(mark => mark.Text == "\uE9E9");
-        Check(SystemParameters.HighContrast || ((SolidColorBrush)settings.Foreground).Color !=
-            ((SolidColorBrush)controlPanel.Foreground).Color, "Settings and Control Panel have independent icons and colors.");
+        if (!SystemParameters.HighContrast)
+        {
+            var settings = Find<Button>(sidebar, "Settings");
+            var controlPanel = Find<Button>(sidebar, "Control Panel");
+            var icons = new[] { settings, controlPanel }.Select(button => Descendants<Image>(button).Single()).ToArray();
+            Check(icons.All(icon => icon.Source is DrawingImage { Drawing: DrawingGroup { Children.Count: > 3 } }) &&
+                !ReferenceEquals(icons[0].Source, icons[1].Source) && Tone(settings) != Tone(controlPanel),
+                "Settings and Control Panel have independently drawn, multitone icons and colors.");
+            foreach (var button in new[] { settings, controlPanel, Find<Button>(sidebar, "Project Alpha"), Find<Button>(sidebar, "Project Beta") })
+            {
+                Check(Fylr.ActionHighlight.GetHasAccent(button), "A sidebar item is missing its artwork accent.");
+                button.ApplyTemplate();
+                var wash = (Border)button.Template.FindName("SidebarWash", button);
+                var outline = (Border)button.Template.FindName("Row", button);
+                var accent = Tone(button);
+                InteractionHighlightSmoke.SetReadOnlyState(button, typeof(UIElement), "IsMouseOver", true);
+                Check(wash.Visibility == Visibility.Visible && ((SolidColorBrush)wash.Background).Color == accent &&
+                    ((SolidColorBrush)outline.BorderBrush).Color == accent && wash.Opacity == .27,
+                    "A sidebar item did not highlight using its icon color on hover.");
+                Fylr.NeonChrome.SetSelected(button, true);
+                Check(((SolidColorBrush)wash.Background).Color == accent && wash.Opacity == .40,
+                    "A selected sidebar item lost its icon color or stronger fill.");
+                Fylr.NeonChrome.SetSelected(button, false);
+                InteractionHighlightSmoke.SetReadOnlyState(button, typeof(UIElement), "IsMouseOver", false);
+            }
+            static Color Tone(Button button) => ((SolidColorBrush)button.Resources["FylrActionAccent"]).Color;
+            Console.WriteLine("PASS: detailed sidebar artwork carries its exact color through hover and selection.");
+        }
         var target = Browser.GetMethod("SidebarWheelTarget", methods)!;
         double Move(double offset, int lines, int delta) => (double)target.Invoke(null, [offset, 600d, 150d, lines, delta])!;
         Check(Move(Move(0, 3, -30), 3, -30) == 24 && Move(550, -1, -120) == 600 && Move(0, 3, 120) == 0,

@@ -14,7 +14,7 @@ sealed partial class FylrWindow
     TreeView BuildPickerFolderTree(bool thisPc, Action<string?> browse, CancellationToken cancellation)
     {
         var tree = new TreeView { Background = Clear, Foreground = Ink, BorderThickness = new Thickness(0), Padding = new Thickness(0) };
-        tree.ItemContainerStyle = (Style)FindResource("FylrPickerTreeItem");
+        tree.ItemContainerStyle = (Style)FindResource("FylrSidebarTreeItem");
         AutomationProperties.SetAutomationId(tree, thisPc ? "FylrPickerThisPcTree" : "FylrPickerDriveTree");
         if (thisPc) tree.Items.Add(Node(null, "This PC", "\uEDA2"));
         else foreach (var drive in DriveInfo.GetDrives()) tree.Items.Add(Node(drive.Name, DriveLabel(drive.Name), "\uEDA2"));
@@ -29,13 +29,14 @@ sealed partial class FylrWindow
         TreeViewItem Node(string? path, string label, string icon, bool hidden = false)
         {
             var header = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0,5,0,5) };
-            var symbol = FollowsWindowsAppearance && path != null ? WindowsItemGraphic(path, 14, folder: true, defer: false) : Glyph(icon, 14, Muted);
+            var symbol = SidebarSymbol(icon, path ?? ThisPc, 18);
             FadeHiddenArtwork(symbol, hidden);
             symbol.Margin = new Thickness(0, 0, 5, 0);
             header.Children.Add(symbol);
             header.Children.Add(Text(label, 11.5, hidden ? HiddenItemForeground : Ink));
-            var item = new TreeViewItem { Header = header, Tag = path, ToolTip = path ?? "Browse all drives" };
-            item.Style = (Style)FindResource("FylrPickerTreeItem");
+            var item = new TreeViewItem { Header = header, Tag = path ?? ThisPc, ToolTip = path ?? "Browse all drives" };
+            item.Style = tree.ItemContainerStyle;
+            ApplyArtworkAccent(item, symbol);
             AutomationProperties.SetName(item,label);
             if (hidden) AutomationProperties.SetItemStatus(item, "Hidden");
             item.Items.Add(new TreeViewItem { Header = "Loading…", IsEnabled = false });
@@ -63,7 +64,7 @@ sealed partial class FylrWindow
                         shown = Math.Min(shown + 200, children.Length);
                         if (shown < children.Length)
                         {
-                            var more = new TreeViewItem { Header = Text("Show more folders…",11,Muted), Style = (Style)FindResource("FylrPickerTreeItem") };
+                            var more = new TreeViewItem { Header = Text("Show more folders…",11,Muted), Style = tree.ItemContainerStyle };
                             more.Selected += (_, args) => { args.Handled = true; item.Items.Remove(more); More(); };
                             item.Items.Add(more);
                         }

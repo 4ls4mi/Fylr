@@ -8,6 +8,8 @@ using System.Threading;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 static partial class Program
 {
@@ -84,8 +86,8 @@ static partial class Program
                 var apply = controls.OfType<Button>().Single(control => AutomationProperties.GetName(control) == "Apply changes");
                 Check(controls.OfType<TextBox>().Any(field => field.IsReadOnly && field.Text == folder.FullName) &&
                     controls.OfType<Button>().Any(button => AutomationProperties.GetName(button) == "Copy path") &&
-                    controls.OfType<Button>().Any(button => AutomationProperties.GetName(button) == "Windows properties"),
-                    "the Fylr dialog exposes selectable location, copy, and an explicit Windows fallback");
+                    !HasWindowsAction(dialog),
+                    "General includes a selectable location and keeps its controls inside Fylr");
                 Check(hidden.IsChecked == true && readOnly.IsChecked == false && !apply.IsEnabled, "attribute controls reflect the saved file flags");
                 readOnly.IsChecked = true;
                 Check(apply.IsEnabled, "editing an attribute enables Apply");
@@ -104,11 +106,23 @@ static partial class Program
                 SynchronizationContext.SetSynchronizationContext(null);
                 try { pages.SelectedItem = securityPage; }
                 finally { SynchronizationContext.SetSynchronizationContext(sync); }
-                Until(() => Walk(securityPage).OfType<TextBlock>().Any(text => text.Text == "Owner"), "security owner was not loaded");
-                Check(Walk(securityPage).OfType<TextBlock>().Any(text => text.Text.StartsWith("Allow · ", StringComparison.Ordinal)) &&
-                    HasWindowsAction(securityPage, "Security"), "Security shows real read-only access entries and a native permissions action");
-                Check(HasWindowsAction(Page(pages, "Previous versions"), "PreviousVersions"),
-                    "Previous versions opens the Windows-owned history page");
+                Until(() => Walk(securityPage).OfType<TextBlock>().Any(text => text.Text.StartsWith("Owner: ", StringComparison.Ordinal)),
+                    "security owner was not loaded");
+                Check(Walk(securityPage).OfType<ListBox>().Any(list => AutomationProperties.GetName(list) == "Permission entries" &&
+                    list.Items.Cast<object>().Any(rule => rule.ToString()!.Contains("Allow · ", StringComparison.Ordinal))) &&
+                    HasButton(securityPage, "Change owner") && HasButton(securityPage, "Add permission") &&
+                    HasButton(securityPage, "Check my access") && !HasWindowsAction(securityPage),
+                    "Security shows real access rules and provides in-app owner and permission editors");
+                var history = Page(pages, "Previous versions");
+                Check(HasButton(history, "Refresh versions") && HasButton(history, "Restore a copy…") && !HasWindowsAction(history),
+                    "Previous versions can list and restore copy data in Fylr");
+                pages.SelectedItem = history;
+                Until(() => Walk(history).OfType<Button>().Any(button => AutomationProperties.GetName(button) == "Refresh versions" &&
+                    button.IsEnabled), "the configured snapshot provider did not finish responding");
+                Check(Walk(history).OfType<TextBlock>().Any(text =>
+                    text.Text.Contains("snapshots", StringComparison.OrdinalIgnoreCase) ||
+                    text.Text == "Choose the version to open or save as a copy."),
+                    "Previous versions reports the real availability of snapshots inside Fylr");
             }
             finally { dialog.Close(); }
 
@@ -122,39 +136,44 @@ static partial class Program
                     "the same Properties interface calculates folder size asynchronously");
                 var pages = PropertiesTabs(folderDialog);
                 Check(Headers(pages).SequenceEqual(["General", "Sharing", "Security", "Details", "Previous versions", "Customize"]) &&
-                    HasWindowsAction(Page(pages, "Sharing"), "Sharing"), "folders have a Sharing tab tied to the Windows settings for that path");
+                    HasButton(Page(pages, "Sharing"), "Share folder") && HasButton(Page(pages, "Sharing"), "Stop sharing"),
+                    "folders have in-app SMB management actions under Sharing");
                 var customize = Page(pages, "Customize");
-                Check(HasWindowsAction(customize, "Customize") &&
-                    Walk(customize).OfType<Button>().Any(button => AutomationProperties.GetName(button) == "Change icon in Fylr") &&
+                Check(HasButton(customize, "Save folder view") && HasButton(customize, "Restore default icon") &&
+                    HasButton(customize, "Change icon in Fylr") &&
                     pages.Items.OfType<TabItem>().All(tab => tab.Focusable &&
                         !string.IsNullOrEmpty(AutomationProperties.GetAutomationId(tab))),
-                    "folder customization exposes Fylr and Windows actions under keyboard-focusable named tabs");
+                    "Customize edits saved folder layouts and icons inside Fylr");
             }
             finally { folderDialog.Close(); }
 
-            VerifySpecialPage(shortcut, "Shortcut", "Shortcut", page =>
-                Check(Walk(page).OfType<TextBox>().Any(field => field.IsReadOnly && field.Text == "--sample \"with spaces\""),
-                    "the Shortcut tab exposes selectable stored launch details"));
+            VerifySpecialPage(shortcut, "Shortcut", page =>
+            {
+                var arguments = ById<TextBox>(page, "FylrShortcutArguments");
+                Until(() => arguments.IsEnabled && !arguments.IsReadOnly && arguments.Text == "--sample \"with spaces\"", "shortcut arguments did not load");
+                var applyShortcut = ById<Button>(page, "FylrShortcutApply");
+                arguments.Text = "--changed";
+                Check(applyShortcut.IsEnabled, "editing real Shortcut arguments enables in-app Apply");
+                applyShortcut.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Until(() =>
+                {
+                    var current = type.GetProperty("Shortcut")!.GetValue(read.Invoke(null, [shortcut]));
+                    return current?.GetType().GetProperty("Arguments")!.GetValue(current) is "--changed";
+                }, "shortcut argument change did not persist");
+                Check(true, "applying writes changed arguments to the original shortcut");
+            });
             File.Copy(Path.Combine(Environment.SystemDirectory, "whoami.exe"), executable);
-            VerifySpecialPage(executable, "Compatibility", "Compatibility", page =>
-                Check(HasWindowsAction(page, "Compatibility"), "executable compatibility controls stay in Windows"));
-            VerifySpecialPage(Path.GetPathRoot(Environment.SystemDirectory)!, "Tools", "Tools", page =>
-                Check(Walk(page).OfType<TextBlock>().Any(text => text.Text == "Drive maintenance"),
-                    "Windows volumes offer a Tools tab with maintenance and volume details"));
+            VerifySpecialPage(executable, "Compatibility", page =>
+                Check(ById<ComboBox>(page, "FylrCompatibilityMode").Items.Count > 2 &&
+                    ById<CheckBox>(page, "FylrCompatibilityRUNASADMIN") != null,
+                    "Compatibility offers operating system and run-as-administrator settings in Fylr"));
+            VerifySpecialPage(Path.GetPathRoot(Environment.SystemDirectory)!, "Tools", page =>
+                Check(HasButton(page, "Check for errors") && HasButton(page, "Analyze") && HasButton(page, "Optimize"),
+                    "Tools supplies drive maintenance controls and dedicated results in Fylr"));
+            VerifyItemPermissionBackend(folder.FullName);
+            VerifyImageMetadata(browser, Path.Combine(folder.FullName, "Artwork.jpg"));
 
-            var native = Browser.GetMethod("TryWindowsPropertyPage", BindingFlags.Static | BindingFlags.NonPublic)!;
-            var requests = new List<(uint Type, string Path, string? Page)>();
-            Func<uint, string, string?, bool> request = (kind, path, page) => { requests.Add((kind, path, page)); return page == null; };
-            Check((bool)native.Invoke(null, [file, "Security", request])! &&
-                requests.SequenceEqual([(2u, file, "Security"), (2u, file, (string?)null)]),
-                "a missing optional Windows page falls back to the same item's standard properties");
-            requests.Clear();
-            var root = Path.GetPathRoot(Environment.SystemDirectory)!;
-            Check((bool)native.Invoke(null, [root, "Tools", request])! &&
-                requests.SequenceEqual([(4u, root[..2], "Tools"), (4u, root[..2], (string?)null)]),
-                "the Windows drive action requests Tools using the volume form of the native API");
-
-            void VerifySpecialPage(string path, string title, string id, Action<TabItem> verify)
+            void VerifySpecialPage(string path, string title, Action<TabItem> verify)
             {
                 var special = (Window)Call(browser, "BuildItemPropertiesWindow", path, null, null)!;
                 try
@@ -163,13 +182,42 @@ static partial class Program
                     var pages = PropertiesTabs(special);
                     Until(() => Headers(pages).Contains(title), title + " tab did not render");
                     var page = Page(pages, title);
-                    Check(HasWindowsAction(page, id), title + " has an explicit native action");
+                    Check(!HasWindowsAction(page), title + " has no legacy Windows Properties action");
                     verify(page);
                 }
                 finally { special.Close(); }
             }
         }
         finally { folder.Delete(recursive: true); }
+    }
+
+    static void VerifyImageMetadata(Window browser, string path)
+    {
+        var pixels = BitmapSource.Create(8, 8, 96, 96, PixelFormats.Bgr24, null, new byte[8 * 8 * 3], 8 * 3);
+        var encoder = new JpegBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(pixels, null, new BitmapMetadata("jpg") { Title = "Original JPEG title" }, null));
+        using (var output = File.Create(path)) encoder.Save(output);
+        var dialog = (Window)Call(browser, "BuildItemPropertiesWindow", path, null, null)!;
+        try
+        {
+            dialog.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+            var tabs = PropertiesTabs(dialog);
+            Until(() => Headers(tabs).Contains("Details"), "JPEG properties did not finish loading");
+            var page = Page(tabs, "Details");
+            tabs.SelectedItem = page;
+            TextBox? title = null;
+            Until(() => (title = Walk(page).OfType<TextBox>().FirstOrDefault(field => AutomationProperties.GetName(field) == "Title"))
+                ?.Text == "Original JPEG title", "Embedded JPEG title did not load");
+            Check(!title!.IsReadOnly, "the JPEG title is editable through its Windows property handler in Fylr");
+            title.Text = "Fylr metadata edit";
+            ById<Button>(page, "FylrFileMetadataApply").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Until(() => Walk(page).OfType<TextBlock>().Any(field => field.Text == "Metadata saved."), "JPEG metadata change did not finish");
+            var frame = BitmapDecoder.Create(new MemoryStream(File.ReadAllBytes(path)), BitmapCreateOptions.PreservePixelFormat,
+                BitmapCacheOption.OnLoad).Frames[0];
+            Check((frame.Metadata as BitmapMetadata)?.Title == "Fylr metadata edit",
+                "editing Details writes the JPEG's embedded title and keeps the file readable");
+        }
+        finally { dialog.Close(); }
     }
 
     static TabControl PropertiesTabs(Window dialog) => Walk(dialog).OfType<TabControl>()
@@ -179,8 +227,15 @@ static partial class Program
 
     static string[] Headers(TabControl tabs) => tabs.Items.OfType<TabItem>().Select(tab => tab.Header.ToString()!).ToArray();
 
-    static bool HasWindowsAction(DependencyObject page, string id) => Walk(page).OfType<Button>()
-        .Any(button => AutomationProperties.GetAutomationId(button) == "FylrWindowsProperties" + id);
+    static bool HasWindowsAction(DependencyObject page) => Walk(page).OfType<Button>()
+        .Any(button => AutomationProperties.GetAutomationId(button).StartsWith("FylrWindowsProperties", StringComparison.Ordinal) ||
+            AutomationProperties.GetName(button).StartsWith("Open Windows ", StringComparison.Ordinal));
+
+    static bool HasButton(DependencyObject page, string name) => Walk(page).OfType<Button>()
+        .Any(button => AutomationProperties.GetName(button) == name);
+
+    static T ById<T>(DependencyObject page, string id) where T : DependencyObject =>
+        Walk(page).OfType<T>().Single(control => AutomationProperties.GetAutomationId(control) == id);
 
     static IEnumerable<DependencyObject> Walk(DependencyObject root)
     {

@@ -71,8 +71,8 @@ sealed partial class FylrWindow
             Put(readout, Glyph("\uEDA2", 13, Muted), Dock.Left);
             Put(preview, readout);
             var mount = CreateDriveCardFrame(preview, id, highContrast);
-            mount.Width = 96;
-            mount.Height = 36;
+            mount.Width = 108;
+            mount.Height = 39;
             var sample = new StackPanel { Orientation = Orientation.Horizontal };
             sample.Children.Add(mount);
             var label = Text(title, 13, Ink, FontWeights.SemiBold);

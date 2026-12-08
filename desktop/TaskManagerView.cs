@@ -62,6 +62,7 @@ sealed partial class FylrWindow
         ProcessNetworkStatus processNetworkStatus;
         Button? enableNetworkRatesButton;
         bool? hasNetworkAdministratorToken;
+        bool automaticNetworkApprovalAttempted;
         readonly Dictionary<string, List<double>> history = new();
         readonly HashSet<string> expandedApps = new();
         readonly HashSet<string> collapsedGroups = new();
@@ -281,7 +282,7 @@ sealed partial class FylrWindow
                 elevatedProcessNetwork = null;
                 processNetworkStatus = ProcessNetworkStatus.Waiting;
             }
-            if (loaded && !paused && !w.visualTest && tab == "Processes")
+            if (loaded && !paused && !w.visualTest)
             {
                 if (processNetworkCapture == null && elevatedProcessNetwork == null)
                 {
@@ -306,9 +307,23 @@ sealed partial class FylrWindow
                 ? Visibility.Visible : Visibility.Collapsed;
         }
 
+        static bool ShouldRequestNetworkApproval(bool automatically, bool attempted, bool active, bool hasAdmin,
+            ProcessNetworkStatus status) => automatically && !attempted && active && !hasAdmin && status == ProcessNetworkStatus.Denied;
+
+        void StartNetworkRatesByDefault()
+        {
+            if (w.visualTest || !loaded || paused || !w.IsActive || processNetworkCapture == null ||
+                processNetworkStatus != ProcessNetworkStatus.Denied) return;
+            var administrator = hasNetworkAdministratorToken ??= ElevatedProcessNetwork.HasAdministratorToken();
+            if (ShouldRequestNetworkApproval(w.prefs.TaskManagerAutoNetworkApproval,
+                automaticNetworkApprovalAttempted, w.IsActive, administrator, processNetworkStatus))
+                EnableNetworkRates();
+        }
+
         void EnableNetworkRates()
         {
-            if (!loaded || paused || w.visualTest || tab != "Processes") return;
+            if (!loaded || paused || w.visualTest) return;
+            automaticNetworkApprovalAttempted = true;
             elevatedProcessNetwork?.Dispose();
             elevatedProcessNetwork = new ElevatedProcessNetwork();
             if (processNetworkCapture is { } direct)
@@ -346,7 +361,7 @@ sealed partial class FylrWindow
             // The first sample only lists the processes so the table appears at once; a full sample follows right away.
             var quick = sys == null;
             var processNetwork = processNetworkCapture;
-            var elevatedNetwork = tab == "Processes" ? elevatedProcessNetwork : null;
+            var elevatedNetwork = elevatedProcessNetwork;
             _ = Task.Run(() =>
             {
                 try
@@ -365,8 +380,16 @@ sealed partial class FylrWindow
                 if (!loaded || task.IsFaulted || task.Result.Item1 == null) return;
                 var (list, system, diskList, netList, gpuList, connectionList, networkStatus) = task.Result;
                 procs = list; sys = system; disks = diskList; nets = netList; gpus = gpuList; conns = connectionList;
-                if (tab == "Processes" && ReferenceEquals(elevatedNetwork, elevatedProcessNetwork) && ReferenceEquals(processNetwork, processNetworkCapture))
+                if (ReferenceEquals(elevatedNetwork, elevatedProcessNetwork) && ReferenceEquals(processNetwork, processNetworkCapture))
+                {
                     processNetworkStatus = networkStatus;
+                    if (networkStatus == ProcessNetworkStatus.Denied && elevatedNetwork?.ApprovalWasCanceled == true &&
+                        w.prefs.TaskManagerAutoNetworkApproval)
+                    {
+                        w.prefs.TaskManagerAutoNetworkApproval = false;
+                        w.Save();
+                    }
+                }
                 else
                     foreach (var process in procs) (process.DownloadBytesPerSecond, process.UploadBytesPerSecond) = (null, null);
                 connectionCount = connectionList.Where(item => item.Protocol.StartsWith("TCP") && item.State is "Established" or "SYN sent" or "Close wait").GroupBy(item => item.Pid).ToDictionary(group => group.Key, group => group.Count());
@@ -376,6 +399,7 @@ sealed partial class FylrWindow
                 Record();
                 if (!quick) RecordResourceHistory();
                 Refresh();
+                StartNetworkRatesByDefault();
                 if (quick) Tick();
             }, DispatcherPriority.Background), TaskScheduler.Default);
         }
@@ -760,7 +784,7 @@ sealed partial class FylrWindow
             menu.Items.Add(MenuAction("Open file location", () => OpenFileLocation(lead), null, ""));
             menu.Items.Add(MenuAction("Search online", () => SearchOnline(lead), null, ""));
             menu.Items.Add(MenuAction("Copy path", () => { if (lead.Path != null) { try { Clipboard.SetText(lead.Path); w.Notify("Path copied."); } catch (ExternalException) { } } }, null, ""));
-            menu.Items.Add(MenuAction("Properties", () => { if (lead.Path != null) w.ShellExecute(lead.Path, "properties"); }, null, ""));
+            menu.Items.Add(MenuAction("Properties", () => { if (lead.Path != null) w.ShowItemProperties(lead.Path); }, null, ""));
             return menu;
         }
 

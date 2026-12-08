@@ -339,7 +339,13 @@ sealed partial class FylrWindow
             var header = new DockPanel();
             var tools = new StackPanel { Orientation = Orientation.Horizontal };
             DockPanel.SetDock(tools, Dock.Right);
-            Button Small(string glyph, string tip, Action click) { var button = ButtonFor(Glyph(glyph, 12, Ink), click, tip); button.Padding = new Thickness(7, 4, 7, 4); button.Margin = new Thickness(4, 0, 0, 0); return button; }
+            Button Small(string glyph, string tip, Action click)
+            {
+                var button = ButtonFor(NavigationArtwork.ThemeCommand(glyph, 14, ActionIconColor(tip)), click, tip);
+                button.Padding = new Thickness(7, 4, 7, 4);
+                button.Margin = new Thickness(4, 0, 0, 0);
+                return button;
+            }
             tools.Children.Add(Small("", "Move up", () => { var at = rules.IndexOf(rule); if (at > 0) { rules.RemoveAt(at); rules.Insert(at - 1, rule); RebuildRules(); } }));
             tools.Children.Add(Small("", "Move down", () => { var at = rules.IndexOf(rule); if (at < rules.Count - 1) { rules.RemoveAt(at); rules.Insert(at + 1, rule); RebuildRules(); } }));
             tools.Children.Add(Small("", "Remove this rule", () => { rules.Remove(rule); RebuildRules(); }));

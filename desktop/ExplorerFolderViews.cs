@@ -8,7 +8,7 @@ using System.Windows.Controls;
 namespace Fylr;
 
 sealed record ExplorerViewProfile(string Layout, string Sort, bool? SortDescending, string Group);
-sealed record RememberedExplorerView(string Path, ExplorerViewProfile Profile);
+sealed record RememberedExplorerView(string Path, ExplorerViewProfile Profile, bool IncludeSubfolders = false);
 
 sealed partial class FylrWindow
 {
@@ -51,12 +51,20 @@ sealed partial class FylrWindow
         }
     }
 
-    ExplorerViewProfile? LookupExplorerView(string key) => (prefs.ExplorerFolderViews ?? []).Take(RememberedExplorerViewLimit)
+    RememberedExplorerView? SavedExplorerView(string key) => (prefs.ExplorerFolderViews ?? []).Take(RememberedExplorerViewLimit)
         .FirstOrDefault(entry => entry != null && ValidExplorerView(entry.Profile) &&
-            string.Equals(entry.Path, key, StringComparison.OrdinalIgnoreCase))?.Profile;
+            string.Equals(entry.Path, key, StringComparison.OrdinalIgnoreCase));
 
-    void StoreExplorerView(string key, ExplorerViewProfile profile) => prefs.ExplorerFolderViews = [
-        new(key, profile), .. (prefs.ExplorerFolderViews ?? []).Where(entry => entry != null &&
+    ExplorerViewProfile? LookupExplorerView(string key) => SavedExplorerView(key)?.Profile ??
+        (prefs.ExplorerFolderViews ?? []).Take(RememberedExplorerViewLimit)
+            .Where(entry => entry is { IncludeSubfolders: true, Path: { Length: > 0 } parent } && ValidExplorerView(entry.Profile) &&
+                key.StartsWith(Path.EndsInDirectorySeparator(parent) ? parent : parent + Path.DirectorySeparatorChar,
+                    StringComparison.OrdinalIgnoreCase))
+            .MaxBy(entry => entry.Path.Length)?.Profile;
+
+    void StoreExplorerView(string key, ExplorerViewProfile profile, bool? includeSubfolders = null) => prefs.ExplorerFolderViews = [
+        new(key, profile, includeSubfolders ?? SavedExplorerView(key)?.IncludeSubfolders ?? false),
+        .. (prefs.ExplorerFolderViews ?? []).Where(entry => entry != null &&
             !string.Equals(entry.Path, key, StringComparison.OrdinalIgnoreCase)).Take(RememberedExplorerViewLimit - 1)
     ];
 
@@ -102,7 +110,7 @@ sealed partial class FylrWindow
             RenderContent(keepCount: true);
             (splitOwner ?? this).SaveSplitWorkspace();
         });
-        reset.IsEnabled = LookupExplorerView(key) != null || splitView != null;
+        reset.IsEnabled = SavedExplorerView(key) != null || splitView != null;
         yield return reset;
     }
 

@@ -258,7 +258,10 @@ sealed partial class FylrWindow
             if (host.Children.Count > 1) host.Children.RemoveAt(1);
             if (entry.Folder && !stock) ShowFolderCover(host, style, picture, Stretch.Uniform);
             else graphic.Source = picture;
-        }, allowStockFallback: !themeConsistentSmallView, allowSystemArtwork: !themeConsistentSmallView, allowThumbnails: thumbnails);
+            if (!SystemParameters.HighContrast)
+                IconAccent.Set(host, IconAccent.ForImage(picture, IconAccent.ForVisual(graphic, Colors.Silver)));
+        }, allowStockFallback: !themeConsistentSmallView, allowSystemArtwork: !themeConsistentSmallView ||
+            HasExtension(entry.Path, ".exe") || HasExtension(entry.Path, ".lnk"), allowThumbnails: thumbnails);
         return host;
     }
 
@@ -282,6 +285,8 @@ sealed partial class FylrWindow
                 (thumbnails && pixels >= 48 ? Native.Thumbnail(path, pixels) : null) ??
                 Native.SystemIcon(path, pixels) ?? (folder ? Native.StockFolderIcon() : null)));
             image.Source = picture;
+            if (picture != null && !SystemParameters.HighContrast)
+                IconAccent.Set(image, IconAccent.ForImage(picture, Color.FromRgb(137, 187, 232)));
         }
     }
 
@@ -426,10 +431,16 @@ sealed partial class FylrWindow
         };
         ResolveArtwork(entry, frame, false, (source, _) =>
         {
+            Color? tone = null;
+            if (!SystemParameters.HighContrast)
+            {
+                tone = IconAccent.ForImage(source, IconAccent.ForVisual(picture, Colors.Silver));
+                IconAccent.Set(art, tone.Value);
+            }
             if (entry.Folder) { ShowFolderCover(art, style, source, Stretch.Fill); return; }
             // Keep the embedded logo's alpha silhouette and natural proportions inside the icon square.
             if (extension != null) art.Children.Remove(extension);
-            lighting.UseLogo();
+            lighting.UseLogo(tone);
             picture.Source = source;
             frame.RefreshLight();
             picture.Stretch = Stretch.Uniform;

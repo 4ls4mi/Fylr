@@ -24,6 +24,7 @@ internal sealed class ElevatedProcessNetwork : IDisposable
     readonly CancellationTokenSource stop = new();
     readonly Task reader;
     bool disposed;
+    volatile bool approvalWasCanceled;
     Frame latest = new(ProcessNetworkStatus.Waiting, [], 0);
 
     sealed record Frame(ProcessNetworkStatus Status, Dictionary<int, ProcessNetworkRate> Rates, long Received);
@@ -33,6 +34,8 @@ internal sealed class ElevatedProcessNetwork : IDisposable
         var token = stop.Token;
         reader = Task.Run(() => Collect(token), token);
     }
+
+    internal bool ApprovalWasCanceled => approvalWasCanceled;
 
     internal static bool HasAdministratorToken()
     {
@@ -105,6 +108,7 @@ internal sealed class ElevatedProcessNetwork : IDisposable
             InvalidOperationException or ArgumentException or OperationCanceledException or System.Security.SecurityException)
         {
             if (token.IsCancellationRequested) return;
+            approvalWasCanceled = error is Win32Exception { NativeErrorCode: ApprovalCanceled };
             var status = error is Win32Exception { NativeErrorCode: ApprovalCanceled or 5 }
                 ? ProcessNetworkStatus.Denied : ProcessNetworkStatus.Unavailable;
             Volatile.Write(ref latest, new Frame(status, [], 0));

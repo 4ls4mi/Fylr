@@ -4,6 +4,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Security;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using Microsoft.Win32;
@@ -832,19 +833,135 @@ namespace Fylr
 
         internal sealed class ShortcutProperties
         {
-            internal string Target, Arguments, WorkingDirectory, Description;
+            internal string Target = "", Arguments = "", WorkingDirectory = "", Description = "", IconPath = "", ContentHash = "";
+            internal int IconIndex, ShowCommand;
+            internal ushort Hotkey;
+            internal bool? RunAsAdministrator;
+            internal bool ManagedTarget;
         }
 
         internal static ShortcutProperties ReadShortcutProperties(string filename)
         {
-            return ReadShellLink(filename, link => new ShortcutProperties
+            return ReadShellLink(filename, ReadShortcutFields);
+        }
+
+        static ShortcutProperties ReadShortcutFields(IShellLink link)
+        {
+            uint flags = 0;
+            ushort hotkey;
+            int show, iconIndex;
+            var icon = new StringBuilder(32768);
+            var data = link as IShellLinkDataList;
+            var hasFlags = data != null && data.GetFlags(out flags) == 0;
+            Marshal.ThrowExceptionForHR(link.GetHotkey(out hotkey));
+            Marshal.ThrowExceptionForHR(link.GetShowCommand(out show));
+            Marshal.ThrowExceptionForHR(link.GetIconLocation(icon, icon.Capacity, out iconIndex));
+            return new ShortcutProperties
             {
                 // SLGP_RAWPATH returns the stored target without resolving or starting it.
-                Target = BestEffort(() => ReadText((path, length) => link.GetPath(path, length, IntPtr.Zero, 4), 32768)),
-                Arguments = BestEffort(() => ReadText(link.GetArguments, 32768)),
-                WorkingDirectory = BestEffort(() => ReadText(link.GetWorkingDirectory, 32768)),
-                Description = BestEffort(() => ReadText(link.GetDescription))
-            });
+                Target = BestEffort(() => ReadText((path, length) => link.GetPath(path, length, IntPtr.Zero, 4), 32768)) ?? "",
+                Arguments = BestEffort(() => ReadText(link.GetArguments, 32768)) ?? "",
+                WorkingDirectory = BestEffort(() => ReadText(link.GetWorkingDirectory, 32768)) ?? "",
+                Description = BestEffort(() => ReadText(link.GetDescription)) ?? "",
+                Hotkey = hotkey, ShowCommand = show, IconPath = icon.ToString(), IconIndex = iconIndex,
+                RunAsAdministrator = hasFlags ? (bool?)((flags & ShortcutRunAsUser) != 0) : null,
+                ManagedTarget = !hasFlags || (flags & 0x00001000) != 0 // SLDF_HAS_DARWINID
+            };
+        }
+
+        const uint ShortcutRunAsUser = 0x00002000;
+        static readonly object ShortcutEditLock = new object();
+
+        internal static ShortcutProperties LoadShortcutForEditing(string path)
+        {
+            using (var source = OpenShortcutForReading(path))
+            {
+                var values = ReadShortcutProperties(path);
+                values.ContentHash = ShortcutHash(source);
+                return values;
+            }
+        }
+
+        internal static ShortcutProperties SaveShortcutProperties(string path, ShortcutProperties original, ShortcutProperties values)
+        {
+            lock (ShortcutEditLock)
+            {
+                using (var source = OpenShortcutForReading(path))
+                {
+                    if (original.ContentHash != ShortcutHash(source)) throw new IOException("The shortcut changed. Close and reopen Properties before editing it.");
+                    var temporary = Path.Combine(ParentDirectory(path), ".fylr-" + Guid.NewGuid().ToString("N") + ".lnk");
+                    try
+                    {
+                        ReadShellLink(path, link =>
+                        {
+                            var requestedTargetChanged = values.Target != original.Target;
+                            if (requestedTargetChanged)
+                            {
+                                if (original.ManagedTarget || string.IsNullOrEmpty(original.Target))
+                                    throw new IOException("Windows manages the target of this shortcut.");
+                                Marshal.ThrowExceptionForHR(link.SetPath(values.Target));
+                            }
+                            if (values.Arguments != original.Arguments) Marshal.ThrowExceptionForHR(link.SetArguments(values.Arguments));
+                            if (values.WorkingDirectory != original.WorkingDirectory) Marshal.ThrowExceptionForHR(link.SetWorkingDirectory(values.WorkingDirectory));
+                            if (values.Description != original.Description) Marshal.ThrowExceptionForHR(link.SetDescription(values.Description));
+                            if (values.Hotkey != original.Hotkey) Marshal.ThrowExceptionForHR(link.SetHotkey(values.Hotkey));
+                            if (values.ShowCommand != original.ShowCommand) Marshal.ThrowExceptionForHR(link.SetShowCommand(values.ShowCommand));
+                            if (values.IconPath != original.IconPath || values.IconIndex != original.IconIndex)
+                                Marshal.ThrowExceptionForHR(link.SetIconLocation(values.IconPath, values.IconIndex));
+                            if (values.RunAsAdministrator != original.RunAsAdministrator && values.RunAsAdministrator.HasValue)
+                            {
+                                var data = (IShellLinkDataList)link;
+                                uint flags;
+                                Marshal.ThrowExceptionForHR(data.GetFlags(out flags));
+                                Marshal.ThrowExceptionForHR(data.SetFlags(values.RunAsAdministrator.Value ?
+                                    flags | ShortcutRunAsUser : flags & ~ShortcutRunAsUser));
+                            }
+                            ((IPersistFile)link).Save(temporary, false);
+                            return true;
+                        });
+                        var saved = LoadShortcutForEditing(temporary);
+                        if (!PathValuesMatch(values.Target, saved.Target) || !PathValuesMatch(values.WorkingDirectory, saved.WorkingDirectory) ||
+                            !TextValuesMatch(values.Arguments, saved.Arguments) || !TextValuesMatch(values.Description, saved.Description) ||
+                            values.Hotkey != saved.Hotkey || values.ShowCommand != saved.ShowCommand ||
+                            !PathValuesMatch(values.IconPath, saved.IconPath) || values.IconIndex != saved.IconIndex ||
+                            values.RunAsAdministrator != saved.RunAsAdministrator)
+                            throw new IOException("Windows could not keep the requested shortcut settings.");
+                        using (var current = OpenShortcutForReading(path))
+                            if (original.ContentHash != ShortcutHash(current)) throw new IOException("The shortcut changed before it could be saved. Reopen Properties to edit the current version.");
+                        File.Replace(temporary, path, null);
+                        SHChangeNotify(UpdateItem, UnicodePath, path, IntPtr.Zero);
+                        return saved;
+                    }
+                    finally
+                    {
+                        if (File.Exists(temporary)) BestEffort(() => { File.Delete(temporary); return true; });
+                    }
+                }
+            }
+        }
+
+        static bool TextValuesMatch(string first, string second)
+        {
+            return string.Equals(first ?? "", second ?? "", StringComparison.Ordinal);
+        }
+
+        static bool PathValuesMatch(string first, string second)
+        {
+            return string.Equals(Environment.ExpandEnvironmentVariables(first ?? ""),
+                Environment.ExpandEnvironmentVariables(second ?? ""), StringComparison.OrdinalIgnoreCase);
+        }
+
+        static FileStream OpenShortcutForReading(string path)
+        {
+            if (!Path.GetExtension(path).Equals(".lnk", StringComparison.OrdinalIgnoreCase) ||
+                (File.GetAttributes(path) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
+                throw new IOException("Only regular Windows shortcut files can be edited.");
+            return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        }
+
+        static string ShortcutHash(FileStream source)
+        {
+            using (var sha = SHA256.Create()) return Convert.ToBase64String(sha.ComputeHash(source));
         }
 
         static T ReadShellLink<T>(string filename, Func<IShellLink, T> read)
@@ -1109,13 +1226,23 @@ namespace Fylr
             [PreserveSig] int SetArguments([MarshalAs(UnmanagedType.LPWStr)] string arguments);
             [PreserveSig] int GetHotkey(out ushort hotkey);
             [PreserveSig] int SetHotkey(ushort hotkey);
-            void GetShowCommand();
-            void SetShowCommand();
+            [PreserveSig] int GetShowCommand(out int command);
+            [PreserveSig] int SetShowCommand(int command);
             [PreserveSig] int GetIconLocation([MarshalAs(UnmanagedType.LPWStr)] StringBuilder path, int length, out int index);
             [PreserveSig] int SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string path, int index);
             void SetRelativePath();
             void Resolve();
             [PreserveSig] int SetPath([MarshalAs(UnmanagedType.LPWStr)] string path);
+        }
+
+        [ComImport, Guid("45E2B4AE-B1C3-11D0-B92F-00A0C90312E1"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IShellLinkDataList
+        {
+            [PreserveSig] int AddDataBlock(IntPtr block);
+            [PreserveSig] int CopyDataBlock(uint signature, out IntPtr block);
+            [PreserveSig] int RemoveDataBlock(uint signature);
+            [PreserveSig] int GetFlags(out uint flags);
+            [PreserveSig] int SetFlags(uint flags);
         }
 
         [DllImport("shell32.dll")]

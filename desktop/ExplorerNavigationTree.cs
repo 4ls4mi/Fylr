@@ -48,7 +48,7 @@ sealed partial class FylrWindow
     {
         var icon = path == Path.GetPathRoot(path) ? "\uEDA2" : "\uE8B7";
         var header = Horizontal();
-        var symbol = FollowsWindowsAppearance ? WindowsItemGraphic(path, 14, folder: true, defer: false) : SidebarGlyph(icon, 14);
+        var symbol = SidebarSymbol(icon, path, 18);
         FadeHiddenArtwork(symbol, hidden);
         Put(header, symbol);
         var title = SidebarLabel(label, 11.5);
@@ -61,6 +61,7 @@ sealed partial class FylrWindow
             ToolTip = path,
             Style = (Style)FindResource("FylrSidebarTreeItem")
         };
+        ApplyArtworkAccent(node, symbol);
         AutomationProperties.SetName(node, label);
         if (hidden) AutomationProperties.SetItemStatus(node, "Hidden");
         AddMiddleClickFolderGesture(node, path);

@@ -34,6 +34,7 @@ sealed partial class FylrWindow
 
         var resources = Application.Current.Resources;
         var contrast = SystemParameters.HighContrast;
+        resources["FylrMonochromeCommands"] = contrast || FollowsWindowsAppearance;
         resources["FylrButtonBase"] = ModernDesign.Active ? new SolidColorBrush(ModernDesign.Surface) : Brushes.Transparent;
         var aurora = prefs.WholeAppPreset == WholeAppPresets.Aurora;
         var dark = ModernDesign.Active ? ModernDesign.Base : aurora ? Color.FromRgb(21, 28, 37) : Color.FromRgb(22, 25, 31);
@@ -295,11 +296,19 @@ sealed partial class FylrWindow
         var iconsOnly = prefs.NavigationPanelMode == "Icons only";
         var heading = Horizontal();
         var chevron = SidebarGlyph(expanded ? "\uE70D" : "\uE76C", 12);
-        if (iconsOnly) Put(heading, chevron);
+        var windowsMark = SidebarSymbol("\uE782", "@windows-tools", 19);
+        if (iconsOnly)
+        {
+            windowsMark.Margin = new Thickness(0, 0, 3, 0);
+            Put(heading, windowsMark);
+            Put(heading, chevron);
+        }
         else
         {
+            windowsMark.Margin = new Thickness(3, 0, 8, 0);
+            Put(heading, windowsMark);
             chevron.Margin = new Thickness(0, 0, 8, 0);
-            Put(heading, chevron);
+            Put(heading, chevron, Dock.Right);
             var title = SidebarLabel("Windows", 11);
             title.FontWeight = FontWeights.SemiBold;
             Put(heading, title);
@@ -312,6 +321,7 @@ sealed partial class FylrWindow
             windowsSidebarDisclosure?.Focus();
             if (prefs.WindowsSidebarExpanded) windowsSidebarDisclosure?.BringIntoView();
         }, "Windows tools");
+        ApplyArtworkAccent(windowsSidebarDisclosure, windowsMark);
         AutomationProperties.SetItemStatus(windowsSidebarDisclosure, expanded ? "Expanded" : "Collapsed");
         windowsSidebarDisclosure.HorizontalContentAlignment = iconsOnly ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
         windowsSidebarDisclosure.Margin = new Thickness(0, 18, 0, 1);
@@ -341,11 +351,50 @@ sealed partial class FylrWindow
         };
     }
 
-    FrameworkElement SidebarSymbol(string glyph, string destination, double size = 16)
+    static void ApplyArtworkAccent(Control control, FrameworkElement symbol)
     {
-        if (FollowsWindowsAppearance && Path.IsPathFullyQualified(destination))
-            return WindowsItemGraphic(destination, size + 2, folder: true, defer: false);
-        return SidebarGlyph(glyph, size);
+        if (symbol is NavigationArtwork.ArtworkImage art)
+        {
+            var original = control.Resources.Contains("FylrActionAccent") ? control.Resources["FylrActionAccent"] as Brush : null;
+            Paint(art.ActiveAccent);
+            art.AccentChanged += Paint;
+
+            void Paint(Color? tone)
+            {
+                if (tone is { } color) ActionHighlight.Apply(control, IconAccent.Brush(color));
+                else if (original != null) ActionHighlight.Apply(control, original);
+                else ActionHighlight.SetHasAccent(control, false);
+            }
+        }
+        else if (symbol is Image { Source: { } } image)
+        {
+            ActionHighlight.Apply(control, IconAccent.Brush(IconAccent.ForVisual(image, Colors.SteelBlue)));
+        }
+    }
+
+    FrameworkElement SidebarSymbol(string glyph, string destination, double size = 21, bool folder = true)
+    {
+        var fileSystemItem = Path.IsPathFullyQualified(destination);
+        if (SystemParameters.HighContrast) return SidebarGlyph(glyph, size - 2);
+        if (FollowsWindowsAppearance)
+            return fileSystemItem ? WindowsItemGraphic(destination, size, folder) : SidebarGlyph(glyph, size - 2);
+        if (!fileSystemItem || glyph == "\uE80F") return NavigationArtwork.Command(glyph, size);
+
+        var isDrive = string.Equals(Path.GetPathRoot(destination), destination, StringComparison.OrdinalIgnoreCase);
+        if (isDrive && drives.FirstOrDefault(drive => drive.Name.Equals(destination, StringComparison.OrdinalIgnoreCase)) is { } drive)
+            glyph = SidebarDriveGlyph(drive);
+        if (!isDrive && folder && (splitOwner ?? this).quickAccessKnownFolders is { } known)
+        {
+            var knownGlyph = known.FirstOrDefault(entry => string.Equals(entry.Path, destination, StringComparison.OrdinalIgnoreCase)).Glyph;
+            if (knownGlyph != null) glyph = knownGlyph;
+        }
+        var art = NavigationArtwork.Place(glyph, destination, size, folder, isDrive);
+        var fallback = IconAccent.ForVisual(art, Colors.SteelBlue);
+        if (!isDrive || prefs.Icons.ContainsKey(destination))
+            ResolveArtwork(new FileEntry(destination, Path.GetFileName(destination), folder, 0, DateTime.MinValue, folder ? "Folder" : "File"),
+                art, compact: true, (picture, _) => art.SetArtwork(picture, IconAccent.ForImage(picture, fallback)),
+                allowStockFallback: false, allowThumbnails: false);
+        return art;
     }
 
     static string? UtilityIconResource(string location) => location == Settings ? "FylrSettingsIcon" :

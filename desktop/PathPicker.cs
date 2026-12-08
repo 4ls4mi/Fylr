@@ -158,6 +158,7 @@ sealed partial class FylrWindow
         var request = 0;
         var loading = false;
         string? folder = null;
+        PickerNavigationGrid? pickerNavigation = null;
         string[]? result = null;
         var useWindowsPicker = false;
         var pickerKey = saving ? "save" : chooseFolder ? "folder" : "open";
@@ -476,7 +477,8 @@ sealed partial class FylrWindow
         };
 
         var navigationLifetime = new System.Threading.CancellationTokenSource();
-        Put(content, BuildPickerNavigationPanel(dialog, list, destination => _ = Browse(destination), navigationLifetime.Token));
+        pickerNavigation = BuildPickerNavigationPanel(dialog, list, destination => _ = Browse(destination), navigationLifetime.Token);
+        Put(content, pickerNavigation);
         rescanSearch.Click += (_, _) =>
         {
             var host = IndexHost;
@@ -706,6 +708,7 @@ sealed partial class FylrWindow
                 if (!string.Equals(folder, destination, StringComparison.OrdinalIgnoreCase)) PlayFeedback(FeedbackCue.Navigation);
                 if (!string.Equals(folder, destination, StringComparison.OrdinalIgnoreCase)) searchField.Clear();
                 folder = destination;
+                pickerNavigation?.SelectLocation?.Invoke(folder);
                 pickerHistory.Close();
                 path.Text = folder ?? "";
                 RefreshPickerBreadcrumbs();

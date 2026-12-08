@@ -6,15 +6,12 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
-using System.Security.AccessControl;
-using System.Security.Principal;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 
@@ -26,11 +23,9 @@ sealed partial class FylrWindow
         string? OriginalFilename, string? Copyright);
     sealed record DrivePropertyDetails(string? Label, string? Format, long Total, long Free, DriveType Type);
     sealed record ItemShortcut(string? Target, string? Arguments, string? WorkingDirectory, string? Description);
-    sealed record ItemAccessRule(string Account, string Rights, AccessControlType Type, bool Inherited);
-    sealed record ItemSecurityDetails(string? Owner, ItemAccessRule[] Rules, bool InheritsPermissions, int TotalRules);
     sealed record ItemPropertyDetails(string Path, string Name, string Kind, FileAttributes Attributes, long? Bytes,
         DateTime Created, DateTime Modified, DateTime Accessed, string? Target, ItemVersion? Version, DrivePropertyDetails? Drive,
-        ItemShortcut? Shortcut, bool IsShortcut, bool Compatibility)
+        ItemShortcut? Shortcut, bool IsShortcut, bool Compatibility, bool Locked)
     {
         public bool Folder => (Attributes & FileAttributes.Directory) != 0;
     }
@@ -53,10 +48,10 @@ sealed partial class FylrWindow
         var target = shortcut ? shortcutInfo?.Target : ReadOptionalTarget();
         var executable = !directory && extension.Equals(".exe", StringComparison.OrdinalIgnoreCase);
         var versionable = executable || !directory && extension.Equals(".dll", StringComparison.OrdinalIgnoreCase);
-        var locked = versionable && ProtectedFiles.IsLocked(path);
+        var locked = !directory && ProtectedFiles.IsLocked(path);
         var version = ReadVersion();
         return new(path, name, kind, attributes, directory ? null : entry.Bytes,
-            info.CreationTime, info.LastWriteTime, info.LastAccessTime, target, version, drive, shortcutInfo, shortcut, executable && !locked);
+            info.CreationTime, info.LastWriteTime, info.LastAccessTime, target, version, drive, shortcutInfo, shortcut, executable && !locked, locked);
 
         DrivePropertyDetails ReadDrive()
         {
@@ -107,66 +102,20 @@ sealed partial class FylrWindow
         static string? NonEmpty(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     }
 
-    static ItemSecurityDetails ReadItemSecurity(ItemPropertyDetails item, CancellationToken cancellation)
-    {
-        const AccessControlSections sections = AccessControlSections.Owner | AccessControlSections.Access;
-        const int displayedRuleLimit = 128;
-        FileSystemSecurity security = item.Folder
-            ? new DirectoryInfo(item.Path).GetAccessControl(sections)
-            : new FileInfo(item.Path).GetAccessControl(sections);
-        var labels = new Dictionary<SecurityIdentifier, string>();
-        string Name(SecurityIdentifier sid)
-        {
-            cancellation.ThrowIfCancellationRequested();
-            if (labels.TryGetValue(sid, out var name)) return name;
-            try { name = sid.Translate(typeof(NTAccount)).Value; }
-            catch (IdentityNotMappedException) { name = sid.Value; }
-            catch (SystemException) { name = sid.Value; }
-            return labels[sid] = name;
-        }
-
-        var owner = security.GetOwner(typeof(SecurityIdentifier)) is SecurityIdentifier ownerSid ? Name(ownerSid) : null;
-        var entries = security.GetAccessRules(includeExplicit: true, includeInherited: true, typeof(SecurityIdentifier));
-        var rules = entries.OfType<FileSystemAccessRule>().Take(displayedRuleLimit).Select(rule => new ItemAccessRule(
-            Name((SecurityIdentifier)rule.IdentityReference), rule.FileSystemRights.ToString(), rule.AccessControlType,
-            rule.IsInherited)).ToArray();
-        return new(owner, rules, !security.AreAccessRulesProtected, entries.Count);
-    }
-
     bool ShowItemProperties(string path, Window? owner = null, Action? refreshPicker = null)
     {
-        if (!Path.IsPathFullyQualified(path)) return OpenWindowsItemProperties(path, owner);
+        if (!Path.IsPathFullyQualified(path))
+        {
+            Notify("Properties are available for files, folders, and drives.");
+            return false;
+        }
         BuildItemPropertiesWindow(path, owner, refreshPicker).Show();
         return true;
     }
 
-    bool OpenWindowsItemProperties(string path, Window? owner, string? page = null)
-    {
-        var window = ShownOwner(owner) ?? ShownOwner(BrowserOwner);
-        var handle = window == null ? IntPtr.Zero : new WindowInteropHelper(window).Handle;
-        if (TryWindowsPropertyPage(path, page, (type, target, startPage) => SHObjectProperties(handle, type, target, startPage)))
-            return true;
-        Notify("Windows could not open Properties for this item.");
-        return false;
-    }
-
-    static bool TryWindowsPropertyPage(string path, string? page, Func<uint, string, string?, bool> open)
-    {
-        const uint filePath = 0x2, volumeGuid = 0x4;
-        var drive = path.Length == 3 && path[1] == ':' && Path.GetPathRoot(path) == path;
-        var type = drive ? volumeGuid : filePath;
-        var target = drive ? path[..2] : path;
-        return open(type, target, page) || page != null && open(type, target, null) ||
-            drive && open(filePath, path, null);
-    }
-
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
-    static extern bool SHObjectProperties(IntPtr owner, uint objectType,
-        [MarshalAs(UnmanagedType.LPWStr)] string objectName, [MarshalAs(UnmanagedType.LPWStr)] string? propertyPage);
-
     Window BuildItemPropertiesWindow(string path, Window? owner, Action? refreshPicker)
     {
-        const FileAttributes mask = FileAttributes.Hidden | FileAttributes.ReadOnly;
+        const FileAttributes mask = FileAttributes.Hidden | FileAttributes.ReadOnly | FileAttributes.Archive | FileAttributes.NotContentIndexed;
         var content = new DockPanel();
         var details = Horizontal();
         details.Margin = new Thickness(17, 13, 17, 12);
@@ -230,16 +179,20 @@ sealed partial class FylrWindow
 
         var hidden = new CheckBox { Content = "Hidden" };
         var readOnly = new CheckBox { Content = "Read-only", Margin = new Thickness(18, 0, 0, 0) };
+        var archive = new CheckBox { Content = "Ready for archiving" };
+        var indexed = new CheckBox { Content = "Allow content indexing", Margin = new Thickness(18, 0, 0, 0) };
+        var attributesControls = new[] { hidden, readOnly, archive, indexed };
         var lifetime = new CancellationTokenSource();
         var token = lifetime.Token;
         var original = (FileAttributes)0;
         TextBlock? attributesDetail = null;
         bool loadedAttributes = false, saving = false, closed = false, started = false;
         apply.Click += (_, _) => SaveAttributes();
-        hidden.Checked += (_, _) => SyncApply();
-        hidden.Unchecked += (_, _) => SyncApply();
-        readOnly.Checked += (_, _) => SyncApply();
-        readOnly.Unchecked += (_, _) => SyncApply();
+        foreach (var toggle in attributesControls)
+        {
+            toggle.Checked += (_, _) => SyncApply();
+            toggle.Unchecked += (_, _) => SyncApply();
+        }
         dialog.Closed += (_, _) => { closed = true; lifetime.Cancel(); lifetime.Dispose(); };
         dialog.Loaded += async (_, _) =>
         {
@@ -272,7 +225,6 @@ sealed partial class FylrWindow
                     var explanation = Text(error.Message, 12, Muted);
                     explanation.TextWrapping = TextWrapping.Wrap;
                     body.Children.Add(explanation);
-                    body.Children.Add(PickerAction("\uE8A7", "Windows properties", () => OpenWindowsItemProperties(path, dialog)));
                 }
             }
         };
@@ -328,9 +280,10 @@ sealed partial class FylrWindow
                 toggles.Children.Add(hidden);
                 toggles.Children.Add(readOnly);
                 attributes.Children.Add(toggles);
+                var advanced = new WrapPanel { Margin = new Thickness(0, 7, 0, 0), Children = { archive, indexed } };
+                attributes.Children.Add(advanced);
                 original = item.Attributes & mask;
-                hidden.IsChecked = (original & FileAttributes.Hidden) != 0;
-                readOnly.IsChecked = (original & FileAttributes.ReadOnly) != 0;
+                DisplayAttributes(original);
                 loadedAttributes = true;
                 SyncApply();
             }
@@ -343,8 +296,6 @@ sealed partial class FylrWindow
                 Fact(executable, "Product version", version.ProductVersion);
                 Fact(executable, "Company", version.Company);
             }
-            AddNativePage(body, item.Path, "Windows properties", null, "General");
-
             if (item.Drive is { Type: not (DriveType.Network or DriveType.CDRom or DriveType.NoRootDirectory) } toolsDrive)
             {
                 var (_, page) = AddPage("Tools", "Tools");
@@ -352,43 +303,27 @@ sealed partial class FylrWindow
                 Fact(checks, "Drive", item.Path);
                 Fact(checks, "File system", toolsDrive.Format);
                 if (toolsDrive.Total > 0) Fact(checks, "Capacity", FormatPropertySize(toolsDrive.Total));
-                Hint(checks, "Windows provides error checking and drive optimization for supported volumes.");
-                AddNativePage(page, item.Path, "Open Windows drive tools", "Tools", "Tools");
+                PopulateDriveMaintenance(checks, item, token);
             }
             if (item.Folder)
             {
-                var (_, page) = AddPage("Sharing", "Sharing");
-                var sharing = PropertySection(page, "Network sharing");
-                AddPath(sharing, "Folder", item.Path);
-                Hint(sharing, "Use Windows sharing settings to view or manage access over the network.");
-                AddNativePage(page, item.Path, "Open Windows sharing", "Sharing", "Sharing");
+                var (tab, page) = AddPage("Sharing", "Sharing");
+                BuildItemSharingPage(item, pages, tab, page, dialog, token);
             }
             if (item.IsShortcut)
             {
                 var (_, page) = AddPage("Shortcut", "Shortcut");
-                var link = PropertySection(page, "Stored shortcut");
-                if (item.Shortcut is { } shortcut)
-                {
-                    Fact(link, "Description", shortcut.Description);
-                    AddPath(link, "Target", shortcut.Target ?? "Unavailable or managed by Windows");
-                    AddPath(link, "Arguments", shortcut.Arguments ?? "None");
-                    AddPath(link, "Start in", shortcut.WorkingDirectory ?? "Not specified");
-                }
-                else Hint(link, "Fylr could not read the stored shortcut.");
-                AddNativePage(page, item.Path, "Open Windows shortcut settings", "Shortcut", "Shortcut");
+                PopulateItemShortcut(page, item, dialog, refreshPicker);
             }
             if (item.Compatibility)
             {
                 var (_, page) = AddPage("Compatibility", "Compatibility");
-                var compatibility = PropertySection(page, "Application compatibility");
-                Fact(compatibility, "Program", item.Name);
-                Fact(compatibility, "File version", item.Version?.FileVersion);
-                Hint(compatibility, "Compatibility mode and application display settings are managed by Windows.");
-                AddNativePage(page, item.Path, "Open Windows compatibility", "Compatibility", "Compatibility");
+                PopulateItemCompatibility(page, item);
             }
 
-            AddSecurityPage(item);
-            var (_, info) = AddPage("Details", "Details");
+            var (securityTab, securityPage) = AddPage("Security", "Security");
+            BuildItemSecurityPage(item, pages, securityTab, securityPage, dialog, token);
+            var (infoTab, info) = AddPage("Details", "Details");
             var metadata = PropertySection(info, "File information");
             Fact(metadata, "Name", item.Name);
             Fact(metadata, "Type", item.Kind);
@@ -416,15 +351,15 @@ sealed partial class FylrWindow
                 Fact(versionCard, "Original filename", detailsVersion.OriginalFilename);
                 Fact(versionCard, "Copyright", detailsVersion.Copyright);
             }
-            AddNativePage(info, item.Path, "Open Windows details", "Details", "Details");
+            if (!item.Folder && !item.IsShortcut && !item.Locked)
+                PopulateShellDetails(info, pages, infoTab, item, token);
 
             if (!item.Attributes.HasFlag(FileAttributes.ReparsePoint) && item.Drive?.Type is not (DriveType.CDRom or DriveType.NoRootDirectory))
             {
-                var (_, page) = AddPage("Previous versions", "PreviousVersions");
+                var (tab, page) = AddPage("Previous versions", "PreviousVersions");
                 var previous = PropertySection(page, "Backups and snapshots");
                 AddPath(previous, "Location", item.Path);
-                Hint(previous, "Windows shows versions available from backups or snapshots for this location.");
-                AddNativePage(page, item.Path, "Open Windows previous versions", "Previous Versions", "PreviousVersions");
+                PopulatePreviousVersions(previous, pages, tab, dialog, item, token);
             }
             if (item.Folder && item.Drive == null)
             {
@@ -439,62 +374,13 @@ sealed partial class FylrWindow
                     refreshPicker?.Invoke();
                 });
                 appearance.Children.Add(actions);
-                AddNativePage(page, item.Path, "Open Windows customization", "Customize", "Customize");
+                PopulateFolderCustomization(appearance, item, () =>
+                {
+                    picture.Content = IconVisual(item.Path, "\uE8B7", 28, Violet);
+                    refreshPicker?.Invoke();
+                });
             }
             return sizes.ToArray();
-        }
-
-        void AddSecurityPage(ItemPropertyDetails item)
-        {
-            var (tab, page) = AddPage("Security", "Security");
-            AddNativePage(page, item.Path, "Open Windows permissions", "Security", "Security");
-            var access = PropertySection(page, "Owner and access rules");
-            var status = Hint(access, "Select Security to read access rules.");
-            AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
-            var loaded = false;
-            pages.SelectionChanged += async (_, args) =>
-            {
-                if (args.OriginalSource != pages || pages.SelectedItem != tab || loaded || closed) return;
-                loaded = true;
-                status.Text = "Reading access rules…";
-                try
-                {
-                    var security = await Task.Run(() => ReadItemSecurity(item, token), token).ConfigureAwait(false);
-                    await UpdateSecurityPage(() =>
-                    {
-                        access.Children.Remove(status);
-                        Fact(access, "Owner", security.Owner ?? "Unavailable");
-                        Fact(access, "Inheritance", security.InheritsPermissions ? "Enabled" : "Disabled");
-                        if (security.Rules.Length == 0) Hint(access, "Windows did not return any standard access entries.");
-                        foreach (var rule in security.Rules)
-                        {
-                            var rights = $"{rule.Type} · {rule.Rights}" + (rule.Inherited ? " · Inherited" : "");
-                            Fact(access, rule.Account, rights);
-                        }
-                        if (security.TotalRules > security.Rules.Length)
-                            Hint(access, $"Showing {security.Rules.Length:N0} of {security.TotalRules:N0} access entries. Open Windows permissions for the full list.");
-                    }).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException or NotSupportedException or ArgumentException or Win32Exception)
-                {
-                    await UpdateSecurityPage(() => status.Text = "Windows did not make the owner or access rules available for this item.").ConfigureAwait(false);
-                }
-            };
-
-            async Task UpdateSecurityPage(Action update)
-            {
-                var dispatcher = pages.Dispatcher;
-                if (token.IsCancellationRequested || dispatcher.HasShutdownStarted) return;
-                try
-                {
-                    await dispatcher.InvokeAsync(() =>
-                    {
-                        if (!closed && !token.IsCancellationRequested) update();
-                    }, DispatcherPriority.Background, token).Task.ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (token.IsCancellationRequested || dispatcher.HasShutdownStarted) { }
-            }
         }
 
         (TabItem Tab, StackPanel Body) AddPage(string title, string id)
@@ -509,23 +395,6 @@ sealed partial class FylrWindow
             AutomationProperties.SetAutomationId(tab, "FylrItemProperties" + id);
             pages.Items.Add(tab);
             return (tab, page);
-        }
-
-        void AddNativePage(StackPanel panel, string itemPath, string label, string? startPage, string id)
-        {
-            var actions = new WrapPanel();
-            var action = AddAction(actions, "\uE8A7", label, () => OpenWindowsItemProperties(itemPath, dialog, startPage));
-            AutomationProperties.SetAutomationId(action, "FylrWindowsProperties" + id);
-            panel.Children.Add(actions);
-        }
-
-        static TextBlock Hint(StackPanel panel, string text)
-        {
-            var hint = Text(text, 12, Muted);
-            hint.TextWrapping = TextWrapping.Wrap;
-            hint.Margin = new Thickness(0, 4, 0, 2);
-            panel.Children.Add(hint);
-            return hint;
         }
 
         StackPanel PropertySection(StackPanel panel, string label)
@@ -582,7 +451,17 @@ sealed partial class FylrWindow
         }
 
         FileAttributes Chosen() => (hidden.IsChecked == true ? FileAttributes.Hidden : 0) |
-            (readOnly.IsChecked == true ? FileAttributes.ReadOnly : 0);
+            (readOnly.IsChecked == true ? FileAttributes.ReadOnly : 0) |
+            (archive.IsChecked == true ? FileAttributes.Archive : 0) |
+            (indexed.IsChecked == false ? FileAttributes.NotContentIndexed : 0);
+
+        void DisplayAttributes(FileAttributes flags)
+        {
+            hidden.IsChecked = flags.HasFlag(FileAttributes.Hidden);
+            readOnly.IsChecked = flags.HasFlag(FileAttributes.ReadOnly);
+            archive.IsChecked = flags.HasFlag(FileAttributes.Archive);
+            indexed.IsChecked = !flags.HasFlag(FileAttributes.NotContentIndexed);
+        }
 
         void SyncApply() => apply.IsEnabled = loadedAttributes && !saving && Chosen() != original;
 
@@ -593,7 +472,7 @@ sealed partial class FylrWindow
             var changed = (chosen ^ original) & mask;
             if (changed == 0) return;
             saving = true;
-            hidden.IsEnabled = readOnly.IsEnabled = false;
+            foreach (var toggle in attributesControls) toggle.IsEnabled = false;
             footerStatus.Text = "Applying changes…";
             SyncApply();
             FileAttributes? applied = null;
@@ -611,13 +490,12 @@ sealed partial class FylrWindow
                 }
                 if (closed) return;
                 saving = false;
-                hidden.IsEnabled = readOnly.IsEnabled = true;
+                foreach (var toggle in attributesControls) toggle.IsEnabled = true;
                 if (applied is { } result)
                 {
                     original = result & mask;
                     if (attributesDetail != null) attributesDetail.Text = result.ToString();
-                    hidden.IsChecked = (result & FileAttributes.Hidden) != 0;
-                    readOnly.IsChecked = (result & FileAttributes.ReadOnly) != 0;
+                    DisplayAttributes(result);
                     footerStatus.Text = (result & changed) == (chosen & changed) ? "Changes applied" : "Windows did not keep all selected attributes.";
                 }
                 else footerStatus.Text = "Fylr could not change these attributes.";

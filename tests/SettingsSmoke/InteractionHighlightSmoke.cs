@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Windows;
@@ -75,6 +77,38 @@ internal static class InteractionHighlightSmoke
                 "file and partition selections stay visible under the pointer");
         }
 
+        if (!SystemParameters.HighContrast)
+        {
+            var build = type.GetMethod("FileTileVisual", Instance)!;
+            var path = Path.Combine(Path.GetTempPath(), "Fylr-icon-accent-test.exe");
+            var file = new FileEntry(path, Path.GetFileName(path), false, 0, DateTime.MinValue, "Application");
+            var folderPath = Path.Combine(Path.GetTempPath(), "Fylr-icon-accent-folder");
+            var folder = new FileEntry(folderPath, Path.GetFileName(folderPath), true, 0, DateTime.MinValue, "Folder");
+            foreach (var (entry, tone) in new[] { (file, Colors.Tomato), (folder, Colors.MediumSeaGreen) })
+            {
+                var tile = (Border)build.Invoke(window, [entry, "Tiles", false])!;
+                var artwork = Descendants(tile).OfType<Image>().First();
+                paint.Invoke(null, [tile, false, true]);
+                IconAccent.Set(artwork, tone);
+                Check(((SolidColorBrush)tile.Background).Color == Color.FromArgb(69, tone.R, tone.G, tone.B) &&
+                    ((SolidColorBrush)tile.BorderBrush).Color == tone,
+                    "ready " + entry.Kind + " artwork updates the hovered tile to its exact accent");
+                paint.Invoke(null, [tile, true, true]);
+                Check(((SolidColorBrush)tile.Background).Color == Color.FromArgb(103, tone.R, tone.G, tone.B),
+                    "selection uses a stronger fill in the same artwork color");
+            }
+            var image = new DrawingImage(new GeometryDrawing(Brushes.Tomato, null, new RectangleGeometry(new Rect(0, 0, 24, 24))));
+            Check(IconAccent.ForImage(image, Colors.Aqua) == Colors.Tomato, "real icon pixels provide the accent for artwork without a known palette");
+        }
+
+        var caption = new Grid();
+        type.GetMethod("AttachWindowDockingHandle", Instance)!.Invoke(window, [caption]);
+        Check(caption.ReadLocalValue(FrameworkElement.CursorProperty) == DependencyProperty.UnsetValue,
+            "the title bar keeps the standard Windows pointer before a drag");
+        var captionButton = (Button)type.GetMethod("FrameButton", Instance)!.Invoke(window,
+            ["\uE8BB", "Close window", (Action)(() => { }), "#FF6478", "#FFC0CA"])!;
+        Check(captionButton.Cursor == null, "title bar controls leave the cursor to Windows");
+
         var table = new TmTable(window, Brushes.White, Brushes.White, Brushes.White, Brushes.Blue, Brushes.Gray) { ProcessLayout = true };
         var row = new TmRow { Key = "app" };
         table.SetRows([row]);
@@ -108,6 +142,13 @@ internal static class InteractionHighlightSmoke
             "Follow Windows appearance keeps Windows hover and selection colors");
         window.Close();
         application.Shutdown();
+    }
+
+    static System.Collections.Generic.IEnumerable<DependencyObject> Descendants(DependencyObject parent)
+    {
+        yield return parent;
+        foreach (var child in LogicalTreeHelper.GetChildren(parent).OfType<DependencyObject>())
+            foreach (var descendant in Descendants(child)) yield return descendant;
     }
 
     static void VerifySemanticActions(Application application, FylrWindow window, Brush genericHover, Brush genericEdge,
@@ -163,8 +204,8 @@ internal static class InteractionHighlightSmoke
                 ColorOf(face.BorderBrush) == expected, name + " did not retain its accent while pressed.");
             SetReadOnlyState(button, typeof(ButtonBase), "IsPressed", false);
             NeonChrome.SetSelected(button, true);
-            Require(ReferenceEquals(face.Background, selected) && ReferenceEquals(face.BorderBrush, selectedEdge),
-                name + " hover overrode its selection.");
+            Require(ColorOf(face.Background) == Color.FromArgb(103, expected.R, expected.G, expected.B) &&
+                ColorOf(face.BorderBrush) == expected, name + " did not keep its icon accent while selected.");
             NeonChrome.SetSelected(button, false);
             SetReadOnlyState(button, typeof(UIElement), "IsKeyboardFocused", true);
             Require(ReferenceEquals(face.BorderBrush, application.Resources["FylrThemeWindowFocus"]),
@@ -178,9 +219,36 @@ internal static class InteractionHighlightSmoke
                 name + " overrode shared high contrast styling.");
         }
         Console.WriteLine("PASS: semantic context actions and buttons share distinct washes and outlines and retain keyboard focus, selection and high contrast.");
+
+        if (SystemParameters.HighContrast) return;
+        var toolbarItems = new[] { ("\uE72B", "Back"), ("\uE74A", "Up"), ("\uE80F", "Home"), ("\uE713", "Settings") };
+        var tones = new HashSet<Color>();
+        foreach (var (glyph, title) in toolbarItems)
+        {
+            var button = (Button)iconButton.Invoke(null, [glyph, title, (Action)(() => { }), null])!;
+            button.Style = buttonStyle;
+            button.ApplyTemplate();
+            var mark = (NavigationArtwork.ArtworkImage)button.Content;
+            Require(mark.Source is DrawingImage { Drawing: DrawingGroup { Children.Count: > 2 } } && mark.ActiveAccent is { },
+                title + " has no detailed color artwork.");
+            var accent = mark.ActiveAccent!.Value;
+            tones.Add(accent);
+            SetReadOnlyState(button, typeof(UIElement), "IsMouseOver", true);
+            var face = (Border)button.Template.FindName("Face", button);
+            Require(ColorOf(face.BorderBrush) == accent, title + " does not hover in its artwork color.");
+            var picture = mark.Source;
+            button.Resources["FylrMonochromeCommands"] = true;
+            Require(mark.UseMonochrome && !ReferenceEquals(mark.Source, picture) && !ActionHighlight.GetHasAccent(button),
+                title + " did not adopt the system command styling when requested.");
+            button.Resources["FylrMonochromeCommands"] = false;
+            Require(!mark.UseMonochrome && ReferenceEquals(mark.Source, picture) && ActionHighlight.GetHasAccent(button),
+                title + " did not restore its detailed artwork and accent.");
+        }
+        Require(tones.Count == toolbarItems.Length, "The sampled navigation and tool buttons all need their own representative tone.");
+        Console.WriteLine("PASS: detailed toolbar icons share their color with their state styling and switch to system command styling at runtime.");
     }
 
-    static void SetReadOnlyState(DependencyObject control, Type owner, string name, bool value)
+    internal static void SetReadOnlyState(DependencyObject control, Type owner, string name, bool value)
     {
         var key = (DependencyPropertyKey)owner.GetField(name + "PropertyKey", Static)!.GetValue(null)!;
         control.SetValue(key, value);

@@ -49,6 +49,104 @@ internal sealed record DriveRailFinish(double ReflectionHeight, double ShinePosi
     internal FrameworkElement? CreateDetail(Color tone) =>
         Detail is Pattern.None or Pattern.Afterglow ? null : new FinishDetail(Detail, tone);
 
+    internal (double Height, Thickness Inset) TrackLayout(double height) => Detail switch
+    {
+        Pattern.Pulse => (height + 2, new Thickness(9, 0, 9, 3)),
+        Pattern.Afterglow => (height + 2, new Thickness(5, 0, 5, 2)),
+        Pattern.Twin => (height + 4, new Thickness(5, 0, 5, 1)),
+        Pattern.Beacon => (Math.Max(3, height - 1), new Thickness(14, 0, 14, 6)),
+        Pattern.Helix => (height + 3, new Thickness(8, 0, 8, 2)),
+        Pattern.Facet => (height + 3, new Thickness(2, 0, 2, 1)),
+        Pattern.Tide => (height + 4, new Thickness(3, 0, 3, 1)),
+        Pattern.Notch => (height + 1, new Thickness(7, 0, 7, 4)),
+        Pattern.Halo => (height + 3, new Thickness(11, 0, 11, 4)),
+        Pattern.Offset => (height + 4, new Thickness(5, 0, 5, 2)),
+        _ => (height, new Thickness(0))
+    };
+
+    // Track coordinates are shared by the housing and the used range. The meter column
+    // clips this same shape at the real percentage, including across a partial segment.
+    internal Geometry TrackShape(Size size, bool filling)
+    {
+        double w = size.Width, h = size.Height;
+        if (w < 1 || h < 1) return Geometry.Empty;
+        if (Detail is Pattern.Beacon or Pattern.Halo)
+            return Rounded(new Rect(size), h / 2);
+        if (Detail == Pattern.Afterglow)
+            return filling ? Rounded(new Rect(0, h * .30, w, h * .48), h * .21) : Rounded(new Rect(size), h * .28);
+        if (Detail == Pattern.None) return new RectangleGeometry(new Rect(size));
+
+        var outline = new StreamGeometry();
+        using (var path = outline.Open())
+        {
+            void Polygon(params Point[] points)
+            {
+                path.BeginFigure(points[0], isFilled: true, isClosed: true);
+                for (var i = 1; i < points.Length; i++) path.LineTo(points[i], isStroked: true, isSmoothJoin: false);
+            }
+
+            switch (Detail)
+            {
+                case Pattern.Pulse:
+                case Pattern.Helix:
+                    var diagonal = Detail == Pattern.Helix;
+                    var pitch = diagonal ? 16d : 11d;
+                    var spacing = diagonal ? 2.5 : 2;
+                    for (var x = 0d; x < w; x += pitch)
+                    {
+                        var right = Math.Min(w, x + pitch - spacing);
+                        var cut = diagonal ? Math.Min(3, (right - x) * .38) : 0;
+                        Polygon(new(x + cut, 0), new(right, 0), new(right - cut, h), new(x, h));
+                    }
+                    break;
+                case Pattern.Twin:
+                    Polygon(new(0, 0), new(w, 0), new(w, h * .44), new(0, h * .44));
+                    Polygon(new(0, h * .62), new(w, h * .62), new(w, h), new(0, h));
+                    break;
+                case Pattern.Facet:
+                    var chamfer = Math.Min(h * .45, w * .26);
+                    Polygon(new(chamfer, 0), new(w - chamfer, 0), new(w, h * .5),
+                        new(w - chamfer, h), new(chamfer, h), new(0, h * .5));
+                    break;
+                case Pattern.Tide:
+                    path.BeginFigure(new Point(0, h * .50), isFilled: true, isClosed: true);
+                    path.BezierTo(new Point(w * .14, -h * .48), new Point(w * .52, h * .08),
+                        new Point(w, h * .40), isStroked: true, isSmoothJoin: true);
+                    path.BezierTo(new Point(w * .83, h * 1.12), new Point(w * .22, h * 1.08),
+                        new Point(0, h * .70), isStroked: true, isSmoothJoin: true);
+                    break;
+                case Pattern.Notch:
+                    path.BeginFigure(new Point(0, h * .28), isFilled: true, isClosed: true);
+                    for (var x = 8d; x < w - 3; x += 19)
+                    {
+                        path.LineTo(new Point(x, h * .28), true, false);
+                        path.LineTo(new Point(x + 1, 0), true, false);
+                        path.LineTo(new Point(x + 3, 0), true, false);
+                        path.LineTo(new Point(x + 3, h * .28), true, false);
+                    }
+                    path.LineTo(new Point(w, h * .28), true, false);
+                    path.LineTo(new Point(w, h), true, false);
+                    path.LineTo(new Point(0, h), true, false);
+                    break;
+                case Pattern.Offset:
+                    var joint = w * .5;
+                    var run = Math.Min(h * .42, w * .2);
+                    Polygon(new(0, 0), new(joint, 0), new(joint + run, h * .40), new(w, h * .40),
+                        new(w, h), new(joint, h), new(joint - run, h * .60), new(0, h * .60));
+                    break;
+            }
+        }
+        outline.Freeze();
+        return outline;
+
+        static RectangleGeometry Rounded(Rect bounds, double radius)
+        {
+            var round = new RectangleGeometry(bounds, radius, radius);
+            round.Freeze();
+            return round;
+        }
+    }
+
     internal DriveCardFinish Card(bool light)
     {
         // Muted material tones remain independent of the blue / amber / red capacity signal.

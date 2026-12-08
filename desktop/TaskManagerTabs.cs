@@ -617,7 +617,7 @@ sealed partial class FylrWindow
                 else menu.Items.Add(MenuAction("Remove startup entry…", () => _ = RemoveStartupEntry(item)));
                 if (item.FilePath != null) menu.Items.Add(MenuAction("Open file location", () => w.OpenFileLocation(item.FilePath), null, ""));
                 menu.Items.Add(MenuAction("Search online", () => { try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://www.bing.com/search?q=" + Uri.EscapeDataString(item.Name + " startup")) { UseShellExecute = true })?.Dispose(); } catch (Win32Exception) { } }, null, ""));
-                if (item.FilePath != null) menu.Items.Add(MenuAction("Properties", () => w.ShellExecute(item.FilePath, "properties"), null, ""));
+                if (item.FilePath != null) menu.Items.Add(MenuAction("Properties", () => w.ShowItemProperties(item.FilePath), null, ""));
                 return menu;
             };
             startupTable.Activated += row => { if (row.Tag is StartupItem item) ToggleStartup(item); };
@@ -1024,6 +1024,22 @@ sealed partial class FylrWindow
             virtualAdapters.Checked += (_, _) => { w.prefs.TaskManagerVirtualAdapters = true; w.Save(); };
             virtualAdapters.Unchecked += (_, _) => { w.prefs.TaskManagerVirtualAdapters = false; w.Save(); };
             card.Children.Add(virtualAdapters);
+
+            var networkApproval = new CheckBox
+            {
+                Content = "Request Windows approval for network rates automatically",
+                IsChecked = w.prefs.TaskManagerAutoNetworkApproval,
+                Margin = new Thickness(0, 0, 0, 14),
+                ToolTip = "Task Manager first tries to collect rates with its current Windows permissions."
+            };
+            networkApproval.Click += (_, _) =>
+            {
+                w.prefs.TaskManagerAutoNetworkApproval = networkApproval.IsChecked == true;
+                w.Save();
+                if (w.prefs.TaskManagerAutoNetworkApproval && processNetworkStatus == ProcessNetworkStatus.Denied)
+                    EnableNetworkRates();
+            };
+            card.Children.Add(networkApproval);
 
             var aiAccess = new CheckBox { Content = "Allow local MCP clients to read Task Manager data", IsChecked = TaskManagerMcp.IsEnabled(TaskMcpDirectory) };
             aiAccess.Click += (_, _) =>

@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -59,6 +60,19 @@ sealed partial class FylrWindow
 
     static double DriveUsedRatio(long total, long free) => total > 0 ? Math.Clamp((double)(total - free) / total, 0, 1) : 0;
 
+    static Brush DriveIconTone(string path) => string.Equals(Path.GetPathRoot(Environment.SystemDirectory), path,
+        StringComparison.OrdinalIgnoreCase) ? BrushOf("#60B4E9") : BrushOf("#A2B7D5");
+
+    FrameworkElement DriveTileGraphic(string path, double size)
+    {
+        if (FollowsWindowsAppearance) return WindowsItemGraphic(path, size, folder: true);
+        if (SystemParameters.HighContrast) return Glyph("\uEDA2", size * .9, SystemColors.WindowTextBrush);
+        if (FindPresetIcon(path, false, Math.Max(48, (int)size)) is { } custom)
+            return new Image { Source = custom, Width = size, Height = size, Stretch = Stretch.Uniform };
+        var drive = drives.Find(item => string.Equals(item.Name, path, StringComparison.OrdinalIgnoreCase));
+        return NavigationArtwork.Place(drive == null ? "\uEDA2" : SidebarDriveGlyph(drive), path, size, folder: false, drive: true);
+    }
+
     string? ActivePartitionStyle => FollowsWindowsAppearance ? prefs.WindowsPartitionStyle : prefs.PartitionStyle;
 
     FrameworkElement DriveCapacityBar(long total, long free, double height = 5, bool bottomEdge = false)
@@ -69,12 +83,13 @@ sealed partial class FylrWindow
         string? style, Brush housing, bool highContrast)
     {
         var ratio = DriveUsedRatio(total, free);
-        var finish = highContrast || ratio <= 0 || style == null ? null : DriveRailFinish.For(style);
-        var reflection = finish?.ReflectionHeight ?? 0;
+        var finish = highContrast || style == null ? null : DriveRailFinish.For(style);
+        var reflection = ratio > 0 ? finish?.ReflectionHeight ?? 0 : 0;
+        var (railHeight, inset) = finish?.TrackLayout(height) ?? (height, new Thickness(0, bottomEdge ? 0 : 4, 0, 0));
         var track = new Grid
         {
-            Height = height + reflection,
-            Margin = new Thickness(0, bottomEdge ? 0 : 4, 0, 0),
+            Height = railHeight + reflection,
+            Margin = inset,
             SnapsToDevicePixels = true,
             ClipToBounds = true
         };
@@ -91,20 +106,34 @@ sealed partial class FylrWindow
         };
         Grid.SetColumnSpan(baseCoat, 2);
         At(track, baseCoat, 1, 0);
+        Border? fill = null;
+        FrameworkElement? detail = null;
         if (ratio > 0)
         {
             var tone = DriveCapacityColor(ratio);
-            var fill = new Border
+            fill = new Border
             {
                 Background = highContrast ? SystemColors.HighlightBrush : finish?.Coat(tone) ?? new SolidColorBrush(tone),
+                ClipToBounds = true,
                 CornerRadius = bottomEdge && ratio < 1 ? new CornerRadius(0, 2, 2, 0) : curve
             };
             At(track, fill, 1, 0);
             if (finish != null)
             {
                 At(track, finish.Reflection(tone), 0, 0);
-                if (finish.CreateDetail(tone) is { } detail) At(track, detail, 1, 0);
+                if ((detail = finish.CreateDetail(tone)) != null) At(track, detail, 1, 0);
             }
+        }
+        if (finish != null && finish.Detail != DriveRailFinish.Pattern.None)
+        {
+            baseCoat.SizeChanged += (_, e) =>
+            {
+                baseCoat.Clip = finish.TrackShape(e.NewSize, filling: false);
+                if (fill == null) return;
+                var shape = finish.TrackShape(e.NewSize, filling: true);
+                fill.Clip = shape;
+                if (detail != null) detail.Clip = shape;
+            };
         }
         AutomationProperties.SetName(track, total > 0 ? $"{ratio:P0} used" : "Storage information unavailable");
         return track;
@@ -121,10 +150,7 @@ sealed partial class FylrWindow
         Put(content, rail, Dock.Bottom);
 
         var iconSize = layout?.Icon ?? 30;
-        FrameworkElement icon = FollowsWindowsAppearance ? WindowsItemGraphic(entry.Path, iconSize, folder: true)
-            : FindPresetIcon(entry.Path, false, Math.Max(48, (int)iconSize)) is { } custom
-                ? new Image { Source = custom, Width = iconSize, Height = iconSize, Stretch = Stretch.Uniform }
-                : Glyph("\uEDA2", iconSize * .9, Muted);
+        var icon = DriveTileGraphic(entry.Path, iconSize);
         var titleRow = Horizontal();
         if (total > 0)
         {
@@ -172,7 +198,9 @@ sealed partial class FylrWindow
             WrapDriveCaption(size, 11.5);
             Put(content, row);
         }
-        return CreateDriveCardFrame(content, ActivePartitionStyle, SystemParameters.HighContrast);
+        var frame = CreateDriveCardFrame(content, ActivePartitionStyle, SystemParameters.HighContrast);
+        UseItemAccent(frame, icon, DriveIconTone(entry.Path));
+        return frame;
 
         void WrapDriveCaption(TextBlock label, double fontSize)
         {
@@ -212,13 +240,14 @@ sealed partial class FylrWindow
 
     static void PaintDriveCapacityCard(DriveCapacityCard card, bool selected, bool hovered)
     {
+        if (ItemAccents.TryGetValue(card, out var accent))
+            (accent.Selected, accent.Hovered) = (selected, hovered);
         if (card.InteractionWash is { } wash)
         {
             if (selected || hovered)
             {
-                wash.SetResourceReference(Border.BackgroundProperty, selected ? "FylrItemSelected" : "FylrItemHover");
-                wash.Opacity = selected ? .60 : .38;
-                card.SetResourceReference(Border.BorderBrushProperty, selected ? "FylrItemSelectedEdge" : "FylrItemHoverEdge");
+                ApplyItemAccent(card, wash, selected);
+                wash.Opacity = accent == null ? selected ? .60 : .38 : 1;
             }
             else
             {
@@ -228,8 +257,7 @@ sealed partial class FylrWindow
         }
         else if (selected || hovered)
         {
-            card.SetResourceReference(Border.BackgroundProperty, selected ? "FylrItemSelected" : "FylrItemHover");
-            card.SetResourceReference(Border.BorderBrushProperty, selected ? "FylrItemSelectedEdge" : "FylrItemHoverEdge");
+            ApplyItemAccent(card, card, selected);
         }
         else if (card.HighContrast || SystemParameters.HighContrast)
         {

@@ -191,7 +191,9 @@ sealed partial class FylrWindow
         var (glyph, tone) = MenuActionAppearance(label);
         var accent = tone == null ? Ink : BrushOf(tone);
         var items = new StackPanel { Margin = new Thickness(0, 2, 0, 0), HorizontalAlignment = HorizontalAlignment.Center };
-        items.Children.Add(Glyph(glyph, 22, accent));
+        items.Children.Add(!SystemParameters.HighContrast && !FollowsWindowsAppearance
+            ? NavigationArtwork.Command(glyph, 22, (accent as SolidColorBrush)?.Color)
+            : Glyph(glyph, 22, accent));
         var title = Text(label, 10, accent, FontWeights.SemiBold);
         title.Margin = new Thickness(0, 4, 0, 0);
         title.HorizontalAlignment = HorizontalAlignment.Center;
@@ -1312,7 +1314,7 @@ sealed partial class FylrWindow
         else if (ctrl && shift && key == Key.C && selection.Count > 0) CopyText(string.Join(Environment.NewLine, selection.Select(path => "\"" + path + "\"")));
         else if ((ctrl && key is Key.C or Key.X) || (ctrl && key == Key.Insert)) Stage(selection.ToArray(), key == Key.X);
         else if ((ctrl && key == Key.V) || (shift && key == Key.Insert)) Paste(Location);
-        else if (alt && key == Key.Enter && selection.Count > 0) ShellExecute(selection.First(), "properties");
+        else if (alt && key == Key.Enter && selection.Count > 0) ShowItemProperties(selection.First());
         else if (modifiers == ModifierKeys.Control && key == Key.D && selection.Count > 0) Remove(selection.ToArray(), true);
         else if (key == Key.Back && Keyboard.Modifiers == ModifierKeys.None) History(false);
         else if (ctrl && shift && key == Key.N && Directory.Exists(Location)) CreateItem(Location, true);

@@ -24,6 +24,7 @@ sealed partial class FylrWindow
     {
         public double AvailableWidth { get; private set; } = double.NaN;
         public Action<double>? FitNavigation { get; set; }
+        public Action<string?>? SelectLocation { get; set; }
 
         protected override Size MeasureOverride(Size constraint)
         {
@@ -37,7 +38,7 @@ sealed partial class FylrWindow
         }
     }
 
-    Grid BuildPickerNavigationPanel(Window dialog, FrameworkElement files, Action<string?> browse, CancellationToken cancellation)
+    PickerNavigationGrid BuildPickerNavigationPanel(Window dialog, FrameworkElement files, Action<string?> browse, CancellationToken cancellation)
     {
         var body = new PickerNavigationGrid { Margin = new Thickness(8, 8, 0, 0), ClipToBounds = true };
         var navigationColumn = new ColumnDefinition();
@@ -54,7 +55,34 @@ sealed partial class FylrWindow
         AutomationProperties.SetAutomationId(restore, "FylrPickerShowNavigation");
         At(body, restore, 0, 2);
 
-        var (full, compact) = BuildPickerPlaces(browse, cancellation);
+        var selectingLocation = false;
+        var (full, compact) = BuildPickerPlaces(path => { if (!selectingLocation) browse(path); }, cancellation);
+        body.SelectLocation = path =>
+        {
+            var location = path == null ? null : Path.TrimEndingDirectorySeparator(path);
+            selectingLocation = true;
+            try
+            {
+                foreach (var button in full.Children.OfType<Button>().Concat(compact.Children.OfType<Button>()))
+                    NeonChrome.SetSelected(button, IsLocation(button.Tag));
+                foreach (var tree in full.Children.OfType<TreeView>())
+                {
+                    var selected = tree.Items.OfType<TreeViewItem>().Select(FindCurrent).FirstOrDefault(node => node != null);
+                    if (selected != null) selected.IsSelected = true;
+                    else if (tree.SelectedItem is TreeViewItem item) item.IsSelected = false;
+                }
+            }
+            finally { selectingLocation = false; }
+
+            bool IsLocation(object? tag) => tag is string target && target != ThisPc
+                ? string.Equals(Path.TrimEndingDirectorySeparator(target), location, StringComparison.OrdinalIgnoreCase)
+                : location == null;
+            TreeViewItem? FindCurrent(TreeViewItem node)
+            {
+                if (node.IsEnabled && node.Tag != null && IsLocation(node.Tag)) return node;
+                return node.IsExpanded ? node.Items.OfType<TreeViewItem>().Select(FindCurrent).FirstOrDefault(child => child != null) : null;
+            }
+        };
         var links = new Grid();
         links.Children.Add(full);
         links.Children.Add(compact);
@@ -152,7 +180,7 @@ sealed partial class FylrWindow
 
     Button PickerNavigationButton(string label)
     {
-        var button = SidebarButton(SidebarGlyph("\uE700", 16), () => { }, label);
+        var button = SidebarButton(SidebarSymbol("\uE700", "@navigation-mode", 19), () => { }, label);
         button.Width = 34;
         button.Height = 30;
         button.Padding = new Thickness(0);
@@ -232,9 +260,7 @@ sealed partial class FylrWindow
     Button PickerPlaceButton(PickerPlace place, Action<string?> browse, bool compact)
     {
         var destination = place.Path ?? ThisPc;
-        var symbol = !FollowsWindowsAppearance && prefs.Icons.ContainsKey(destination)
-            ? IconVisual(destination, place.Glyph, 16, (System.Windows.Media.Brush)FindResource("FylrNavigationGlyph"))
-            : SidebarSymbol(place.Glyph, destination);
+        var symbol = SidebarSymbol(place.Glyph, destination);
         symbol.Effect = null;
         Panel contents = compact ? new StackPanel() : Horizontal();
         symbol.HorizontalAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Left;
@@ -249,6 +275,7 @@ sealed partial class FylrWindow
             contents.Children.Add(label);
         }
         var button = SidebarButton(contents, () => browse(place.Path), place.Label);
+        ApplyArtworkAccent(button, symbol);
         button.HorizontalContentAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
         button.ToolTip = place.Path == null ? place.Label : place.Label + Environment.NewLine + place.Path;
         button.Tag = place.Path;

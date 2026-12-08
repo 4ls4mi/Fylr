@@ -310,7 +310,7 @@ sealed partial class FylrWindow
 
     Button Capsule(string glyph, string label, Action action)
     {
-        var button = ButtonFor(Inline(glyph, label, Ink, 12), action, label);
+        var button = ButtonFor(Inline(glyph, label, Ink, 12, ActionIconColor(label)), action, label);
         button.Background = SurfaceBrush("#27233B", "#32282042");
         button.BorderBrush = ThemeBrush("#64585078");
         button.Padding = Box(11, 7);
@@ -489,6 +489,7 @@ sealed partial class FylrWindow
             var ratio = DriveUsedRatio(total, free);
             var meter = DriveCapacityBar(total, free, height: 4, bottomEdge: true);
             meter.Width = 39;
+            meter.Margin = new Thickness(0);
             meter.VerticalAlignment = VerticalAlignment.Center;
             At(readout, meter, 0, 0);
             percentage = $"{ratio:P0}";
@@ -791,19 +792,20 @@ sealed partial class FylrWindow
     Border FileTileVisual(FileEntry entry, string layout, bool isDrive)
     {
         if (layout == "List") return BrowserListRow(entry, isDrive);
-        var accent = isDrive ? Muted : FileAccent(entry);
+        var accent = isDrive ? DriveIconTone(entry.Path) : FileAccent(entry);
         var (width, height, iconSize) = FileTileDimensions(layout, entry.Folder);
         var windowsIconGrid = UsesWindowsIconGrid(layout, isDrive);
         if (windowsIconGrid) width = WindowsIconTileWidth(layout, iconSize);
         if (layout == "Small icons") width = smallIconWidth;
-        var glyph = isDrive ? "" : entry.Folder ? "" : entry.Kind == "ZIP file" ? "" : "";
         var useBackdrop = !FollowsWindowsAppearance && UsesArtworkTiles(layout, isDrive);
         var driveLayout = isDrive ? LargerDriveCardLayout(layout) : null;
         if (driveLayout != null) (width, height) = (driveLayout.Width, driveLayout.Height);
         var panel = isDrive && (layout == "Tiles" || driveLayout != null) ? BuildDriveCapacityCard(entry, selectable: true, layout: driveLayout) :
             useBackdrop ? FileBackdrop(entry, width, iconSize) :
-            Pill(FileTileContent(entry, layout, isDrive, glyph, iconSize, accent), Clear, layout == "Details" ? 6 : 9,
+            Pill(FileTileContent(entry, layout, isDrive, iconSize), Clear, layout == "Details" ? 6 : 9,
                 windowsIconGrid ? Box(4, 4) : Box(layout == "Details" ? 10 : 7, 3), Clear);
+        if (panel is not DriveCapacityCard && panel.Child is FrameworkElement artwork)
+            UseItemAccent(panel, panel is MaterialTile tile ? tile.Artwork : artwork, accent);
         panel.Width = width;
         panel.Height = double.NaN;
         if (!useBackdrop && !double.IsNaN(height)) panel.MinHeight = height;
@@ -913,9 +915,9 @@ sealed partial class FylrWindow
         return text.ToString();
     }
 
-    FrameworkElement FileTileContent(FileEntry entry, string layout, bool isDrive, string glyph, double iconSize, Brush accent)
+    FrameworkElement FileTileContent(FileEntry entry, string layout, bool isDrive, double iconSize)
     {
-        var graphic = isDrive ? (FollowsWindowsAppearance ? WindowsItemGraphic(entry.Path, iconSize, folder: true) : Glyph(glyph, iconSize, accent)) :
+        var graphic = isDrive ? DriveTileGraphic(entry.Path, iconSize) :
             CompactEntryGraphic(entry, iconSize, themeConsistentSmallView: layout == "Small icons", thumbnails: true);
         if (UsesWindowsIconGrid(layout, isDrive)) return WindowsIconTileContent(entry, graphic, iconSize);
         var name = Text(Breakable(DisplayFileName(entry)), 12, entry.Hidden ? HiddenItemForeground : Ink,
@@ -1011,6 +1013,12 @@ sealed partial class FylrWindow
         card.Padding = new Thickness(7, 3, 9, 3);
         card.Margin = new Thickness(0, 4, 8, 4);
         card.Uid = CardUid;
+        if (inner is FrameworkElement artwork && !entry.Hidden && !WindowsAppearance.Active && !SystemParameters.HighContrast)
+        {
+            var fallback = FileAccent(entry);
+            IconAccent.Observe(card, artwork, fallback is SolidColorBrush color ? color.Color : Colors.Silver,
+                tone => bar.Background = IconAccent.Brush(tone));
+        }
         PaintCard(card);
     }
 
@@ -1022,6 +1030,8 @@ sealed partial class FylrWindow
 
     static void PaintSelectionState(Border panel, bool selected, bool hovered)
     {
+        if (ItemAccents.TryGetValue(panel, out var accent))
+            (accent.Selected, accent.Hovered) = (selected, hovered);
         if (selectionBoxes.TryGetValue(panel, out var box)) box.IsChecked = selected;
         if (panel is DriveCapacityCard drive)
         {
@@ -1040,8 +1050,7 @@ sealed partial class FylrWindow
             panel.BorderBrush = Clear;
             return;
         }
-        panel.SetResourceReference(Border.BackgroundProperty, selected ? "FylrItemSelected" : "FylrItemHover");
-        panel.SetResourceReference(Border.BorderBrushProperty, selected ? "FylrItemSelectedEdge" : "FylrItemHoverEdge");
+        ApplyItemAccent(panel, panel, selected);
     }
 
     void RefreshSelection()
