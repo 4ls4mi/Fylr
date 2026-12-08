@@ -402,7 +402,10 @@ sealed partial class FylrWindow
         try
         {
             var active = Location;
-            watcher = new FileSystemWatcher(active) { NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size };
+            watcher = new FileSystemWatcher(active)
+            {
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.Attributes
+            };
             // Busy folders can raise hundreds of events a second. Collect them and handle each batch once on the UI thread.
             var changes = new System.Collections.Concurrent.ConcurrentQueue<FileSystemEventArgs>();
             var drainQueued = 0;

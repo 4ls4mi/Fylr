@@ -135,8 +135,8 @@ sealed partial class FylrWindow
         var neutral = ModernDesign.Active ? ModernDesign.Text : Color.FromRgb(225, 229, 237);
         var sidebarAccent = PreferenceColor(prefs.SidebarIconColor, ThemeColors.Parse(sidebarPreset.Accent));
         var sidebarText = PreferenceColor(prefs.SidebarTextColor, neutral);
-        var sidebarHover = PreferenceColor(prefs.SidebarHoverColor, neutral);
-        var sidebarSelected = PreferenceColor(prefs.SidebarSelectedColor, neutral);
+        var sidebarHover = PreferenceColor(prefs.SidebarHoverColor, buttonAccent);
+        var sidebarSelected = PreferenceColor(prefs.SidebarSelectedColor, buttonAccent);
         var sidebarSurface = ModernDesign.Active ? ModernDesign.Surface : BlendSafe(dark, neutral, .025);
         resources["FylrNavigationGlyph"] = contrast ? SystemColors.WindowTextBrush : Tone(BlendSafe(neutral, sidebarAccent, .18));
         resources["FylrSidebarLabel"] = contrast ? SystemColors.WindowTextBrush : Tone(BlendSafe(neutral, sidebarText, .38));
@@ -147,8 +147,9 @@ sealed partial class FylrWindow
         resources["FylrThemeSidebarDividerFocus"] = contrast ? SystemColors.WindowTextBrush : Tone(BlendSafe(sidebarSurface, neutral, .65));
         resources["FylrSidebarSurface"] = contrast ? SystemColors.WindowBrush : Coat(sidebarSurface, .56);
         resources["FylrSidebarEdge"] = contrast ? SystemColors.ControlTextBrush : Tone(BlendSafe(sidebarSurface, neutral, .10));
-        resources["FylrSidebarHover"] = contrast ? SystemColors.ControlBrush : Tone(BlendSafe(sidebarSurface, sidebarHover, .12));
-        resources["FylrSidebarSelected"] = contrast ? SystemColors.HighlightBrush : Tone(BlendSafe(sidebarSurface, sidebarSelected, .22));
+        resources["FylrSidebarHover"] = contrast ? SystemColors.HighlightTextBrush : Tone(sidebarHover);
+        resources["FylrSidebarSelected"] = contrast ? SystemColors.HighlightBrush : Tone(sidebarSelected);
+        resources["FylrSidebarSelectionBacking"] = contrast ? SystemColors.HighlightBrush : Brushes.Transparent;
 
         if (ModernDesign.Active && !contrast)
         {

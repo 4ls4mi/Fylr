@@ -72,7 +72,11 @@ static class Program
             var visibilityType=B.Assembly.GetType("Fylr.ExplorerFileVisibility",true)!;
             object Filter(bool hidden,bool system)=>Activator.CreateInstance(visibilityType,hidden,system)!;
             var readFolders=B.GetMethod("ReadPickerSubfolders",BindingFlags.Static|BindingFlags.NonPublic)!;
-            string[] Subfolders(bool hidden,bool system)=>(string[])readFolders.Invoke(null,new object[]{folder,Filter(hidden,system),cancellation.Token})!;
+            var treeEntry=readFolders.ReturnType.GetElementType()!;
+            var folderPath=treeEntry.GetProperty("Path")!;
+            var isHidden=treeEntry.GetProperty("Hidden")!;
+            object[] FolderEntries(bool hidden,bool system)=>((Array)readFolders.Invoke(null,new object[]{folder,Filter(hidden,system),cancellation.Token})!).Cast<object>().ToArray();
+            string[] Subfolders(bool hidden,bool system)=>FolderEntries(hidden,system).Select(entry=>(string)folderPath.GetValue(entry)!).ToArray();
             var folders=Subfolders(false,false);
             Check(folders.Single()==Path.Combine(folder,"Child"),"Folder navigation included files or missed child directories.");
             var hiddenFolder = Directory.CreateDirectory(Path.Combine(folder,"Hidden child"));
@@ -87,6 +91,9 @@ static class Program
                     "Picker tree exposed protected folders with ordinary hidden items.");
                 Check(protectedFolders.Contains(systemFolder.FullName) && !protectedFolders.Contains(hiddenFolder.FullName),
                     "Picker tree did not honor independent protected-folder visibility.");
+                Check(FolderEntries(true, true).Where(entry => (bool)isHidden.GetValue(entry)!).Select(entry => (string)folderPath.GetValue(entry)!)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals([hiddenFolder.FullName, systemFolder.FullName]),
+                    "Picker tree did not preserve the hidden attribute on ordinary and protected folders.");
                 Console.WriteLine("PASS: picker tree treats ordinary and protected hidden folders independently.");
             }
             finally

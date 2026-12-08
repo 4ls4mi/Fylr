@@ -60,7 +60,7 @@ sealed partial class FylrWindow
     }
 
     static string ListingSignature(ListingResult listing) =>
-        listing.Error + "\n" + string.Join("\n", listing.Entries.Select(entry => $"{entry.Path}|{entry.Bytes}|{entry.Modified.Ticks}|{entry.Folder}"));
+        listing.Error + "\n" + string.Join("\n", listing.Entries.Select(entry => $"{entry.Path}|{entry.Bytes}|{entry.Modified.Ticks}|{entry.Folder}|{entry.Hidden}"));
 
     void InvalidateBrowserListing()
     {
@@ -96,7 +96,8 @@ sealed partial class FylrWindow
                     token.ThrowIfCancellationRequested();
                     try
                     {
-                        if (request.Visibility.Includes(info.Attributes)) items.Add(EntryFromInfo(info, info.FullName, info.Name));
+                        var attributes = info.Attributes;
+                        if (request.Visibility.Includes(attributes)) items.Add(EntryFromInfo(info, info.FullName, info.Name, attributes));
                     }
                     catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
                 }
@@ -110,12 +111,15 @@ sealed partial class FylrWindow
         }
     }
 
-    static FileEntry EntryFromInfo(FileSystemInfo info, string path, string name)
+    static FileEntry EntryFromInfo(FileSystemInfo info, string path, string name, FileAttributes attributes)
     {
         var file = info as FileInfo;
         var ext = file?.Extension.TrimStart('.').ToUpperInvariant() ?? "";
         return new(path, name, file == null, file?.Length ?? 0, info.LastWriteTime,
-            file == null ? "Folder" : ext.Length == 0 ? "File" : ext + " file");
+            file == null ? "Folder" : ext.Length == 0 ? "File" : ext + " file")
+        {
+            Hidden = attributes.HasFlag(FileAttributes.Hidden)
+        };
     }
 
     static FileEntry? ReadFileEntry(string path, string name, ExplorerFileVisibility? visibility = null)
@@ -125,7 +129,7 @@ sealed partial class FylrWindow
             var info = new FileInfo(path);
             var attributes = info.Attributes;
             if (attributes == (FileAttributes)(-1) || visibility is { } filter && !filter.Includes(attributes)) return null;
-            return EntryFromInfo((attributes & FileAttributes.Directory) == 0 ? info : new DirectoryInfo(path), path, name);
+            return EntryFromInfo((attributes & FileAttributes.Directory) == 0 ? info : new DirectoryInfo(path), path, name, attributes);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
     }

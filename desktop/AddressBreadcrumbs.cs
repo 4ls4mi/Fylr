@@ -177,6 +177,12 @@ sealed partial class FylrWindow
                     child.ToolTip = item.Path;
                     AutomationProperties.SetName(child, item.Name);
                     if (FollowsWindowsAppearance && !item.IsArchive) child.Icon = WindowsItemGraphic(item.Path, 15, folder: true);
+                    if (item.Hidden)
+                    {
+                        child.Foreground = HiddenItemForeground;
+                        if (child.Icon is FrameworkElement icon) FadeHiddenArtwork(icon, true);
+                        AutomationProperties.SetItemStatus(child, "Hidden");
+                    }
                     menu.Items.Add(child);
                 }
                 if (menu.Items.Count == 0) menu.Items.Add(BranchMessage(inaccessible ? "Cannot read this folder" : "No folders or archives"));
@@ -186,7 +192,7 @@ sealed partial class FylrWindow
 
     static MenuItem BranchMessage(string label) => new() { Header = label, IsEnabled = false };
 
-    sealed record BreadcrumbBranchEntry(string Path, string Name, bool IsArchive);
+    sealed record BreadcrumbBranchEntry(string Path, string Name, bool IsArchive, bool Hidden);
 
     static BreadcrumbBranchEntry[] ReadBreadcrumbBranch(string path, ExplorerFileVisibility visibility, CancellationToken cancellation)
     {
@@ -199,10 +205,12 @@ sealed partial class FylrWindow
         foreach (var entry in new DirectoryInfo(path).EnumerateFileSystemInfos("*", options))
         {
             cancellation.ThrowIfCancellationRequested();
-            if (!visibility.Includes(entry.Attributes)) continue;
-            if (entry is DirectoryInfo) entries.Add(new BreadcrumbBranchEntry(entry.FullName, entry.Name, false));
+            var attributes = entry.Attributes;
+            if (!visibility.Includes(attributes)) continue;
+            var hidden = attributes.HasFlag(FileAttributes.Hidden);
+            if (entry is DirectoryInfo) entries.Add(new BreadcrumbBranchEntry(entry.FullName, entry.Name, false, hidden));
             else if (IsZip(entry.Name) || IsTar(entry.Name) || Path.GetExtension(entry.Name).ToLowerInvariant() is ".rar" or ".7z" or ".gz")
-                entries.Add(new BreadcrumbBranchEntry(entry.FullName, entry.Name, true));
+                entries.Add(new BreadcrumbBranchEntry(entry.FullName, entry.Name, true, hidden));
         }
         return entries.OrderBy(entry => entry.IsArchive).ThenBy(entry => entry.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
     }

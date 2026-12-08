@@ -112,6 +112,24 @@ jobs:
           }
           "RUSTUP_TOOLCHAIN=$toolchain" >> $env:GITHUB_ENV
 
+      - name: Verify password-protected copies
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location -LiteralPath $env:FYLR_SOURCE
+          dotnet run --project tests/ProtectedFilesSmoke -c Release
+          if ($LASTEXITCODE) { throw 'Password protection or safe restoration failed.' }
+
+      - name: Verify hidden item appearance and Properties
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location -LiteralPath $env:FYLR_SOURCE
+          dotnet run --project tests/FileActionsSmoke -c Release -- --item-appearance
+          if ($LASTEXITCODE) { throw 'Hidden item styling or the Properties context action failed.' }
+
       - name: Verify native file dialogs
         timeout-minutes: 10
         shell: pwsh

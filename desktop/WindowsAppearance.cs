@@ -60,11 +60,13 @@ static class WindowsAppearance
             "FylrThemeMenuFill", "FylrThemeTooltipFill", "FylrThemeToggleFill");
         Put(Edge, "FylrChromeEdge", "FylrPanelEdge", "FylrTabEdge", "FylrSidebarEdge", "FylrThemeMenuEdge", "FylrItemHoverEdge",
             "FylrThemeMenuSeparator", "FylrThemeTooltipEdge", "FylrFieldEdge", "FylrThemeSidebarDivider", "FylrThemeToggleEdge", "FylrThemeScrollThumbEdge");
-        Put(Hover, "FylrItemHover", "FylrSidebarHover", "FylrThemeButtonHover");
-        Put(Selection, "FylrItemSelected", "FylrSidebarSelected", "FylrThemeButtonPressed", "FylrThemeFieldSelection");
+        Put(Hover, "FylrItemHover", "FylrThemeButtonHover");
+        Put(Selection, "FylrItemSelected", "FylrThemeButtonPressed", "FylrThemeFieldSelection");
         Put(accent, "FylrThemeMenuAccent", "FylrThemeWindowFocus", "FylrItemSelectedEdge", "FylrThemeButtonHoverEdge",
             "FylrThemeToggleHoverEdge", "FylrThemeToggleEnabledEdge", "FylrThemeToggleEnabled", "FylrThemeSidebarDividerFocus");
         Put(SystemParameters.HighContrast ? SystemColors.HighlightTextColor : ContrastText(accent), "FylrThemeToggleEnabledKnob");
+        Put(SystemParameters.HighContrast ? SystemColors.HighlightTextColor : accent, "FylrSidebarHover");
+        Put(SystemParameters.HighContrast ? SystemColors.HighlightColor : accent, "FylrSidebarSelected");
         resources["FylrButtonLightMode"] = Id;
         var noShadow = new DropShadowEffect { Opacity = 0 };
         noShadow.Freeze();

@@ -198,7 +198,9 @@ Use **View → Show** to manage file name extensions, hidden items, and selectio
 
 The selected-item menu provides a compact action strip for **Rename, Copy, Move, and Create link**, with **Copy path** in the top strip for files. Move an item to the Recycle Bin or delete it permanently; folders can open in new tabs or windows. Available Windows shell actions are included where Windows supplies them.
 
-**More options** includes Quick View, extraction, printing, LAN sharing, favourites, tags, ZIP creation, icon customization, Windows Properties and Terminal commands where applicable. Folder **Copy path** is available here too.
+**Properties** opens the Windows properties sheet for the selected file or folder. **More options** includes Quick View, extraction, printing, LAN sharing, favourites, tags, ZIP creation, and Terminal commands where applicable. Folder **Copy path** is available here too.
+
+Right-click a file or folder and select **Protect copy with password** to create an encrypted `.fylrlock` file. The original stays in place. Open the protected file to enter its password and restore a copy in a folder you choose.
 
 Right-click blank space for **New folder**, **New text document**, **Paste**, **Select all**, **Sort by**, **View**, **Copy folder path**, **Open in Terminal**, **Open Windows Properties**, and **Refresh**. Similar file and background actions are available in Fylr’s picker; commands depend on the current item and location.
 

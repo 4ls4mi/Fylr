@@ -54,6 +54,7 @@ sealed partial class FylrWindow
         icon.VerticalAlignment = VerticalAlignment.Center;
         Put(title, icon);
         var nameLabel = BrowserListText(Breakable(DisplayFileName(entry)), true);
+        if (entry.Hidden) nameLabel.Foreground = HiddenItemForeground;
         nameLabel.Tag = NameTag;
         nameLabel.TextWrapping = TextWrapping.Wrap;
         nameLabel.TextTrimming = TextTrimming.None;
