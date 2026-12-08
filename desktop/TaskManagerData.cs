@@ -24,6 +24,7 @@ internal sealed class TaskProcess
     public long PrivateBytes;   // private working set
     public long CommitBytes;
     public double IoBytesPerSecond;
+    public double? ReadBytesPerSecond, WriteBytesPerSecond;
     public double Gpu;          // percent
     public DateTime Started;
     public string Priority = "Normal";
@@ -147,7 +148,7 @@ internal static class TaskManagerData
 
     // ---- State carried between samples ----
 
-    sealed class Previous { public long Created, Cpu; public ulong Io; public DateTime At; }
+    sealed class Previous { public long Created, Cpu; public IoCounters? Io; public DateTime At; }
     static readonly object processSamplesLock = new();
     static readonly Dictionary<int, Previous> previous = new();
     static readonly Dictionary<string, (string? Description, string? Product)> descriptions = new(StringComparer.OrdinalIgnoreCase);
@@ -227,12 +228,11 @@ internal static class TaskManagerData
             item.CommitBytes = (long)(ulong)memory.PrivateUsage;
             if (item.PrivateBytes == 0) item.PrivateBytes = (long)(ulong)memory.WorkingSet;
         }
-        ulong ioTotal = 0;
-        if (GetProcessIoCounters(handle, out var io))
+        var haveIo = GetProcessIoCounters(handle, out var io);
+        if (haveIo)
         {
             item.ReadBytes = (long)io.ReadBytes;
             item.WriteBytes = (long)io.WriteBytes;
-            ioTotal = io.ReadBytes + io.WriteBytes + io.OtherBytes;
         }
         if (previous.TryGetValue(item.Pid, out var last) && last.Created == created)
         {
@@ -240,11 +240,17 @@ internal static class TaskManagerData
             if (seconds > 0.05)
             {
                 if (haveTimes) item.Cpu = Math.Clamp((cpuTicks - last.Cpu) / 1e7 / seconds / LogicalProcessors * 100, 0, 100);
-                if (ioTotal >= last.Io) item.IoBytesPerSecond = (ioTotal - last.Io) / seconds;
-                last.Cpu = cpuTicks; last.Io = ioTotal; last.At = now;
+                if (haveTimes && created != 0 && haveIo && last.Io is { } old &&
+                    io.ReadBytes >= old.ReadBytes && io.WriteBytes >= old.WriteBytes && io.OtherBytes >= old.OtherBytes)
+                {
+                    item.ReadBytesPerSecond = (io.ReadBytes - old.ReadBytes) / seconds;
+                    item.WriteBytesPerSecond = (io.WriteBytes - old.WriteBytes) / seconds;
+                    item.IoBytesPerSecond = item.ReadBytesPerSecond.Value + item.WriteBytesPerSecond.Value + (io.OtherBytes - old.OtherBytes) / seconds;
+                }
+                last.Cpu = cpuTicks; last.Io = haveIo ? io : null; last.At = now;
             }
         }
-        else previous[item.Pid] = new Previous { Created = created, Cpu = cpuTicks, Io = ioTotal, At = now };
+        else previous[item.Pid] = new Previous { Created = created, Cpu = cpuTicks, Io = haveIo ? io : null, At = now };
         item.Priority = GetPriorityClass(handle) switch
         {
             0x100 => "Realtime", 0x80 => "High", 0x8000 => "Above normal", 0x20 => "Normal", 0x4000 => "Below normal", 0x40 => "Low", _ => "Normal"

@@ -29,6 +29,7 @@ internal static class Program
     static int Main(string[] args)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Settings smoke tests require Windows WPF.");
+        CheckStartupTabs();
         WindowsReplacementSmoke.Run();
         if (args is ["--windows-replacement"]) return 0;
         var output = Path.GetFullPath(args.FirstOrDefault() ?? "artifacts/settings");
@@ -342,6 +343,29 @@ internal static class Program
             return 1;
         }
         finally { window?.Close(); app.Shutdown(); }
+    }
+
+    static void CheckStartupTabs()
+    {
+        const BindingFlags Static = BindingFlags.Static | BindingFlags.NonPublic;
+        var startup = Browser.GetMethod("BrowserStartupTabs", Static)!;
+        var validRestart = Browser.GetMethod("CanRestoreRestartLocation", Static)!;
+        var folder = Path.GetTempPath();
+        const string thisPc = "@this-pc", home = "@home", taskManager = "@windows:control:Fylr.TaskManager";
+        (List<string> Locations, int Active) Open(string landing, params string[] saved) =>
+            ((List<string>, int))startup.Invoke(null, [landing, saved])!;
+
+        var first = Open(thisPc, folder, taskManager);
+        Check(first.Active == 0 && first.Locations.SequenceEqual([thisPc, folder]),
+            "Normal launch must foreground This PC while preserving saved folder tabs.");
+        var reused = Open(thisPc, folder, thisPc);
+        Check(reused.Active == 1 && reused.Locations.SequenceEqual([folder, thisPc]),
+            "Normal launch must select the existing This PC tab without duplicating it.");
+        var custom = Open(home, thisPc, folder);
+        Check(custom.Active == 0 && custom.Locations.SequenceEqual([home, thisPc, folder]),
+            "An explicitly selected Home landing must stay in effect.");
+        Check(validRestart.Invoke(null, [thisPc]) is true, "An update restart must recognize the This PC location.");
+        Console.WriteLine("Startup selects This PC alongside restored tabs, reuses its tab and honors an explicit Home landing.");
     }
 
     static object Field(object target, string name) => Browser.GetField(name, Instance)!.GetValue(target)!;

@@ -36,7 +36,7 @@ sealed partial class FylrWindow
     }
 
     static bool CanRestoreRestartLocation(string? location) => location is { Length: > 0 and <= 32767 } &&
-        !location.Contains('\0') && (location is Home or Favorites or Recent or Tags or Network or Settings ||
+        !location.Contains('\0') && (location is Home or ThisPc or Favorites or Recent or Tags or Network or Settings ||
             WindowsLocationPath(location) != null || Path.IsPathFullyQualified(location));
 
     static RestartHistory[] CaptureRestartHistory(Stack<BrowserHistoryEntry> history) =>
@@ -78,7 +78,7 @@ sealed partial class FylrWindow
             }
             else
             {
-                tabs.Add(new BrowserTab(CanRestoreRestartLocation(location) ? location! : Home)
+                tabs.Add(new BrowserTab(CanRestoreRestartLocation(location) ? location! : PreferredExplorerLanding)
                 {
                     Scroll = item?.Scroll?.Restore() ?? new()
                 });
@@ -87,7 +87,7 @@ sealed partial class FylrWindow
             RestoreRestartHistory(tab.Back, item?.Back);
             RestoreRestartHistory(tab.Forward, item?.Forward);
         }
-        if (tabs.Count == 0) tabs.Add(new BrowserTab(Home));
+        if (tabs.Count == 0) tabs.Add(new BrowserTab(PreferredExplorerLanding));
         standaloneTaskManager = tabs.Count == 1 && IsTaskManagerLocation(tabs[0].Location);
         SwitchTab(Math.Clamp(saved.ActiveTab, 0, tabs.Count - 1));
     }

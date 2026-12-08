@@ -39,11 +39,9 @@ sealed partial class FylrWindow
         readonly FylrWindow w;
         public readonly Grid Root = new();
         readonly ContentControl body = new();
-        readonly StackPanel rail = new();
-        readonly Dictionary<string, Border> railButtons = new();
+        readonly Dictionary<string, Button> navigationButtons = new();
         readonly Dictionary<string, FrameworkElement> tabs = new();
-        readonly TextBlock heading;
-        readonly StackPanel actions = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        readonly WrapPanel actions = new() { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
         readonly TextBox search = new();
         Grid searchHost = new();
         readonly DispatcherTimer timer = new();
@@ -66,7 +64,6 @@ sealed partial class FylrWindow
 
         // Tables
         TmTable? processTable, detailsTable;
-        TextBlock? processSelection;
         static readonly string[] ProcessViews = ["Apps", "Process tree", "List"];
 
         static readonly (string Id, string Label, string Glyph)[] Tabs =
@@ -86,24 +83,22 @@ sealed partial class FylrWindow
             accent = Violet;
             hover = Solid("#FFFFFF", 14);
             selected = Solid("#FFFFFF", 30);
-            Root.Margin = new Thickness(26, 0, 26, 16);
-            Root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(190) });
-            Root.ColumnDefinitions.Add(new ColumnDefinition());
+            Root.Margin = new Thickness(16, 0, 16, 8);
+            Root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             Root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             Root.RowDefinitions.Add(new RowDefinition());
+            Root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            // Header: title, search and the actions of the current tab.
-            var top = new DockPanel { Margin = new Thickness(0, 4, 0, 12), LastChildFill = true };
-            Grid.SetColumnSpan(top, 2);
-            heading = Text("Task Manager", 23, Ink, FontWeights.SemiBold);
-            heading.VerticalAlignment = VerticalAlignment.Center;
-            DockPanel.SetDock(heading, Dock.Left);
-            top.Children.Add(heading);
-            DockPanel.SetDock(actions, Dock.Right);
-            top.Children.Add(actions);
+            var navigation = new WrapPanel { Margin = new Thickness(4, 3, 4, 3) };
+            foreach (var (id, label, glyph) in Tabs) navigation.Children.Add(NavigationButton(id, label, glyph));
+            navigation.Children.Add(NavigationButton("Settings", "Settings", ""));
+            var navigationHost = TaskManagerGroup("FylrTaskManagerTabs", "Task Manager pages", DashboardSurface(navigation));
+            Root.Children.Add(navigationHost);
+
+            var top = new DockPanel { Margin = new Thickness(0, 7, 0, 7) };
+            Grid.SetRow(top, 1);
             search.Height = 34;
             search.Width = 230;
-
             search.Padding = new Thickness(11, 5, 11, 5);
             search.VerticalContentAlignment = VerticalAlignment.Center;
             search.HorizontalAlignment = HorizontalAlignment.Left;
@@ -119,33 +114,21 @@ sealed partial class FylrWindow
             hint.VerticalAlignment = VerticalAlignment.Center;
             hint.HorizontalAlignment = HorizontalAlignment.Left;
             search.TextChanged += (_, _) => hint.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-            searchHost = new Grid { Margin = new Thickness(18, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center };
+            searchHost = new Grid { Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
             searchHost.Children.Add(search);
             searchHost.Children.Add(hint);
-            search.Margin = new Thickness(0);
-            search.Margin = new Thickness(0);
+            DockPanel.SetDock(searchHost, Dock.Left);
             top.Children.Add(searchHost);
+            top.Children.Add(actions);
             Root.Children.Add(top);
 
-            // Rail
-            var railHost = new Border { Margin = new Thickness(0, 0, 18, 0) };
-            Grid.SetRow(railHost, 1);
-            var railPanel = new DockPanel();
-            foreach (var (id, label, glyph) in Tabs) rail.Children.Add(RailButton(id, label, glyph));
-            DockPanel.SetDock(rail, Dock.Top);
-            railPanel.Children.Add(rail);
-            var settings = RailButton("Settings", "Settings", "");
-            DockPanel.SetDock(settings, Dock.Bottom);
-            settings.VerticalAlignment = VerticalAlignment.Bottom;
-            railPanel.Children.Add(settings);
-            railHost.Child = new ScrollViewer { Content = railPanel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-            Root.Children.Add(railHost);
-
-            Grid.SetRow(body, 1);
-            Grid.SetColumn(body, 1);
+            Grid.SetRow(body, 2);
             body.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             body.VerticalContentAlignment = VerticalAlignment.Stretch;
             Root.Children.Add(body);
+            var status = BuildDashboardStatus();
+            Grid.SetRow(status, 3);
+            Root.Children.Add(status);
             EnableFileLockDrops();
 
             tab = Environment.GetEnvironmentVariable("FYLR_TM_TAB") is { Length: > 0 } forced ? forced : w.prefs.TaskManagerTab is { Length: > 0 } saved && (Tabs.Any(item => item.Id == saved) || saved == "Settings") ? saved : "Processes";
@@ -162,22 +145,16 @@ sealed partial class FylrWindow
             Root.Unloaded += (_, _) => { loaded = false; timer.Stop(); monitor?.Close(); fileLockScan?.Cancel(); SaveHistory(); };
         }
 
-        Border RailButton(string id, string label, string glyph)
+        Button NavigationButton(string id, string label, string glyph)
         {
-            var row = new StackPanel { Orientation = Orientation.Horizontal };
-            row.Children.Add(new TextBlock { Text = glyph, FontFamily = IconFont, FontSize = 15, Foreground = muted, Width = 24, VerticalAlignment = VerticalAlignment.Center });
-            row.Children.Add(new TextBlock { Text = label, FontSize = 13.5, Foreground = ink, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) });
-            var button = new Border
-            {
-                Child = row, Padding = new Thickness(12, 9, 12, 9), CornerRadius = new CornerRadius(9), Margin = new Thickness(0, 0, 0, 3),
-                Background = Brushes.Transparent, Cursor = Cursors.Hand, Focusable = true
-            };
+            var button = w.Capsule(glyph, label, () => Select(id));
+            button.Padding = new Thickness(8, 5, 8, 5);
+            button.Margin = new Thickness(2, 1, 2, 1);
+            button.Background = Brushes.Transparent;
+            button.BorderBrush = Brushes.Transparent;
             AutomationProperties.SetName(button, label);
-            button.MouseLeftButtonUp += (_, _) => Select(id);
-            button.KeyDown += (_, e) => { if (e.Key is Key.Enter or Key.Space) { Select(id); e.Handled = true; } };
-            button.MouseEnter += (_, _) => { if (tab != id) button.Background = hover; };
-            button.MouseLeave += (_, _) => { if (tab != id) button.Background = Brushes.Transparent; };
-            railButtons[id] = button;
+            AutomationProperties.SetAutomationId(button, "FylrTaskManagerTab" + id);
+            navigationButtons[id] = button;
             return button;
         }
 
@@ -185,13 +162,12 @@ sealed partial class FylrWindow
         {
             tab = id;
             if (remember) { w.prefs.TaskManagerTab = id; w.Save(); }
-            foreach (var (key, button) in railButtons)
+            foreach (var (key, button) in navigationButtons)
             {
                 var on = key == id;
-                button.Background = on ? selected : Brushes.Transparent;
-                if (button.Child is StackPanel row && row.Children[0] is TextBlock glyph) glyph.Foreground = on ? accent : muted;
+                NeonChrome.SetSelected(button, on);
+                AutomationProperties.SetItemStatus(button, on ? "Current page" : "");
             }
-            heading.Text = Array.Find(Tabs, item => item.Id == id).Label ?? id;
             searchHost.Visibility = id is "Processes" or "Details" or "Services" or "Startup" or "Connections" ? Visibility.Visible : Visibility.Collapsed;
             search.ToolTip = id == "Connections" ? "Search by app, PID, address, or port" : "Search by name, PID or publisher";
             if (!tabs.TryGetValue(id, out var content)) tabs[id] = content = BuildTab(id);
@@ -219,7 +195,7 @@ sealed partial class FylrWindow
         Button HeaderButton(string glyph, string label, Action click, bool primary = false)
         {
             var button = w.Capsule(glyph, label, click);
-            button.Margin = new Thickness(8, 0, 0, 0);
+            button.Margin = new Thickness(5, 1, 0, 1);
             if (primary) button.SetResourceReference(Control.BackgroundProperty, "FylrPickerPrimaryFill");
             return button;
         }
@@ -356,6 +332,7 @@ sealed partial class FylrWindow
         void Refresh()
         {
             if (!loaded) return;
+            RefreshDashboardStatus();
             switch (tab)
             {
                 case "Processes": RefreshProcesses(); break;
@@ -396,16 +373,17 @@ sealed partial class FylrWindow
 
         FrameworkElement BuildProcessesTab()
         {
-            processTable = NewTable(multiple: true);
+            processTable = new(w, ink, muted, faint, accent, hover, selected, edge) { AllowMultipleSelection = true, ProcessLayout = true };
             processTable.Columns.AddRange(
             [
-                new TmColumn { Header = "Name", Width = 0, Sort = row => row.Sorts[0] },
-                new TmColumn { Header = "Status", Width = 120, Sort = row => row.Sorts[1] },
-                new TmColumn { Header = "CPU", Width = 90, Right = true, Heat = true, Sort = row => row.Sorts[2] },
-                new TmColumn { Header = "Memory", Width = 110, Right = true, Heat = true, Sort = row => row.Sorts[3] },
-                new TmColumn { Header = "I/O", Width = 110, Right = true, Heat = true, Sort = row => row.Sorts[4] },
-                new TmColumn { Header = "GPU", Width = 90, Right = true, Heat = true, Sort = row => row.Sorts[5] },
-                new TmColumn { Header = "Network", Width = 100, Right = true, Sort = row => row.Sorts[6] }
+                new TmColumn { Header = "Process", Width = 0, Sort = row => row.Sorts[0] },
+                new TmColumn { Header = "PID", Width = 58, Right = true, Sort = row => row.Sorts[1] },
+                new TmColumn { Header = "CPU", Width = 58, Right = true, Heat = true, Sort = row => row.Sorts[2] },
+                new TmColumn { Header = "Memory", Width = 88, Right = true, Heat = true, Sort = row => row.Sorts[3] },
+                new TmColumn { Header = "I/O read", Width = 80, Right = true, Heat = true, Sort = row => row.Sorts[4] },
+                new TmColumn { Header = "I/O write", Width = 80, Right = true, Heat = true, Sort = row => row.Sorts[5] },
+                new TmColumn { Header = "GPU", Width = 55, Right = true, Heat = true, Sort = row => row.Sorts[6] },
+                new TmColumn { Header = "TCP", Width = 52, Right = true, Sort = row => row.Sorts[7] }
             ]);
             processTable.SortColumn = 2;
             processTable.SortDescending = true;
@@ -419,9 +397,7 @@ sealed partial class FylrWindow
             };
             processTable.SelectionChanged += _ => UpdateProcessSelection();
             processTable.MenuFor = row => row.IsHeader || row.IsContext ? null : ProcessMenu(row);
-            var host = new DockPanel();
-            var modes = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
-            DockPanel.SetDock(modes, Dock.Top);
+            var modes = new WrapPanel { Margin = new Thickness(7, 6, 7, 5) };
             var modeButtons = new List<Button>();
             foreach (var mode in ProcessViews)
             {
@@ -442,14 +418,7 @@ sealed partial class FylrWindow
                 modes.Children.Add(button);
             }
             modes.Children.Add(BuildWindowPicker());
-            host.Children.Add(modes);
-            processSelection = Text("", 12, muted);
-            processSelection.Margin = new Thickness(0, 6, 0, 0);
-            processSelection.Visibility = Visibility.Collapsed;
-            DockPanel.SetDock(processSelection, Dock.Bottom);
-            host.Children.Add(processSelection);
-            host.Children.Add(processTable.Root);
-            return host;
+            return BuildProcessDashboard(modes);
         }
 
         TmTable NewTable(bool multiple = false) => new(w, ink, muted, faint, accent, hover, selected, edge) { AllowMultipleSelection = multiple };
@@ -463,28 +432,20 @@ sealed partial class FylrWindow
 
         void UpdateProcessSelection()
         {
-            if (processSelection == null || processTable == null) return;
+            if (processTable == null) return;
             var selectedItems = processTable.SelectedRows.SelectMany(SelectedProcesses).DistinctBy(item => item.Pid).ToArray();
-            processSelection.Visibility = selectedItems.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-            processSelection.Text = $"{selectedItems.Length} selected   ·   CPU {Percent(selectedItems.Sum(item => item.Cpu))}   ·   Memory {Megabytes(selectedItems.Sum(item => item.PrivateBytes))}";
+            RefreshProcessInspector(selectedItems);
+            RefreshDashboardStatus();
         }
 
         void RefreshProcesses()
         {
+            RefreshProcessVitals();
             if (processTable == null || sys == null) return;
             var query = search.Text.Trim();
             var rows = new List<TmRow>();
             var column = processTable.SortColumn;
             var descending = processTable.SortDescending;
-            processTable.Columns[2].Sub = sys.Cpu < 0.05 ? "0%" : Percent(sys.Cpu);
-            processTable.Columns[3].Sub = sys.MemoryTotal > 0 ? Math.Round((sys.MemoryTotal - sys.MemoryAvailable) * 100d / sys.MemoryTotal) + "%" : "";
-            processTable.Columns[4].Sub = Rate(disks.Sum(disk => disk.ReadBytesPerSecond + disk.WriteBytesPerSecond));
-            processTable.Columns[5].Sub = gpus.Count > 0 ? Percent(gpus.Max(gpu => gpu.Utilization)) : "";
-            if (processTable.HeaderStamp != $"{processTable.Columns[2].Sub}|{processTable.Columns[3].Sub}|{processTable.Columns[4].Sub}|{processTable.Columns[5].Sub}")
-            {
-                processTable.HeaderStamp = $"{processTable.Columns[2].Sub}|{processTable.Columns[3].Sub}|{processTable.Columns[4].Sub}|{processTable.Columns[5].Sub}";
-                processTable.BuildHeader();
-            }
             var visible = procs.Where(item => item.Pid != 0 && Matches(item, query)).ToList();
             IEnumerable<TmRow> Sort(IEnumerable<TmRow> source)
             {
@@ -529,7 +490,9 @@ sealed partial class FylrWindow
                     if (inGroup.Count == 0) continue;
                     var groupKey = "h:" + groupName;
                     var collapsed = query.Length == 0 && collapsedGroups.Contains(groupKey);
-                    rows.Add(new TmRow { Key = groupKey, IsHeader = true, Title = $"{groupName} ({inGroup.Count})", Expanded = !collapsed });
+                    var header = new TmRow { Key = groupKey, IsHeader = true, Title = $"{groupName} ({inGroup.Count})", Expanded = !collapsed };
+                    SetProcessColumns(header, header.Title, null, inGroup.SelectMany(group => group).ToArray());
+                    rows.Add(header);
                     if (collapsed) continue;
                     var apps = inGroup.Select(members => AppRow(groupName, members));
                     foreach (var row in Sort(apps))
@@ -552,22 +515,18 @@ sealed partial class FylrWindow
         TmRow AppRow(string group, List<TaskProcess> members)
         {
             var lead = members.FirstOrDefault(item => item.HasWindow) ?? members.OrderByDescending(item => item.PrivateBytes).First();
-            var cpu = members.Sum(item => item.Cpu);
-            var memory = members.Sum(item => item.PrivateBytes);
-            var io = members.Sum(item => item.IoBytesPerSecond);
-            var gpu = members.Sum(item => item.Gpu);
             var name = ProcessLabel(lead) + (members.Count > 1 ? $" ({members.Count})" : "");
             var status = members.Any(item => item.NotResponding) ? "Not responding" : members.All(item => item.Efficient) ? "Efficiency mode" : "";
             var key = "g:" + group + ":" + lead.GroupKey;
-            return new TmRow
+            var row = new TmRow
             {
                 Key = key, Tag = members.ToArray(), Expandable = members.Count > 1, Expanded = expandedApps.Contains(key),
-                Cells = [name, status, Percent(cpu), Megabytes(memory), Rate(io), gpu < 0.05 ? "0%" : Percent(gpu), Connections(members.Sum(item => connectionCount.GetValueOrDefault(item.Pid)))],
-                Heat = [0, 0, Math.Clamp(cpu / 40, 0, 1), Math.Clamp(memory / (double)(sys!.MemoryTotal * 0.08), 0, 1), Math.Clamp(io / (20 << 20), 0, 1), Math.Clamp(gpu / 40, 0, 1), 0],
-                Sorts = [name, status, cpu, memory, io, gpu, members.Sum(item => connectionCount.GetValueOrDefault(item.Pid))],
+                Subtitle = ProcessSubtitle(lead.Name, status),
                 Title = name, IconPath = lead.Path, Tip = lead.Title is { Length: > 0 } title ? title + (lead.Path != null ? "\n" + lead.Path : "") : lead.Path ?? "",
                 Marker = members.Any(item => item.NotResponding) ? Solid("#FF6478") : group == "Apps" ? accent : null
             };
+            SetProcessColumns(row, name, lead.Pid, members);
+            return row;
         }
 
         static string ProcessKey(string prefix, TaskProcess item) => $"{prefix}:{item.Pid}:{item.Started.ToBinary()}";
@@ -577,14 +536,13 @@ sealed partial class FylrWindow
 
         TmRow ChildRow(TaskProcess item, int depth)
         {
-            var name = ProcessLabel(item) + "  ·  PID " + item.Pid;
-            return new TmRow
+            var row = new TmRow
             {
                 Key = ProcessKey("p", item), Tag = item, Indent = Math.Min(depth, 12),
-                Cells = [name, ProcessStatus(item), Percent(item.Cpu), Megabytes(item.PrivateBytes), Rate(item.IoBytesPerSecond), item.Gpu < 0.05 ? "0%" : Percent(item.Gpu), Connections(connectionCount.GetValueOrDefault(item.Pid))],
-                Heat = [0, 0, Math.Clamp(item.Cpu / 40, 0, 1), Math.Clamp(item.PrivateBytes / (double)(sys!.MemoryTotal * 0.08), 0, 1), Math.Clamp(item.IoBytesPerSecond / (20 << 20), 0, 1), Math.Clamp(item.Gpu / 40, 0, 1)],
-                Sorts = [name, ProcessStatus(item), item.Cpu, item.PrivateBytes, item.IoBytesPerSecond, item.Gpu, connectionCount.GetValueOrDefault(item.Pid)], IconPath = item.Path, Tip = item.Path ?? ""
+                Subtitle = ProcessSubtitle(item.Name, ProcessStatus(item)), IconPath = item.Path, Tip = item.Path ?? ""
             };
+            SetProcessColumns(row, ProcessLabel(item), item.Pid, [item]);
+            return row;
         }
 
         // ---- Details ----

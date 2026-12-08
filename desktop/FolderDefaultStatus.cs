@@ -15,6 +15,7 @@ sealed partial class FylrWindow
 
     Border? folderDefaultBanner;
     CheckBox? windowsReplacementSwitch;
+    Button? windowsReplacementRestore;
     TextBlock? windowsReplacementStatus;
 
     static bool IsWindowsReplacementError(Exception error) => WindowsReplacement.ExpectedFailure(error);
@@ -34,6 +35,8 @@ sealed partial class FylrWindow
 
     sealed partial class BrowserSession
     {
+        public string? WindowsReplacementFailure { get; set; }
+
         public void OpenWindowsReplacementSettings()
         {
             var browser = windows.LastOrDefault(window => !window.standaloneTaskManager && window.IsVisible);
@@ -102,6 +105,12 @@ sealed partial class FylrWindow
         status.Margin = new Thickness(5, 5, 0, 9);
         windowsReplacementStatus = status;
 
+        var restore = Capsule("\uE777", WindowsReplacement.RestoreLabel, () => _ = ChangeWindowsReplacement(false));
+        restore.HorizontalAlignment = HorizontalAlignment.Left;
+        restore.Margin = new Thickness(5, 0, 0, 10);
+        restore.Visibility = Visibility.Collapsed;
+        windowsReplacementRestore = restore;
+
         var help = Text("Covers folders, drives, This PC, supported File Explorer and Control Panel Start shortcuts, Desktop Recycle Bin, Network Connections, compatible Open and Save dialogs, Win+E, Ctrl+Alt+E, and Task Manager. Keep Fylr running for Win+E and file dialogs. Windows asks for administrator approval when changing the Task Manager replacement.", 12, Muted);
         help.TextWrapping = TextWrapping.Wrap;
         help.TextTrimming = TextTrimming.None;
@@ -128,6 +137,7 @@ sealed partial class FylrWindow
         var options = new StackPanel();
         options.Children.Add(toggle);
         options.Children.Add(status);
+        options.Children.Add(restore);
         options.Children.Add(help);
         options.Children.Add(fileDefaults);
         options.Children.Add(chooseFileTypes);
@@ -180,11 +190,13 @@ sealed partial class FylrWindow
         if (!CanManageWindowsReplacement || browserSession is not { } session)
         {
             if (windowsReplacementSwitch != null) windowsReplacementSwitch.IsEnabled = false;
+            if (windowsReplacementRestore != null) windowsReplacementRestore.Visibility = Visibility.Collapsed;
             if (windowsReplacementStatus != null) windowsReplacementStatus.Text = "Run the installed copy of Fylr to change Windows replacements.";
             return;
         }
 
         if (windowsReplacementSwitch != null) windowsReplacementSwitch.IsEnabled = !session.WindowsReplacementChangeInProgress;
+        if (windowsReplacementRestore != null) windowsReplacementRestore.IsEnabled = !session.WindowsReplacementChangeInProgress;
         if (session.WindowsReplacementChangeInProgress)
         {
             if (windowsReplacementStatus != null) windowsReplacementStatus.Text = "Updating Windows replacements…";
@@ -196,14 +208,22 @@ sealed partial class FylrWindow
             var requested = prefs.WindowsReplacementEnabled ?? FolderAssociation.WantsIntegration(FolderLauncher);
             var state = CreateWindowsReplacement(session).Inspect(requested);
             if (windowsReplacementSwitch != null) windowsReplacementSwitch.IsChecked = state.IsChecked;
-            if (windowsReplacementStatus != null) windowsReplacementStatus.Text = state.Message;
+            if (windowsReplacementRestore != null)
+                windowsReplacementRestore.Visibility = state.IsChecked == null ? Visibility.Visible : Visibility.Collapsed;
+            if (windowsReplacementStatus != null)
+                windowsReplacementStatus.Text = session.WindowsReplacementFailure is { } failure
+                    ? failure + Environment.NewLine + state.Message : state.Message;
             if (folderDefaultBanner != null)
                 folderDefaultBanner.Visibility = state.NeedsAttention ? Visibility.Visible : Visibility.Collapsed;
         }
         catch (Exception error) when (IsWindowsReplacementError(error))
         {
             if (windowsReplacementSwitch != null) windowsReplacementSwitch.IsChecked = prefs.WindowsReplacementEnabled;
-            if (windowsReplacementStatus != null) windowsReplacementStatus.Text = "Windows could not report the current replacements. " + error.Message;
+            if (windowsReplacementRestore != null)
+                windowsReplacementRestore.Visibility = prefs.WindowsReplacementEnabled == null ? Visibility.Visible : Visibility.Collapsed;
+            if (windowsReplacementStatus != null)
+                windowsReplacementStatus.Text = session.WindowsReplacementFailure ??
+                    "Windows could not report the current replacements. " + error.Message;
         }
     }
 
@@ -214,9 +234,11 @@ sealed partial class FylrWindow
 
         try
         {
+            session.WindowsReplacementFailure = null;
             ApplyToBrowsers(window => window.RefreshWindowsReplacement());
             var result = await CreateWindowsReplacement(session).Apply(enabled, prefs, WritePreferences);
             if (result.Applied && !result.Saved) session.QueuePreferencesSave();
+            if (!result.Applied || !result.Saved) session.WindowsReplacementFailure = result.Message;
             Notify(result.Message);
         }
         finally

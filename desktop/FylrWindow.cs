@@ -416,13 +416,10 @@ sealed partial class FylrWindow : Window
         else InitializeThemeColors();
         if (!pickerOnly && restoreTabs && prefs.RestoreTabs && prefs.PreviousTabs.Count > 0)
         {
-            var (locations, active) = BrowserTabsForRestore(prefs.PreviousTabs, prefs.PreviousActiveTab);
-            if (locations.Count > 0)
-            {
-                tabs.Clear();
-                tabs.AddRange(locations.Select(path => new BrowserTab(path)));
-                currentTab = active;
-            }
+            var (locations, active) = BrowserStartupTabs(PreferredExplorerLanding, prefs.PreviousTabs);
+            tabs.Clear();
+            tabs.AddRange(locations.Select(path => new BrowserTab(path)));
+            currentTab = active;
         }
         Title = "Fylr";
         Width = 1280;

@@ -271,8 +271,6 @@ sealed partial class FylrWindow
             window.InitializeWindowLayout(target, windows.Count - 1, target != null &&
                 windows.Any(open => open != window && string.Equals(open.windowLayoutTarget, target, StringComparison.OrdinalIgnoreCase)));
             window.ApplyBrowserActivation(activation);
-            if (activation.Location == null && activation.Archive == null && windows.All(open => open == window || open.standaloneTaskManager))
-                window.RestoreSplitWorkspace();
         }
 
         public void Closed(FylrWindow window)

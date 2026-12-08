@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string] $AppPath)
+param([Parameter(Mandatory)][string] $AppPath, [switch] $StartupOnly)
 
 $ErrorActionPreference = 'Stop'
 $AppPath = (Get-Item -LiteralPath $AppPath).FullName
@@ -44,8 +44,9 @@ public static class FylrSmokeWindows
 }
 '@
 
-function Save-BrowserFixture([string[]] $Tabs, [int] $Active) {
-    @{ WindowsReplacementEnabled = $false; PreviousTabs = $Tabs; PreviousActiveTab = $Active; RestoreTabs = $true } |
+function Save-BrowserFixture([string[]] $Tabs, [int] $Active, [string] $Landing = '@this-pc', [hashtable] $SplitWorkspace = $null) {
+    @{ WindowsReplacementEnabled = $false; PreviousTabs = $Tabs; PreviousActiveTab = $Active; RestoreTabs = $true;
+        ExplorerLanding = $Landing; SplitWorkspace = $SplitWorkspace } |
         ConvertTo-Json -Compress | Set-Content -LiteralPath $preferences -Encoding UTF8
 }
 
@@ -59,8 +60,9 @@ function Start-BrowserFixture([string] $Arguments = '', [string] $TaskTab = '') 
     return $process
 }
 
-function Find-FixtureControl([IntPtr] $Window, [string] $Name) {
-    $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $Name)
+function Find-FixtureControl([IntPtr] $Window, [string] $Name, [switch] $AutomationId) {
+    $property = if ($AutomationId) { [Windows.Automation.AutomationElement]::AutomationIdProperty } else { [Windows.Automation.AutomationElement]::NameProperty }
+    $condition = [Windows.Automation.PropertyCondition]::new($property, $Name)
     $watch = [Diagnostics.Stopwatch]::StartNew()
     do {
         $root = [Windows.Automation.AutomationElement]::FromHandle($Window)
@@ -126,10 +128,14 @@ try {
             @{ Name = 'fixture app'; CpuSeconds = 4; IoBytes = 5; PeakMemory = 6 }
         )
     } | ConvertTo-Json -Depth 4 -Compress | Set-Content -LiteralPath (Join-Path $profile 'task-manager-history.json') -Encoding UTF8
-    $primary = Start-BrowserFixture '--taskmgr-desktop'
+    $primary = Start-BrowserFixture '--taskmgr-desktop' 'Processes'
     $tool = Find-FixtureWindow $primary 'Task Manager'
+    foreach ($id in 'FylrTaskManagerTabs', 'FylrTaskManagerVitals', 'FylrTaskManagerInspector', 'FylrTaskManagerTabLimits') {
+        $null = Find-FixtureControl $tool $id -AutomationId
+    }
+    Write-Host 'PASS: the packaged Task Manager opens with page tabs, resource cards, the process inspector and App limits.'
     $null = Start-BrowserFixture
-    $browser = Find-FixtureWindow $primary 'fixture-folder'
+    $browser = Find-FixtureWindow $primary 'This PC'
     if ($browser -eq $tool) { throw 'Normal launch reused the dedicated Task Manager window.' }
     Close-FixtureWindow $browser
     Start-Sleep -Milliseconds 500
@@ -140,10 +146,34 @@ try {
         throw 'Closing Task Manager last replaced the saved browser tabs.'
     }
     $restored = Start-BrowserFixture
-    Close-FixtureWindow (Find-FixtureWindow $restored 'fixture-folder')
+    Close-FixtureWindow (Find-FixtureWindow $restored 'This PC')
     if (!$restored.WaitForExit(12000)) { throw 'The restored browser fixture did not exit.' }
     Write-Host 'PASS: explicit Task Manager and normal launches open separate windows and preserve saved browser tabs.'
     Write-Host 'PASS: Task Manager opens with legacy app history containing capitalization variants.'
+
+    $savedSplit = @{
+        Direction = 'Horizontal'; Ratio = 0.65
+        First = @{ Location = $folder; View = 'Details' }
+        Second = @{ Location = '@home'; View = 'Tiles' }
+    }
+    Save-BrowserFixture @($folder, '@this-pc') 0 -SplitWorkspace $savedSplit
+    $shortcut = Start-BrowserFixture '--show'
+    Close-FixtureWindow (Find-FixtureWindow $shortcut 'This PC')
+    if (!$shortcut.WaitForExit(12000)) { throw 'The Start shortcut fixture did not exit.' }
+    $saved = Get-Content -LiteralPath $preferences -Raw | ConvertFrom-Json
+    if ($saved.PreviousTabs -notcontains $folder -or @($saved.PreviousTabs | Where-Object { $_ -eq '@this-pc' }).Count -ne 1 -or
+        $saved.PreviousTabs[$saved.PreviousActiveTab] -ne '@this-pc' -or $saved.SplitWorkspace.First.Location -ne $folder) {
+        throw 'The Start shortcut did not preserve the saved tabs and workspace while selecting This PC.'
+    }
+    $explicit = Start-BrowserFixture ('--show "' + $folder + '"')
+    Close-FixtureWindow (Find-FixtureWindow $explicit 'fixture-folder')
+    if (!$explicit.WaitForExit(12000)) { throw 'The explicit folder fixture did not exit.' }
+    Save-BrowserFixture @($folder) 0 -Landing '@home'
+    $home = Start-BrowserFixture
+    Close-FixtureWindow (Find-FixtureWindow $home 'Home')
+    if (!$home.WaitForExit(12000)) { throw 'The Home override fixture did not exit.' }
+    Write-Host 'PASS: the normal shortcut foregrounds This PC, preserves saved folders and panes, and honors explicit launch paths and Home.'
+    if ($StartupOnly) { return }
 
     $monitorProcess = Start-BrowserFixture '--taskmgr-desktop' 'Performance'
     $tool = Find-FixtureWindow $monitorProcess 'Task Manager'

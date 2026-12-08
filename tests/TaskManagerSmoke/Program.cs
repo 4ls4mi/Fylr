@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -7,6 +8,10 @@ using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Threading;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Controls;
 
 // Checks the Task Manager's data layer against the real machine: process list, CPU cap through a job object, connections.
 static class Program
@@ -146,6 +151,7 @@ static class Program
         windowType.GetMethod("BuildFrame", I)!.Invoke(window, null);
         var pageType = windowType.GetNestedType("TaskManagerPage", BindingFlags.NonPublic)!;
         var page = Activator.CreateInstance(pageType, window)!;
+        CheckTaskManagerDashboard(pageType, page);
         CheckProcessSelection(pageType, page);
         var processType = T("TaskProcess");
         var process = Activator.CreateInstance(processType)!;
@@ -213,6 +219,75 @@ static class Program
         rowType.GetField("IsContext")!.SetValue(rows.GetValue(0), true);
         type.GetMethod("SetRows", I)!.Invoke(table, [rows]);
         Check(Selection().SequenceEqual(["3"]), "a filter refresh clears selection from a row that became context-only");
+    }
+
+    static void CheckTaskManagerDashboard(Type pageType, object page)
+    {
+        var root = (Grid)pageType.GetField("Root", I)!.GetValue(page)!;
+        pageType.GetMethod("Select", I)!.Invoke(page, ["Processes", false]);
+        FrameworkElement Find(string id) => Descendants(root).OfType<FrameworkElement>()
+            .Single(element => AutomationProperties.GetAutomationId(element) == id);
+        var navigation = (GroupBox)Find("FylrTaskManagerTabs");
+        var vitals = (GroupBox)Find("FylrTaskManagerVitals");
+        var inspector = (GroupBox)Find("FylrTaskManagerInspector");
+        Check(navigation.Parent == root && Grid.GetRow(navigation) == 0 && root.ColumnDefinitions.Count == 0 &&
+            new GroupBoxAutomationPeer(navigation).GetAutomationId() == "FylrTaskManagerTabs",
+            "Task Manager uses top navigation with an accessible group and no left rail");
+        Check(Find("FylrTaskManagerTabLimits") is Button limits && AutomationProperties.GetName(limits) == "App limits" &&
+            Descendants(navigation).OfType<Button>().Count() == 12, "top navigation retains App limits and every built-in page");
+        Check(Descendants(vitals).OfType<Button>().Select(button => AutomationProperties.GetName(button))
+            .SequenceEqual(["CPU performance", "Memory performance", "Disk performance", "Network performance", "GPU performance"]),
+            "Processes shows five accessible resource cards above the workspace");
+        var inspectorTitle = (TextBlock)pageType.GetField("inspectorTitle", I)!.GetValue(page)!;
+        Check(Grid.GetColumn(inspector) == 2 && inspectorTitle.Text == "This PC" &&
+            new GroupBoxAutomationPeer(inspector).GetAutomationId() == "FylrTaskManagerInspector",
+            "the right-hand inspector opens to This PC before any process is selected");
+
+        var system = Activator.CreateInstance(T("TaskSystem"), 42d, new[] { 42d }, 3400d, 4100d, 1,
+            8L << 30, 4L << 30, 0L, 4L << 30, 8L << 30, 0L, 0L, 2, 10, 20, TimeSpan.FromHours(2))!;
+        pageType.GetField("sys", I)!.SetValue(page, system);
+        pageType.GetMethod("Push", I)!.Invoke(page, ["cpu", 33d, 60]);
+        pageType.GetMethod("Push", I)!.Invoke(page, ["cpu", 42d, 60]);
+        var processType = T("TaskProcess");
+        var processes = (IList)pageType.GetField("procs", I)!.GetValue(page)!;
+        var process = Activator.CreateInstance(processType)!;
+        processType.GetField("Name")!.SetValue(process, "fixture.exe");
+        processType.GetField("Description")!.SetValue(process, "Dashboard fixture");
+        processType.GetField("Pid")!.SetValue(process, 245);
+        processType.GetField("GroupKey")!.SetValue(process, "fixture");
+        processType.GetField("Cpu")!.SetValue(process, 3d);
+        processType.GetField("ReadBytesPerSecond")!.SetValue(process, 16384d);
+        processes.Add(process);
+        pageType.GetMethod("RefreshProcesses", I)!.Invoke(page, null);
+        var cpu = Descendants(vitals).OfType<Button>().Single(button => AutomationProperties.GetAutomationId(button) == "FylrTaskManagerVitalcpu");
+        var graph = Descendants(cpu).Single(element => element.GetType() == T("TmGraph"));
+        Check(Descendants(cpu).OfType<TextBlock>().Any(text => text.Text == "42%") &&
+            ((IEnumerable<double>)graph.GetType().GetProperty("Primary")!.GetValue(graph)!).SequenceEqual([33d, 42d]),
+            "the CPU card displays the measured sample and its history");
+
+        var table = pageType.GetField("processTable", I)!.GetValue(page)!;
+        var tableType = table.GetType();
+        var rows = ((IEnumerable)tableType.GetField("rows", I)!.GetValue(table)!).Cast<object>().ToArray();
+        var rowType = T("TmRow");
+        var row = rows.Single(item => !(bool)rowType.GetField("IsHeader", I)!.GetValue(item)!);
+        var values = (string[])rowType.GetField("Cells", I)!.GetValue(row)!;
+        Check(values[1] == "245" && values[4] == "16 KB/s" && values[5] == "—" &&
+            ((string)rowType.GetField("Subtitle", I)!.GetValue(row)!).Contains("fixture.exe"),
+            "process rows show a separate PID, executable name, measured read I/O, and an unavailable write rate");
+        var select = tableType.GetMethod("Select", I, null, [typeof(string)], null)!;
+        select.Invoke(table, [rowType.GetField("Key", I)!.GetValue(row)]);
+        var inspectorSubtitle = (TextBlock)pageType.GetField("inspectorSubtitle", I)!.GetValue(page)!;
+        Check(inspectorTitle.Text == "Dashboard fixture" && inspectorSubtitle.Text == "fixture.exe · PID 245",
+            "selecting a process changes the inspector to that executable and PID");
+        select.Invoke(table, [null]);
+        Check(inspectorTitle.Text == "This PC", "clearing selection returns the inspector to This PC");
+
+        static IEnumerable<object> Descendants(DependencyObject root)
+        {
+            yield return root;
+            foreach (var item in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>())
+                foreach (var descendant in Descendants(item)) yield return descendant;
+        }
     }
 
     static void CheckBrowserTabRestore()

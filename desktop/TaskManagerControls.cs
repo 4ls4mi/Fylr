@@ -95,6 +95,7 @@ internal sealed class TmRow
     public bool Expandable, Expanded;
     public string Tip = "";
     public string Title = "";
+    public string Subtitle = "";
     public IComparable?[] Sorts = [];
     public Brush? Marker;
     public string? IconPath;
@@ -117,6 +118,7 @@ internal sealed class TmTable
     readonly HashSet<string> selection = new(StringComparer.Ordinal);
     string? selectionAnchor;
     public bool AllowMultipleSelection { get; init; }
+    public bool ProcessLayout { get; init; }
     public string? SelectedKey { get; private set; }
     public IEnumerable<TmRow> SelectedRows => rows.Where(row => selection.Contains(row.Key));
     public int SortColumn = 0;
@@ -125,7 +127,6 @@ internal sealed class TmTable
     public event Action<TmRow>? Activated;
     public event Action<TmRow>? ToggleRequested;
     public Func<TmRow, ContextMenu?>? MenuFor;
-    public string HeaderStamp = "";
     public Action? SortChanged;
     public double MinWidth = 0;
 
@@ -136,6 +137,7 @@ internal sealed class TmTable
         public TextBlock[] Cells = [];
         public Border[] Heats = [];
         public TextBlock? Chevron;
+        public TextBlock? Subtitle;
         public Image? Icon;
         public string? IconPath;
         public TmRow Row = new();
@@ -173,15 +175,26 @@ internal sealed class TmTable
         header.Children.Clear();
         ApplyColumns(header);
         header.Margin = new Thickness(0, 0, 0, 2);
+        if (ProcessLayout) header.SetResourceReference(Panel.BackgroundProperty, "FylrThemeMenuFill");
         for (var index = 0; index < Columns.Count; index++)
         {
             var column = Columns[index];
             var at = index;
-            var stack = new StackPanel { HorizontalAlignment = column.Right ? HorizontalAlignment.Right : HorizontalAlignment.Left, Margin = new Thickness(column.Right ? 0 : 12, 4, 12, 4) };
+            var stack = new StackPanel { HorizontalAlignment = column.Right ? HorizontalAlignment.Right : HorizontalAlignment.Left, Margin = new Thickness(column.Right ? 0 : 12, ProcessLayout ? 7 : 4, ProcessLayout ? 9 : 12, ProcessLayout ? 7 : 4) };
             var label = new TextBlock { Text = column.Header + (SortColumn == index ? (SortDescending ? "  ↓" : "  ↑") : ""), Foreground = SortColumn == index ? ink : muted, FontSize = 12, FontWeight = FontWeights.SemiBold, TextAlignment = column.Right ? TextAlignment.Right : TextAlignment.Left };
             stack.Children.Add(label);
             if (column.Sub.Length > 0) stack.Children.Add(new TextBlock { Text = column.Sub, Foreground = ink, FontSize = 15, FontWeight = FontWeights.SemiBold, TextAlignment = column.Right ? TextAlignment.Right : TextAlignment.Left });
             var cell = new Border { Background = Brushes.Transparent, Child = stack, Cursor = column.Sort != null ? Cursors.Hand : Cursors.Arrow };
+            if (ProcessLayout)
+            {
+                cell.ToolTip = column.Header switch
+                {
+                    "PID" => "Process ID. App groups show the lead process ID.",
+                    "I/O read" or "I/O write" => "Process I/O rate from Windows counters, which include file and device I/O.",
+                    "TCP" => "Number of active TCP connections.",
+                    _ => null
+                };
+            }
             cell.MouseLeftButtonUp += (_, _) =>
             {
                 if (column.Sort == null) return;
@@ -302,7 +315,7 @@ internal sealed class TmTable
             {
                 Foreground = ink, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis,
                 TextAlignment = column.Right ? TextAlignment.Right : TextAlignment.Left,
-                Margin = new Thickness(column.Right ? 6 : 12, 7, 12, 7)
+                Margin = new Thickness(column.Right ? 6 : 12, ProcessLayout ? 4 : 7, ProcessLayout ? 9 : 12, ProcessLayout ? 4 : 7)
             };
             if (index == 0)
             {
@@ -321,9 +334,21 @@ internal sealed class TmTable
                 DockPanel.SetDock(icon, Dock.Left);
                 view.Icon = icon;
                 panel.Children.Add(icon);
-                panel.Children.Add(text);
+                if (ProcessLayout)
+                {
+                    var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 3, 6, 3) };
+                    view.Subtitle = new TextBlock { Foreground = muted, FontSize = 10.5, TextTrimming = TextTrimming.CharacterEllipsis };
+                    labels.Children.Add(text);
+                    labels.Children.Add(view.Subtitle);
+                    panel.Children.Add(labels);
+                    text.Margin = new Thickness(0);
+                }
+                else
+                {
+                    panel.Children.Add(text);
+                    text.Margin = new Thickness(4, 7, 12, 7);
+                }
                 heat.Child = panel;
-                text.Margin = new Thickness(4, 7, 12, 7);
             }
             else heat.Child = text;
             view.Cells[index] = text;
@@ -361,11 +386,16 @@ internal sealed class TmTable
         view.Row = row;
         if (row.IsHeader)
         {
-            for (var index = 0; index < view.Cells.Length; index++) { view.Cells[index].Text = index == 0 ? row.Title : ""; view.Heats[index].Background = Brushes.Transparent; }
+            for (var index = 0; index < view.Cells.Length; index++)
+            {
+                view.Cells[index].Text = index == 0 ? row.Title : ProcessLayout && index < row.Cells.Length ? row.Cells[index] : "";
+                view.Cells[index].Foreground = muted;
+                view.Cells[index].FontSize = 11;
+                view.Heats[index].Background = Brushes.Transparent;
+            }
             view.Cells[0].FontWeight = FontWeights.SemiBold;
-            view.Cells[0].Foreground = muted;
             view.Cells[0].FontSize = 12;
-            view.Frame.Margin = new Thickness(0, 10, 0, 2);
+            view.Frame.Margin = new Thickness(0, ProcessLayout ? 3 : 10, 0, 2);
         }
         else
         {
@@ -374,12 +404,17 @@ internal sealed class TmTable
             {
                 var text = index < row.Cells.Length ? row.Cells[index] : "";
                 if (view.Cells[index].Text != text) view.Cells[index].Text = text;
-                view.Cells[index].FontWeight = FontWeights.Normal;
+                view.Cells[index].FontWeight = ProcessLayout && index == 0 ? FontWeights.Medium : FontWeights.Normal;
                 view.Cells[index].Foreground = row.IsContext ? muted : ink;
-                view.Cells[index].FontSize = 12.5;
+                view.Cells[index].FontSize = ProcessLayout ? 12 : 12.5;
                 var strength = index < row.Heat.Length ? row.Heat[index] : 0;
                 view.Heats[index].Background = HeatBrush(strength);
             }
+        }
+        if (view.Subtitle != null)
+        {
+            view.Subtitle.Text = row.Subtitle;
+            view.Subtitle.Visibility = row.Subtitle.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         }
         if (view.Chevron != null)
         {
@@ -422,7 +457,7 @@ internal sealed class TmTable
     void Paint(RowView view)
     {
         var isSelected = selection.Contains(view.Row.Key);
-        view.Frame.Background = isSelected ? selected : view.Hovered ? hover : Brushes.Transparent;
+        view.Frame.Background = isSelected ? selected : view.Hovered ? hover : ProcessLayout && view.Row.IsHeader ? HeatBrush(.14) : Brushes.Transparent;
     }
 
     void PaintAll() { foreach (var view in views.Values) Paint(view); }

@@ -54,13 +54,22 @@ sealed partial class FylrWindow
     Button BuildSplitButton()
     {
         var button = Capsule("\uE8A4", "Split", () => { });
+        var owner = splitOwner ?? this;
+        var restore = MenuAction("Restore saved split panes", owner.RestoreSplitWorkspace);
+        var collapse = MenuAction("Return to one pane", owner.ClearSplits);
         SetDropdown(button, new[] {
-            MenuAction("Split side by side", () => (splitOwner ?? this).AddSplit(this, Orientation.Horizontal)),
-            MenuAction("Split above and below", () => (splitOwner ?? this).AddSplit(this, Orientation.Vertical)),
-            MenuAction("Close this pane", () => (splitOwner ?? this).CloseSplit(this)),
-            MenuAction("Move this pane to a new window", () => (splitOwner ?? this).MoveSplitToWindow(this)),
-            MenuAction("Return to one pane", () => (splitOwner ?? this).ClearSplits())
+            MenuAction("Split side by side", () => owner.AddSplit(this, Orientation.Horizontal)),
+            MenuAction("Split above and below", () => owner.AddSplit(this, Orientation.Vertical)),
+            restore,
+            MenuAction("Close this pane", () => owner.CloseSplit(this)),
+            MenuAction("Move this pane to a new window", () => owner.MoveSplitToWindow(this)),
+            collapse
         });
+        button.ContextMenu.Opened += (_, _) =>
+        {
+            collapse.IsEnabled = owner.splitTree != null;
+            restore.IsEnabled = !collapse.IsEnabled && owner.prefs.SplitWorkspace is { First: not null, Second: not null };
+        };
         return button;
     }
     SplitNode CreateEmbeddedPane(string location, string? view = null)
