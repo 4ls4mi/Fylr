@@ -99,11 +99,11 @@ sealed partial class FylrWindow
             DockPanel.SetDock(tile.Graph, Dock.Left);
             row.Children.Add(tile.Graph);
             row.Children.Add(texts);
-            tile.Frame = new Border { Child = row, Padding = new Thickness(10), CornerRadius = new CornerRadius(10), Margin = new Thickness(0, 0, 0, 6), Cursor = Cursors.Hand, Background = Brushes.Transparent };
+            tile.Frame = new Border { Child = row, Padding = new Thickness(9), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Margin = new Thickness(0, 0, 0, 6), Cursor = Cursors.Hand, Background = Brushes.Transparent };
             var captured = key;
             tile.Frame.MouseLeftButtonUp += (_, _) => { perfKey = captured; perfBuilt = ""; Refresh(); };
-            tile.Frame.MouseEnter += (_, _) => { if (perfKey != captured) tile.Frame.Background = hover; };
-            tile.Frame.MouseLeave += (_, _) => { if (perfKey != captured) tile.Frame.Background = Brushes.Transparent; };
+            tile.Frame.MouseEnter += (_, _) => PaintSelectionState(tile.Frame, selected: perfKey == captured, hovered: true);
+            tile.Frame.MouseLeave += (_, _) => PaintSelectionState(tile.Frame, selected: perfKey == captured, hovered: false);
             tiles[key] = tile;
             tileList.Children.Add(tile.Frame);
             return tile;
@@ -152,8 +152,8 @@ sealed partial class FylrWindow
                 tile.Sub.TextTrimming = TextTrimming.CharacterEllipsis;
                 tile.Graph.Primary = Series("gpu" + gpu.Id); tile.Graph.InvalidateVisual();
             }
-            foreach (var (key, tile) in tiles) tile.Frame.Background = key == perfKey ? selected : Brushes.Transparent;
             if (!tiles.ContainsKey(perfKey)) perfKey = "cpu";
+            foreach (var (key, tile) in tiles) PaintSelectionState(tile.Frame, selected: key == perfKey, hovered: tile.Frame.IsMouseOver);
             var detailKey = perfKey + cpuGraphMode;
             if (perfBuilt != detailKey) { BuildDetail(); perfBuilt = detailKey; }
             UpdateDetail();

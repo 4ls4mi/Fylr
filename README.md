@@ -310,6 +310,8 @@ Some pages offer **Open additional controls in Windows** for controls outside Fy
 
 Choose **Settings → Appearance → Whole-app design**. Presets coordinate sidebar icons, text, buttons, highlights, menus, window controls, folder materials and drive lighting across Fylr-owned windows, including its picker and Windows-management pages.
 
+Choose **Fylr default** to restore the appearance that ships with Fylr. **Restore previous appearance** brings back the design you were using before applying the default.
+
 | Preset | Direction |
 | --- | --- |
 | **Obsidian Studio** | Matte obsidian surfaces, ivory icon accents and orange filled interaction states |

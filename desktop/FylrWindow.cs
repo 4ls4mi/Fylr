@@ -90,6 +90,8 @@ sealed class Preferences
     public string Material { get; set; } = "Graphite";
     public string AccentColor { get; set; } = "#70D1C1";
     public int AppearanceDesignVersion { get; set; } = 1;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AppearanceDesignState? AppearanceBeforeDefault { get; set; }
     public bool VividHighlights { get; set; } = true;
     public bool AnimatedHighlights { get; set; } = true;
     public string NavigationPanelMode { get; set; } = "Full";
@@ -536,9 +538,14 @@ sealed partial class FylrWindow : Window
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            using var defaults = typeof(FylrWindow).Assembly.GetManifestResourceStream("Fylr.DefaultPreferences");
-            return defaults == null ? new() : JsonSerializer.Deserialize<Preferences>(defaults) ?? new();
+            return LoadDefaultPreferences();
         }
+    }
+
+    internal static Preferences LoadDefaultPreferences()
+    {
+        using var defaults = typeof(FylrWindow).Assembly.GetManifestResourceStream("Fylr.DefaultPreferences");
+        return defaults == null ? new() : JsonSerializer.Deserialize<Preferences>(defaults) ?? new();
     }
 
     void Save()
@@ -1088,61 +1095,19 @@ sealed partial class FylrWindow : Window
         button.Width = 45;
         button.Height = 40;
         WindowChrome.SetIsHitTestVisibleInChrome(button, true);
-        if (FollowsWindowsAppearance)
+        if (FollowsWindowsAppearance) button.BorderThickness = new Thickness(0);
+        if (button.Content is TextBlock mark)
         {
-            button.BorderThickness = new Thickness(0);
-            if (button.Content is TextBlock windowsMark)
-            {
-                windowsMark.Foreground = Ink;
-                windowsMark.Effect = null;
-            }
-            if (closing && !SystemParameters.HighContrast)
-            {
-                button.Resources["FylrThemeButtonHover"] = BrushOf("#C42B39");
-                button.Resources["FylrThemeButtonPressed"] = BrushOf("#A32431");
-                button.Resources["FylrThemeButtonTextHighlight"] = Brushes.White;
-            }
-            return button;
+            mark.Foreground = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : FollowsWindowsAppearance ? Ink : BrushOf(accentHex);
+            mark.Effect = null;
         }
-        var accent = ThemeColors.Parse(accentHex);
-        var highlight = ThemeColors.Parse(highlightHex);
-        var glyph = new SolidColorBrush(accent);
-        glyph.Freeze();
-        var bright = new SolidColorBrush(highlight);
-        bright.Freeze();
-        var dark = Color.FromRgb(22, 25, 31);
-        SolidColorBrush Fill(Color color)
+        if (closing && !SystemParameters.HighContrast)
         {
-            var brush = new SolidColorBrush(color);
-            brush.Freeze();
-            return brush;
-        }
-
-        var glow = new System.Windows.Media.Effects.DropShadowEffect
-        {
-            Color = accent, BlurRadius = 4.2, ShadowDepth = 0, Opacity = .34,
-            RenderingBias = System.Windows.Media.Effects.RenderingBias.Quality
-        };
-        glow.Freeze();
-        button.Resources["FylrButtonLightMode"] = ModernDesign.Active ? ModernDesign.Current : TileStyles.MintGlass;
-        button.Resources["FylrButtonLightTone"] = accent;
-        button.Resources["FylrButtonLightSecondary"] = highlight;
-        button.Resources["FylrButtonGlyph"] = glyph;
-        button.Resources["FylrButtonLight"] = glow;
-        button.Resources["FylrThemeButtonHover"] = Fill(Blend(dark, accent, .25, 255));
-        button.Resources["FylrThemeButtonHoverEdge"] = glyph;
-        button.Resources["FylrThemeButtonPressed"] = Fill(Blend(dark, accent, .43, 255));
-        button.Resources["FylrThemeButtonTextHighlight"] = bright;
-        button.Resources["FylrThemeWindowFocus"] = bright;
-        button.Foreground = glyph;
-        if (button.Content is TextBlock mark) mark.Effect = glow;
-        if (ModernDesign.Active)
-        {
-            button.Resources["FylrButtonGlyph"] = closing ? new SolidColorBrush(Color.FromRgb(235, 91, 105)) : ModernDesign.IconBrush;
-            button.Resources["FylrButtonLightTone"] = closing ? Color.FromRgb(235, 91, 105) : ModernDesign.Accent;
-            if (ModernDesign.Current != WholeAppPresets.Chromatic)
-                button.Resources["FylrButtonLight"] = new System.Windows.Media.Effects.DropShadowEffect { Opacity = 0 };
-            if (button.Content is TextBlock modernMark) modernMark.Effect = null;
+            button.Resources["FylrThemeButtonHover"] = BrushOf(FollowsWindowsAppearance ? "#C42B39" : "#58303B");
+            button.Resources["FylrThemeButtonPressed"] = BrushOf(FollowsWindowsAppearance ? "#A32431" : "#783B49");
+            button.Resources["FylrThemeButtonHoverEdge"] = BrushOf("#C75D71");
+            button.Resources["FylrThemeButtonPressedEdge"] = BrushOf("#F08193");
+            button.Resources["FylrThemeButtonTextHighlight"] = BrushOf(FollowsWindowsAppearance ? "#FFFFFF" : highlightHex);
         }
         return button;
     }

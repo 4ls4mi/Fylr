@@ -300,6 +300,7 @@ sealed partial class FylrWindow
         internal required Brush IdleText { get; init; }
         internal required Brush LitText { get; init; }
         internal bool UnderlineSelection { get; init; } = true;
+        internal bool ArtworkHighlights { get; init; }
         bool selected, hovered, pressed;
 
         internal void Highlight(bool isSelected, bool isHovered)
@@ -311,7 +312,7 @@ sealed partial class FylrWindow
             hovered = isHovered;
             NameLabel.Foreground = selected && SystemParameters.HighContrast
                 ? SystemColors.HighlightTextBrush : selected || hovered ? LitText : IdleText;
-            Lighting.SetLevel((selected ? 2 : 0) + (hovered ? 1 : 0));
+            if (ArtworkHighlights) Lighting.SetLevel((selected ? 2 : 0) + (hovered ? 1 : 0));
             RefreshLight();
             if (!hovered) pressed = false;
             UpdateScale();
@@ -420,7 +421,7 @@ sealed partial class FylrWindow
         var frame = new MaterialTile
         {
             Child = layers, Artwork = art, Picture = picture, Lighting = lighting, NameLabel = title,
-            IdleText = idleText, LitText = litText, Background = Brushes.Transparent,
+            IdleText = idleText, LitText = litText, ArtworkHighlights = prefs.Material != "Graphite", Background = Brushes.Transparent,
             BorderBrush = Brushes.Transparent, BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(9)
         };
         ResolveArtwork(entry, frame, false, (source, _) =>

@@ -62,6 +62,7 @@
     <SolidColorBrush x:Key="FylrThemeButtonHover" Color="#503972"/>
     <SolidColorBrush x:Key="FylrThemeButtonHoverEdge" Color="#9B75D5"/>
     <SolidColorBrush x:Key="FylrThemeButtonPressed" Color="#634491"/>
+    <SolidColorBrush x:Key="FylrThemeButtonPressedEdge" Color="#AC88DF"/>
     <SolidColorBrush x:Key="FylrThemeButtonTextHighlight" Color="#F7EAFB"/>
     <SolidColorBrush x:Key="FylrThemeFieldCaret" Color="#DBBFFF"/>
     <SolidColorBrush x:Key="FylrThemeFieldSelection" Color="#644590"/>
@@ -212,20 +213,29 @@
                         <Trigger Property="fylr:NeonChrome.Signed" Value="True">
                             <Setter TargetName="Lamp" Property="State" Value="Signature"/>
                         </Trigger>
-                        <Trigger Property="fylr:NeonChrome.Selected" Value="True">
-                            <Setter TargetName="Lamp" Property="State" Value="Selected"/>
-                        </Trigger>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Lamp" Property="State" Value="Hover"/>
+                            <Setter TargetName="Lamp" Property="State" Value="Rest"/>
+                            <Setter TargetName="Face" Property="Background" Value="{DynamicResource FylrThemeButtonHover}"/>
+                            <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource FylrThemeButtonHoverEdge}"/>
                             <Setter TargetName="VividContent" Property="Effect" Value="{DynamicResource FylrButtonLight}"/>
                             <Setter TargetName="VividContent" Property="TextElement.Foreground" Value="{DynamicResource FylrThemeButtonTextHighlight}"/>
                         </Trigger>
+                        <Trigger Property="fylr:NeonChrome.Selected" Value="True">
+                            <Setter TargetName="Lamp" Property="State" Value="Rest"/>
+                            <Setter TargetName="Face" Property="Background" Value="{DynamicResource FylrItemSelected}"/>
+                            <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource FylrItemSelectedEdge}"/>
+                            <Setter TargetName="VividContent" Property="TextElement.Foreground" Value="{DynamicResource FylrPaletteActiveText}"/>
+                        </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="Lamp" Property="State" Value="Focused"/>
+                            <Setter TargetName="Lamp" Property="State" Value="Rest"/>
+                            <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource FylrThemeWindowFocus}"/>
                             <Setter TargetName="VividContent" Property="TextElement.Foreground" Value="{DynamicResource FylrThemeButtonTextHighlight}"/>
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="Lamp" Property="State" Value="Pressed"/>
+                            <Setter TargetName="Lamp" Property="State" Value="Rest"/>
+                            <Setter TargetName="Face" Property="Background" Value="{DynamicResource FylrThemeButtonPressed}"/>
+                            <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource FylrThemeButtonPressedEdge}"/>
+                            <Setter TargetName="VividContent" Property="TextElement.Foreground" Value="{DynamicResource FylrPaletteActiveText}"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="Surface" Property="Opacity" Value=".42"/>
@@ -246,7 +256,7 @@
             </Trigger>
             <Trigger Property="IsPressed" Value="True">
                 <Setter Property="Background" Value="{DynamicResource FylrThemeButtonPressed}"/>
-                <Setter Property="BorderBrush" Value="{DynamicResource FylrThemeButtonHoverEdge}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource FylrThemeButtonPressedEdge}"/>
             </Trigger>
         </Style.Triggers>
     </Style>
@@ -397,7 +407,7 @@
             <Setter.Value>
                 <ControlTemplate TargetType="MenuItem">
                     <Grid>
-                        <Border x:Name="MenuWash" Style="{StaticResource FylrHighlightWash}" Background="{TemplateBinding BorderBrush}" Visibility="Hidden"/>
+                        <Border x:Name="MenuWash" Style="{StaticResource FylrHighlightWash}" Opacity="1" Visibility="Hidden"/>
                         <Border x:Name="MenuHighlight" Style="{StaticResource FylrHighlightSurface}" Background="{TemplateBinding Background}"
                                 BorderBrush="Transparent" BorderThickness="1" Padding="{TemplateBinding Padding}" MinHeight="31">
                             <Grid>
@@ -426,7 +436,14 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsHighlighted" Value="True">
                             <Setter TargetName="MenuWash" Property="Visibility" Value="Visible"/>
-                            <Setter TargetName="MenuHighlight" Property="BorderBrush" Value="{Binding BorderBrush, RelativeSource={RelativeSource TemplatedParent}}"/>
+                            <Setter TargetName="MenuWash" Property="Background" Value="{DynamicResource FylrItemHover}"/>
+                            <Setter TargetName="MenuHighlight" Property="BorderBrush" Value="{DynamicResource FylrItemHoverEdge}"/>
+                        </Trigger>
+                        <Trigger Property="IsSubmenuOpen" Value="True">
+                            <Setter TargetName="MenuWash" Property="Visibility" Value="Visible"/>
+                            <Setter TargetName="MenuWash" Property="Background" Value="{DynamicResource FylrItemSelected}"/>
+                            <Setter TargetName="MenuHighlight" Property="BorderBrush" Value="{DynamicResource FylrItemSelectedEdge}"/>
+                            <Setter TargetName="MenuHighlight" Property="TextElement.Foreground" Value="{DynamicResource FylrPaletteActiveText}"/>
                         </Trigger>
                         <Trigger Property="HasItems" Value="True">
                             <Setter TargetName="MenuArrow" Property="Visibility" Value="Visible"/>

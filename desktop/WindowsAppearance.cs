@@ -63,7 +63,7 @@ static class WindowsAppearance
         Put(Hover, "FylrItemHover", "FylrThemeButtonHover");
         Put(Selection, "FylrItemSelected", "FylrThemeButtonPressed", "FylrThemeFieldSelection");
         Put(accent, "FylrThemeMenuAccent", "FylrThemeWindowFocus", "FylrItemSelectedEdge", "FylrThemeButtonHoverEdge",
-            "FylrThemeToggleHoverEdge", "FylrThemeToggleEnabledEdge", "FylrThemeToggleEnabled", "FylrThemeSidebarDividerFocus");
+            "FylrThemeButtonPressedEdge", "FylrThemeToggleHoverEdge", "FylrThemeToggleEnabledEdge", "FylrThemeToggleEnabled", "FylrThemeSidebarDividerFocus");
         Put(SystemParameters.HighContrast ? SystemColors.HighlightTextColor : ContrastText(accent), "FylrThemeToggleEnabledKnob");
         Put(SystemParameters.HighContrast ? SystemColors.HighlightTextColor : accent, "FylrSidebarHover");
         Put(SystemParameters.HighContrast ? SystemColors.HighlightColor : accent, "FylrSidebarSelected");

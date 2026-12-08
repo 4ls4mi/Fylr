@@ -120,7 +120,7 @@ internal sealed class TmTable
     RowView? contextPress;
     ContextMenu? openRowMenu;
     IReadOnlyList<TmRow>? deferredRows;
-    readonly Brush ink, muted, faint, accent, hover, selected, edge;
+    readonly Brush ink, muted, faint, accent, edge;
     public List<TmColumn> Columns { get; } = [];
     IReadOnlyList<TmRow> rows = [];
     string[] rowOrder = [];
@@ -220,9 +220,9 @@ internal sealed class TmTable
         }
     }
 
-    public TmTable(FylrWindow owner, Brush ink, Brush muted, Brush faint, Brush accent, Brush hover, Brush selected, Brush edge)
+    public TmTable(FylrWindow owner, Brush ink, Brush muted, Brush faint, Brush accent, Brush edge)
     {
-        this.owner = owner; this.ink = ink; this.muted = muted; this.faint = faint; this.accent = accent; this.hover = hover; this.selected = selected; this.edge = edge;
+        this.owner = owner; this.ink = ink; this.muted = muted; this.faint = faint; this.accent = accent; this.edge = edge;
         body = new RowHost(this);
         Root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Root.RowDefinitions.Add(new RowDefinition());
@@ -607,6 +607,7 @@ internal sealed class TmTable
         }
         view.Frame.Child = view.Grid;
         view.Frame.CornerRadius = new CornerRadius(7);
+        view.Frame.BorderThickness = new Thickness(1);
         view.Frame.Background = Brushes.Transparent;
         view.Frame.Margin = new Thickness(0, 0, 0, 1);
         view.Frame.MouseEnter += (_, _) => { view.Hovered = true; Paint(view); };
@@ -746,7 +747,7 @@ internal sealed class TmTable
     static readonly Dictionary<int, Brush> heatBrushes = new();
     Brush HeatBrush(double strength)
     {
-        if (strength <= 0.01) return Brushes.Transparent;
+        if (strength <= 0.01 || SystemParameters.HighContrast) return Brushes.Transparent;
         var step = Math.Clamp((int)Math.Round(strength * 12), 1, 12);
         if (!heatBrushes.TryGetValue(step, out var brush) || !ReferenceEquals(accentFor, accent))
         {
@@ -763,7 +764,23 @@ internal sealed class TmTable
     void Paint(RowView view)
     {
         var isSelected = selection.Contains(view.Row.Key);
-        view.Frame.Background = isSelected ? selected : view.Hovered ? hover : ProcessLayout && view.Row.IsHeader ? HeatBrush(.14) : Brushes.Transparent;
+        if (isSelected || view.Hovered)
+        {
+            view.Frame.SetResourceReference(Border.BackgroundProperty, isSelected ? "FylrItemSelected" : "FylrItemHover");
+            view.Frame.SetResourceReference(Border.BorderBrushProperty, isSelected ? "FylrItemSelectedEdge" : "FylrItemHoverEdge");
+        }
+        else
+        {
+            view.Frame.Background = ProcessLayout && view.Row.IsHeader ? HeatBrush(.14) : Brushes.Transparent;
+            view.Frame.BorderBrush = Brushes.Transparent;
+        }
+        if (SystemParameters.HighContrast)
+        {
+            var foreground = isSelected ? SystemColors.HighlightTextBrush : SystemColors.WindowTextBrush;
+            foreach (var cell in view.Cells) cell.Foreground = foreground;
+            if (view.Subtitle != null) view.Subtitle.Foreground = foreground;
+            if (view.Chevron != null) view.Chevron.Foreground = foreground;
+        }
     }
 
     void PaintAll() { foreach (var view in views.Values) Paint(view); }

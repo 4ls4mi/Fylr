@@ -249,12 +249,14 @@ sealed partial class FylrWindow
         ApplyToBrowsers(window => window.ApplyAccentAppearance());
     }
 
-    void ApplyAccentAppearance()
+    void ApplyAccentAppearance() => RefreshAppearance(reloadBackground: false);
+
+    void RefreshAppearance(bool reloadBackground)
     {
         RefreshAccentPalette();
         ApplyFont();
         UpdateWindowTaskbarLocation();
-        if (FollowsWindowsAppearance || backgroundMedia == null || !File.Exists(prefs.Background)) ApplyBackground();
+        if (reloadBackground || FollowsWindowsAppearance || backgroundMedia == null || !File.Exists(prefs.Background)) ApplyBackground();
         else ApplyMaterial();
         RenderAll();
     }

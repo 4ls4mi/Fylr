@@ -207,7 +207,7 @@ sealed partial class FylrWindow
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { existing[folder] = []; }
         }
 
-        var table = new TmTable(this, Ink, Muted, Faint, Violet, SolidBrush("#FFFFFF", 14), SolidBrush("#FFFFFF", 30), Edge);
+        var table = new TmTable(this, Ink, Muted, Faint, Violet, Edge);
         table.Columns.AddRange([new TmColumn { Header = "Current name", Width = 0 }, new TmColumn { Header = "New name", Width = 0 }, new TmColumn { Header = "Status", Width = 200 }]);
         table.BuildHeader();
         var summary = Text("", 12.5, Muted);

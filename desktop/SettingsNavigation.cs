@@ -33,7 +33,7 @@ sealed partial class FylrWindow
     SettingsEntry[] SettingsEntries() =>
     [
         new("appearance", "whole-app", "Whole-app design", "Choose one coordinated design for every Fylr-owned window.",
-            "whole app preset aurora mint line graphite spectrum graphite mint global theme follow windows light dark shell icons control panel recycle bin picker menu buttons icons text material", WholeAppPresetOptions, true),
+            "whole app preset fylr default reset restore original aurora mint line graphite spectrum graphite mint global theme follow windows light dark shell icons control panel recycle bin picker menu buttons icons text material", WholeAppPresetOptions, true),
         new("appearance", "interface", "Advanced appearance", "Fine-tune the sidebar, buttons and text after choosing a whole-app design.",
             "design preset sidebar left panel navigation icons color colors colour colours hover selected pressed button shape glow highlight shadow text", InterfaceAppearanceOptions),
         new("appearance", "font", "App font", "Font family, size and text color.", "typography font size import scale color", AppFontSetting),

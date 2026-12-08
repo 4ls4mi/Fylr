@@ -77,14 +77,11 @@ sealed partial class FylrWindow
 
         readonly Brush ink = Ink, muted = Muted, faint = Faint, edge = Edge;
         readonly Brush accent;
-        readonly Brush hover, selected;
 
         public TaskManagerPage(FylrWindow window)
         {
             w = window;
             accent = Violet;
-            hover = Solid("#FFFFFF", 14);
-            selected = Solid("#FFFFFF", 30);
             Root.Margin = new Thickness(16, 0, 16, 8);
             Root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             Root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -407,7 +404,7 @@ sealed partial class FylrWindow
 
         FrameworkElement BuildProcessesTab()
         {
-            processTable = new(w, ink, muted, faint, accent, hover, selected, edge) { AllowMultipleSelection = true, ProcessLayout = true };
+            processTable = new(w, ink, muted, faint, accent, edge) { AllowMultipleSelection = true, ProcessLayout = true };
             processTable.Columns.AddRange(
             [
                 new TmColumn { Id = "process", Header = "Process", Width = 0, Sort = row => row.Sorts[0] },
@@ -458,7 +455,7 @@ sealed partial class FylrWindow
             return BuildProcessDashboard(modes);
         }
 
-        TmTable NewTable(bool multiple = false) => new(w, ink, muted, faint, accent, hover, selected, edge) { AllowMultipleSelection = multiple };
+        TmTable NewTable(bool multiple = false) => new(w, ink, muted, faint, accent, edge) { AllowMultipleSelection = multiple };
 
         void EnableTableColumnResize(TmTable table, string scope)
         {

@@ -12,12 +12,14 @@ static class WholeAppPresets
     internal const string Obsidian = "obsidian_studio";
     internal const string Porcelain = "porcelain_orbit";
     internal const string Chromatic = "chromatic_glass";
+    internal const string Default = "fylr-default";
     internal static bool IsModern(string? id) => id is Obsidian or Porcelain or Chromatic;
     internal const string Custom = "custom";
     internal const string MintLine = "mint_line";
     internal const string GraphiteSpectrum = "graphite_spectrum";
     internal const string GraphiteMint = "graphite_mint";
     internal const string Aurora = "aurora";
+    static readonly Lazy<AppearanceDesignState> defaultAppearance = new(() => AppearanceDesignState.Capture(FylrWindow.LoadDefaultPreferences()));
 
     internal sealed record Preset(
         string Id, string Label, string Description, string Accent,
@@ -71,6 +73,34 @@ static class WholeAppPresets
     internal static string Normalize(string? id) =>
         id == Custom || Choices.Any(preset => preset.Id == id) ? id! : Custom;
 
+    internal static Preset DefaultPreview()
+    {
+        var (colors, artwork) = (defaultAppearance.Value.Colors, defaultAppearance.Value.Artwork);
+        return new(Default, "Fylr default", "Restore the appearance used by a fresh installation.", colors.Accent,
+            colors.Sidebar, colors.Button, colors.TextPreset, colors.SidebarIcon, colors.SidebarText, colors.SidebarHover,
+            colors.SidebarSelected, colors.ButtonHover, colors.ButtonPressed, colors.TextHighlight, artwork.Tile, artwork.Partition,
+            colors.Material, colors.ButtonGlow, colors.TextShadow, colors.ButtonShape);
+    }
+
+    internal static bool IsDefaultAppearance(AppearanceDesignState design) => defaultAppearance.Value.SameDesign(design);
+
+    internal static bool RestoreDefaultAppearance(Preferences prefs)
+    {
+        var current = AppearanceDesignState.Capture(prefs);
+        if (IsDefaultAppearance(current)) return false;
+        prefs.AppearanceBeforeDefault = current;
+        defaultAppearance.Value.Apply(prefs);
+        return true;
+    }
+
+    internal static bool RestorePreviousAppearance(Preferences prefs)
+    {
+        if (prefs.AppearanceBeforeDefault is not { IsRestorable: true } previous ||
+            previous.SameDesign(AppearanceDesignState.Capture(prefs))) return false;
+        previous.Apply(prefs);
+        return true;
+    }
+
     internal static void ApplyAuroraDefaults(Preferences prefs)
     {
         prefs.WholeAppPreset = Aurora;
@@ -101,11 +131,12 @@ sealed partial class FylrWindow
         var content = new StackPanel();
         content.Children.Add(WindowsAppearanceOption());
         var gallery = new WrapPanel { Margin = new Thickness(0, 2, 0, 10) };
+        var current = AppearanceDesignState.Capture(prefs);
+        var defaultActive = WholeAppPresets.IsDefaultAppearance(current);
 
-        for (var index = 0; index < WholeAppPresets.Choices.Length; index++)
+        foreach (var preset in WholeAppPresets.Choices.Prepend(WholeAppPresets.DefaultPreview()))
         {
-            var preset = WholeAppPresets.Choices[index];
-            var selected = !FollowsWindowsAppearance && prefs.WholeAppPreset == preset.Id;
+            var selected = preset.Id == WholeAppPresets.Default ? defaultActive : !FollowsWindowsAppearance && prefs.WholeAppPreset == preset.Id;
             var accent = BrushOf(preset.Accent);
             var card = new StackPanel();
 
@@ -123,7 +154,6 @@ sealed partial class FylrWindow
             card.Children.Add(status);
 
             var choose = ButtonFor(card, () => ApplyWholeAppPreset(preset.Id));
-            choose.Margin = new Thickness(index == 0 ? 0 : 5, 0, index == WholeAppPresets.Choices.Length - 1 ? 0 : 5, 0);
             choose.Padding = new Thickness(10);
             choose.MinHeight = 220;
             choose.Width = 235;
@@ -135,13 +165,14 @@ sealed partial class FylrWindow
             choose.BorderThickness = new Thickness(selected ? 1.6 : 1);
             choose.ToolTip = preset.Description;
             AutomationProperties.SetName(choose, "Apply " + preset.Label + " whole-app design");
+            if (preset.Id == WholeAppPresets.Default) AutomationProperties.SetAutomationId(choose, "FylrDefaultAppearance");
             NeonChrome.SetSelected(choose, selected);
-            Grid.SetColumn(choose, index);
             gallery.Children.Add(choose);
         }
         content.Children.Add(gallery);
 
-        var active = FollowsWindowsAppearance ? "Uses Windows light or dark mode, accent color, text and shell icons."
+        var active = defaultActive ? "Fylr default is applied."
+            : FollowsWindowsAppearance ? "Uses Windows light or dark mode, accent color, text and shell icons."
             : prefs.WholeAppPreset == WholeAppPresets.Custom
             ? "Custom appearance · your independent settings are preserved."
             : WholeAppPresets.Find(prefs.WholeAppPreset).Label + " is applied across Fylr.";
@@ -149,12 +180,19 @@ sealed partial class FylrWindow
             BrushOf(WholeAppPresets.Find(prefs.WholeAppPreset).Accent), FontWeights.SemiBold);
         summary.Margin = new Thickness(0, 2, 0, 5);
         content.Children.Add(summary);
-        var noteText = prefs.WholeAppPreset == WholeAppPresets.Aurora
-            ? "Aurora updates the file view, Control Panel, Recycle Bin, Settings, Fylr-hosted pickers, menus, side panels, buttons, icons, text and window materials. Your folder lighting and partition meters stay as they are."
-            : "A preset updates the file view, Control Panel, Recycle Bin, Settings, Fylr-hosted pickers, menus, side panels, buttons, icons, text, drive lighting and window materials together.";
-        var note = Text(noteText + " Your files, tabs, wallpaper, custom icons and chosen font remain unchanged.", 11, Muted);
-        note.TextWrapping = TextWrapping.Wrap;
-        content.Children.Add(note);
+        if (prefs.AppearanceBeforeDefault is { IsRestorable: true } previous && !previous.SameDesign(current))
+        {
+            var restore = Capsule("\uE777", "Restore previous appearance", () =>
+            {
+                if (!WholeAppPresets.RestorePreviousAppearance(prefs)) return;
+                Save();
+                ApplyToBrowsers(window => window.RefreshAppearance(reloadBackground: true));
+            });
+            restore.HorizontalAlignment = HorizontalAlignment.Left;
+            restore.Margin = new Thickness(0, 3, 0, 5);
+            AutomationProperties.SetAutomationId(restore, "FylrRestorePreviousAppearance");
+            content.Children.Add(restore);
+        }
         return SettingCard("Whole-app design", "Choose one coordinated appearance for every Fylr-owned window. You can fine-tune individual parts afterward.", content);
     }
 
@@ -211,6 +249,13 @@ sealed partial class FylrWindow
 
     void ApplyWholeAppPreset(string id)
     {
+        if (id == WholeAppPresets.Default)
+        {
+            if (!WholeAppPresets.RestoreDefaultAppearance(prefs)) return;
+            Save();
+            ApplyToBrowsers(window => window.RefreshAppearance(reloadBackground: true));
+            return;
+        }
         var preset = WholeAppPresets.Find(id);
         prefs.UseWindowsAppearance = false;
         prefs.WholeAppPreset = preset.Id;

@@ -63,7 +63,26 @@ sealed partial class FylrWindow
         Color PreferenceColor(string value, Color fallback) =>
             ThemeColors.NormalizeHex(value) is { } hex ? ThemeColors.Parse(hex) : fallback;
 
-        // File/folder lighting owns only the tile artwork and item-selection treatment.
+        // Use the menu's wash and outline on selectable surfaces, independent of icon and capacity colors.
+        var buttonPreset = InterfaceLightingPresets.Find(prefs.ButtonPreset);
+        var presetButtonAccent = ThemeColors.Parse(buttonPreset.Accent);
+        var buttonAccent = PreferenceColor(prefs.ButtonHoverColor, presetButtonAccent);
+        var buttonPressed = PreferenceColor(prefs.ButtonPressedColor, presetButtonAccent);
+        var interactionSurface = ModernDesign.Active ? ModernDesign.Surface : dark;
+        var hoverFill = contrast ? SystemColors.ControlBrush : Tone(BlendSafe(interactionSurface, buttonAccent, .23));
+        var selectedFill = contrast ? SystemColors.HighlightBrush : Tone(BlendSafe(interactionSurface, buttonAccent, .38));
+        var hoverEdge = contrast ? SystemColors.ControlTextBrush : Tone(BlendSafe(interactionSurface, buttonAccent, .64));
+        var selectedEdge = contrast ? SystemColors.HighlightTextBrush : Tone(BlendSafe(interactionSurface, buttonAccent, .86));
+        resources["FylrItemHover"] = resources["FylrThemeButtonHover"] = hoverFill;
+        resources["FylrItemHoverEdge"] = resources["FylrThemeButtonHoverEdge"] = hoverEdge;
+        resources["FylrItemSelected"] = selectedFill;
+        resources["FylrItemSelectedEdge"] = selectedEdge;
+        resources["FylrThemeButtonPressed"] = contrast ? SystemColors.HighlightBrush :
+            Tone(BlendSafe(interactionSurface, buttonPressed, .54));
+        resources["FylrThemeButtonPressedEdge"] = contrast ? SystemColors.HighlightTextBrush :
+            Tone(BlendSafe(buttonPressed, buttonAccent, .23));
+
+        // File and folder presets still own the artwork and idle tile finish.
         var tilePalette = TileStyles.Palette(prefs.TileStyle);
         var tileAccent = ThemeColors.Vivid ? ThemeColors.Parse(tilePalette.Accent) : Color.FromRgb(153, 169, 186);
         var tileHighlight = ThemeColors.Vivid ? ThemeColors.Parse(tilePalette.Highlight) : Colors.White;
@@ -73,20 +92,9 @@ sealed partial class FylrWindow
         resources["FylrLightMode"] = prefs.TileStyle;
         resources["FylrLightTone"] = contrast ? SystemColors.WindowTextColor : tileTube;
         resources["FylrLightSecondary"] = contrast ? SystemColors.HighlightTextColor : tileSecondary;
-        resources["FylrItemHover"] = contrast ? SystemColors.ControlBrush : Tone(BlendSafe(dark, tileAccent, .35));
-        resources["FylrItemSelected"] = contrast ? SystemColors.HighlightBrush : Tone(BlendSafe(dark, tileAccent, .48));
-        resources["FylrItemHoverEdge"] = contrast ? SystemColors.ControlTextBrush : Tone(BlendSafe(tileAccent, tileHighlight, .30));
-        resources["FylrItemSelectedEdge"] = contrast ? SystemColors.HighlightTextBrush : Tone(tileHighlight);
-        resources["FylrItemHoverTint"] = contrast ? Brushes.Transparent : Tone(Color.FromArgb(46, tileAccent.R, tileAccent.G, tileAccent.B));
-        resources["FylrItemSelectedTint"] = contrast ? Brushes.Transparent : Tone(Color.FromArgb(62, tileAccent.R, tileAccent.G, tileAccent.B));
         resources["FylrTileCard"] = contrast ? SystemColors.WindowBrush : Coat(Color.FromArgb(40, tileAccent.R, tileAccent.G, tileAccent.B));
         resources["FylrTileCardEdge"] = contrast ? SystemColors.ControlTextBrush : Tone(Color.FromArgb(105, tileHighlight.R, tileHighlight.G, tileHighlight.B));
 
-        // Buttons and command controls use their own preset, never the file/folder tile style.
-        var buttonPreset = InterfaceLightingPresets.Find(prefs.ButtonPreset);
-        var presetButtonAccent = ThemeColors.Parse(buttonPreset.Accent);
-        var buttonAccent = PreferenceColor(prefs.ButtonHoverColor, presetButtonAccent);
-        var buttonPressed = PreferenceColor(prefs.ButtonPressedColor, presetButtonAccent);
         var buttonSecondary = ThemeColors.Parse(buttonPreset.Secondary);
         var buttonBright = ThemeColors.Parse(buttonPreset.Bright);
         resources["FylrButtonLightMode"] = buttonPreset.ChromeStyle;
@@ -96,17 +104,14 @@ sealed partial class FylrWindow
         buttonGlyph.GradientStops.Add(new GradientStop(buttonSecondary, .72));
         buttonGlyph.Freeze();
         resources["FylrButtonGlyph"] = contrast ? SystemColors.WindowTextBrush : buttonGlyph;
-        resources["FylrButtonLight"] = Glow(buttonAccent, 2.2, .43, prefs.ButtonGlow);
+        resources["FylrButtonLight"] = Glow(buttonAccent, 1.25, .16, prefs.ButtonGlow);
         resources["FylrButtonCornerRadius"] = prefs.ButtonShape switch
         {
             "Square" => new CornerRadius(4),
             "Pill" => new CornerRadius(18),
             _ => new CornerRadius(6)
         };
-        resources["FylrThemeButtonHover"] = contrast ? SystemColors.ControlBrush : Tone(BlendSafe(dark, buttonAccent, .24));
-        resources["FylrThemeButtonHoverEdge"] = contrast ? SystemColors.ControlTextBrush : Tone(buttonAccent);
-        resources["FylrThemeButtonPressed"] = contrast ? SystemColors.HighlightBrush : Tone(BlendSafe(dark, buttonPressed, .39));
-        resources["FylrThemeButtonTextHighlight"] = contrast ? SystemColors.HighlightTextBrush : Tone(buttonBright);
+        resources["FylrThemeButtonTextHighlight"] = contrast ? SystemColors.ControlTextBrush : Tone(buttonBright);
         resources["FylrThemeWindowFocus"] = contrast ? SystemColors.HighlightTextBrush : Tone(buttonBright);
         resources["FylrThemeFieldSelection"] = contrast ? SystemColors.HighlightBrush : Tone(BlendSafe(dark, buttonAccent, .48));
         resources["FylrThemeMenuAccent"] = contrast ? SystemColors.HighlightTextBrush : Tone(buttonAccent);
@@ -126,7 +131,7 @@ sealed partial class FylrWindow
         resources["FylrChromeSurface"] = contrast ? SystemColors.WindowBrush : Coat(BlendSafe(dark, buttonAccent, .075));
         resources["FylrToolbarSurface"] = contrast ? SystemColors.ControlBrush : Coat(BlendSafe(dark, buttonAccent, .115));
         resources["FylrTabSurface"] = contrast ? SystemColors.ControlBrush : Coat(BlendSafe(dark, buttonAccent, .09), .63);
-        resources["FylrTabSelected"] = contrast ? SystemColors.HighlightBrush : Coat(BlendSafe(dark, buttonAccent, .25));
+        resources["FylrTabSelected"] = selectedFill;
         resources["FylrTabEdge"] = contrast ? SystemColors.HighlightTextBrush : Tone(BlendSafe(buttonAccent, buttonBright, .32));
         resources["FylrChromeEdge"] = contrast ? SystemColors.ControlTextBrush : Tone(BlendSafe(dark, buttonAccent, .28));
         resources["FylrThemeScrollThumbEdge"] = contrast ? SystemColors.ControlTextBrush : Tone(BlendSafe(dark, buttonBright, .42));
@@ -188,7 +193,6 @@ sealed partial class FylrWindow
             resources["FylrChromeSurface"] = Coat(ModernDesign.Surface);
             resources["FylrToolbarSurface"] = Coat(ModernDesign.Surface);
             resources["FylrTabSurface"] = Coat(ModernDesign.Surface, .63);
-            resources["FylrTabSelected"] = Coat(ModernDesign.Selection);
             resources["FylrPaletteActiveText"] = Tone(ModernDesign.Text);
         }
         foreach (int id in new[] { 1, 2, 3, 5, 6, 7, 8, 9 })

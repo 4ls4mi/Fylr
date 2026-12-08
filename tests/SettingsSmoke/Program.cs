@@ -34,6 +34,16 @@ internal static class Program
             PartitionLightingSmoke.Run();
             return 0;
         }
+        if (args is ["--interaction"])
+        {
+            InteractionHighlightSmoke.Run();
+            return 0;
+        }
+        if (args is ["--default-appearance"])
+        {
+            DefaultAppearanceSmoke.Run();
+            return 0;
+        }
         CheckStartupTabs();
         WindowsReplacementSmoke.Run();
         if (args is ["--windows-replacement"]) return 0;

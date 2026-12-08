@@ -245,9 +245,28 @@ static class PreferencesBackup
         settings.Background = transform(settings.Background, "background");
         settings.HomeBanner = transform(settings.HomeBanner, "banner");
         foreach (var key in settings.Icons.Keys.ToArray()) settings.Icons[key] = transform(settings.Icons[key], "icons");
-        if (settings.Font.StartsWith("system|", StringComparison.Ordinal) || settings.Font.Length == 0) return;
-        var separator = settings.Font.IndexOf('|');
-        if (separator > 0) settings.Font = transform(settings.Font[..separator], "fonts") + settings.Font[separator..];
+        settings.Font = TransformFont(settings.Font);
+        if (settings.AppearanceBeforeDefault is { } saved)
+        {
+            if (!saved.IsRestorable) throw new InvalidDataException("The saved appearance is incomplete.");
+            settings.AppearanceBeforeDefault = saved with
+            {
+                Icons = saved.Icons.ToDictionary(pair => pair.Key, pair => transform(pair.Value, "icons"), StringComparer.OrdinalIgnoreCase),
+                Media = saved.Media with
+                {
+                    Background = transform(saved.Media.Background, "background"),
+                    HomeBanner = transform(saved.Media.HomeBanner, "banner")
+                },
+                Text = saved.Text with { Font = TransformFont(saved.Text.Font) }
+            };
+        }
+
+        string TransformFont(string font)
+        {
+            if (font.StartsWith("system|", StringComparison.Ordinal)) return font;
+            var separator = font.IndexOf('|');
+            return separator > 0 ? transform(font[..separator], "fonts") + font[separator..] : font;
+        }
     }
 
     static bool IsAssetName(string value, string? expectedCategory = null)
