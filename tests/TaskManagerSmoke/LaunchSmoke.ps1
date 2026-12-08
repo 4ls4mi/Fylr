@@ -170,8 +170,13 @@ try {
     if (!$explicit.WaitForExit(12000)) { throw 'The explicit folder fixture did not exit.' }
     Save-BrowserFixture @($folder) 0 -Landing '@home'
     $homeFixture = Start-BrowserFixture
-    Close-FixtureWindow (Find-FixtureWindow $homeFixture 'Home')
+    Close-FixtureWindow (Find-FixtureWindow $homeFixture 'Fylr')
     if (!$homeFixture.WaitForExit(12000)) { throw 'The Home override fixture did not exit.' }
+    $homeFixtureSettings = Get-Content -LiteralPath $preferences -Raw | ConvertFrom-Json
+    if ($homeFixtureSettings.PreviousTabs[$homeFixtureSettings.PreviousActiveTab] -ne '@home' -or
+        $homeFixtureSettings.PreviousTabs -notcontains $folder) {
+        throw 'The Home override did not select Home and preserve the saved folder.'
+    }
     Write-Host 'PASS: the normal shortcut foregrounds This PC, preserves saved folders and panes, and honors explicit launch paths and Home.'
     if ($StartupOnly) { return }
 
