@@ -14,7 +14,10 @@ using System.Windows.Media.Imaging;
 
 namespace Fylr;
 
-sealed record FileEntry(string Path, string Name, bool Folder, long Bytes, DateTime Modified, string Kind);
+sealed record FileEntry(string Path, string Name, bool Folder, long Bytes, DateTime Modified, string Kind)
+{
+    public bool Hidden { get; init; }
+}
 
 sealed partial class FylrWindow
 {
@@ -815,6 +818,7 @@ sealed partial class FylrWindow
         // One tooltip per item: the full name (icon views shorten long names) above the path.
         panel.ToolTip = layout is "Extra large icons" or "Large icons" or "Medium icons" ? entry.Name + Environment.NewLine + entry.Path : entry.Path;
         AutomationProperties.SetName(panel, DisplayFileName(entry));
+        if (entry.Hidden) AutomationProperties.SetItemStatus(panel, "Hidden");
         panel.ContextMenu = fileItemMenu ??= ItemMenu();
         panel.ContextMenuOpening += (_, _) => { if (!selection.Contains(entry.Path)) SelectItem(entry.Path, ModifierKeys.None); };
         panel.GotKeyboardFocus += (_, _) => focusedFile = entry.Path;
@@ -897,7 +901,8 @@ sealed partial class FylrWindow
         var graphic = isDrive ? (FollowsWindowsAppearance ? WindowsItemGraphic(entry.Path, iconSize, folder: true) : Glyph(glyph, iconSize, accent)) :
             CompactEntryGraphic(entry, iconSize, themeConsistentSmallView: layout == "Small icons", thumbnails: true);
         // File Explorer draws names in 9 pt (12 DIP) Segoe UI.
-        var name = Text(Breakable(DisplayFileName(entry)), 12, Ink, FollowsWindowsAppearance ? FontWeights.Normal : FontWeights.SemiBold);
+        var name = Text(Breakable(DisplayFileName(entry)), 12, entry.Hidden ? HiddenItemForeground : Ink,
+            FollowsWindowsAppearance ? FontWeights.Normal : FontWeights.SemiBold);
         name.Tag = NameTag;
         name.Margin = Box(8, 0);
         name.TextWrapping = TextWrapping.Wrap;
@@ -981,7 +986,7 @@ sealed partial class FylrWindow
         card.Child = null;
         var bar = new Border
         {
-            Width = 4, CornerRadius = new CornerRadius(2), Background = FileAccent(entry),
+            Width = 4, CornerRadius = new CornerRadius(2), Background = entry.Hidden ? HiddenItemForeground : FileAccent(entry),
             Margin = new Thickness(0, 6, 10, 6), VerticalAlignment = VerticalAlignment.Stretch
         };
         var grid = new Grid();

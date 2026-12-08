@@ -19,7 +19,7 @@ sealed partial class FylrWindow
     const int CaptionHit = 2, EscapeKey = 0x1B, LeftButtonKey = 0x01, RightButtonKey = 0x02, SwapMouseButtons = 23;
     const int DragWidth = 68, DragHeight = 69;
     const int WindowCloaked = 14;
-    const string WindowDockHelp = "Drag the Fylr title onto another Fylr window’s tabs to join the windows.";
+    const string WindowDockHelp = "Drag the title bar onto another Fylr window’s tabs to join the windows.";
     DockPoint? windowDockStart;
     bool windowDockMoved;
     bool joinedIntoAnotherWindow;

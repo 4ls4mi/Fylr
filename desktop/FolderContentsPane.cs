@@ -69,7 +69,7 @@ sealed partial class FylrWindow
                 size.Margin = new Thickness(4, 0, 0, 0);
                 size.VerticalAlignment = VerticalAlignment.Center;
                 Put(content, size, Dock.Right);
-                var name = Text(window.DisplayFileName(entry), 12, Ink);
+                var name = Text(window.DisplayFileName(entry), 12, entry.Hidden ? HiddenItemForeground : Ink);
                 name.ToolTip = entry.Name;
                 name.TextTrimming = TextTrimming.CharacterEllipsis;
                 name.VerticalAlignment = VerticalAlignment.Center;
@@ -77,6 +77,7 @@ sealed partial class FylrWindow
                 if (entry.Folder) window.BindFolderMetrics(content, entry, size);
                 row.Content = content;
                 AutomationProperties.SetName(row, window.DisplayFileName(entry));
+                AutomationProperties.SetItemStatus(row, entry.Hidden ? "Hidden" : "");
             }
 
             protected override void ClearContainerForItemOverride(DependencyObject element, object item)
@@ -333,7 +334,7 @@ sealed partial class FylrWindow
             {
                 var observed = watcher = new FileSystemWatcher(directory)
                 {
-                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.Size | NotifyFilters.LastWrite
+                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.Size | NotifyFilters.LastWrite | NotifyFilters.Attributes
                 };
                 FileSystemEventHandler changed = (_, _) => QueueWatchUpdate(observed);
                 observed.Changed += changed;

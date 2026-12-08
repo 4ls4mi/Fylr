@@ -42,6 +42,7 @@ sealed partial class FylrWindow
             row.ShowTile(createTile(entry, layout, drives));
             row.ToolTip = entry.Path;
             AutomationProperties.SetName(row, entry.Name);
+            AutomationProperties.SetItemStatus(row, entry.Hidden ? "Hidden" : "");
         }
 
         static ControlTemplate CreateRowTemplate()

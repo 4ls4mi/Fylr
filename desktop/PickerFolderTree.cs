@@ -26,16 +26,18 @@ sealed partial class FylrWindow
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return path; }
         }
 
-        TreeViewItem Node(string? path, string label, string icon)
+        TreeViewItem Node(string? path, string label, string icon, bool hidden = false)
         {
             var header = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0,5,0,5) };
             var symbol = FollowsWindowsAppearance && path != null ? WindowsItemGraphic(path, 14, folder: true, defer: false) : Glyph(icon, 14, Muted);
+            FadeHiddenArtwork(symbol, hidden);
             symbol.Margin = new Thickness(0, 0, 5, 0);
             header.Children.Add(symbol);
-            header.Children.Add(Text(label,11.5,Ink));
+            header.Children.Add(Text(label, 11.5, hidden ? HiddenItemForeground : Ink));
             var item = new TreeViewItem { Header = header, Tag = path, ToolTip = path ?? "Browse all drives" };
             item.Style = (Style)FindResource("FylrPickerTreeItem");
             AutomationProperties.SetName(item,label);
+            if (hidden) AutomationProperties.SetItemStatus(item, "Hidden");
             item.Items.Add(new TreeViewItem { Header = "Loading…", IsEnabled = false });
             item.Selected += (_, e) => { if (e.OriginalSource != item) return; e.Handled = true; browse(path); };
             var loaded = false;
@@ -48,7 +50,7 @@ sealed partial class FylrWindow
                 try
                 {
                     var visibility = CurrentFileVisibility;
-                    var children = path == null ? DriveInfo.GetDrives().Select(drive => drive.Name).ToArray()
+                    var children = path == null ? DriveInfo.GetDrives().Select(drive => new FolderTreeEntry(drive.Name, false)).ToArray()
                         : await Task.Run(() => ReadPickerSubfolders(path, visibility, cancellation), cancellation);
                     if (cancellation.IsCancellationRequested) return;
                     item.Items.Clear();
@@ -56,7 +58,8 @@ sealed partial class FylrWindow
                     void More()
                     {
                         foreach (var child in children.Skip(shown).Take(200))
-                            item.Items.Add(Node(child, path == null ? DriveLabel(child) : Path.GetFileName(child), path == null ? "\uEDA2" : "\uE8B7"));
+                            item.Items.Add(Node(child.Path, path == null ? DriveLabel(child.Path) : Path.GetFileName(child.Path),
+                                path == null ? "\uEDA2" : "\uE8B7", child.Hidden));
                         shown = Math.Min(shown + 200, children.Length);
                         if (shown < children.Length)
                         {
@@ -80,7 +83,9 @@ sealed partial class FylrWindow
         }
     }
 
-    static string[] ReadPickerSubfolders(string path, ExplorerFileVisibility visibility, CancellationToken cancellation)
+    readonly record struct FolderTreeEntry(string Path, bool Hidden);
+
+    static FolderTreeEntry[] ReadPickerSubfolders(string path, ExplorerFileVisibility visibility, CancellationToken cancellation)
     {
         var options = new EnumerationOptions { IgnoreInaccessible = false,
             AttributesToSkip = FileAttributes.ReparsePoint | visibility.AttributesToSkip };
@@ -88,6 +93,7 @@ sealed partial class FylrWindow
         {
             cancellation.ThrowIfCancellationRequested();
             return visibility.Includes(child.Attributes);
-        }).OrderBy(child => child.Name, ExplorerNameOrder).Select(child => child.FullName).ToArray();
+        }).OrderBy(child => child.Name, ExplorerNameOrder)
+            .Select(child => new FolderTreeEntry(child.FullName, child.Attributes.HasFlag(FileAttributes.Hidden))).ToArray();
     }
 }

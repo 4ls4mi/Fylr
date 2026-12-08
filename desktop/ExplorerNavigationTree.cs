@@ -44,22 +44,25 @@ sealed partial class FylrWindow
         sidebar.Children.Add(tree);
     }
 
-    ExplorerFolderNode MakeExplorerFolderNode(string path, string label, CancellationToken token)
+    ExplorerFolderNode MakeExplorerFolderNode(string path, string label, CancellationToken token, bool hidden = false)
     {
         var icon = path == Path.GetPathRoot(path) ? "\uEDA2" : "\uE8B7";
         var header = Horizontal();
         var symbol = FollowsWindowsAppearance ? WindowsItemGraphic(path, 14, folder: true, defer: false) : SidebarGlyph(icon, 14);
+        FadeHiddenArtwork(symbol, hidden);
         Put(header, symbol);
         var title = SidebarLabel(label, 11.5);
+        if (hidden) title.Foreground = HiddenItemForeground;
         title.Margin = new Thickness(7, 0, 0, 0);
         Put(header, title);
         var node = new ExplorerFolderNode(path)
         {
             Header = header,
             ToolTip = path,
-            Style = (Style)FindResource("FylrPickerTreeItem")
+            Style = (Style)FindResource("FylrSidebarTreeItem")
         };
         AutomationProperties.SetName(node, label);
+        if (hidden) AutomationProperties.SetItemStatus(node, "Hidden");
         AddMiddleClickFolderGesture(node, path);
         node.Items.Add(new TreeViewItem { Header = "Loading…", IsEnabled = false });
         node.Selected += (_, args) =>
@@ -84,7 +87,7 @@ sealed partial class FylrWindow
                     var children = node.Items.OfType<ExplorerFolderNode>().Select(child => child.Folder).ToHashSet(StringComparer.OrdinalIgnoreCase);
                     var batch = folders.Skip(shown).Take(200).ToArray();
                     foreach (var child in batch)
-                        if (children.Add(child)) node.Items.Add(MakeExplorerFolderNode(child, Path.GetFileName(child), token));
+                        if (children.Add(child.Path)) node.Items.Add(MakeExplorerFolderNode(child.Path, Path.GetFileName(child.Path), token, child.Hidden));
                     shown += batch.Length;
                     if (shown >= folders.Length) return;
                     var more = new TreeViewItem { Header = Text("Show more folders…", 11, Muted), Style = node.Style };
@@ -142,7 +145,7 @@ sealed partial class FylrWindow
         {
             var existing = nodes.OfType<ExplorerFolderNode>().FirstOrDefault(item => item.Folder.Equals(path, StringComparison.OrdinalIgnoreCase));
             if (existing != null) return existing;
-            var added = MakeExplorerFolderNode(path, label, token);
+            var added = MakeExplorerFolderNode(path, label, token, ReadFileEntry(path, label)?.Hidden == true);
             nodes.Add(added);
             return added;
         }

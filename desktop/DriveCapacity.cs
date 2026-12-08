@@ -23,12 +23,13 @@ sealed partial class FylrWindow
     {
         var ratio = DriveUsedRatio(total, free);
         var contrast = SystemParameters.HighContrast;
-        var reflection = bottomEdge && !contrast && prefs.VividHighlights && ratio > 0 ? 4d : 0;
+        var reflection = bottomEdge && !contrast && !FollowsWindowsAppearance && prefs.VividHighlights && ratio > 0 ? 7d : 0;
         var track = new Grid
         {
             Height = height + reflection,
             Margin = new Thickness(0, bottomEdge ? 0 : 4, 0, 0),
-            SnapsToDevicePixels = true
+            SnapsToDevicePixels = true,
+            ClipToBounds = true
         };
         track.RowDefinitions.Add(new RowDefinition { Height = new GridLength(reflection) });
         track.RowDefinitions.Add(new RowDefinition());
@@ -48,20 +49,54 @@ sealed partial class FylrWindow
             var tone = DriveCapacityColor(ratio);
             var fill = new Border
             {
-                Background = contrast ? SystemColors.HighlightBrush : new SolidColorBrush(tone),
+                Background = contrast ? SystemColors.HighlightBrush : reflection > 0 ? DriveRailFinish(tone) : new SolidColorBrush(tone),
                 CornerRadius = bottomEdge && ratio < 1 ? new CornerRadius(0, 2, 2, 0) : curve
             };
             At(track, fill, 1, 0);
-            if (reflection > 0)
-            {
-                // The light stops at the filled portion of the rail and fades within the tile.
-                var reflectedLight = new LinearGradientBrush(Color.FromArgb(0, tone.R, tone.G, tone.B),
-                    Color.FromArgb(45, tone.R, tone.G, tone.B), 90);
-                At(track, new Border { Background = reflectedLight, IsHitTestVisible = false }, 0, 0);
-            }
+            if (reflection > 0) At(track, DriveRailReflection(tone), 0, 0);
         }
         AutomationProperties.SetName(track, total > 0 ? $"{ratio:P0} used" : "Storage information unavailable");
         return track;
+    }
+
+    static Brush DriveRailFinish(Color tone)
+    {
+        var finish = new LinearGradientBrush
+        {
+            StartPoint = new Point(0, 0), EndPoint = new Point(0, 1),
+            GradientStops =
+            [
+                new(Blend(tone, Colors.White, .18, 255), 0),
+                new(Blend(tone, Colors.White, .58, 255), .18),
+                new(tone, .48),
+                new(tone, .70),
+                new(Blend(tone, Colors.Black, .35, 255), 1)
+            ]
+        };
+        finish.Freeze();
+        return finish;
+    }
+
+    static Grid DriveRailReflection(Color tone)
+    {
+        Color Light(byte alpha) => Blend(tone, Colors.White, .18, alpha);
+        var bounce = new LinearGradientBrush
+        {
+            StartPoint = new Point(0, 0), EndPoint = new Point(0, 1),
+            GradientStops = [new(Light(0), 0), new(Light(9), .48), new(Light(26), .77), new(Light(76), 1)]
+        };
+        var endReflection = new RadialGradientBrush
+        {
+            Center = new Point(.82, 1), GradientOrigin = new Point(.82, 1), RadiusX = .67, RadiusY = .92,
+            GradientStops = [new(Light(75), 0), new(Light(22), .52), new(Light(0), 1)]
+        };
+        bounce.Freeze();
+        endReflection.Freeze();
+
+        // Clip the specular reflection to the used column even when the rail is only a few pixels wide.
+        var strip = new Grid { Background = bounce, ClipToBounds = true, IsHitTestVisible = false };
+        strip.Children.Add(new Border { Background = endReflection, Width = 21, HorizontalAlignment = HorizontalAlignment.Right });
+        return strip;
     }
 
     DriveCapacityCard BuildDriveCapacityCard(FileEntry entry, bool selectable = false)

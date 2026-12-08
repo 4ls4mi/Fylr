@@ -60,12 +60,10 @@ internal static class Program
             Pump();
 
             var chrome = (DockPanel)Field(window, "chrome");
-            var brand = (StackPanel)chrome.Children[0];
-            Check(brand.Children.Count == 1 && brand.Children[0] is Image { Source: not null } mark &&
-                AutomationProperties.GetName(mark) == "Fylr" && window.Title.Contains("Fylr", StringComparison.Ordinal),
-                "The browser title strip must keep the accessible icon and native window title without a visible wordmark.");
+            CheckTitleStrip(window, chrome);
             CheckFrameButtons(window, chrome);
             CheckNavigationPanel(window, output);
+            CheckDriveRail(window, polished: !SystemParameters.HighContrast);
             if (!SystemParameters.HighContrast)
             {
                 Check(app.Resources["FylrChromeSurface"] is LinearGradientBrush { GradientStops.Count: >= 5 } sheen &&
@@ -98,7 +96,9 @@ internal static class Program
                 "Fylr reflections leaked into Follow Windows appearance.");
             Check(window.FontFamily.Source == SystemFonts.MessageFontFamily.Source, "Windows appearance did not use the system font.");
             Check((string)preferences.GetType().GetProperty("WholeAppPreset")!.GetValue(preferences)! == "aurora", "Windows appearance discarded the current Fylr preset.");
+            CheckTitleStrip(window, chrome);
             CheckFrameButtons(window, chrome);
+            CheckDriveRail(window, polished: false);
             Capture(window, Path.Combine(output, "appearance-windows.png"));
             var restoredToggle = Find<CheckBox>((FrameworkElement)scroll.Content, "Follow Windows appearance");
             restoredToggle.IsChecked = false;
@@ -370,6 +370,45 @@ internal static class Program
 
     static object Field(object target, string name) => Browser.GetField(name, Instance)!.GetValue(target)!;
 
+    static void CheckTitleStrip(Window window, DockPanel chrome)
+    {
+        var tabHost = (DockPanel)Field(window, "tabHost");
+        var dragHandle = (DockPanel)chrome.Children[^1];
+        Check(chrome.Children.Count == 3 && ReferenceEquals(chrome.Children[1], tabHost) &&
+            DockPanel.GetDock(tabHost) == Dock.Left && !Descendants<Image>(chrome).Any() &&
+            window.Icon != null && window.Title.Contains("Fylr", StringComparison.Ordinal),
+            "The tab strip should start at the left without a duplicated app icon, while retaining the native window identity.");
+        Check(AutomationProperties.GetAutomationId(dragHandle) == "FylrWindowDragHandle" && dragHandle.ActualWidth > 20 &&
+            System.Windows.Shell.WindowChrome.GetIsHitTestVisibleInChrome(dragHandle),
+            "The icon-free title strip lost the drag target for moving and joining windows.");
+    }
+
+    static void CheckDriveRail(Window window, bool polished)
+    {
+        var build = Browser.GetMethod("DriveCapacityBar", Instance)!;
+        var capacityColor = Browser.GetMethod("DriveCapacityColor", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var track = (Grid)build.Invoke(window, [100L, 20L, 5d, true])!;
+        var fill = track.Children.OfType<Border>().Last();
+        Check(track.RowDefinitions[1].Height.IsStar && track.ColumnDefinitions[0].Width == new GridLength(.8, GridUnitType.Star) &&
+            Grid.GetColumn(fill) == 0 && Grid.GetColumnSpan(fill) == 1 && Grid.GetRow(fill) == 1,
+            "The drive rail no longer follows the measured used capacity.");
+        if (!polished)
+        {
+            Check(track.RowDefinitions[0].Height.Value == 0 && fill.Background is SolidColorBrush,
+                "Drive gloss should follow the appearance and contrast settings.");
+            return;
+        }
+        var strip = track.Children.OfType<Grid>().Single();
+        Check(strip.ClipToBounds && Grid.GetRow(strip) == 0 && Grid.GetColumnSpan(strip) == 1 && track.RowDefinitions[0].Height.Value == 7 &&
+            strip.Background is LinearGradientBrush light && light.GradientStops.First().Color.A == 0 &&
+            strip.Children[0] is Border { Background: RadialGradientBrush },
+            "The reflected finish should fade within the bottom edge and stop at the used width.");
+        Check(fill.Background is LinearGradientBrush gloss && gloss.GradientStops[2].Color == (Color)capacityColor.Invoke(null, [.8])! &&
+            gloss.GradientStops[1].Color.R > gloss.GradientStops[2].Color.R &&
+            ((Color)capacityColor.Invoke(null, [.88])!).G > ((Color)capacityColor.Invoke(null, [.98])!).G,
+            "The polished rail should keep the regular, low-space, and critical capacity colors.");
+    }
+
     static void CheckFrameButtons(Window window, DockPanel chrome)
     {
         var makeFrameButton = Browser.GetMethod("FrameButton", Instance)!;
@@ -404,6 +443,18 @@ internal static class Program
         Check(home.Style == window.FindResource("FylrSidebarButton") &&
             Descendants<TextBlock>(home).All(text => text.Effect == null) && !Descendants<Fylr.NeonChrome>(home).Any(),
             "The navigation panel still draws decorative icon or text lighting.");
+        var item = new MenuItem { Header = "Open", Style = (Style)window.FindResource(typeof(MenuItem)) };
+        item.ApplyTemplate();
+        home.ApplyTemplate();
+        var menuWash = (Border)item.Template.FindName("MenuWash", item);
+        var menuOutline = (Border)item.Template.FindName("MenuHighlight", item);
+        var sidebarWash = (Border)home.Template.FindName("SidebarWash", home);
+        var sidebarOutline = (Border)home.Template.FindName("Row", home);
+        Check(sidebarWash.Style == menuWash.Style && sidebarOutline.Style == menuOutline.Style &&
+            new[] { UIElement.IsMouseOverProperty, Fylr.NeonChrome.SelectedProperty, ButtonBase.IsPressedProperty }
+                .All(property => home.Template.Triggers.OfType<Trigger>().Any(trigger => trigger.Property == property &&
+                    trigger.Setters.OfType<Setter>().Any(setter => setter.TargetName == "SidebarWash"))),
+            "The sidebar hover, selection, and press states do not share the file menu highlight treatment.");
         var windows = Find<Button>(sidebar, "Windows tools");
         Check(ReferenceEquals(sidebar.Children[^1], windows) && AutomationProperties.GetItemStatus(windows) == "Collapsed" &&
             !Descendants<Button>(sidebar).Any(button => AutomationProperties.GetName(button) == "Task Manager"),

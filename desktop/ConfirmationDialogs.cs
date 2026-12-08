@@ -54,7 +54,7 @@ sealed partial class FylrWindow
     }
 
     Window ActionDialog(string title, FrameworkElement body, string action, string glyph, bool destructive = false,
-        ImageSource? artwork = null, bool acknowledgeOnly = false, bool primaryIsDefault = false)
+        ImageSource? artwork = null, bool acknowledgeOnly = false, bool primaryIsDefault = false, Func<bool>? canAccept = null)
     {
         var content = new DockPanel();
         var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
@@ -71,7 +71,10 @@ sealed partial class FylrWindow
         var dialog = PickerWindow(title, content, Math.Min(510, SystemParameters.WorkArea.Width * .95), 220, this, resizable: false);
         dialog.SizeToContent = SizeToContent.Height;
         if (artwork != null) dialog.Icon = artwork;
-        var accept = PickerAction(glyph, action, () => dialog.DialogResult = true);
+        var accept = PickerAction(glyph, action, () =>
+        {
+            if (canAccept?.Invoke() != false) dialog.DialogResult = true;
+        });
         accept.Padding = Box(12, 7);
         accept.SetResourceReference(BackgroundProperty, "FylrPickerPrimaryFill");
         if (destructive)

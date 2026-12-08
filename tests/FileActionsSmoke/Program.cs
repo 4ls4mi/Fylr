@@ -4,6 +4,8 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Threading;
 
 // Drives the real Fylr window through its file actions: copy and paste, selecting the new item, undo and redo,
@@ -49,13 +51,110 @@ static class Program
         Console.WriteLine("PASS: " + message);
     }
 
+    static void VerifyItemAppearance(Window window)
+    {
+        const BindingFlags Static = BindingFlags.Static | BindingFlags.NonPublic;
+        var folder = Directory.CreateTempSubdirectory("Fylr-item-appearance-");
+        var hiddenFolder = folder.CreateSubdirectory("Hidden folder");
+        var regularFolder = folder.CreateSubdirectory("Regular folder");
+        var hiddenFile = Path.Combine(folder.FullName, "Hidden file.txt");
+        var regularFile = Path.Combine(folder.FullName, "Regular file.txt");
+        try
+        {
+            File.WriteAllText(hiddenFile, "hidden");
+            File.WriteAllText(regularFile, "regular");
+            File.SetAttributes(hiddenFile, File.GetAttributes(hiddenFile) | FileAttributes.Hidden);
+            hiddenFolder.Attributes |= FileAttributes.Hidden | FileAttributes.System;
+
+            var fileEntry = Browser.GetMethod("ReadFileEntry", Static)!;
+            var hidden = fileEntry.ReturnType.GetProperty("Hidden")!;
+            var visibilityType = Browser.Assembly.GetType("Fylr.ExplorerFileVisibility", true)!;
+            object Visibility(bool hidden, bool system) => Activator.CreateInstance(visibilityType, hidden, system)!;
+            object? Entry(string path, object visibility) => fileEntry.Invoke(null, [path, Path.GetFileName(path), visibility]);
+            Check(Entry(hiddenFile, Visibility(false, false)) == null && Entry(hiddenFolder.FullName, Visibility(true, false)) == null,
+                "regular and protected hidden items retain independent visibility settings");
+            var entries = new[]
+            {
+                (Entry(hiddenFile, Visibility(true, false))!, Entry(regularFile, Visibility(false, false))!),
+                (Entry(hiddenFolder.FullName, Visibility(false, true))!, Entry(regularFolder.FullName, Visibility(false, false))!)
+            };
+            Check(entries.All(pair => (bool)hidden.GetValue(pair.Item1)! && !(bool)hidden.GetValue(pair.Item2)!),
+                "file entries carry the filesystem hidden attribute for files and folders");
+
+            var findName = Browser.GetMethod("FindNameLabel", Static)!;
+            var views = (string[])Browser.GetField("Views", Static)!.GetValue(null)!;
+            var paintSelection = Browser.GetMethod("PaintSelectionState", Static)!;
+            foreach (var layout in views)
+            {
+                foreach (var (hiddenEntry, regularEntry) in entries)
+                {
+                    var hiddenTile = (Border)Call(window, "FileTileVisual", hiddenEntry, layout, false)!;
+                    var regularTile = (Border)Call(window, "FileTileVisual", regularEntry, layout, false)!;
+                    var hiddenName = (TextBlock)findName.Invoke(null, [hiddenTile])!;
+                    var regularName = (TextBlock)findName.Invoke(null, [regularTile])!;
+                    if (!SystemParameters.HighContrast)
+                    {
+                        var gray = ((SolidColorBrush)hiddenName.Foreground).Color;
+                        if (gray.R != gray.G || gray.R != gray.B || gray == ((SolidColorBrush)regularName.Foreground).Color ||
+                            !Visuals(hiddenTile).Any(element => element.Opacity == .66) || Visuals(regularTile).Any(element => element.Opacity == .66))
+                            throw new InvalidOperationException($"Hidden item presentation was lost in {layout}.");
+                    }
+                    paintSelection.Invoke(null, [hiddenTile, true, false]);
+                    if (hiddenTile.Opacity != 1 || hiddenName.Opacity != 1 || hiddenTile.Background == null)
+                        throw new InvalidOperationException($"Hidden item selection or its name was faded in {layout}.");
+                }
+            }
+            Check(true, "all eight file layouts keep hidden artwork faded and names and selection readable");
+
+            foreach (var path in new[] { hiddenFile, hiddenFolder.FullName })
+            {
+                var menu = (ContextMenu)Call(window, "ItemMenu", path)!;
+                menu.ApplyTemplate();
+                menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+                var commands = menu.Items.OfType<MenuItem>().ToArray();
+                Check(commands.Count(item => Equals(item.Header, "Properties")) == 1 &&
+                      commands.Single(item => Equals(item.Header, "More options")).Items.OfType<MenuItem>()
+                          .All(item => !((string)item.Header).Contains("Properties", StringComparison.OrdinalIgnoreCase)),
+                    $"Properties is a direct context command for {(Directory.Exists(path) ? "folders" : "files")}");
+                Check(commands.Count(item => Equals(item.Header, "Protect copy with password…")) == 1,
+                    $"Password protection is a direct context command for {(Directory.Exists(path) ? "folders" : "files")}");
+            }
+
+            var protectedPath = Path.Combine(folder.FullName, "sample.fylrlock");
+            File.WriteAllBytes(protectedPath, []);
+            var protectedMenu = (ContextMenu)Call(window, "ItemMenu", protectedPath)!;
+            protectedMenu.ApplyTemplate();
+            protectedMenu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+            Check(protectedMenu.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "Unlock with password…")),
+                "Protected copies show an Unlock command.");
+        }
+        finally
+        {
+            if (File.Exists(hiddenFile)) File.SetAttributes(hiddenFile, FileAttributes.Normal);
+            hiddenFolder.Attributes &= ~(FileAttributes.Hidden | FileAttributes.System);
+            folder.Delete(recursive: true);
+        }
+
+        static IEnumerable<FrameworkElement> Visuals(DependencyObject element)
+        {
+            if (element is FrameworkElement visual) yield return visual;
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++)
+                foreach (var child in Visuals(VisualTreeHelper.GetChild(element, i))) yield return child;
+        }
+    }
+
     [STAThread]
-    static int Main()
+    static int Main(string[] args)
     {
         var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         application.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("pack://application:,,,/Fylr.Desktop;component/Theme.xaml") });
         System.Threading.SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
         var window = (Window)Browser.GetConstructors(F).Single(constructor => constructor.GetParameters().Length == 4).Invoke(["file-actions-smoke", true, null, false]);
+        if (args is ["--item-appearance"])
+        {
+            VerifyItemAppearance(window);
+            return 0;
+        }
         Call(window, "BuildFrame");
         Call(window, "InitializeViewportWork");
         Call(window, "RenderAll");

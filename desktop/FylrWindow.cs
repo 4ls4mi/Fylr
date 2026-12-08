@@ -232,7 +232,6 @@ sealed partial class FylrWindow : Window
     readonly StackPanel tabsBar = new() { Orientation = Orientation.Horizontal };
     DockPanel? tabHost;
     Button? currentTabButton;
-    Image? titleBarIcon;
     readonly StackPanel sidebar = new();
     readonly Dictionary<string, Action<bool>> sidebarSelection = new(StringComparer.OrdinalIgnoreCase);
     string? activeSidebarLink;
@@ -965,24 +964,6 @@ sealed partial class FylrWindow : Window
         chrome.Children.Clear();
         tabsBar.Children.Clear();
         UpdateWindowTaskbarLocation();
-        var toolTitle = ToolWindowActive;
-        var mark = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, toolTitle ? 24 : 12, 0) };
-        titleBarIcon = new Image { Source = Icon, Width = 34, Height = 34 };
-        mark.Children.Add(titleBarIcon);
-        if (toolTitle && ControlPanelAppletAt(Location) is { } toolApplet)
-        {
-            titleBarIcon.Source = ControlPanelIcons.Create(toolApplet.Canonical);
-            titleBarIcon.Width = titleBarIcon.Height = 28;
-        }
-        if (toolTitle)
-        {
-            var word = Text(ToolWindowTitle, 17, Ink, FontWeights.SemiBold);
-            word.Margin = new Thickness(8, 0, 0, 2);
-            mark.Children.Add(word);
-        }
-        else System.Windows.Automation.AutomationProperties.SetName(titleBarIcon, "Fylr");
-        AttachWindowDockingHandle(mark);
-        Put(chrome, mark);
         var windowActions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
         windowActions.Children.Add(FrameButton("\uE921", "Minimize", () => WindowState = WindowState.Minimized, "#FFC34F", "#FFE6A4"));
         var maximize = FrameButton(WindowState == WindowState.Maximized ? "\uE923" : "\uE922", "Maximize or restore",
@@ -1030,12 +1011,22 @@ sealed partial class FylrWindow : Window
         tabHost = Horizontal();
         tabHost.HorizontalAlignment = HorizontalAlignment.Left;
         tabHost.VerticalAlignment = VerticalAlignment.Center;
+        tabHost.Margin = new Thickness(12, 0, 8, 0);
         Put(tabHost, IconButton("\uE710", "New tab (Ctrl+T)", () => NewTab(PreferredExplorerLanding), Violet), Dock.Right);
         Put(tabHost, tabScroll);
         WindowChrome.SetIsHitTestVisibleInChrome(tabHost, true);
-        // The last DockPanel child fills the bar; without the tab strip a spacer must do it or the window buttons slide left.
-        if (!ToolWindowActive) Put(chrome, tabHost);
-        else Put(chrome, new Border { Background = Brushes.Transparent });
+        var dragHandle = Horizontal();
+        AutomationProperties.SetAutomationId(dragHandle, "FylrWindowDragHandle");
+        if (ToolWindowActive)
+        {
+            var title = Text(ToolWindowTitle, 17, Ink, FontWeights.SemiBold);
+            title.Margin = new Thickness(16, 0, 0, 2);
+            title.VerticalAlignment = VerticalAlignment.Center;
+            dragHandle.Children.Add(title);
+        }
+        else Put(chrome, tabHost);
+        AttachWindowDockingHandle(dragHandle);
+        Put(chrome, dragHandle);
         ResizeTabHost();
         tabScroll.PreviewMouseWheel += (_, e) => { tabScroll.ScrollToHorizontalOffset(tabScroll.HorizontalOffset - e.Delta); e.Handled = true; };
         tabScroll.Loaded += (_, _) =>
@@ -1329,7 +1320,6 @@ sealed partial class FylrWindow : Window
         else
         {
             UpdateWindowTaskbarLocation();
-            if (titleBarIcon != null) titleBarIcon.Source = Icon;
             SetTabCaption(currentTabButton, tabs[currentTab], true);
         }
         toolChromeShown = ToolWindowActive;

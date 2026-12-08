@@ -241,9 +241,15 @@ sealed partial class FylrWindow
 
     FrameworkElement CompactEntryGraphic(FileEntry entry, double size, bool themeConsistentSmallView = false, bool thumbnails = false)
     {
-        if (FollowsWindowsAppearance) return WindowsItemGraphic(entry.Path, size, entry.Folder, thumbnails);
+        if (FollowsWindowsAppearance)
+        {
+            var image = WindowsItemGraphic(entry.Path, size, entry.Folder, thumbnails);
+            FadeHiddenArtwork(image, entry.Hidden);
+            return image;
+        }
         var style = prefs.TileStyle;
         var host = new Grid { Width = size, Height = size, VerticalAlignment = VerticalAlignment.Center };
+        FadeHiddenArtwork(host, entry.Hidden);
         var graphic = new Image { Source = MaterialFace(style, entry.Folder, alternate: AlternateFace(entry)), Stretch = Stretch.Uniform };
         host.Children.Add(graphic);
         if (!entry.Folder) host.Children.Add(ExtensionMark(entry.Path, size, true, style));
@@ -375,6 +381,7 @@ sealed partial class FylrWindow
             Width = iconSize, Height = iconSize, Margin = new Thickness(0, 3, 0, 2),
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false
         };
+        FadeHiddenArtwork(art, entry.Hidden);
         var picture = new Image { Source = MaterialFace(style, entry.Folder, alternate: AlternateFace(entry)), Stretch = Stretch.Fill };
         art.Children.Add(picture);
         var extension = entry.Folder ? null : ExtensionMark(entry.Path, iconSize, false, style);
@@ -386,8 +393,10 @@ sealed partial class FylrWindow
 
         var (margin, labelColor, hoverColor, hoverAccent) = CaptionStyle(style, palette, iconSize);
         var footer = new StackPanel { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(3, 0, 3, 3), IsHitTestVisible = false };
-        Brush idleText = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : ThemeColors.TextBrush(labelColor, labelColor);
-        Brush litText = SystemParameters.HighContrast ? SystemColors.HotTrackBrush : ThemeColors.TextBrush(hoverAccent, hoverColor);
+        Brush idleText = entry.Hidden ? HiddenItemForeground :
+            SystemParameters.HighContrast ? SystemColors.WindowTextBrush : ThemeColors.TextBrush(labelColor, labelColor);
+        Brush litText = SystemParameters.HighContrast ? SystemColors.HotTrackBrush :
+            entry.Hidden ? HiddenItemForeground : ThemeColors.TextBrush(hoverAccent, hoverColor);
         // 9 pt (12 DIP) like Explorer; long names wrap onto as many lines as they need.
         var shortName = ShortName(DisplayFileName(entry), cellWidth);
         var title = Text(Breakable(shortName), 12, idleText, FontWeights.SemiBold);

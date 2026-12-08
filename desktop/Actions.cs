@@ -100,6 +100,8 @@ sealed partial class FylrWindow
             if (Directory.Exists(path) || IsQuickAccessFolder(path))
                 menu.Items.Add(MenuAction(IsQuickAccessFolder(path) ? "Unpin from Quick access" : "Pin to Quick access",
                     () => ToggleQuickAccessFolder(path), null, "\uE718"));
+            menu.Items.Add(MenuAction("Properties", () => ShellExecute(path, "properties"), shellOwner == null ? "Alt+Enter" : null, "\uE946"));
+            AddPasswordFileAction(menu, path, isFile, rootDrive, refreshPicker);
             if (!visualTest)
             {
                 shellMenu = ShellMenu.Open(new WindowInteropHelper(shellOwner ?? BrowserOwner).Handle, path,
@@ -135,7 +137,6 @@ sealed partial class FylrWindow
             more.Items.Add(new Separator());
             if (!rootDrive) more.Items.Add(MenuAction("Create ZIP archive…", () => Compress(path), null, "\uE7B8"));
             if (!isFile) more.Items.Add(MenuAction("Copy path", () => CopyText(path), null, "\uE8C8"));
-            more.Items.Add(MenuAction("Open Windows Properties", () => ShellExecute(path, "properties"), null, "\uE946"));
             if (Directory.Exists(path)) more.Items.Add(MenuAction("Open in Terminal", () => OpenTerminal(path), null, "\uE756"));
             menu.Items.Add(more);
             if (menu.Template.FindName("ContextMenuScroll", menu) is ScrollViewer scroll) scroll.ScrollToTop();
@@ -269,6 +270,7 @@ sealed partial class FylrWindow
         }
         else if (entry != null || File.Exists(path))
         {
+            if (IsPasswordProtectedFile(path)) { UnlockProtectedCopy(path); return; }
             if (UsesBuiltInViewer(path)) { OpenInBuiltInViewer(path); return; }
             if (IsVideo(path)) { PlayInMediaPlayer(path); return; }
             if (ShellExecute(path)) { PlayFeedback(FeedbackCue.Open); TrackRecent(path); }
