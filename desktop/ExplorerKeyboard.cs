@@ -15,16 +15,14 @@ sealed partial class FylrWindow
     {
         if (splitPath is { IsVisible: true } path)
         {
-            var history = AcrylicMenu();
-            PopulateAddressHistoryMenu(history, destination => Navigate(destination));
-            history.PlacementTarget = path;
-            history.Placement = PlacementMode.Bottom;
-            history.IsOpen = true;
+            var alreadyFocused = path.IsKeyboardFocusWithin;
+            path.Focus();
+            path.SelectAll();
+            if (alreadyFocused) splitAddressHistory?.Show();
             return true;
         }
-        if (addressHistoryButton is not { IsVisible: true, ContextMenu: { } menu } button) return false;
-        button.Focus();
-        menu.IsOpen = true;
+        if (addressHost?.IsVisible != true) return false;
+        BeginAddressEdit(selectAll: true);
         return true;
     }
 
@@ -68,10 +66,12 @@ sealed partial class FylrWindow
             if (scope?.IsVisible == true) regions.Add((scope, focus));
         }
 
-        if (currentTabButton is { } tab) Add(tabHost, () => tab.Focus());
+        if (currentTabButton is { } tab && tabHost is { } tabsRegion)
+            regions.Add((tabsRegion, () => { SetFullScreenTitleVisible(true); tab.Focus(); }));
         if (pane.splitPath is { } path) Add(path, () => { path.Focus(); path.SelectAll(); });
         else Add(addressHost, () => BeginAddressEdit(selectAll: true));
         Add(search, () => { search.Focus(); search.SelectAll(); });
+        if (fileCommands.Children.OfType<Button>().FirstOrDefault() is { } command) Add(toolCommands, () => command.Focus());
         if (sidebar.Children.OfType<Button>().FirstOrDefault() is { } location) Add(toolSidebar, () => location.Focus());
         Add(pane.scroll, pane.FocusExplorerListing);
         if (pane.previewBorder?.IsVisible == true)

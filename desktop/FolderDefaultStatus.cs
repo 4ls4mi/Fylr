@@ -1,11 +1,8 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
-using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Threading;
 
@@ -20,15 +17,35 @@ sealed partial class FylrWindow
     CheckBox? windowsReplacementSwitch;
     TextBlock? windowsReplacementStatus;
 
-    static bool IsWindowsReplacementError(Exception error) =>
-        WindowsManagementQuery.ExpectedFailure(error) || error is COMException;
+    static bool IsWindowsReplacementError(Exception error) => WindowsReplacement.ExpectedFailure(error);
 
     void OpenWindowsReplacementSettings()
     {
+        if (standaloneTaskManager && browserSession is { } session)
+        {
+            session.OpenWindowsReplacementSettings();
+            return;
+        }
         activeSettingsSection = "integrations";
         settingsSearchQuery = "";
         if (Location == Settings) RenderContent();
         else Navigate(Settings);
+    }
+
+    sealed partial class BrowserSession
+    {
+        public void OpenWindowsReplacementSettings()
+        {
+            var browser = windows.LastOrDefault(window => !window.standaloneTaskManager && window.IsVisible);
+            if (browser == null)
+            {
+                Open(new BrowserActivation(Settings, null, false));
+                browser = windows.LastOrDefault(window => !window.standaloneTaskManager && window.IsVisible);
+            }
+            if (browser == null) return;
+            browser.OpenWindowsReplacementSettings();
+            browser.BringToFront();
+        }
     }
 
     Border BuildFolderDefaultBanner()
@@ -76,10 +93,7 @@ sealed partial class FylrWindow
 
     Border FolderDefaultOptions()
     {
-        const string label = "Use Fylr for Windows replacements";
-        var toggle = new CheckBox { Content = label, Padding = new Thickness(5, 0, 0, 0) };
-        AutomationProperties.SetName(toggle, label);
-        toggle.Click += async (_, _) => await ChangeWindowsReplacement(toggle.IsChecked == true);
+        var toggle = WindowsReplacement.CreateSwitch(ChangeWindowsReplacement);
         windowsReplacementSwitch = toggle;
 
         var status = Text("", 12, Muted);
@@ -116,11 +130,7 @@ sealed partial class FylrWindow
         return SettingCard("Windows replacement", "Switch supported Windows entry points to Fylr together.", options);
     }
 
-    sealed record ReplacementStep(string Name, Func<bool, bool> Matches, Action<bool> Change,
-        Func<bool>? IsAvailable = null, Func<Action>? CaptureRollback = null);
-
-    ReplacementStep[] WindowsReplacementSteps(BrowserSession session) =>
-    [
+    WindowsReplacement CreateWindowsReplacement(BrowserSession session) => new([
         new("folders, drives and This PC",
             enabled => enabled ? FolderAssociation.IsEnabled(FolderLauncher) :
                 !FolderAssociation.HasRegistration(FolderLauncher) && !FolderAssociation.WantsIntegration(FolderLauncher),
@@ -158,7 +168,12 @@ sealed partial class FylrWindow
             {
                 if (!session.SetOpenDialogsEnabled(enabled)) throw new IOException(session.FileDialogStatus);
             })
-    ];
+    ],
+    new(
+        () => TaskManagerReplacement.IsEnabled(FolderLauncher),
+        () => TaskManagerReplacement.HasRegistration(FolderLauncher),
+        () => TaskManagerReplacement.IsOccupiedByAnotherApp(FolderLauncher),
+        enabled => RunNetworkPowerShell(TaskManagerReplacement.Script(enabled, FolderLauncher))));
 
     void RefreshWindowsReplacement()
     {
@@ -178,21 +193,12 @@ sealed partial class FylrWindow
 
         try
         {
-            var steps = WindowsReplacementSteps(session);
-            var unavailable = steps.Where(step => step.IsAvailable?.Invoke() == false).Select(step => step.Name).ToArray();
-            var taskManager = TaskManagerReplacement.IsEnabled(FolderLauncher);
-            var active = taskManager && steps.All(step => unavailable.Contains(step.Name) || step.Matches(true));
-            var any = TaskManagerReplacement.HasRegistration(FolderLauncher) || steps.Any(step => !step.Matches(false));
             var requested = prefs.WindowsReplacementEnabled ?? FolderAssociation.WantsIntegration(FolderLauncher);
-            if (windowsReplacementSwitch != null) windowsReplacementSwitch.IsChecked = active ? true : any || requested ? null : false;
-            if (windowsReplacementStatus != null)
-                windowsReplacementStatus.Text = active
-                    ? unavailable.Length == 0 ? "Windows replacements are on."
-                        : "Windows replacements are on. Unavailable on this PC: " + string.Join(", ", unavailable) + "."
-                    : any || requested ? "Some replacements are active or need repair. Switch off to restore Windows, then switch on to enable all available replacements."
-                    : "Windows replacements are off.";
+            var state = CreateWindowsReplacement(session).Inspect(requested);
+            if (windowsReplacementSwitch != null) windowsReplacementSwitch.IsChecked = state.IsChecked;
+            if (windowsReplacementStatus != null) windowsReplacementStatus.Text = state.Message;
             if (folderDefaultBanner != null)
-                folderDefaultBanner.Visibility = requested && !active ? Visibility.Visible : Visibility.Collapsed;
+                folderDefaultBanner.Visibility = state.NeedsAttention ? Visibility.Visible : Visibility.Collapsed;
         }
         catch (Exception error) when (IsWindowsReplacementError(error))
         {
@@ -206,59 +212,12 @@ sealed partial class FylrWindow
         if (!CanManageWindowsReplacement || browserSession is not { } session || !session.BeginWindowsReplacementChange())
             return;
 
-        var attempted = new Stack<(string Name, Action Restore)>();
         try
         {
             ApplyToBrowsers(window => window.RefreshWindowsReplacement());
-            if (enabled && TaskManagerReplacement.IsOccupiedByAnotherApp(FolderLauncher))
-                throw new IOException("Another application already replaces Windows Task Manager.");
-            foreach (var step in WindowsReplacementSteps(session))
-            {
-                if ((enabled && step.IsAvailable?.Invoke() == false) || step.Matches(enabled)) continue;
-                var restore = step.CaptureRollback?.Invoke() ?? (() =>
-                {
-                    if (!step.Matches(!enabled)) step.Change(!enabled);
-                    if (!step.Matches(!enabled)) throw new IOException("Windows could not restore " + step.Name + ".");
-                });
-                attempted.Push((step.Name, restore));
-                step.Change(enabled);
-                if (!step.Matches(enabled)) throw new IOException("Windows could not change " + step.Name + ".");
-            }
-
-            if (enabled ? !TaskManagerReplacement.IsEnabled(FolderLauncher) : TaskManagerReplacement.HasRegistration(FolderLauncher))
-            {
-                var exit = await RunNetworkPowerShell(TaskManagerReplacement.Script(enabled, FolderLauncher));
-                var changed = enabled ? TaskManagerReplacement.IsEnabled(FolderLauncher) : !TaskManagerReplacement.HasRegistration(FolderLauncher);
-                if (exit != 0 || !changed)
-                    throw new IOException("Windows could not change Task Manager.");
-            }
-
-            prefs.WindowsReplacementEnabled = enabled;
-            prefs.UseFylrForOpenDialogs = null;
-            prefs.ReplaceWindowsFileDialogs = null;
-            prefs.OpenDesktopRecycleBinInFylr = null;
-            prefs.OpenNetworkConnectionsInFylr = null;
-            try
-            {
-                WritePreferences(prefs);
-                Notify(enabled ? "Windows replacements are on." : "Windows replacements are off.");
-            }
-            catch (Exception error) when (IsWindowsReplacementError(error))
-            {
-                session.QueuePreferencesSave();
-                Notify("Windows replacements changed, but Fylr could not save the setting. " + error.Message);
-            }
-        }
-        catch (Exception error) when (IsWindowsReplacementError(error))
-        {
-            var recoveryErrors = new List<string>();
-            foreach (var (name, restore) in attempted)
-            {
-                try { restore(); }
-                catch (Exception restoreError) when (IsWindowsReplacementError(restoreError)) { recoveryErrors.Add(name); }
-            }
-            Notify("Windows replacements could not be changed. " + error.Message +
-                (recoveryErrors.Count == 0 ? "" : " Check these settings before trying again: " + string.Join(", ", recoveryErrors) + "."));
+            var result = await CreateWindowsReplacement(session).Apply(enabled, prefs, WritePreferences);
+            if (result.Applied && !result.Saved) session.QueuePreferencesSave();
+            Notify(result.Message);
         }
         finally
         {

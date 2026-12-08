@@ -88,6 +88,7 @@ sealed partial class FylrWindow
             RestoreRestartHistory(tab.Forward, item?.Forward);
         }
         if (tabs.Count == 0) tabs.Add(new BrowserTab(Home));
+        standaloneTaskManager = tabs.Count == 1 && IsTaskManagerLocation(tabs[0].Location);
         SwitchTab(Math.Clamp(saved.ActiveTab, 0, tabs.Count - 1));
     }
 

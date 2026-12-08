@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -16,10 +18,11 @@ sealed partial class FylrWindow
     Grid? addressHost;
     ScrollViewer? addressBreadcrumbView;
     Button? addressLocationButton;
-    Button? addressHistoryButton;
+    const string AddressChevronRight = "\uE76C", AddressChevronDown = "\uE70D";
 
     void BeginAddressEdit(bool selectAll)
     {
+        var alreadyFocused = address.IsKeyboardFocusWithin;
         folderCapacity.Visibility = Visibility.Collapsed;
         if (addressBreadcrumbView != null) addressBreadcrumbView.Visibility = Visibility.Collapsed;
         address.Visibility = Visibility.Visible;
@@ -31,6 +34,7 @@ sealed partial class FylrWindow
         address.Focus();
         if (selectAll) address.SelectAll();
         else address.CaretIndex = address.Text.Length;
+        if (alreadyFocused) addressHistory?.Show();
     }
 
     bool IsAddressBreadcrumbButton(DependencyObject? element)
@@ -46,30 +50,35 @@ sealed partial class FylrWindow
     void RefreshAddressBreadcrumbs()
     {
         addressCrumbs.Children.Clear();
-        var path = WindowsLocationPath(Location);
-        if (path == null && Directory.Exists(Location)) path = Location;
+        if (Location == ThisPc)
+        {
+            AddBreadcrumb("This PC", OpenThisPc, ThisPc, hasBranch: true);
+            return;
+        }
+        var windowsPath = WindowsLocationPath(Location);
+        var path = windowsPath ?? (Path.IsPathFullyQualified(Location) ? Location : null);
         if (path == null || !Path.IsPathFullyQualified(path))
         {
             addressCrumbs.Children.Add(Text(LabelFor(Location), 12, Ink, FontWeights.SemiBold));
             return;
         }
 
-        AddBreadcrumb("This PC", () => OpenThisPc(), "Go to This PC");
         try
         {
             var fullPath = Path.GetFullPath(path);
             var root = Path.GetPathRoot(fullPath);
             if (string.IsNullOrEmpty(root)) return;
-            AddBreadcrumbSeparator();
-            AddBreadcrumb(LabelFor(root), () => Navigate(root), "Go to " + root);
+            AddBreadcrumb("This PC", OpenThisPc, ThisPc, hasBranch: true);
+            AddBreadcrumb(LabelFor(root), () => Navigate(root), root, hasBranch: true);
             var current = root;
             foreach (var part in fullPath[root.Length..].Split(
                 [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
             {
                 current = Path.Combine(current, part);
-                AddBreadcrumbSeparator();
                 var target = current;
-                AddBreadcrumb(part, () => Navigate(target), "Go to " + target);
+                var isShellFile = windowsPath != null && target.Equals(fullPath, StringComparison.OrdinalIgnoreCase);
+                if (isShellFile) AddBreadcrumb(part, () => NavigateWindowsLocation(target), WindowsLocationPrefix + target, hasBranch: false);
+                else AddBreadcrumb(part, () => Navigate(target), target, hasBranch: true);
             }
         }
         catch (Exception error) when (error is ArgumentException or IOException or NotSupportedException or UnauthorizedAccessException)
@@ -78,20 +87,130 @@ sealed partial class FylrWindow
             addressCrumbs.Children.Add(Text(path, 12, Ink, FontWeights.SemiBold));
         }
 
-        void AddBreadcrumbSeparator() => addressCrumbs.Children.Add(Text("›", 13, Muted));
-
-        void AddBreadcrumb(string label, Action action, string accessibleName)
+        void AddBreadcrumb(string label, Action action, string destination, bool hasBranch)
         {
-            var button = ButtonFor(Text(label, 12, Ink, FontWeights.SemiBold), action, accessibleName);
+            var button = ButtonFor(Text(label, 12, Ink, FontWeights.SemiBold), action, "Go to " + label);
             button.Padding = new Thickness(6, 3, 6, 3);
             button.Margin = new Thickness(0);
             button.MinHeight = 28;
             button.MinWidth = 0;
             button.Background = Brushes.Transparent;
             button.BorderBrush = Brushes.Transparent;
-            AutomationProperties.SetName(button, accessibleName);
+            button.ToolTip = destination == ThisPc ? label : WindowsLocationPath(destination) ?? destination;
+            AddMiddleClickFolderGesture(button, destination);
+            if (hasBranch && destination != ThisPc) ConfigureDrop(button, () => Directory.Exists(destination) ? destination : null);
             addressCrumbs.Children.Add(button);
+            if (hasBranch) addressCrumbs.Children.Add(BreadcrumbBranchButton(label, destination));
         }
+    }
+
+    Button BreadcrumbBranchButton(string label, string destination)
+    {
+        var icon = Glyph(AddressChevronRight, 9, Muted);
+        var button = ButtonFor(icon, () => { }, "Browse " + label);
+        button.Width = 21;
+        button.MinWidth = 0;
+        button.Height = 28;
+        button.Margin = new Thickness(0);
+        button.Padding = new Thickness(0);
+        button.Background = Brushes.Transparent;
+        button.BorderBrush = Brushes.Transparent;
+        AutomationProperties.SetHelpText(button, "Open folders and archives in " + label);
+        SetDropdown(button, []);
+        var menu = button.ContextMenu!;
+        menu.MaxHeight = 340;
+        menu.MinWidth = 180;
+        AutomationProperties.SetName(menu, label + " folders and archives");
+        SetAddressChevron(menu, icon);
+        if (destination != ThisPc) ConfigureDrop(button, () => Directory.Exists(destination) ? destination : null);
+        CancellationTokenSource? load = null;
+        menu.Closed += (_, _) => load?.Cancel();
+        menu.Opened += (_, _) =>
+        {
+            load?.Cancel();
+            menu.Items.Clear();
+            if (destination == ThisPc)
+            {
+                foreach (var drive in drives)
+                {
+                    var root = drive.Name;
+                    menu.Items.Add(MenuAction(LabelFor(root), () => Navigate(root), null, "\uEDA2"));
+                }
+                if (menu.Items.Count == 0) menu.Items.Add(BranchMessage("No drives"));
+                return;
+            }
+            var request = load = new CancellationTokenSource();
+            menu.Items.Add(BranchMessage("Loading…"));
+            _ = PopulateBranch(request, prefs.Hidden);
+        };
+        menu.Items.Add(BranchMessage("Loading…"));
+        return button;
+
+        async Task PopulateBranch(CancellationTokenSource request, bool hidden)
+        {
+            BreadcrumbBranchEntry[] items;
+            var inaccessible = false;
+            try
+            {
+                items = await Task.Run(() => ReadBreadcrumbBranch(destination, hidden, request.Token), request.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (request.IsCancellationRequested) { items = []; }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                inaccessible = true;
+                items = [];
+            }
+            await Dispatcher.InvokeAsync(() =>
+            {
+                var active = ReferenceEquals(load, request) && !request.IsCancellationRequested && menu.IsOpen;
+                if (ReferenceEquals(load, request)) load = null;
+                request.Dispose();
+                if (!active) return;
+                menu.Items.Clear();
+                foreach (var item in items)
+                {
+                    var child = MenuAction(item.Name, () =>
+                    {
+                        if (item.IsArchive && IsZip(item.Path) && NavigateWindowsLocation(item.Path)) return;
+                        OpenPath(item.Path);
+                    }, null, item.IsArchive ? "\uF012" : "\uE8B7");
+                    child.ToolTip = item.Path;
+                    AutomationProperties.SetName(child, item.Name);
+                    if (FollowsWindowsAppearance && !item.IsArchive) child.Icon = WindowsItemGraphic(item.Path, 15, folder: true);
+                    menu.Items.Add(child);
+                }
+                if (menu.Items.Count == 0) menu.Items.Add(BranchMessage(inaccessible ? "Cannot read this folder" : "No folders or archives"));
+            });
+        }
+    }
+
+    static MenuItem BranchMessage(string label) => new() { Header = label, IsEnabled = false };
+
+    sealed record BreadcrumbBranchEntry(string Path, string Name, bool IsArchive);
+
+    static BreadcrumbBranchEntry[] ReadBreadcrumbBranch(string path, bool hidden, CancellationToken cancellation)
+    {
+        var options = new EnumerationOptions
+        {
+            IgnoreInaccessible = false,
+            AttributesToSkip = hidden ? 0 : FileAttributes.Hidden | FileAttributes.System,
+        };
+        var entries = new List<BreadcrumbBranchEntry>();
+        foreach (var entry in new DirectoryInfo(path).EnumerateFileSystemInfos("*", options))
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (entry is DirectoryInfo) entries.Add(new BreadcrumbBranchEntry(entry.FullName, entry.Name, false));
+            else if (IsZip(entry.Name) || IsTar(entry.Name) || Path.GetExtension(entry.Name).ToLowerInvariant() is ".rar" or ".7z" or ".gz")
+                entries.Add(new BreadcrumbBranchEntry(entry.FullName, entry.Name, true));
+        }
+        return entries.OrderBy(entry => entry.IsArchive).ThenBy(entry => entry.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
+    }
+
+    static void SetAddressChevron(ContextMenu menu, TextBlock icon)
+    {
+        icon.Text = AddressChevronRight;
+        menu.Opened += (_, _) => icon.Text = AddressChevronDown;
+        menu.Closed += (_, _) => icon.Text = AddressChevronRight;
     }
 
     Button AddressLocationButton()
@@ -103,17 +222,19 @@ sealed partial class FylrWindow
             Text = "\uE8B7", FontFamily = IconFont, FontSize = 14, Foreground = ThemeBrush("#70D1C1"),
             VerticalAlignment = VerticalAlignment.Center
         });
-        icons.Children.Add(new TextBlock
+        var chevron = new TextBlock
         {
-            Text = "\uE70D", FontFamily = IconFont, FontSize = 8, Foreground = Muted,
+            FontFamily = IconFont, FontSize = 8, Foreground = Muted,
             Margin = new Thickness(3, 2, 0, 0), VerticalAlignment = VerticalAlignment.Center
-        });
+        };
+        icons.Children.Add(chevron);
         button.Content = icons;
         button.Width = 43;
         button.Height = 39;
         button.Padding = new Thickness(4, 0, 4, 0);
         button.Margin = new Thickness(0, 0, 4, 0);
         SetDropdown(button, AddressLocationItems());
+        SetAddressChevron(button.ContextMenu!, chevron);
         addressLocationButton = button;
         return button;
     }
@@ -145,18 +266,6 @@ sealed partial class FylrWindow
         foreach (var location in WindowsLocations)
             items.Add(MenuAction(location.Label, () => Navigate(WindowsLocationPrefix + location.Path), null, location.Glyph));
         return items;
-    }
-
-    Button AddressHistoryButton()
-    {
-        var button = IconButton("\uE70D", "Show recent paths", () => { });
-        button.Width = 28;
-        button.Height = 32;
-        button.Margin = new Thickness(3, 0, 2, 0);
-        SetDropdown(button, []);
-        button.ContextMenu!.Opened += (_, _) => PopulateAddressHistoryMenu(button.ContextMenu, path => Navigate(path));
-        addressHistoryButton = button;
-        return button;
     }
 
     void PopulateAddressHistoryMenu(ContextMenu? menu, Action<string> openPath)

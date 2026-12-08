@@ -162,7 +162,7 @@ sealed partial class FylrWindow
     {
         if (location == AppletLocation(FylrTaskManager))
         {
-            OpenTaskManager(newWindow);
+            OpenTaskManager();
             return;
         }
         // A vendor's Control Panel item without a canonical name (a graphics or audio panel) has no Fylr page. Start it like Windows does.

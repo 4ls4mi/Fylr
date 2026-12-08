@@ -17,7 +17,9 @@ internal sealed class TaskProcess
     public int Pid, ParentPid, Threads, Handles;
     public string Name = "";
     public string? Path, Description, User, Title;
-    public bool HasWindow, NotResponding, Elevated;
+    public bool HasWindow, NotResponding, Elevated, Efficient;
+    public IntPtr Window;
+    public uint MemoryPriority;
     public double Cpu;          // percent of the whole machine
     public long PrivateBytes;   // private working set
     public long CommitBytes;
@@ -40,6 +42,9 @@ internal sealed record TaskDisk(string Instance, string Label, double ActivePerc
 internal sealed record TaskNetwork(string Id, string Name, string Kind, double SendBitsPerSecond, double ReceiveBitsPerSecond, long SpeedBits, string Address);
 internal sealed record TaskGpu(string Id, double Utilization, double Engine3D, double MemoryBytes, string Name = "", long TotalMemory = 0);
 
+internal enum TaskWindowAction { Activate, Restore, Minimize, Maximize, Close }
+internal enum TaskProcessChange { Changed, Exited, Denied }
+
 internal static class TaskManagerData
 {
     // ---- Native ----
@@ -60,6 +65,10 @@ internal static class TaskManagerData
     [DllImport("kernel32.dll")] static extern bool GetProcessAffinityMask(IntPtr process, out UIntPtr process_, out UIntPtr system);
     [DllImport("kernel32.dll")] static extern bool SetProcessAffinityMask(IntPtr process, UIntPtr mask);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetProcessInformation(IntPtr process, int information, ref PowerThrottling state, uint size);
+    [DllImport("kernel32.dll")] static extern bool GetProcessInformation(IntPtr process, int information, ref PowerThrottling state, uint size);
+    [DllImport("kernel32.dll", EntryPoint = "GetProcessInformation")] static extern bool GetMemoryPriorityInformation(IntPtr process, int information, out uint priority, uint size);
+    [DllImport("kernel32.dll", EntryPoint = "SetProcessInformation")] static extern bool SetMemoryPriorityInformation(IntPtr process, int information, ref uint priority, uint size);
+    [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
     [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
     [DllImport("advapi32.dll", SetLastError = true)] static extern bool GetTokenInformation(IntPtr token, int information, IntPtr buffer, int length, out int needed);
     [DllImport("ntdll.dll")] static extern int NtQuerySystemInformation(int information, IntPtr buffer, int length, out int returned);
@@ -72,6 +81,12 @@ internal static class TaskManagerData
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] static extern bool IsHungAppWindow(IntPtr window);
+    [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr window, int command);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll", EntryPoint = "PostMessageW")] static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out ScreenPoint location);
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(ScreenPoint location);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window, uint flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr window, StringBuilder text, int count);
     [DllImport("user32.dll")] static extern int GetWindowTextLengthW(IntPtr window);
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window, uint command);
@@ -107,6 +122,9 @@ internal static class TaskManagerData
     struct PowerThrottling { public uint Version, ControlMask, StateMask; }
 
     [StructLayout(LayoutKind.Sequential)]
+    struct ScreenPoint { public int X, Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
     struct MemoryStatus
     {
         public uint Length, MemoryLoad;
@@ -126,7 +144,8 @@ internal static class TaskManagerData
 
     // ---- State carried between samples ----
 
-    sealed class Previous { public long Cpu; public ulong Io; public DateTime At; }
+    sealed class Previous { public long Created, Cpu; public ulong Io; public DateTime At; }
+    static readonly object processSamplesLock = new();
     static readonly Dictionary<int, Previous> previous = new();
     static readonly Dictionary<string, (string? Description, string? Product)> descriptions = new(StringComparer.OrdinalIgnoreCase);
     static readonly Dictionary<int, (DateTime Started, string? User, bool Elevated)> identities = new();
@@ -141,6 +160,11 @@ internal static class TaskManagerData
     // quick: list every process now without the slow per-program lookups (publisher descriptions, account names);
     // anything already known is still filled in, and the next full sample completes the rest.
     public static List<TaskProcess> ReadProcesses(Dictionary<int, GpuShare>? gpuByProcess, bool quick = false)
+    {
+        lock (processSamplesLock) return ReadProcessSnapshot(gpuByProcess, quick);
+    }
+
+    static List<TaskProcess> ReadProcessSnapshot(Dictionary<int, GpuShare>? gpuByProcess, bool quick)
     {
         var now = DateTime.UtcNow;
         var windows = ReadWindows();
@@ -169,6 +193,7 @@ internal static class TaskManagerData
                     item.HasWindow = true;
                     item.Title = window.Title;
                     item.NotResponding = window.Hung;
+                    item.Window = window.Handle;
                 }
                 if (gpuByProcess != null && gpuByProcess.TryGetValue(pid, out var gpu)) item.Gpu = gpu.Utilization;
                 result.Add(item);
@@ -206,7 +231,7 @@ internal static class TaskManagerData
             item.WriteBytes = (long)io.WriteBytes;
             ioTotal = io.ReadBytes + io.WriteBytes + io.OtherBytes;
         }
-        if (previous.TryGetValue(item.Pid, out var last))
+        if (previous.TryGetValue(item.Pid, out var last) && last.Created == created)
         {
             var seconds = (now - last.At).TotalSeconds;
             if (seconds > 0.05)
@@ -216,11 +241,15 @@ internal static class TaskManagerData
                 last.Cpu = cpuTicks; last.Io = ioTotal; last.At = now;
             }
         }
-        else previous[item.Pid] = new Previous { Cpu = cpuTicks, Io = ioTotal, At = now };
+        else previous[item.Pid] = new Previous { Created = created, Cpu = cpuTicks, Io = ioTotal, At = now };
         item.Priority = GetPriorityClass(handle) switch
         {
             0x100 => "Realtime", 0x80 => "High", 0x8000 => "Above normal", 0x20 => "Normal", 0x4000 => "Below normal", 0x40 => "Low", _ => "Normal"
         };
+        var throttling = new PowerThrottling { Version = 1 };
+        item.Efficient = GetProcessInformation(handle, 4, ref throttling, (uint)Marshal.SizeOf<PowerThrottling>()) &&
+            (throttling.ControlMask & throttling.StateMask & 1) != 0;
+        if (GetMemoryPriorityInformation(handle, 0, out var memoryPriority, sizeof(uint))) item.MemoryPriority = memoryPriority;
         if (GetProcessHandleCount(handle, out var handles)) item.Handles = (int)handles;
         if (identities.TryGetValue(item.Pid, out var identity) && identity.Started == item.Started)
         {
@@ -278,7 +307,7 @@ internal static class TaskManagerData
         }
     }
 
-    sealed record WindowInfo(string Title, bool Hung);
+    sealed record WindowInfo(IntPtr Handle, string Title, bool Hung);
 
     static Dictionary<int, WindowInfo> ReadWindows()
     {
@@ -293,7 +322,7 @@ internal static class TaskManagerData
             var text = new StringBuilder(length + 1);
             GetWindowTextW(window, text, text.Capacity);
             GetWindowThreadProcessId(window, out var pid);
-            if (!found.ContainsKey((int)pid)) found[(int)pid] = new WindowInfo(text.ToString(), IsHungAppWindow(window));
+            if (!found.ContainsKey((int)pid)) found[(int)pid] = new WindowInfo(window, text.ToString(), IsHungAppWindow(window));
             return true;
         }, IntPtr.Zero);
         return found;
@@ -320,6 +349,84 @@ internal static class TaskManagerData
 
     // ---- Process actions ----
 
+    static TaskProcessChange ChangeCurrentProcess(int pid, long created, uint access, Func<IntPtr, bool> change)
+    {
+        if (pid <= 4 || created <= 0) return TaskProcessChange.Denied;
+        const uint queryLimitedInformation = 0x1000, synchronize = 0x00100000;
+        var handle = OpenProcess(access | queryLimitedInformation | synchronize, false, (uint)pid);
+        if (handle == IntPtr.Zero) return Marshal.GetLastWin32Error() == 87 ? TaskProcessChange.Exited : TaskProcessChange.Denied;
+        try
+        {
+            if (!GetProcessTimes(handle, out var actual, out _, out _, out _)) return TaskProcessChange.Denied;
+            if (actual != created || WaitForSingleObject(handle, 0) == 0) return TaskProcessChange.Exited;
+            return change(handle) ? TaskProcessChange.Changed : TaskProcessChange.Denied;
+        }
+        finally { CloseHandle(handle); }
+    }
+
+    internal static long StartIdentity(TaskProcess item) => item.Started == default ? 0 : item.Started.ToFileTimeUtc();
+
+    internal static TaskProcessChange EndCurrentProcess(int pid, long created) =>
+        ChangeCurrentProcess(pid, created, 0x0001, handle => TerminateProcess(handle, 1));
+
+    internal static bool SetCurrentPriority(TaskProcess item, string priority) =>
+        ChangeCurrentProcess(item.Pid, StartIdentity(item), 0x0200, handle => ApplyPriority(handle, priority)) == TaskProcessChange.Changed;
+
+    internal static bool SetCurrentEfficiency(TaskProcess item, bool on, bool changePriority = true) =>
+        ChangeCurrentProcess(item.Pid, StartIdentity(item), 0x0200, handle => ApplyEfficiency(handle, on, changePriority)) == TaskProcessChange.Changed;
+
+    internal static bool SuspendCurrent(TaskProcess item, bool suspend) =>
+        !(suspend && item.Pid == Environment.ProcessId) && ChangeCurrentProcess(item.Pid, StartIdentity(item), 0x0800,
+        handle => (suspend ? NtSuspendProcess(handle) : NtResumeProcess(handle)) >= 0) ==
+        TaskProcessChange.Changed;
+
+    internal static bool SetCurrentMemoryPriority(TaskProcess item, uint priority) => priority is >= 1 and <= 5 &&
+        ChangeCurrentProcess(item.Pid, StartIdentity(item), 0x0200, handle => SetMemoryPriorityInformation(handle, 0, ref priority, sizeof(uint))) ==
+        TaskProcessChange.Changed;
+
+    internal static int WindowProcessAtCursor()
+    {
+        if (!GetCursorPos(out var location)) return 0;
+        var window = WindowFromPoint(location);
+        if (window == IntPtr.Zero) return 0;
+        var top = GetAncestor(window, 2);
+        GetWindowThreadProcessId(top == IntPtr.Zero ? window : top, out var pid);
+        return (int)pid;
+    }
+
+    internal static bool ChangeWindow(TaskProcess item, TaskWindowAction action)
+    {
+        if (item.Window == IntPtr.Zero) return false;
+        return ChangeCurrentProcess(item.Pid, StartIdentity(item), 0, _ =>
+        {
+            if (GetWindowThreadProcessId(item.Window, out var owner) == 0 || owner != item.Pid) return false;
+            switch (action)
+            {
+                case TaskWindowAction.Activate:
+                    ShowWindowAsync(item.Window, 9);
+                    return SetForegroundWindow(item.Window);
+                case TaskWindowAction.Restore: return ShowWindowAsync(item.Window, 9);
+                case TaskWindowAction.Minimize: return ShowWindowAsync(item.Window, 6);
+                case TaskWindowAction.Maximize: return ShowWindowAsync(item.Window, 3);
+                case TaskWindowAction.Close: return PostMessage(item.Window, 0x10, IntPtr.Zero, IntPtr.Zero);
+                default: return false;
+            }
+        }) == TaskProcessChange.Changed;
+    }
+
+    internal static int EndApprovedProcesses(string[] args)
+    {
+        if (args.Length < 3 || args.Length % 2 == 0) return 2;
+        var targets = new List<(int Pid, long Started)>();
+        for (var index = 1; index < args.Length; index += 2)
+        {
+            if (!int.TryParse(args[index], out var pid) || pid <= 4 ||
+                !long.TryParse(args[index + 1], out var started) || started <= 0) return 2;
+            targets.Add((pid, started));
+        }
+        return targets.Count(target => EndCurrentProcess(target.Pid, target.Started) == TaskProcessChange.Denied) > 0 ? 1 : 0;
+    }
+
     public static bool Terminate(int pid)
     {
         var handle = OpenProcess(0x0001, false, (uint)pid);
@@ -332,15 +439,14 @@ internal static class TaskManagerData
     {
         var handle = OpenProcess(0x0200, false, (uint)pid);
         if (handle == IntPtr.Zero) return false;
-        try
-        {
-            return SetPriorityClass(handle, priority switch
-            {
-                "Realtime" => 0x100u, "High" => 0x80u, "Above normal" => 0x8000u, "Below normal" => 0x4000u, "Low" => 0x40u, _ => 0x20u
-            });
-        }
+        try { return ApplyPriority(handle, priority); }
         finally { CloseHandle(handle); }
     }
+
+    static bool ApplyPriority(IntPtr process, string priority) => SetPriorityClass(process, priority switch
+    {
+        "Realtime" => 0x100u, "High" => 0x80u, "Above normal" => 0x8000u, "Below normal" => 0x4000u, "Low" => 0x40u, _ => 0x20u
+    });
 
     public static (ulong Process, ulong System)? ReadAffinity(int pid)
     {
@@ -363,14 +469,16 @@ internal static class TaskManagerData
     {
         var handle = OpenProcess(0x0200, false, (uint)pid);
         if (handle == IntPtr.Zero) return false;
-        try
-        {
-            var state = new PowerThrottling { Version = 1, ControlMask = 1, StateMask = on ? 1u : 0u };
-            var throttled = SetProcessInformation(handle, 4, ref state, (uint)Marshal.SizeOf<PowerThrottling>());
-            var priority = SetPriorityClass(handle, on ? 0x40u : 0x20u);
-            return throttled || priority;
-        }
+        try { return ApplyEfficiency(handle, on, changePriority: true); }
         finally { CloseHandle(handle); }
+    }
+
+    static bool ApplyEfficiency(IntPtr process, bool on, bool changePriority)
+    {
+        var state = new PowerThrottling { Version = 1, ControlMask = 1, StateMask = on ? 1u : 0u };
+        var throttled = SetProcessInformation(process, 4, ref state, (uint)Marshal.SizeOf<PowerThrottling>());
+        var priority = changePriority && SetPriorityClass(process, on ? 0x40u : 0x20u);
+        return throttled || priority;
     }
 
     public static bool Suspend(int pid, bool suspend)

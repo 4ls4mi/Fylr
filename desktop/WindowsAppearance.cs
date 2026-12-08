@@ -51,9 +51,9 @@ static class WindowsAppearance
     {
         Color selectionText = SystemParameters.HighContrast ? SystemColors.HighlightTextColor : Text;
         Color accent = SystemParameters.HighContrast ? SystemColors.HotTrackColor : Accent;
-        Put(Text, "FylrThemeText", "FylrPaletteTitle", "FylrPaletteLabel", "FylrSideHeading", "FylrButtonGlyph",
+        Put(Text, "FylrThemeText", "FylrPaletteTitle", "FylrPaletteLabel", "FylrSidebarLabel", "FylrButtonGlyph",
             "FylrNavigationGlyph", "FylrThemeButtonTextHighlight", "FylrThemeFieldCaret", "FylrThemeMenuArrow", "FylrThemeToggleKnob");
-        Put(SecondaryText, "FylrThemeMenuShortcut");
+        Put(SecondaryText, "FylrThemeMenuShortcut", "FylrSideHeading");
         Put(selectionText, "FylrPaletteActiveText", "FylrSidebarTextHighlight");
         Put(Background, "FylrTabSelected", "FylrFieldFill", "FylrScrollTrack");
         Put(Surface, "FylrChromeSurface", "FylrToolbarSurface", "FylrTabSurface", "FylrSidebarSurface",
@@ -66,14 +66,13 @@ static class WindowsAppearance
             "FylrThemeToggleHoverEdge", "FylrThemeToggleEnabledEdge", "FylrThemeToggleEnabled", "FylrThemeSidebarDividerFocus");
         Put(SystemParameters.HighContrast ? SystemColors.HighlightTextColor : ContrastText(accent), "FylrThemeToggleEnabledKnob");
         resources["FylrButtonLightMode"] = Id;
-        resources["FylrSidebarChromeMode"] = Id;
         var noShadow = new DropShadowEffect { Opacity = 0 };
         noShadow.Freeze();
-        resources["FylrButtonLight"] = resources["FylrSidebarButtonLight"] = resources["FylrSidebarLetterLight"] = resources["FylrTextShadow"] = noShadow;
+        resources["FylrButtonLight"] = resources["FylrTextShadow"] = noShadow;
         resources["FylrButtonBase"] = Brushes.Transparent;
         resources["FylrButtonCornerRadius"] = new CornerRadius(4);
-        resources["FylrButtonLightTone"] = resources["FylrSidebarChromeTone"] = accent;
-        resources["FylrButtonLightSecondary"] = resources["FylrSidebarChromeSecondary"] = accent;
+        resources["FylrButtonLightTone"] = accent;
+        resources["FylrButtonLightSecondary"] = accent;
         resources["FylrThemeScrollThumbLight"] = SecondaryText;
         resources["FylrThemeScrollThumbDark"] = Edge;
 

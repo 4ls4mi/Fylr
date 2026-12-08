@@ -91,6 +91,7 @@ internal sealed class TmRow
     public double[] Heat = [];
     public int Indent;
     public bool IsHeader;
+    public bool IsContext;
     public bool Expandable, Expanded;
     public string Tip = "";
     public string Title = "";
@@ -110,7 +111,14 @@ internal sealed class TmTable
     readonly Dictionary<string, RowView> views = new();
     readonly Brush ink, muted, faint, accent, hover, selected, edge;
     public List<TmColumn> Columns { get; } = [];
+    IReadOnlyList<TmRow> rows = [];
+    public string ExportCsv() => TaskManagerCsv.Serialize(Columns.Select(column => column.Header),
+        rows.Select(row => row.Cells), Columns.Count);
+    readonly HashSet<string> selection = new(StringComparer.Ordinal);
+    string? selectionAnchor;
+    public bool AllowMultipleSelection { get; init; }
     public string? SelectedKey { get; private set; }
+    public IEnumerable<TmRow> SelectedRows => rows.Where(row => selection.Contains(row.Key));
     public int SortColumn = 0;
     public bool SortDescending;
     public event Action<TmRow?>? SelectionChanged;
@@ -191,6 +199,7 @@ internal sealed class TmTable
 
     public void SetRows(IReadOnlyList<TmRow> rows)
     {
+        this.rows = rows;
         var keep = new HashSet<string>(rows.Select(row => row.Key));
         foreach (var gone in views.Keys.Where(key => !keep.Contains(key)).ToList())
         {
@@ -208,18 +217,76 @@ internal sealed class TmTable
                 body.Children.Insert(Math.Min(index, body.Children.Count), view.Frame);
             }
         }
-        if (SelectedKey != null && !keep.Contains(SelectedKey)) { SelectedKey = null; SelectionChanged?.Invoke(null); }
+        var selectionChanged = selection.RemoveWhere(key => !CanSelect(key)) > 0;
+        if (selectionAnchor != null && !CanSelect(selectionAnchor)) selectionAnchor = null;
+        if (SelectedKey != null && !CanSelect(SelectedKey)) SelectedKey = SelectedRows.FirstOrDefault()?.Key;
         PaintAll();
+        if (selectionChanged) NotifySelectionChanged();
+
+        bool CanSelect(string key) => views.TryGetValue(key, out var view) &&
+            (!AllowMultipleSelection || !view.Row.IsHeader && !view.Row.IsContext);
     }
 
-    public void Select(string? key)
+    public void Select(string? key) => Select(key, ModifierKeys.None);
+
+    internal void Select(string? key, ModifierKeys modifiers)
     {
+        if (!AllowMultipleSelection) modifiers = ModifierKeys.None;
+        if (AllowMultipleSelection && key != null && (!views.TryGetValue(key, out var target) || target.Row.IsHeader || target.Row.IsContext)) return;
+        if (key != null && modifiers.HasFlag(ModifierKeys.Shift) && selectionAnchor != null)
+        {
+            if (!modifiers.HasFlag(ModifierKeys.Control)) selection.Clear();
+            var inRange = false;
+            foreach (var row in rows)
+            {
+                var boundary = row.Key == key || row.Key == selectionAnchor;
+                if (!row.IsHeader && !row.IsContext && (inRange || boundary)) selection.Add(row.Key);
+                if (boundary && (inRange || key == selectionAnchor)) break;
+                if (boundary) inRange = true;
+            }
+        }
+        else if (key != null && modifiers.HasFlag(ModifierKeys.Control))
+        {
+            if (!selection.Remove(key)) selection.Add(key);
+            selectionAnchor = key;
+        }
+        else
+        {
+            selection.Clear();
+            if (key != null) selection.Add(key);
+            selectionAnchor = key;
+        }
         SelectedKey = key;
         PaintAll();
-        SelectionChanged?.Invoke(key != null && views.TryGetValue(key, out var view) ? view.Row : null);
+        NotifySelectionChanged();
     }
 
-    public void Clear() { body.Children.Clear(); views.Clear(); SelectedKey = null; }
+    public void SelectAll()
+    {
+        if (!AllowMultipleSelection) return;
+        selection.UnionWith(rows.Where(row => !row.IsHeader && !row.IsContext).Select(row => row.Key));
+        SelectedKey ??= SelectedRows.FirstOrDefault()?.Key;
+        selectionAnchor = SelectedKey;
+        PaintAll();
+        NotifySelectionChanged();
+    }
+
+    public void ShowSelection()
+    {
+        if (SelectedKey != null && views.TryGetValue(SelectedKey, out var view)) view.Frame.BringIntoView();
+    }
+
+    void NotifySelectionChanged() => SelectionChanged?.Invoke(SelectedKey != null && selection.Contains(SelectedKey) &&
+        views.TryGetValue(SelectedKey, out var current) ? current.Row : SelectedRows.FirstOrDefault());
+
+    public void Clear()
+    {
+        body.Children.Clear();
+        views.Clear();
+        rows = [];
+        selection.Clear();
+        SelectedKey = selectionAnchor = null;
+    }
 
     RowView Create(TmRow row)
     {
@@ -273,10 +340,13 @@ internal sealed class TmTable
         view.Frame.MouseLeftButtonDown += (_, e) =>
         {
             Root.Focus();
-            Select(view.Row.Key);
+            Select(view.Row.Key, Keyboard.Modifiers);
             if (e.ClickCount == 2) Activated?.Invoke(view.Row);
         };
-        view.Frame.PreviewMouseRightButtonDown += (_, _) => Select(view.Row.Key);
+        view.Frame.PreviewMouseRightButtonDown += (_, _) =>
+        {
+            if (!AllowMultipleSelection || !selection.Contains(view.Row.Key)) Select(view.Row.Key);
+        };
         view.Frame.ContextMenuOpening += (_, e) =>
         {
             var menu = MenuFor?.Invoke(view.Row);
@@ -305,7 +375,7 @@ internal sealed class TmTable
                 var text = index < row.Cells.Length ? row.Cells[index] : "";
                 if (view.Cells[index].Text != text) view.Cells[index].Text = text;
                 view.Cells[index].FontWeight = FontWeights.Normal;
-                view.Cells[index].Foreground = ink;
+                view.Cells[index].Foreground = row.IsContext ? muted : ink;
                 view.Cells[index].FontSize = 12.5;
                 var strength = index < row.Heat.Length ? row.Heat[index] : 0;
                 view.Heats[index].Background = HeatBrush(strength);
@@ -315,7 +385,7 @@ internal sealed class TmTable
         {
             view.Chevron.Text = row.Expandable || row.IsHeader ? (row.Expanded ? "" : "") : "";
             view.Chevron.Margin = new Thickness(row.Indent * 18, 0, 0, 0);
-            view.Chevron.Width = 16 + row.Indent * 18;
+            view.Chevron.Width = 16;
             view.Chevron.HorizontalAlignment = HorizontalAlignment.Right;
             if (view.Chevron.Parent is DockPanel dock && dock.Children.OfType<Border>().FirstOrDefault(border => border.Tag as string == "marker") is { } marker)
                 marker.Background = row.Marker ?? Brushes.Transparent;
@@ -351,7 +421,7 @@ internal sealed class TmTable
 
     void Paint(RowView view)
     {
-        var isSelected = SelectedKey == view.Row.Key;
+        var isSelected = selection.Contains(view.Row.Key);
         view.Frame.Background = isSelected ? selected : view.Hovered ? hover : Brushes.Transparent;
     }
 
@@ -359,20 +429,21 @@ internal sealed class TmTable
 
     void HandleKey(KeyEventArgs e)
     {
-        var keys = body.Children.OfType<Border>().Select(frame => views.Values.FirstOrDefault(view => ReferenceEquals(view.Frame, frame))).Where(view => view != null && !view.Row.IsHeader).Select(view => view!.Row.Key).ToList();
+        var keys = rows.Where(row => !row.IsHeader && !row.IsContext).Select(row => row.Key).ToList();
         if (keys.Count == 0) return;
         var at = SelectedKey == null ? -1 : keys.IndexOf(SelectedKey);
+        var range = Keyboard.Modifiers & ModifierKeys.Shift;
         switch (e.Key)
         {
-            case Key.Down: Select(keys[Math.Min(keys.Count - 1, at + 1)]); e.Handled = true; break;
-            case Key.Up: Select(keys[Math.Max(0, at - 1)]); e.Handled = true; break;
-            case Key.Home: Select(keys[0]); e.Handled = true; break;
-            case Key.End: Select(keys[^1]); e.Handled = true; break;
+            case Key.Down: Select(keys[Math.Min(keys.Count - 1, at + 1)], range); e.Handled = true; break;
+            case Key.Up: Select(keys[Math.Max(0, at - 1)], range); e.Handled = true; break;
+            case Key.Home: Select(keys[0], range); e.Handled = true; break;
+            case Key.End: Select(keys[^1], range); e.Handled = true; break;
             case Key.Right or Key.Left when SelectedKey != null && views.TryGetValue(SelectedKey, out var view) && view.Row.Expandable:
                 if (view.Row.Expanded != (e.Key == Key.Right)) ToggleRequested?.Invoke(view.Row);
                 e.Handled = true; break;
             case Key.Enter when SelectedKey != null && views.TryGetValue(SelectedKey, out var chosen): Activated?.Invoke(chosen.Row); e.Handled = true; break;
         }
-        if (e.Handled && SelectedKey != null && views.TryGetValue(SelectedKey, out var moved)) moved.Frame.BringIntoView();
+        if (e.Handled) ShowSelection();
     }
 }

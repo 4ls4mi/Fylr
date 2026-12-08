@@ -48,9 +48,9 @@ sealed partial class FylrWindow
     {
         var icon = path == Path.GetPathRoot(path) ? "\uEDA2" : "\uE8B7";
         var header = Horizontal();
-        var symbol = FollowsWindowsAppearance ? WindowsItemGraphic(path, 14, folder: true, defer: false) : NavigationGlyph(icon, null);
+        var symbol = FollowsWindowsAppearance ? WindowsItemGraphic(path, 14, folder: true, defer: false) : SidebarGlyph(icon, 14);
         Put(header, symbol);
-        var title = Text(label, 11.5, Ink);
+        var title = SidebarLabel(label, 11.5);
         title.Margin = new Thickness(7, 0, 0, 0);
         Put(header, title);
         var node = new ExplorerFolderNode(path)
@@ -60,6 +60,7 @@ sealed partial class FylrWindow
             Style = (Style)FindResource("FylrPickerTreeItem")
         };
         AutomationProperties.SetName(node, label);
+        AddMiddleClickFolderGesture(node, path);
         node.Items.Add(new TreeViewItem { Header = "Loading…", IsEnabled = false });
         node.Selected += (_, args) =>
         {

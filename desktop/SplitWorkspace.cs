@@ -120,7 +120,19 @@ sealed partial class FylrWindow
             var shell = new DockPanel();
             var path = browser.splitPath = new TextBox { Text = browser.Location.StartsWith('@') ? LabelFor(browser.Location) : browser.Location, MinWidth = 40, Padding = new Thickness(6, 4, 6, 4) };
             AutomationProperties.SetName(path, "Split pane folder path");
-            path.KeyDown += (_, e) => { if (e.Key == Key.Enter) { browser.Navigate(path.Text == (browser.Location.StartsWith('@') ? LabelFor(browser.Location) : browser.Location) ? browser.Location : path.Text == LabelFor(Home) ? Home : path.Text); e.Handled = true; } };
+            var history = browser.splitAddressHistory = new AddressHistory(browser, path, path, location =>
+            {
+                browser.OpenAddress(location);
+                browser.FocusExplorerListing();
+            });
+            path.GotKeyboardFocus += (_, _) => history.Show();
+            path.KeyDown += (_, e) =>
+            {
+                if (e.Key != Key.Enter) return;
+                if (!history.TryCommitSelection())
+                    browser.Navigate(path.Text == (browser.Location.StartsWith('@') ? LabelFor(browser.Location) : browser.Location) ? browser.Location : path.Text == LabelFor(Home) ? Home : path.Text);
+                e.Handled = true;
+            };
             var commands = new DockPanel { Margin = new Thickness(3) };
             var grip = new Border { Child = Glyph("\uE784", 16, Muted), Padding = new Thickness(6), Cursor = Cursors.SizeAll, ToolTip = "Drag this pane into a new window" };
             Point? dragOrigin = null;
@@ -267,6 +279,7 @@ sealed partial class FylrWindow
         if (main.Parent is Panel parent) parent.Children.Remove(main);
         else if (main.Parent is Decorator decorator) decorator.Child = null;
         splitPath = null;
+        splitAddressHistory = null;
         splitTree = null; activeSplitBrowser = null; splitWorkspaceHost.Children.Clear(); splitWorkspaceHost.Children.Add(main);
         if (splitView != null) { prefs.Layouts[ViewKey] = splitView; splitView = null; }
         prefs.SplitWorkspace = null; Save(); RenderContent();
@@ -300,7 +313,7 @@ sealed partial class FylrWindow
             if (state.First != null && state.Second != null)
                 return new() { Direction = state.Direction == "Vertical" ? Orientation.Vertical : Orientation.Horizontal, Ratio = state.Ratio,
                     First = Restore(state.First, depth+1), Second = Restore(state.Second, depth+1) };
-            var location = state.Location is { Length: > 0 } path && (path.StartsWith('@') || Directory.Exists(path)) ? state.Location : Home;
+            var location = state.Location is { Length: > 0 } path && !IsTaskManagerLocation(path) && IsFolderOrPage(path) ? path : Home;
             var view = state.View != null && Views.Contains(state.View) ? state.View : "Details";
             if (count++ == 0) { tabs[currentTab].Location = location!; splitView = view; RenderAll(); return new() { Browser = this, View = main }; }
             return CreateEmbeddedPane(location!, view);

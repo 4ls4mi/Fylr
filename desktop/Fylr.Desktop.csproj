@@ -12,6 +12,7 @@
     <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="SettingsSmoke" />
     <Resource Include="Fylr.ico" />
     <None Include="native/WinDivert.dll" Link="WinDivert.dll" CopyToOutputDirectory="PreserveNewest" />
     <None Include="native/WinDivert64.sys" Link="WinDivert64.sys" CopyToOutputDirectory="PreserveNewest" />

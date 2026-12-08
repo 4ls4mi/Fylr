@@ -19,7 +19,12 @@ namespace Fylr;
 // Fylr's Task Manager: every tab of the Windows Task Manager in Fylr's interface, plus extras.
 sealed partial class FylrWindow
 {
-    FrameworkElement BuildTaskManagerPage() => new TaskManagerPage(this).Root;
+    FrameworkElement BuildTaskManagerPage()
+    {
+        var manager = new TaskManagerPage(this);
+        manager.Root.Tag = manager;
+        return manager.Root;
+    }
 
     static SolidColorBrush Solid(string hex, byte alpha = 255)
     {
@@ -57,15 +62,18 @@ sealed partial class FylrWindow
         readonly Dictionary<string, List<double>> history = new();
         readonly HashSet<string> expandedApps = new();
         readonly HashSet<string> collapsedGroups = new();
+        readonly HashSet<string> collapsedProcesses = new();
 
         // Tables
         TmTable? processTable, detailsTable;
-        string? selectedPid;
+        TextBlock? processSelection;
+        static readonly string[] ProcessViews = ["Apps", "Process tree", "List"];
 
         static readonly (string Id, string Label, string Glyph)[] Tabs =
         [
-            ("Processes", "Processes", ""), ("Performance", "Performance", ""), ("History", "App history", ""),
-            ("Startup", "Startup apps", ""), ("Users", "Users", ""), ("Details", "Details", ""), ("Services", "Services", ""), ("Limits", "App limits", "\uE72E")
+            ("Processes", "Processes", ""), ("Performance", "Performance", ""), ("ResourceHistory", "Resource history", "\uE9D9"), ("History", "App history", ""),
+            ("Startup", "Startup apps", ""), ("Users", "Users", ""), ("Details", "Details", ""), ("Services", "Services", ""),
+            ("Connections", "Connections", "\uE968"), ("FileLocks", "File locks", "\uE72E"), ("Limits", "App limits", "\uE72E")
         ];
 
         readonly Brush ink = Ink, muted = Muted, faint = Faint, edge = Edge;
@@ -130,7 +138,7 @@ sealed partial class FylrWindow
             DockPanel.SetDock(settings, Dock.Bottom);
             settings.VerticalAlignment = VerticalAlignment.Bottom;
             railPanel.Children.Add(settings);
-            railHost.Child = railPanel;
+            railHost.Child = new ScrollViewer { Content = railPanel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
             Root.Children.Add(railHost);
 
             Grid.SetRow(body, 1);
@@ -138,6 +146,7 @@ sealed partial class FylrWindow
             body.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             body.VerticalContentAlignment = VerticalAlignment.Stretch;
             Root.Children.Add(body);
+            EnableFileLockDrops();
 
             tab = Environment.GetEnvironmentVariable("FYLR_TM_TAB") is { Length: > 0 } forced ? forced : w.prefs.TaskManagerTab is { Length: > 0 } saved && (Tabs.Any(item => item.Id == saved) || saved == "Settings") ? saved : "Processes";
             timer.Tick += (_, _) => Tick();
@@ -150,7 +159,7 @@ sealed partial class FylrWindow
                 timer.Start();
                 if (w.visualTest) SampleNow(); else Tick();
             };
-            Root.Unloaded += (_, _) => { loaded = false; timer.Stop(); SaveHistory(); };
+            Root.Unloaded += (_, _) => { loaded = false; timer.Stop(); fileLockScan?.Cancel(); SaveHistory(); };
         }
 
         Border RailButton(string id, string label, string glyph)
@@ -182,8 +191,9 @@ sealed partial class FylrWindow
                 button.Background = on ? selected : Brushes.Transparent;
                 if (button.Child is StackPanel row && row.Children[0] is TextBlock glyph) glyph.Foreground = on ? accent : muted;
             }
-            heading.Text = id switch { "History" => "App history", "Startup" => "Startup apps", "Limits" => "App limits", _ => id };
-            searchHost.Visibility = id is "Processes" or "Details" or "Services" or "Startup" ? Visibility.Visible : Visibility.Collapsed;
+            heading.Text = Array.Find(Tabs, item => item.Id == id).Label ?? id;
+            searchHost.Visibility = id is "Processes" or "Details" or "Services" or "Startup" or "Connections" ? Visibility.Visible : Visibility.Collapsed;
+            search.ToolTip = id == "Connections" ? "Search by app, PID, address, or port" : "Search by name, PID or publisher";
             if (!tabs.TryGetValue(id, out var content)) tabs[id] = content = BuildTab(id);
             body.Content = content;
             BuildActions();
@@ -194,6 +204,9 @@ sealed partial class FylrWindow
         {
             "Processes" => BuildProcessesTab(),
             "Performance" => BuildPerformanceTab(),
+            "ResourceHistory" => BuildResourceHistoryTab(),
+            "Connections" => BuildConnectionsTab(),
+            "FileLocks" => BuildFileLocksTab(),
             "History" => BuildHistoryTab(),
             "Startup" => BuildStartupTab(),
             "Users" => BuildUsersTab(),
@@ -219,7 +232,7 @@ sealed partial class FylrWindow
             {
                 case "Processes":
                 case "Details":
-                    actions.Children.Add(HeaderButton("", "End task", () => EndSelected(tab == "Details"), primary: true));
+                    actions.Children.Add(HeaderButton("", "End task", () => EndSelected(tree: false), primary: true));
                     actions.Children.Add(HeaderButton("", "Efficiency mode", () => ToggleEfficiency()));
                     break;
                 case "Startup":
@@ -233,6 +246,12 @@ sealed partial class FylrWindow
                 case "History":
                     actions.Children.Add(HeaderButton("", "Delete usage history", ResetHistory));
                     break;
+            }
+            if (ExportableTable() != null)
+            {
+                var export = IconButton("\uE898", "Export list as CSV", () => _ = ExportTaskTable());
+                export.Margin = new Thickness(8, 0, 0, 0);
+                actions.Children.Add(export);
             }
             actions.Children.Add(HeaderButton("", "Run new task", RunNewTask));
             actions.Children.Add(pause);
@@ -260,6 +279,7 @@ sealed partial class FylrWindow
             }
             tick++;
             Record();
+            RecordResourceHistory();
             Refresh();
         }
 
@@ -289,7 +309,9 @@ sealed partial class FylrWindow
                 connectionCount = connectionList.Where(item => item.Protocol.StartsWith("TCP") && item.State is "Established" or "SYN sent" or "Close wait").GroupBy(item => item.Pid).ToDictionary(group => group.Key, group => group.Count());
                 tick++;
                 if (DownloadLimits.All.Count > 0) _ = DownloadLimits.Sync(procs);
+                ApplyRememberedEfficiencyRules();
                 Record();
+                if (!quick) RecordResourceHistory();
                 Refresh();
                 if (quick) Tick();
             }, TaskScheduler.FromCurrentSynchronizationContext());
@@ -322,6 +344,7 @@ sealed partial class FylrWindow
                 case "Processes": RefreshProcesses(); break;
                 case "Details": RefreshDetails(); break;
                 case "Performance": RefreshPerformance(); break;
+                case "Connections": RefreshConnections(); break;
                 case "History": RefreshHistory(); break;
                 case "Startup": RefreshStartup(); break;
                 case "Users": RefreshUsers(); break;
@@ -356,7 +379,7 @@ sealed partial class FylrWindow
 
         FrameworkElement BuildProcessesTab()
         {
-            processTable = NewTable();
+            processTable = NewTable(multiple: true);
             processTable.Columns.AddRange(
             [
                 new TmColumn { Header = "Name", Width = 0, Sort = row => row.Sorts[0] },
@@ -371,19 +394,63 @@ sealed partial class FylrWindow
             processTable.SortDescending = true;
             processTable.BuildHeader();
             processTable.SortChanged = Refresh;
-            processTable.ToggleRequested += row =>
+            processTable.ToggleRequested += ToggleProcessRow;
+            processTable.Activated += row =>
             {
-                if (row.IsHeader) { if (!collapsedGroups.Remove(row.Key)) collapsedGroups.Add(row.Key); }
-                else if (!expandedApps.Remove(row.Key)) expandedApps.Add(row.Key);
-                Refresh();
+                if (row.IsHeader) ToggleProcessRow(row);
+                else if (!row.IsContext && SelectedProcesses(row).FirstOrDefault() is { } item) GoTo("Details", ProcessKey("d", item));
             };
-            processTable.Activated += row => { if (row.IsHeader) { if (!collapsedGroups.Remove(row.Key)) collapsedGroups.Add(row.Key); Refresh(); } else if (row.Tag is TaskProcess[] group) OpenFileLocation(group[0]); };
-            processTable.SelectionChanged += row => selectedPid = row?.Tag is TaskProcess[] group ? group[0].Pid.ToString() : row?.Tag is TaskProcess single ? single.Pid.ToString() : null;
-            processTable.MenuFor = row => row.IsHeader ? null : ProcessMenu(row);
-            return processTable.Root;
+            processTable.SelectionChanged += _ => UpdateProcessSelection();
+            processTable.MenuFor = row => row.IsHeader || row.IsContext ? null : ProcessMenu(row);
+            var host = new DockPanel();
+            var modes = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+            DockPanel.SetDock(modes, Dock.Top);
+            var modeButtons = new List<Button>();
+            foreach (var mode in ProcessViews)
+            {
+                var button = w.Capsule(mode switch { "Apps" => "\uECAA", "Process tree" => "\uE8FD", _ => "\uE8FD" }, mode, () =>
+                {
+                    w.prefs.TaskManagerProcessView = mode;
+                    w.Save();
+                    processTable.Select(null);
+                    foreach (var selector in modeButtons) NeonChrome.SetSelected(selector, Equals(selector.Tag, mode));
+                    RefreshProcesses();
+                    processTable.Root.Focus();
+                });
+                button.Tag = mode;
+                button.Margin = new Thickness(0, 0, 6, 0);
+                NeonChrome.SetSelected(button, mode == w.prefs.TaskManagerProcessView || mode == "Apps" &&
+                    !ProcessViews.Contains(w.prefs.TaskManagerProcessView));
+                modeButtons.Add(button);
+                modes.Children.Add(button);
+            }
+            modes.Children.Add(BuildWindowPicker());
+            host.Children.Add(modes);
+            processSelection = Text("", 12, muted);
+            processSelection.Margin = new Thickness(0, 6, 0, 0);
+            processSelection.Visibility = Visibility.Collapsed;
+            DockPanel.SetDock(processSelection, Dock.Bottom);
+            host.Children.Add(processSelection);
+            host.Children.Add(processTable.Root);
+            return host;
         }
 
-        TmTable NewTable() => new(w, ink, muted, faint, accent, hover, selected, edge);
+        TmTable NewTable(bool multiple = false) => new(w, ink, muted, faint, accent, hover, selected, edge) { AllowMultipleSelection = multiple };
+
+        void ToggleProcessRow(TmRow row)
+        {
+            var state = row.IsHeader ? collapsedGroups : row.Key.StartsWith("g:", StringComparison.Ordinal) ? expandedApps : collapsedProcesses;
+            if (!state.Remove(row.Key)) state.Add(row.Key);
+            RefreshProcesses();
+        }
+
+        void UpdateProcessSelection()
+        {
+            if (processSelection == null || processTable == null) return;
+            var selectedItems = processTable.SelectedRows.SelectMany(SelectedProcesses).DistinctBy(item => item.Pid).ToArray();
+            processSelection.Visibility = selectedItems.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            processSelection.Text = $"{selectedItems.Length} selected   ·   CPU {Percent(selectedItems.Sum(item => item.Cpu))}   ·   Memory {Megabytes(selectedItems.Sum(item => item.PrivateBytes))}";
+        }
 
         void RefreshProcesses()
         {
@@ -402,25 +469,61 @@ sealed partial class FylrWindow
                 processTable.BuildHeader();
             }
             var visible = procs.Where(item => item.Pid != 0 && Matches(item, query)).ToList();
-            foreach (var groupName in new[] { "Apps", "Background processes", "Windows processes" })
+            IEnumerable<TmRow> Sort(IEnumerable<TmRow> source)
             {
-                var inGroup = visible.Where(item => item.Group == groupName).GroupBy(item => item.GroupKey).Select(group => group.ToList()).ToList();
-                if (inGroup.Count == 0) continue;
-                var collapsed = collapsedGroups.Contains(groupName);
-                rows.Add(new TmRow { Key = "h:" + groupName, IsHeader = true, Title = $"{groupName} ({inGroup.Count})", Expanded = !collapsed });
-                if (collapsed) continue;
-                var apps = inGroup.Select(members => AppRow(groupName, members)).ToList();
-                IEnumerable<TmRow> ordered = descending ? apps.OrderByDescending(row => row.Sorts[column] ?? "", Comparer<IComparable>.Create(Compare)).ThenBy(row => row.Sorts[0]) :
-                    apps.OrderBy(row => row.Sorts[column] ?? "", Comparer<IComparable>.Create(Compare)).ThenBy(row => row.Sorts[0]);
-                foreach (var row in ordered)
+                var comparer = Comparer<IComparable>.Create(Compare);
+                return (descending ? source.OrderByDescending(row => row.Sorts[column]!, comparer) :
+                    source.OrderBy(row => row.Sorts[column]!, comparer)).ThenBy(row => row.Sorts[0], comparer).ThenBy(row => row.Key);
+            }
+            if (w.prefs.TaskManagerProcessView == "List") rows.AddRange(Sort(visible.Select(item => ChildRow(item, 0))));
+            else if (w.prefs.TaskManagerProcessView == "Process tree")
+            {
+                var tree = new TaskManagerProcessTree(procs);
+                if (collapsedProcesses.Count > 0) collapsedProcesses.IntersectWith(procs.Select(item => ProcessKey("p", item)));
+                var matches = visible.Select(item => item.Pid).ToHashSet();
+                var included = tree.MatchesWithParents(matches);
+                void Append(IEnumerable<TaskProcess> branch, int depth)
                 {
-                    rows.Add(row);
-                    if (row.Expandable && row.Expanded && row.Tag is TaskProcess[] members)
-                        foreach (var child in members.OrderByDescending(item => item.Cpu).ThenByDescending(item => item.PrivateBytes))
-                            rows.Add(ChildRow(child));
+                    var siblings = branch.Where(item => included.Contains(item.Pid)).Select(item =>
+                    {
+                        var row = ChildRow(item, depth);
+                        row.IsContext = !matches.Contains(item.Pid);
+                        row.Expandable = tree.Children(item.Pid).Any(child => included.Contains(child.Pid));
+                        row.Expanded = query.Length != 0 || !collapsedProcesses.Contains(row.Key);
+                        return row;
+                    });
+                    foreach (var row in Sort(siblings))
+                    {
+                        rows.Add(row);
+                        if (row.Expandable && row.Expanded) Append(tree.Children(((TaskProcess)row.Tag!).Pid), depth + 1);
+                    }
+                }
+                Append(tree.Roots, 0);
+            }
+            else AppendAppGroups();
+            processTable.SetRows(rows);
+            UpdateProcessSelection();
+
+            void AppendAppGroups()
+            {
+                foreach (var groupName in new[] { "Apps", "Background processes", "Windows processes" })
+                {
+                    var inGroup = visible.Where(item => item.Group == groupName).GroupBy(item => item.GroupKey).Select(group => group.ToList()).ToList();
+                    if (inGroup.Count == 0) continue;
+                    var groupKey = "h:" + groupName;
+                    var collapsed = query.Length == 0 && collapsedGroups.Contains(groupKey);
+                    rows.Add(new TmRow { Key = groupKey, IsHeader = true, Title = $"{groupName} ({inGroup.Count})", Expanded = !collapsed });
+                    if (collapsed) continue;
+                    var apps = inGroup.Select(members => AppRow(groupName, members));
+                    foreach (var row in Sort(apps))
+                    {
+                        rows.Add(row);
+                        if (row.Expandable && row.Expanded && row.Tag is TaskProcess[] members)
+                            foreach (var child in members.OrderByDescending(item => item.Cpu).ThenByDescending(item => item.PrivateBytes))
+                                rows.Add(ChildRow(child, 1));
+                    }
                 }
             }
-            processTable.SetRows(rows);
         }
 
         static int Compare(IComparable a, IComparable b)
@@ -437,7 +540,7 @@ sealed partial class FylrWindow
             var io = members.Sum(item => item.IoBytesPerSecond);
             var gpu = members.Sum(item => item.Gpu);
             var name = ProcessLabel(lead) + (members.Count > 1 ? $" ({members.Count})" : "");
-            var status = members.Any(item => item.NotResponding) ? "Not responding" : "";
+            var status = members.Any(item => item.NotResponding) ? "Not responding" : members.All(item => item.Efficient) ? "Efficiency mode" : "";
             var key = "g:" + group + ":" + lead.GroupKey;
             return new TmRow
             {
@@ -450,15 +553,20 @@ sealed partial class FylrWindow
             };
         }
 
-        TmRow ChildRow(TaskProcess item)
+        static string ProcessKey(string prefix, TaskProcess item) => $"{prefix}:{item.Pid}:{item.Started.ToBinary()}";
+
+        static string ProcessStatus(TaskProcess item, bool includeRunning = false) => item.NotResponding ? "Not responding" :
+            item.Efficient ? "Efficiency mode" : includeRunning ? "Running" : "";
+
+        TmRow ChildRow(TaskProcess item, int depth)
         {
             var name = ProcessLabel(item) + "  ·  PID " + item.Pid;
             return new TmRow
             {
-                Key = "p:" + item.Pid, Tag = item, Indent = 1,
-                Cells = [name, item.NotResponding ? "Not responding" : "", Percent(item.Cpu), Megabytes(item.PrivateBytes), Rate(item.IoBytesPerSecond), item.Gpu < 0.05 ? "0%" : Percent(item.Gpu), Connections(connectionCount.GetValueOrDefault(item.Pid))],
+                Key = ProcessKey("p", item), Tag = item, Indent = Math.Min(depth, 12),
+                Cells = [name, ProcessStatus(item), Percent(item.Cpu), Megabytes(item.PrivateBytes), Rate(item.IoBytesPerSecond), item.Gpu < 0.05 ? "0%" : Percent(item.Gpu), Connections(connectionCount.GetValueOrDefault(item.Pid))],
                 Heat = [0, 0, Math.Clamp(item.Cpu / 40, 0, 1), Math.Clamp(item.PrivateBytes / (double)(sys!.MemoryTotal * 0.08), 0, 1), Math.Clamp(item.IoBytesPerSecond / (20 << 20), 0, 1), Math.Clamp(item.Gpu / 40, 0, 1)],
-                Sorts = [name, "", item.Cpu, item.PrivateBytes, item.IoBytesPerSecond, item.Gpu, connectionCount.GetValueOrDefault(item.Pid)], IconPath = item.Path, Tip = item.Path ?? ""
+                Sorts = [name, ProcessStatus(item), item.Cpu, item.PrivateBytes, item.IoBytesPerSecond, item.Gpu, connectionCount.GetValueOrDefault(item.Pid)], IconPath = item.Path, Tip = item.Path ?? ""
             };
         }
 
@@ -466,7 +574,7 @@ sealed partial class FylrWindow
 
         FrameworkElement BuildDetailsTab()
         {
-            detailsTable = NewTable();
+            detailsTable = NewTable(multiple: true);
             detailsTable.Columns.AddRange(
             [
                 new TmColumn { Header = "Name", Width = 230, Sort = row => row.Sorts[0] },
@@ -483,12 +591,12 @@ sealed partial class FylrWindow
                 new TmColumn { Header = "Started", Width = 150, Sort = row => row.Sorts[11] },
                 new TmColumn { Header = "Description", Width = 260, Sort = row => row.Sorts[12] },
                 new TmColumn { Header = "Path", Width = 520, Sort = row => row.Sorts[13] },
-                new TmColumn { Header = "Connections", Width = 120, Right = true, Sort = row => row.Sorts[14] }
+                new TmColumn { Header = "Connections", Width = 120, Right = true, Sort = row => row.Sorts[14] },
+                new TmColumn { Header = "Memory priority", Width = 130, Sort = row => row.Sorts[15] }
             ]);
             detailsTable.SortColumn = 0;
             detailsTable.BuildHeader();
             detailsTable.SortChanged = Refresh;
-            detailsTable.SelectionChanged += row => selectedPid = row?.Tag is TaskProcess item ? item.Pid.ToString() : null;
             detailsTable.MenuFor = row => row.Tag is TaskProcess ? ProcessMenu(row) : null;
             detailsTable.Activated += row => { if (row.Tag is TaskProcess item) OpenFileLocation(item); };
             var scroller = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = detailsTable.Root };
@@ -505,15 +613,15 @@ sealed partial class FylrWindow
             var descending = detailsTable.SortDescending;
             var rows = procs.Where(item => Matches(item, query)).Select(item => new TmRow
             {
-                Key = "d:" + item.Pid, Tag = item,
+                Key = ProcessKey("d", item), Tag = item,
                 Cells =
                 [
-                    item.Name, item.Pid.ToString(), item.NotResponding ? "Not responding" : "Running", item.User ?? "", Percent(item.Cpu).Replace("%", ""),
+                    item.Name, item.Pid.ToString(), ProcessStatus(item, includeRunning: true), item.User ?? "", Percent(item.Cpu).Replace("%", ""),
                     Megabytes(item.PrivateBytes), Rate(item.IoBytesPerSecond), item.Gpu < 0.05 ? "0" : Math.Round(item.Gpu).ToString(), item.Priority,
-                    item.Threads.ToString(), item.Handles.ToString(), item.Started == default ? "" : item.Started.ToString("g"), item.Description ?? "", item.Path ?? "", Connections(connectionCount.GetValueOrDefault(item.Pid))
+                    item.Threads.ToString(), item.Handles.ToString(), item.Started == default ? "" : item.Started.ToString("g"), item.Description ?? "", item.Path ?? "", Connections(connectionCount.GetValueOrDefault(item.Pid)), MemoryPriorityName(item.MemoryPriority)
                 ],
                 Heat = [0, 0, 0, 0, Math.Clamp(item.Cpu / 40, 0, 1), Math.Clamp(item.PrivateBytes / (double)Math.Max(1, sys!.MemoryTotal * 0.08), 0, 1), Math.Clamp(item.IoBytesPerSecond / (20 << 20), 0, 1), Math.Clamp(item.Gpu / 40, 0, 1)],
-                Sorts = [item.Name, item.Pid, item.NotResponding ? "Not responding" : "Running", item.User ?? "", item.Cpu, item.PrivateBytes, item.IoBytesPerSecond, item.Gpu, item.Priority, item.Threads, item.Handles, item.Started, item.Description ?? "", item.Path ?? "", connectionCount.GetValueOrDefault(item.Pid)],
+                Sorts = [item.Name, item.Pid, ProcessStatus(item, includeRunning: true), item.User ?? "", item.Cpu, item.PrivateBytes, item.IoBytesPerSecond, item.Gpu, item.Priority, item.Threads, item.Handles, item.Started, item.Description ?? "", item.Path ?? "", connectionCount.GetValueOrDefault(item.Pid), item.MemoryPriority],
                 IconPath = item.Path, Tip = item.Path ?? ""
             }).ToList();
             var ordered = descending ? rows.OrderByDescending(row => row.Sorts[column] ?? "", Comparer<IComparable>.Create(Compare)) : rows.OrderBy(row => row.Sorts[column] ?? "", Comparer<IComparable>.Create(Compare));
@@ -526,29 +634,50 @@ sealed partial class FylrWindow
 
         ContextMenu ProcessMenu(TmRow row)
         {
-            var items = SelectedProcesses(row);
-            var lead = items.FirstOrDefault();
             var menu = w.AcrylicMenu();
+            var table = tab == "Details" ? detailsTable : processTable;
+            var chosen = table?.SelectedRows.ToArray() ?? [];
+            var batch = chosen.Length > 1 && chosen.Any(selected => selected.Key == row.Key);
+            var items = batch ? chosen.SelectMany(SelectedProcesses).DistinctBy(item => item.Pid).ToArray() : SelectedProcesses(row);
+            var lead = items.FirstOrDefault(item => item.HasWindow) ?? items.FirstOrDefault();
             if (lead == null) return menu;
             var details = tab == "Details";
-            if (row.Expandable)
-                menu.Items.Add(MenuAction(row.Expanded ? "Collapse" : "Expand", () => { if (!expandedApps.Remove(row.Key)) expandedApps.Add(row.Key); Refresh(); }, null, ""));
-            if (lead.HasWindow && lead.Group == "Apps") menu.Items.Add(MenuAction("Switch to", () => SwitchTo(lead), null, ""));
+            if (row.Expandable && !batch)
+                menu.Items.Add(MenuAction(row.Expanded ? "Collapse" : "Expand", () => ToggleProcessRow(row), null, ""));
+            if (lead.HasWindow && !batch)
+            {
+                menu.Items.Add(MenuAction("Switch to", () => ChangeWindow(lead, TaskWindowAction.Activate), null, ""));
+                var window = MenuEntry("Window", "\uE737");
+                foreach (var action in new[] { TaskWindowAction.Restore, TaskWindowAction.Minimize, TaskWindowAction.Maximize, TaskWindowAction.Close })
+                    window.Items.Add(MenuAction(action.ToString(), () => ChangeWindow(lead, action), null, null));
+                menu.Items.Add(window);
+            }
             menu.Items.Add(MenuAction("End task", () => EndTask(items, tree: false), "Del", ""));
-            if (items.Length == 1 || details) menu.Items.Add(MenuAction("End process tree", () => EndTask(items, tree: true), null, ""));
-            menu.Items.Add(MenuAction(lead.Priority == "Low" ? "Turn off efficiency mode" : "Efficiency mode", () => ToggleEfficiency(items), null, ""));
+            menu.Items.Add(MenuAction("End process tree", () => EndTask(items, tree: true), null, ""));
+            menu.Items.Add(MenuAction(items.All(item => item.Efficient) ? "Turn off efficiency mode" : "Efficiency mode", () => ToggleEfficiency(items), null, ""));
             menu.Items.Add(new Separator());
             var priority = MenuEntry("Set priority", "");
             foreach (var level in new[] { "Realtime", "High", "Above normal", "Normal", "Below normal", "Low" })
-                priority.Items.Add(CheckedMenu(level, lead.Priority == level, () => SetPriority(items, level)));
+                priority.Items.Add(CheckedMenu(level, items.All(item => item.Priority == level), () => SetPriority(items, level)));
             menu.Items.Add(priority);
-            menu.Items.Add(MenuAction("Set affinity…", () => SetAffinity(lead), null, ""));
+            var memoryPriority = MenuEntry("Set memory priority", "\uEEA1");
+            for (uint index = 1; index <= ProcessMemoryPriorities.Length; index++)
+            {
+                var level = index;
+                memoryPriority.Items.Add(CheckedMenu(MemoryPriorityName(level), items.All(item => item.MemoryPriority == level), () => SetMemoryPriority(items, level)));
+            }
+            menu.Items.Add(memoryPriority);
             menu.Items.Add(MenuAction("Suspend", () => Suspend(items, true), null, ""));
             menu.Items.Add(MenuAction("Resume", () => Suspend(items, false), null, ""));
+            menu.Items.Add(MenuAction(batch ? "Copy selected rows" : "Copy row", () => CopyProcessRows(batch ? chosen : [row]), "Ctrl+C", ""));
+            if (batch) return menu;
+            menu.Items.Add(MenuAction("Set affinity…", () => SetAffinity(lead), null, ""));
             menu.Items.Add(MenuAction("Create memory dump file…", () => CreateDump(lead), null, ""));
+            if (lead.Path != null)
+                menu.Items.Add(CheckedMenu("Enable efficiency mode on future launches", w.prefs.TaskManagerEfficiencyRules.Contains(lead.Path), () => SetEfficiencyRule(lead)));
             AddPowerEntries(menu, row, items, lead);
             menu.Items.Add(new Separator());
-            if (!details) menu.Items.Add(MenuAction("Go to details", () => { selectedPid = lead.Pid.ToString(); GoTo("Details", "d:" + lead.Pid); }, null, ""));
+            if (!details) menu.Items.Add(MenuAction("Go to details", () => GoTo("Details", ProcessKey("d", lead)), null, ""));
             menu.Items.Add(MenuAction("Go to service(s)", () => GoToServices(lead), null, ""));
             menu.Items.Add(MenuAction("Open file location", () => OpenFileLocation(lead), null, ""));
             menu.Items.Add(MenuAction("Search online", () => SearchOnline(lead), null, ""));
@@ -560,7 +689,13 @@ sealed partial class FylrWindow
         void GoTo(string target, string key)
         {
             Select(target);
-            if (target == "Details") { Refresh(); detailsTable?.Select(key); }
+            if (target != "Details") return;
+            if (key.StartsWith("d:", StringComparison.Ordinal) && int.TryParse(key.AsSpan(2), out var pid) &&
+                procs.FirstOrDefault(item => item.Pid == pid) is { } process)
+                key = ProcessKey("d", process);
+            Refresh();
+            detailsTable?.Select(key);
+            detailsTable?.ShowSelection();
         }
 
         void GoToServices(TaskProcess item)
@@ -584,71 +719,61 @@ sealed partial class FylrWindow
             catch (Exception error) when (error is Win32Exception or InvalidOperationException) { }
         }
 
-        [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
-        [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr window, int command);
-
-        void SwitchTo(TaskProcess item)
+        void ChangeWindow(TaskProcess item, TaskWindowAction action)
         {
-            try
-            {
-                using var process = Process.GetProcessById(item.Pid);
-                var handle = process.MainWindowHandle;
-                if (handle == IntPtr.Zero) { w.Notify("This app has no window to switch to."); return; }
-                ShowWindow(handle, 9);
-                SetForegroundWindow(handle);
-            }
-            catch (Exception error) when (error is ArgumentException or InvalidOperationException) { w.Notify("That app is no longer running."); }
+            if (!TaskManagerData.ChangeWindow(item, action)) w.Notify("Windows could not change this app's window.");
         }
 
-        void EndSelected(bool tree)
+        void EndSelected(bool tree, bool confirmBatch = true)
         {
-            var table = tab == "Details" ? detailsTable : processTable;
-            if (table?.SelectedKey == null) { w.Notify("Select a process first."); return; }
-            var row = procs.Where(item => ("d:" + item.Pid) == table.SelectedKey || ("p:" + item.Pid) == table.SelectedKey).ToArray();
-            if (row.Length == 0 && processTable != null)
-            {
-                var group = procs.Where(item => ("g:" + item.Group + ":" + item.GroupKey) == table.SelectedKey).ToArray();
-                row = group;
-            }
-            if (row.Length == 0) { w.Notify("Select a process first."); return; }
-            EndTask(row, tree: false);
+            var items = SelectedList();
+            if (items.Length == 0) { w.Notify("Select a process first."); return; }
+            EndTask(items, tree, confirmBatch);
         }
 
-        async void EndTask(TaskProcess[] items, bool tree)
+        async void EndTask(TaskProcess[] items, bool tree, bool confirmBatch = true)
         {
             if (items.Length == 0) return;
-            var windows = items.Any(item => item.Group == "Windows processes" || item.Pid <= 4);
-            var name = items.Length == 1 ? ProcessLabel(items[0]) : ProcessLabel(items[0]) + " and " + (items.Length - 1) + " more";
-            if (windows && !w.ConfirmAction("End task", $"End “{name}”?", "Ending a Windows process can make Windows unstable or restart it. Unsaved data is lost.", "End task", "", destructive: true)) return;
-            var denied = new List<int>();
-            var targets = new List<int>();
-            foreach (var item in items)
+            var hierarchy = tree ? new TaskManagerProcessTree(procs) : null;
+            var targets = (hierarchy == null ? items : items.SelectMany(hierarchy.ChildrenFirst)).DistinctBy(item => (item.Pid, item.Started)).ToArray();
+            var windows = targets.Any(item => item.Group == "Windows processes" || item.Pid <= 4);
+            var name = targets.Length == 1 ? ProcessLabel(targets[0]) : $"{targets.Length} processes";
+            if ((windows || confirmBatch && targets.Length > 1) && !w.ConfirmAction("End task", $"End {name}?",
+                windows ? "Ending a Windows process can make Windows unstable or restart it. Unsaved data is lost." : "The selected processes may lose unsaved data.",
+                "End task", "", destructive: true)) return;
+            var closing = !tree && targets.Where(item => item.HasWindow && item.Pid != Environment.ProcessId)
+                .Count(item => TaskManagerData.ChangeWindow(item, TaskWindowAction.Close)) > 0;
+            if (closing) await Task.Delay(1800);
+            var denied = new List<TaskProcess>();
+            foreach (var process in targets.Where(item => item.Pid != Environment.ProcessId))
             {
-                if (tree) targets.AddRange(Enumerable.Reverse(Descendants(item.Pid)));
-                targets.Add(item.Pid);
-            }
-            foreach (var item in items.Where(item => item.HasWindow && !tree))
-            {
-                try { using var process = Process.GetProcessById(item.Pid); process.CloseMainWindow(); }
-                catch (Exception error) when (error is ArgumentException or InvalidOperationException) { }
-            }
-            if (items.Any(item => item.HasWindow && !tree)) await Task.Delay(1800);
-            foreach (var pid in targets.Distinct())
-            {
-                if (!ProcessAlive(pid)) continue;
-                if (!TaskManagerData.Terminate(pid)) denied.Add(pid);
+                if (TaskManagerData.EndCurrentProcess(process.Pid, TaskManagerData.StartIdentity(process)) == TaskProcessChange.Denied) denied.Add(process);
             }
             if (denied.Count > 0)
             {
                 try
                 {
-                    var arguments = denied.SelectMany(pid => new[] { "/PID", pid.ToString() }).Concat(["/F"]).ToArray();
-                    var exit = await WindowsManagementQuery.RunApprovedTool("taskkill.exe", arguments);
-                    w.Notify(exit == 0 ? "Ended " + name + "." : "Windows could not end " + name + ".");
+                    var elevatedTargets = denied.Where(item => item.Pid > 4 && TaskManagerData.StartIdentity(item) > 0).ToArray();
+                    var launcher = Environment.ProcessPath;
+                    if (elevatedTargets.Length == 0 || launcher == null || !Path.GetFileName(launcher).StartsWith("Fylr", StringComparison.OrdinalIgnoreCase))
+                    {
+                        w.Notify("Windows could not end every selected process.");
+                    }
+                    else
+                    {
+                        var arguments = new[] { "--end-task-processes" }.Concat(elevatedTargets.SelectMany(item => new[]
+                        {
+                            item.Pid.ToString(CultureInfo.InvariantCulture), TaskManagerData.StartIdentity(item).ToString(CultureInfo.InvariantCulture)
+                        })).ToArray();
+                        var exit = await WindowsManagementQuery.RunApprovedTool(launcher, arguments);
+                        w.Notify(exit == 0 && elevatedTargets.Length == denied.Count ? "Ended " + name + "." : "Windows could not end every selected process.");
+                    }
                 }
                 catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error)) { w.Notify("Windows could not end " + name + "."); }
             }
             else w.Notify("Ended " + name + ".");
+            if (targets.FirstOrDefault(item => item.Pid == Environment.ProcessId) is { } ownProcess)
+                TaskManagerData.EndCurrentProcess(ownProcess.Pid, TaskManagerData.StartIdentity(ownProcess));
             Tick();
         }
 
@@ -658,47 +783,37 @@ sealed partial class FylrWindow
             catch (Exception error) when (error is ArgumentException or InvalidOperationException) { return false; }
         }
 
-        List<int> Descendants(int pid)
-        {
-            var result = new List<int>();
-            void Walk(int parent)
-            {
-                foreach (var child in procs.Where(item => item.ParentPid == parent && item.Pid != parent && item.Pid != 0))
-                    if (!result.Contains(child.Pid)) { result.Add(child.Pid); Walk(child.Pid); }
-            }
-            Walk(pid);
-            return result;
-        }
-
         void ToggleEfficiency(TaskProcess[]? chosen = null)
         {
             var items = chosen ?? SelectedList();
             if (items.Length == 0) { w.Notify("Select a process first."); return; }
-            var on = items[0].Priority != "Low";
-            var ok = items.Count(item => TaskManagerData.SetEfficiency(item.Pid, on));
-            w.Notify(ok > 0 ? (on ? "Efficiency mode on." : "Efficiency mode off.") : "Windows would not change that process. It may need administrator rights.");
+            var on = !items.All(item => item.Efficient);
+            var ok = items.Count(item => TaskManagerData.SetCurrentEfficiency(item, on));
+            ReportProcessChange(on ? "Enabled efficiency mode" : "Disabled efficiency mode", ok, items.Length);
+            Tick();
         }
 
         TaskProcess[] SelectedList()
         {
             var table = tab == "Details" ? detailsTable : processTable;
-            var key = table?.SelectedKey;
-            if (key == null) return [];
-            if (key.StartsWith("d:") || key.StartsWith("p:")) return procs.Where(item => item.Pid.ToString() == key[2..]).ToArray();
-            return procs.Where(item => ("g:" + item.Group + ":" + item.GroupKey) == key).ToArray();
+            return table?.SelectedRows.SelectMany(SelectedProcesses).DistinctBy(item => item.Pid).ToArray() ?? [];
         }
 
         void SetPriority(TaskProcess[] items, string level)
         {
-            var ok = items.Count(item => TaskManagerData.SetPriority(item.Pid, level));
-            w.Notify(ok > 0 ? "Priority set to " + level.ToLowerInvariant() + "." : "Windows would not change the priority. The process may need administrator rights.");
+            var ok = items.Count(item => TaskManagerData.SetCurrentPriority(item, level));
+            ReportProcessChange("Changed priority", ok, items.Length);
+            Tick();
         }
 
         void Suspend(TaskProcess[] items, bool suspend)
         {
-            var ok = items.Count(item => TaskManagerData.Suspend(item.Pid, suspend));
-            w.Notify(ok > 0 ? (suspend ? "Suspended." : "Resumed.") : "Windows would not change that process.");
+            var ok = items.Count(item => TaskManagerData.SuspendCurrent(item, suspend));
+            ReportProcessChange(suspend ? "Suspended" : "Resumed", ok, items.Length);
         }
+
+        void ReportProcessChange(string action, int succeeded, int total) => w.Notify(succeeded == 0
+            ? "Windows could not change the selected processes." : $"{action} for {succeeded} of {total} {(total == 1 ? "process" : "processes")}.");
 
         void CreateDump(TaskProcess item)
         {

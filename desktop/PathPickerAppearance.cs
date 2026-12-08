@@ -65,7 +65,6 @@ sealed partial class FylrWindow
         var titleBar = Horizontal();
         titleBar.Height = titleHeight - 1;
         var close = FrameButton("\uE8BB", "Close window", () => SystemCommands.CloseWindow(dialog), "#FF6478", "#FFC0CA");
-        close.Style = (Style)FindResource("CloseButton");
         close.VerticalAlignment = VerticalAlignment.Top;
         Put(titleBar, close, Dock.Right);
         if (resizable)

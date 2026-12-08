@@ -43,6 +43,9 @@ sealed partial class FylrWindow
         var fit = MenuAction("Size all columns to fit", () => FitDetailsColumns(), "Ctrl+Num +");
         fit.IsEnabled = CurrentView == "Details";
         yield return fit;
+        var fullscreen = CheckedMenu("Full screen", (splitOwner ?? this).explorerFullScreen != null, () => ToggleExplorerFullScreen());
+        fullscreen.InputGestureText = "F11";
+        yield return fullscreen;
     }
 
     void ShowExplorerDetails(FileEntry? entry)

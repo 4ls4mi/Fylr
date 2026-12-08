@@ -1,7 +1,8 @@
 {
   "Layouts": {
     "folders": "Large icons",
-    "@home": "Tiles"
+    "@home": "Tiles",
+    "@this-pc": "Tiles"
   },
   "Material": "Acrylic dark",
   "TileStyle": "violet_echo",
@@ -27,6 +28,7 @@
   "LastTab": "Close window",
   "BoldActiveTab": true,
   "RestoreTabs": true,
+  "ExplorerLanding": "@this-pc",
   "StartHidden": true,
   "StartInTray": false,
   "WindowsReplacementEnabled": false,
@@ -61,7 +63,6 @@
   "SidebarTextColor": "#F2F6FF",
   "SidebarHoverColor": "#A9E8FF",
   "SidebarSelectedColor": "#FF6478",
-  "SidebarGlow": true,
   "ButtonHoverColor": "#63D8F0",
   "ButtonPressedColor": "#176F91",
   "ButtonGlow": true,

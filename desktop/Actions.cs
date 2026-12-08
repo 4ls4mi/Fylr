@@ -92,11 +92,14 @@ sealed partial class FylrWindow
             if (Directory.Exists(path))
             {
                 menu.Items.Add(MenuAction("Open in new window", () => OpenBrowserWindow(path), null, "\uE8A7"));
-                menu.Items.Add(MenuAction("Open in new tab", () => NewTab(path), null, "\uE8F6"));
+                menu.Items.Add(MenuAction("Open in new tab", () => OpenFolderInBackgroundTab(path), null, "\uE8F6"));
                 var pasteInto = MenuAction("Paste into folder", () => Paste(path, refreshPicker), "Ctrl+V", "\uE77F");
                 pasteInto.IsEnabled = HasFileClipboard();
                 menu.Items.Add(pasteInto);
             }
+            if (Directory.Exists(path) || IsQuickAccessFolder(path))
+                menu.Items.Add(MenuAction(IsQuickAccessFolder(path) ? "Unpin from Quick access" : "Pin to Quick access",
+                    () => ToggleQuickAccessFolder(path), null, "\uE718"));
             if (!visualTest)
             {
                 shellMenu = ShellMenu.Open(new WindowInteropHelper(shellOwner ?? BrowserOwner).Handle, path,
@@ -155,7 +158,7 @@ sealed partial class FylrWindow
 
     static bool DuplicatesFylrAction(string label) => label.ToLowerInvariant() is
         "open" or "open in fylr" or "open in new tab" or "open in new window" or "rename" or "copy" or "cut" or
-        "delete" or "create shortcut" or "print" or "properties";
+        "delete" or "create shortcut" or "print" or "properties" or "pin to quick access" or "unpin from quick access";
 
     sealed class UniformActionRow : System.Windows.Controls.Primitives.UniformGrid
     {
@@ -469,6 +472,8 @@ sealed partial class FylrWindow
             value.StartsWith(from + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ? to + value[from.Length..] : value;
         for (var i = 0; i < prefs.Recent.Count; i++) prefs.Recent[i] = MovedPath(prefs.Recent[i]);
         for (var i = 0; i < prefs.Favorites.Count; i++) prefs.Favorites[i] = MovedPath(prefs.Favorites[i]);
+        if (prefs.QuickAccessFolders is { } pins)
+            for (var i = 0; i < pins.Count; i++) pins[i] = MovedPath(pins[i]);
         foreach (var map in new[] { prefs.Icons, prefs.Tags })
         {
             foreach (var (key, value) in map.ToArray())
@@ -1183,7 +1188,13 @@ sealed partial class FylrWindow
         // Tabs and shared chrome belong to the visible window, even with keyboard focus in an embedded pane.
         var pane = ActiveSplitBrowser;
         if (ctrl && shift && key == Key.Escape) OpenTaskManager();
-        else if (ctrl && !alt && !shift && key == Key.T) NewTab(Home);
+        else if (key != Key.F11 && windowsLocationContent.Content is FrameworkElement { Tag: TaskManagerPage taskManager } &&
+            Location == AppletLocation("Fylr.TaskManager"))
+        {
+            e.Handled = taskManager.HandleWindowKey(key, modifiers);
+            return;
+        }
+        else if (ctrl && !alt && !shift && key == Key.T) NewTab(PreferredExplorerLanding);
         else if (ctrl && !alt && !shift && key == Key.N) OpenBrowserWindow(pane.Location == Search ? pane.tabs[pane.currentTab].SearchFrom : pane.Location);
         else if (ctrl && !alt && !shift && key == Key.W) CloseTab(currentTab);
         else if (ctrl && !alt && key == Key.Tab) SwitchTab((currentTab + (shift ? tabs.Count - 1 : 1)) % tabs.Count);
@@ -1205,7 +1216,8 @@ sealed partial class FylrWindow
         }
         else if (key == Key.F11 && modifiers == ModifierKeys.None)
         {
-            WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+            if (!e.IsRepeat) e.Handled = ToggleExplorerFullScreen();
+            return;
         }
         else if (alt && !ctrl && key == Key.P && pane.CanShowExplorerPane) pane.ToggleExplorerPane(details: shift);
         else if (ctrl && shift && !alt && key == Key.E && !ToolWindowActive)
@@ -1236,6 +1248,13 @@ sealed partial class FylrWindow
             return true;
         }
         if (key == Key.F4 && modifiers == ModifierKeys.None) return ShowKeyboardAddressHistory();
+        if (modifiers == ModifierKeys.None && NavigateAddressHistory(key)) return true;
+        if (key == Key.Escape && splitPath is { IsKeyboardFocusWithin: true } editingSplitPath)
+        {
+            editingSplitPath.Text = Location.StartsWith('@') ? LabelFor(Location) : Location;
+            FocusExplorerListing();
+            return true;
+        }
         if (contentsPane?.IsKeyboardFocusWithin == true && key != Key.F5 && !(alt && key is Key.Left or Key.Right or Key.Up))
             return contentsPane.HandleKey(key, modifiers);
         if (!alt && Keyboard.FocusedElement is not TextBox && HandleFileSelectionKey(key, modifiers)) return true;
@@ -1247,6 +1266,7 @@ sealed partial class FylrWindow
         else if (key == Key.Escape && (splitOwner ?? this).search is { IsKeyboardFocusWithin: true, Text.Length: > 0 } focusedSearch)
             focusedSearch.Clear();
         else if (Keyboard.FocusedElement is TextBox) return false;
+        else if (modifiers == ModifierKeys.Control && key == Key.R) Refresh();
         else if (modifiers == ModifierKeys.None && key is Key.Space or Key.Enter && Keyboard.FocusedElement is Button) return false;
         else if (key == Key.Escape && (splitOwner ?? this).search.Text.Length > 0) (splitOwner ?? this).search.Clear();
         else if (key == Key.Escape && selection.Count > 0) ClearFileSelection();

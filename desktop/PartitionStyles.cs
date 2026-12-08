@@ -20,41 +20,23 @@ static class PartitionStyles
     internal const string Halo = "halo";
     internal const string Offset = "offset";
 
-    internal sealed record Preset(string Id, string Label, string Accent);
+    internal sealed record Preset(string Id, string Label);
     internal static readonly IReadOnlyList<Preset> Choices = Array.AsReadOnly<Preset>([
-        new(Lightpipe, "A · Lightpipe", "#00DFFF"),
-        new(Pulse, "B · Pulse", "#A95BFF"),
-        new(Afterglow, "C · Afterglow", "#FF358D"),
-        new(TwinRail, "D · Twin Rail", "#FFAB24"),
-        new(Beacon, "E · Beacon", "#B8FC13"),
-        new(Helix, "F · Helix", "#268AFF"),
-        new(Facet, "G · Facet", "#FF6642"),
-        new(Tideglass, "H · Tideglass", "#08FFE3"),
-        new(Notch, "I · Notch", "#C2FF23"),
-        new(Halo, "J · Halo", "#FF652A"),
-        new(Offset, "K · Offset", "#61C1FF")
+        new(Lightpipe, "A · Lightpipe"),
+        new(Pulse, "B · Pulse"),
+        new(Afterglow, "C · Afterglow"),
+        new(TwinRail, "D · Twin Rail"),
+        new(Beacon, "E · Beacon"),
+        new(Helix, "F · Helix"),
+        new(Facet, "G · Facet"),
+        new(Tideglass, "H · Tideglass"),
+        new(Notch, "I · Notch"),
+        new(Halo, "J · Halo"),
+        new(Offset, "K · Offset")
     ]);
 
     static Preset Find(string? id) => Choices.FirstOrDefault(choice => choice.Id == id) ?? Choices[0];
     internal static string Normalize(string? id) => Find(id).Id;
-
-    internal static string DriveAccent(string id, string root, double used, bool systemDrive)
-    {
-        if (systemDrive && used >= .9) return "#FF3C65";
-        if (root.Length < 2 || root[1] != ':') return Find(id).Accent;
-        char letter = char.ToUpperInvariant(root[0]);
-        if (letter is < 'A' or > 'Z') return Find(id).Accent;
-        // Assign by drive letter so attaching a volume never recolors its neighbours.
-        return ((letter - 'A') % 6) switch
-        {
-            0 => "#618DFF",
-            1 => "#E46EFF",
-            2 => "#FF657D",
-            3 => "#00EBB1",
-            4 => "#FF9B50",
-            _ => Find(id).Accent
-        };
-    }
 
     internal sealed class PreferenceConverter : JsonConverter<string>
     {

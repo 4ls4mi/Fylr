@@ -311,7 +311,7 @@ sealed partial class FylrWindow
         // ---- App history (kept by Fylr while it runs) ----
 
         sealed class UsageEntry { public string Name { get; set; } = ""; public double CpuSeconds { get; set; } public long PeakMemory { get; set; } public DateTime LastSeen { get; set; } public double IoBytes { get; set; } }
-        Dictionary<string, UsageEntry> usage = new();
+        readonly Dictionary<string, UsageEntry> usage = new(StringComparer.OrdinalIgnoreCase);
         DateTime usageSince = DateTime.Now;
         DateTime lastUsageAt = DateTime.MinValue, lastUsageSave = DateTime.MinValue;
         bool usageLoaded;
@@ -329,7 +329,17 @@ sealed partial class FylrWindow
                 var file = JsonSerializer.Deserialize<UsageFile>(File.ReadAllText(HistoryFile));
                 if (file == null) return;
                 usageSince = file.Since;
-                usage = file.Entries.ToDictionary(entry => entry.Name, StringComparer.OrdinalIgnoreCase);
+                foreach (var entry in file.Entries ?? [])
+                {
+                    if (entry == null || string.IsNullOrWhiteSpace(entry.Name)) continue;
+                    if (usage.TryAdd(entry.Name, entry)) continue;
+                    // Older versions saved capitalization variants as separate rows.
+                    var current = usage[entry.Name];
+                    current.CpuSeconds += entry.CpuSeconds;
+                    current.IoBytes += entry.IoBytes;
+                    current.PeakMemory = Math.Max(current.PeakMemory, entry.PeakMemory);
+                    if (entry.LastSeen > current.LastSeen) current.LastSeen = entry.LastSeen;
+                }
             }
             catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException) { }
         }
@@ -430,6 +440,8 @@ sealed partial class FylrWindow
         TmTable? startupTable;
         List<StartupItem> startupItems = [];
         DateTime startupReadAt = DateTime.MinValue;
+        bool startupLoading;
+        int startupRevision;
 
         FrameworkElement BuildStartupTab()
         {
@@ -450,6 +462,7 @@ sealed partial class FylrWindow
                 if (row.Tag is not StartupItem item) return null;
                 var menu = w.AcrylicMenu();
                 menu.Items.Add(MenuAction(item.Enabled ? "Disable" : "Enable", () => ToggleStartup(item), null, item.Enabled ? "" : ""));
+                if (item.Kind == "Scheduled task") menu.Items.Add(MenuAction("Remove scheduled task…", () => _ = RemoveScheduledStartup(item)));
                 if (item.FilePath != null) menu.Items.Add(MenuAction("Open file location", () => w.OpenFileLocation(item.FilePath), null, ""));
                 menu.Items.Add(MenuAction("Search online", () => { try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://www.bing.com/search?q=" + Uri.EscapeDataString(item.Name + " startup")) { UseShellExecute = true })?.Dispose(); } catch (Win32Exception) { } }, null, ""));
                 if (item.FilePath != null) menu.Items.Add(MenuAction("Properties", () => w.ShellExecute(item.FilePath, "properties"), null, ""));
@@ -462,10 +475,11 @@ sealed partial class FylrWindow
         void RefreshStartup()
         {
             if (startupTable == null) return;
-            if ((DateTime.UtcNow - startupReadAt).TotalSeconds > 5 || startupItems.Count == 0) { startupItems = TaskManagerSystem.ReadStartup(); startupReadAt = DateTime.UtcNow; }
+            if (!startupLoading && (DateTime.UtcNow - startupReadAt).TotalSeconds > 30) _ = LoadStartupItems();
             var query = search.Text.Trim();
             var column = startupTable.SortColumn;
-            var rows = startupItems.Where(item => query.Length == 0 || item.Name.Contains(query, StringComparison.OrdinalIgnoreCase) || item.Publisher.Contains(query, StringComparison.OrdinalIgnoreCase)).Select(item => new TmRow
+            var rows = startupItems.Where(item => query.Length == 0 || item.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                item.Publisher.Contains(query, StringComparison.OrdinalIgnoreCase) || item.Location.Contains(query, StringComparison.OrdinalIgnoreCase)).Select(item => new TmRow
             {
                 Key = "st:" + item.Hive + item.ApprovalKey + item.ApprovalName, Tag = item,
                 Cells = [item.Name, item.Publisher, item.Enabled ? "Enabled" : "Disabled", item.Location, item.Command],
@@ -474,6 +488,49 @@ sealed partial class FylrWindow
             }).ToList();
             var ordered = startupTable.SortDescending ? rows.OrderByDescending(row => row.Sorts[column] ?? "", Comparer<IComparable>.Create(Compare)) : rows.OrderBy(row => row.Sorts[column] ?? "", Comparer<IComparable>.Create(Compare));
             startupTable.SetRows(ordered.ToList());
+        }
+
+        async Task LoadStartupItems()
+        {
+            var revision = startupRevision;
+            startupLoading = true;
+            try
+            {
+                var entries = await Task.Run(TaskManagerSystem.ReadStartup);
+                if (revision != startupRevision || !loaded) return;
+                startupItems = entries;
+                if (tab == "Startup") RefreshStartup();
+                const string query = """
+                    Get-ScheduledTask | Where-Object {
+                        $_.TaskPath -notlike '\Microsoft\Windows\*' -and
+                        ($_.Triggers | Where-Object { $_.Enabled -and $_.CimClass.CimClassName -in 'MSFT_TaskBootTrigger','MSFT_TaskLogonTrigger' })
+                    } | ForEach-Object {
+                        $action = $_.Actions | Where-Object Execute | Select-Object -First 1
+                        [pscustomobject]@{ Name=$_.TaskName; Path=$_.TaskPath; State=[string]$_.State; Author=$_.Author;
+                            Executable=[string]$action.Execute; Arguments=[string]$action.Arguments }
+                    } | ConvertTo-Json -Compress
+                    """;
+                var scheduled = JsonRows(await ReadPowerShell(query));
+                if (revision != startupRevision || !loaded) return;
+                foreach (var row in scheduled)
+                {
+                    var name = Field(row, "Name");
+                    var path = Field(row, "Path");
+                    if (name.Length == 0 || !path.StartsWith('\\')) continue;
+                    var executable = Field(row, "Executable");
+                    var command = (executable + " " + Field(row, "Arguments")).Trim();
+                    entries.Add(new StartupItem(name, command, "Task Scheduler · " + path, Field(row, "Author"),
+                        Field(row, "State") != "Disabled", "Scheduled task", "Task Scheduler", path, name,
+                        TaskManagerSystem.ExecutableOf(executable)));
+                }
+            }
+            catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error) || error is JsonException) { }
+            finally
+            {
+                startupLoading = false;
+                if (revision == startupRevision) startupReadAt = DateTime.UtcNow;
+                if (loaded && tab == "Startup") RefreshStartup();
+            }
         }
 
         void ToggleStartup()
@@ -488,7 +545,12 @@ sealed partial class FylrWindow
         {
             var enable = !item.Enabled;
             bool ok;
-            if (item.Hive == "HKCU") ok = TaskManagerSystem.SetStartupEnabled(item, enable);
+            if (item.Kind == "Scheduled task")
+            {
+                if (!w.ConfirmWindowsChange(FylrTaskManager, enable ? "Enable startup task" : "Disable startup task", item.Name, item.Location, enable ? "Enable" : "Disable")) return;
+                ok = await ChangeScheduledStartup(item, enable ? "Enable-ScheduledTask" : "Disable-ScheduledTask");
+            }
+            else if (item.Hive == "HKCU") ok = TaskManagerSystem.SetStartupEnabled(item, enable);
             else
             {
                 if (!w.ConfirmWindowsChange("Fylr.TaskManager", enable ? "Enable startup item" : "Disable startup item", item.Name, "This item starts for every user on this PC.", enable ? "Enable" : "Disable")) return;
@@ -497,6 +559,25 @@ sealed partial class FylrWindow
                 catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error)) { ok = false; }
             }
             w.Notify(ok ? item.Name + (enable ? " will start with Windows." : " will no longer start with Windows.") : "Windows could not change that startup item.");
+            startupRevision++;
+            startupReadAt = DateTime.MinValue;
+            Refresh();
+        }
+
+        async Task<bool> ChangeScheduledStartup(StartupItem item, string command)
+        {
+            var script = $"{command} -TaskName {PowerShellQuote(item.ApprovalName)} -TaskPath {PowerShellQuote(item.ApprovalKey)}";
+            try { return await RunNetworkPowerShell(script) == 0; }
+            catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error)) { return false; }
+        }
+
+        async Task RemoveScheduledStartup(StartupItem item)
+        {
+            if (!w.ConfirmAction("Remove scheduled startup task", $"Remove “{item.Name}” from Task Scheduler?",
+                item.Location + "  ·  This removes the task registration.", "Remove task", "\uE74D", destructive: true)) return;
+            var removed = await ChangeScheduledStartup(item, "Unregister-ScheduledTask -Confirm:$false");
+            w.Notify(removed ? "Scheduled task removed." : "Windows could not remove that scheduled task.");
+            startupRevision++;
             startupReadAt = DateTime.MinValue;
             Refresh();
         }

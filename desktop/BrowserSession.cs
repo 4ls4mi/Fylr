@@ -109,7 +109,7 @@ sealed partial class FylrWindow
                 foreach (var window in windows) window.FlushPendingWindowLayout();
                 FlushPreferences();
                 foreach (var window in windows) window.sessionEnding = true;
-                if (windows.LastOrDefault() is { } last) last.RememberTabs();
+                if (windows.LastOrDefault(window => !window.standaloneTaskManager) is { } last) last.RememberTabs();
             };
         }
 
@@ -175,6 +175,12 @@ sealed partial class FylrWindow
         public void Open(BrowserActivation activation)
         {
             if (exiting || (activation.Background && windows.Count > 0)) return;
+            var opensTaskManager = IsTaskManagerLocation(activation.Location);
+            if (opensTaskManager && windows.FirstOrDefault(window => window.standaloneTaskManager) is { } taskManager)
+            {
+                taskManager.BringToFront();
+                return;
+            }
             // "Open the folder and select this file" for a folder that is already open: use that window, bring it
             // to the front and select the file, instead of opening another window behind it.
             if (activation.Select != null && activation.Location != null && activation.Archive == null && !activation.Background)
@@ -189,14 +195,15 @@ sealed partial class FylrWindow
                     return;
                 }
             }
-            if (parkedWindow is { } parked)
+            if (!opensTaskManager && parkedWindow is { } parked)
             {
                 PrepareParkedWindow(parked, activation);
                 parked.ShowBrowserWindow();
                 return;
             }
             var first = windows.Count == 0;
-            var window = CreateWindow(restoreTabs: first && activation.Location == null && activation.Archive == null);
+            var restoreTabs = activation.Location == null && activation.Archive == null && windows.All(open => open.standaloneTaskManager);
+            var window = CreateWindow(restoreTabs);
             var hidden = activation.Hidden || (activation.Startup && Preferences.StartHidden);
             var inTray = activation.Background && !hidden && (!activation.Startup || Preferences.StartInTray);
             if (hidden || inTray)
@@ -249,7 +256,7 @@ sealed partial class FylrWindow
             window.InitializeWindowLayout(target, windows.Count - 1, target != null &&
                 windows.Any(open => open != window && string.Equals(open.windowLayoutTarget, target, StringComparison.OrdinalIgnoreCase)));
             window.ApplyBrowserActivation(activation);
-            if (windows.Count == 1 && activation.Location == null && activation.Archive == null)
+            if (activation.Location == null && activation.Archive == null && windows.All(open => open == window || open.standaloneTaskManager))
                 window.RestoreSplitWorkspace();
         }
 
@@ -257,10 +264,11 @@ sealed partial class FylrWindow
         {
             if (parkedWindow == window) parkedWindow = null;
             windows.Remove(window);
+            if (!window.standaloneTaskManager && !window.joinedIntoAnotherWindow && !exiting && windows.All(open => open.standaloneTaskManager))
+                window.RememberTabs();
             if (windows.Count == 0)
             {
                 FlushPreferences();
-                if (!window.joinedIntoAnotherWindow && !exiting) window.RememberTabs();
                 if (window.updateInstalling) exiting = true;
                 IndexHost?.StopIndex();
                 IndexHost = null;
@@ -315,7 +323,7 @@ sealed partial class FylrWindow
 
         public void RecordWindowLayout(WindowLayoutSnapshot layout, long edit)
         {
-            var rememberAsLast = edit > lastRememberedLayoutEdit;
+            var rememberAsLast = !IsTaskManagerLocation(layout.Target) && edit > lastRememberedLayoutEdit;
             if (rememberAsLast) lastRememberedLayoutEdit = edit;
             if (layout.Target != null)
             {
@@ -376,7 +384,7 @@ sealed partial class FylrWindow
             dialogServer?.Dispose();
             foreach (var item in windows) item.FlushPendingWindowLayout();
             FlushPreferences();
-            window.RememberTabs();
+            (window.standaloneTaskManager ? windows.LastOrDefault(item => !item.standaloneTaskManager) : window)?.RememberTabs();
             foreach (var item in windows.ToArray())
             {
                 item.sessionEnding = true;

@@ -35,6 +35,7 @@ sealed partial class FylrWindow
     string? fileKeyboardLocation;
     string fileNamePrefix = "";
     long fileNamePrefixAt;
+    (string Location, string File)? pendingKeyboardReveal;
     HashSet<string>? keyboardRangeBase;
     bool deferItemSelection;
     ModifierKeys itemSelectionModifiers;
@@ -274,12 +275,12 @@ sealed partial class FylrWindow
             RenderContent(true);
             return;
         }
-        pendingReveal = null;
         var first = visible[found.Min(item => item.index)].Path;
+        if (!drawnItems.TryGetValue(first, out var tile)) return;
+        pendingReveal = null;
         ReplaceFileSelection(new HashSet<string>(found.Select(item => item.Path), selection.Comparer));
         firstSelection = first;
         focusedFile = first;
-        if (!drawnItems.TryGetValue(first, out var tile)) return;
         Dispatcher.BeginInvoke(() =>
         {
             tile.BringIntoView();
@@ -292,6 +293,11 @@ sealed partial class FylrWindow
     {
         var folder = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(path));
         if (folder == null || !Directory.Exists(folder)) { Notify("That location is not available."); return; }
+        if (standaloneTaskManager && browserSession is { } session)
+        {
+            session.Open(new BrowserActivation(folder, null, false) { Select = path });
+            return;
+        }
         Navigate(folder);
         Reveal([path], folder);
     }
@@ -303,6 +309,7 @@ sealed partial class FylrWindow
         focusedFile = null;
         keyboardRangeBase = null;
         fileNamePrefix = "";
+        pendingKeyboardReveal = null;
     }
 
     void ClearFileSelection()
@@ -356,7 +363,7 @@ sealed partial class FylrWindow
     void SelectAllFiles()
     {
         keyboardRangeBase = null;
-        var paths = Location is Home or Settings or Network || WindowsLocationPath(Location) != null
+        var paths = Location is Home or ThisPc or Settings or Network || WindowsLocationPath(Location) != null
             ? drawnItems.Keys.AsEnumerable()
             : visible.Select(entry => entry.Path);
         ReplaceFileSelection(new(paths, selection.Comparer));
@@ -368,7 +375,7 @@ sealed partial class FylrWindow
     void InvertFileSelection()
     {
         keyboardRangeBase = null;
-        var paths = Location is Home or Settings or Network || WindowsLocationPath(Location) != null
+        var paths = Location is Home or ThisPc or Settings or Network || WindowsLocationPath(Location) != null
             ? drawnItems.Keys.AsEnumerable()
             : visible.Select(entry => entry.Path);
         ReplaceFileSelection(new(paths.Where(path => !selectionBeforeMenu.Contains(path)), selection.Comparer));
@@ -449,7 +456,11 @@ sealed partial class FylrWindow
             return true;
         }
         if (key is not (Key.Up or Key.Down or Key.Left or Key.Right or Key.Home or Key.End or Key.PageUp or Key.PageDown)) return false;
+        if (key is Key.Home or Key.End && MoveToListingEdge(key == Key.End, modifiers, current)) return true;
         var next = FindNextFile(current, key);
+        if (next == null && (key is Key.Down or Key.PageDown or Key.Right) && !prefs.Group && shown < visible.Count &&
+            current != null && selection.Comparer.Equals(current, drawnItems.Keys.LastOrDefault()))
+            return MoveToFileIndex(visible, shown, modifiers, current);
         if (next == null || !drawnItems.TryGetValue(next, out var tile)) return current != null;
         var extend = modifiers.HasFlag(ModifierKeys.Shift);
         var add = modifiers.HasFlag(ModifierKeys.Control);
@@ -463,6 +474,73 @@ sealed partial class FylrWindow
         Keyboard.Focus(tile);
         tile.BringIntoView();
         return true;
+    }
+
+    bool MoveToListingEdge(bool end, ModifierKeys modifiers, string? current)
+    {
+        if (visible.Count == 0) return false;
+        IReadOnlyList<FileEntry> order = visible;
+        if (Location == Tags || prefs.Group)
+        {
+            var groups = visible.GroupBy(entry => Location == Tags ? prefs.Tags.GetValueOrDefault(entry.Path, "") : entry.Kind);
+            if (Location != Tags) groups = groups.OrderByDescending(group => group.Key == "Folder").ThenBy(group => group.Key);
+            order = groups.Where(group => !collapsedGroups.Contains(Location + "\0" + group.Key)).SelectMany(group => group).ToArray();
+        }
+        return order.Count > 0 && MoveToFileIndex(order, end ? order.Count - 1 : 0, modifiers, current);
+    }
+
+    bool MoveToFileIndex(IReadOnlyList<FileEntry> ordered, int index, ModifierKeys modifiers, string? current)
+    {
+        var target = ordered[index].Path;
+        var extend = modifiers.HasFlag(ModifierKeys.Shift);
+        var add = modifiers.HasFlag(ModifierKeys.Control);
+        if (extend)
+        {
+            firstSelection ??= current ?? target;
+            int anchor = 0;
+            while (anchor < ordered.Count && !selection.Comparer.Equals(ordered[anchor].Path, firstSelection)) anchor++;
+            if (anchor == ordered.Count) anchor = index;
+            var range = new HashSet<string>(ordered.Skip(Math.Min(index, anchor)).Take(Math.Abs(index - anchor) + 1)
+                .Select(entry => entry.Path), selection.Comparer);
+            if (add)
+            {
+                keyboardRangeBase ??= new(selection, selection.Comparer);
+                range.UnionWith(keyboardRangeBase);
+            }
+            ReplaceFileSelection(range);
+        }
+        else
+        {
+            keyboardRangeBase = null;
+            if (!add)
+            {
+                firstSelection = target;
+                ReplaceFileSelection(new HashSet<string>([target], selection.Comparer));
+            }
+        }
+        focusedFile = target;
+        pendingKeyboardReveal = (Location, target);
+        var underlyingIndex = visible.FindIndex(entry => selection.Comparer.Equals(entry.Path, target));
+        if (underlyingIndex >= shown)
+        {
+            shown = (underlyingIndex / PageSize + 1) * PageSize;
+            RenderContent(keepCount: true);
+        }
+        else ApplyPendingKeyboardReveal();
+        return true;
+    }
+
+    void ApplyPendingKeyboardReveal()
+    {
+        if (pendingKeyboardReveal is not { } request || request.Location != Location ||
+            !drawnItems.TryGetValue(request.File, out var tile)) return;
+        pendingKeyboardReveal = null;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (focusedFile != request.File || !tile.IsVisible || Keyboard.FocusedElement is TextBoxBase) return;
+            tile.BringIntoView();
+            if (BrowserOwner.IsActive) Keyboard.Focus(tile);
+        }, DispatcherPriority.Loaded);
     }
 
     string? FindNextFile(string? current, Key key)

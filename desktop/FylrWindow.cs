@@ -58,7 +58,6 @@ sealed class Preferences
     public string SidebarTextColor { get; set; } = "";
     public string SidebarHoverColor { get; set; } = "";
     public string SidebarSelectedColor { get; set; } = "";
-    public bool SidebarGlow { get; set; }
     public string ButtonHoverColor { get; set; } = "";
     public string ButtonPressedColor { get; set; } = "";
     public bool ButtonGlow { get; set; }
@@ -85,6 +84,7 @@ sealed class Preferences
     public bool VividHighlights { get; set; } = true;
     public bool AnimatedHighlights { get; set; } = true;
     public string NavigationPanelMode { get; set; } = "Full";
+    public bool WindowsSidebarExpanded { get; set; }
     public string NetworkAdapterFilter { get; set; } = "All connections";
     public string MediaPlayerId { get; set; } = "windows-media-player";
     public List<MediaPlayerChoice> CustomMediaPlayers { get; set; } = new();
@@ -131,8 +131,8 @@ sealed class Preferences
     public bool? OpenNetworkConnectionsInFylr { get; set; }
     public string TaskManagerTab { get; set; } = "Processes";
     public string TaskManagerSpeed { get; set; } = "Normal";
-    public bool PreferArgusTaskManager { get; set; } = TaskManagerProvider.DefaultPreferArgus;
-    public string ArgusExecutable { get; set; } = "";
+    public string TaskManagerProcessView { get; set; } = "Apps";
+    public HashSet<string> TaskManagerEfficiencyRules { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public bool TaskManagerTopmost { get; set; }
     public bool TaskManagerVirtualAdapters { get; set; }
     public bool TaskManagerFullAccount { get; set; }
@@ -157,6 +157,15 @@ sealed class Preferences
     public bool Hidden { get; set; }
     public bool ShowFileNameExtensions { get; set; } = true;
     public bool ShowItemCheckBoxes { get; set; }
+    public List<string>? QuickAccessFolders { get; set; }
+    public List<string>? HiddenQuickAccessFolders { get; set; }
+    public string ExplorerLanding { get; set; } = "@this-pc";
+    public bool ThisPcDrivesExpanded { get; set; } = true;
+    public bool HomeQuickAccessExpanded { get; set; } = true;
+    public bool HomeFavouritesExpanded { get; set; } = true;
+    public bool HomeStorageExpanded { get; set; }
+    public bool HomeRecentActivityExpanded { get; set; }
+    public bool ShowHomeRecentFiles { get; set; } = true;
     public bool Directories { get; set; }
     // The old Preview setting was enabled automatically. The persistent pane is opt-in.
     [JsonPropertyName("ShowPreviewPane")]
@@ -191,6 +200,7 @@ sealed class BrowserTab(string location)
 sealed partial class FylrWindow : Window
 {
     const string Home = "@home", Favorites = "@favorites", Recent = "@recent", Tags = "@tags", Network = "@network", Settings = "@settings", Search = "@search";
+    const string ThisPc = "@this-pc";
     static readonly string[] Views = ["Extra large icons", "Large icons", "Medium icons", "Small icons", "List", "Details", "Tiles", "Content"];
     static readonly string[] Materials = ["Carbon Satin", "Midnight Glass", "Ocean Glass", "Copper Glass", "Graphite", "Solid", "Translucent", "Mica", "Mica light", "Mica dark", "Mica Alt", "Mica Alt light", "Mica Alt dark", "Acrylic", "Acrylic light", "Acrylic dark", "Frosted", "Blur", "Glass"];
     static readonly string[] Accents = ["#B594FB", "#75D7CE", "#F6B382", "#83ABFF", "#F196BB"];
@@ -205,7 +215,7 @@ sealed partial class FylrWindow : Window
     static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
     readonly Preferences prefs;
-    readonly List<BrowserTab> tabs = [new(Home)];
+    readonly List<BrowserTab> tabs = [new(ThisPc)];
     readonly List<DriveInfo> drives = [];
     readonly HashSet<string> selection = new(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string, Border> drawnItems = new(StringComparer.OrdinalIgnoreCase);
@@ -268,6 +278,7 @@ sealed partial class FylrWindow : Window
         if (resumeUpdate) args = args[1..];
         // The elevated helper that holds the WinDivert driver for per-app download limits.
         if (args.Length >= 3 && args[0] == "--download-limiter") return LimiterHost.Run(args);
+        if (args.Length != 0 && args[0] == "--end-task-processes") return TaskManagerData.EndApprovedProcesses(args);
         if (args.Length != 0 && args[0] == "--restore-hidden-open-dialog")
             return HiddenOpenDialog.RunRestoreGuard(args);
         if (args.Length != 0 && args[0] == "--open-associated")
@@ -277,15 +288,9 @@ sealed partial class FylrWindow : Window
             else if (IsWindowsLibrary(path)) args = ["--show", WindowsLocationPrefix + Path.GetFullPath(path)];
             else return 2;
         }
-        // Windows supplies its own Task Manager command line after --taskmgr. The companion takes no arguments.
-        if (args.Length != 0 && args[0] is "--taskmgr" or DesktopTaskManagerArgument)
-        {
-            if (args[0] == "--taskmgr" && TryOpenTaskManagerFromDesktop()) return 0;
-            var (preferArgus, executable) = TaskManagerProvider.ReadSelection(SettingsFile);
-            if (preferArgus && TaskManagerProvider.TryOpenArgus(executable)) return 0;
-            args = ["--show", AppletLocation(FylrTaskManager)];
-        }
-        else if (args is ["--fylr-taskmgr"]) args = ["--show", AppletLocation(FylrTaskManager)];
+        // Explicit and Windows-owned Task Manager launchers both open the built-in tool.
+        if (args.Length != 0 && args[0] is "--taskmgr" or "--taskmgr-desktop" or "--fylr-taskmgr")
+            args = ["--show", TaskManagerLocation];
         if (args is ["--shell-folder", var shellFolder])
         {
             var folder = ResolveShellFolder(shellFolder, out var nativeFolder);
@@ -325,7 +330,7 @@ sealed partial class FylrWindow : Window
         var savePicker = args.Length != 0 && args[0] == "--pick-save-path";
         var requestedLocation = archive != null ? Path.GetDirectoryName(archive) :
             output == null ? args.FirstOrDefault(arg => arg is not ("--show" or "--tray" or "--hidden" or "--startup")) : args.Skip(screenshot + 2).FirstOrDefault();
-        var location = requestedLocation == "--this-pc" || WindowsLocationPath(requestedLocation) != null ||
+        var location = requestedLocation is "--this-pc" or ThisPc or Home || WindowsLocationPath(requestedLocation) != null ||
             (output != null && requestedLocation == Settings) ? requestedLocation :
             Directory.Exists(requestedLocation) ? Path.GetFullPath(requestedLocation) : null;
         var withoutWindow = requestedLocation == null && !args.Contains("--show");
@@ -353,7 +358,8 @@ sealed partial class FylrWindow : Window
             if (viewOption >= 0)
             {
                 if (viewOption + 1 >= args.Length || !Views.Contains(args[viewOption + 1])) return 2;
-                window.prefs.Layouts[location is null or "--this-pc" ? Home : "folders"] = args[viewOption + 1];
+                var viewLocation = location switch { "--this-pc" => ThisPc, null => window.Location, _ => location };
+                window.prefs.Layouts[viewLocation is Home or ThisPc ? viewLocation : "folders"] = args[viewOption + 1];
             }
             if (args.Contains("--offscreen"))
             {
@@ -378,9 +384,10 @@ sealed partial class FylrWindow : Window
     void ApplyBrowserActivation(BrowserActivation activation)
     {
         var location = activation.Archive is { } archive && File.Exists(archive) ? WindowsLocationPrefix + archive :
-            activation.Location == "--this-pc" ? Home : activation.Location;
+            activation.Location == "--this-pc" ? ThisPc : activation.Location;
         if (location != null && IsFolderOrPage(location))
         {
+            standaloneTaskManager = IsTaskManagerLocation(location);
             tabs.Clear();
             tabs.Add(new BrowserTab(location));
             SwitchTab(0);
@@ -396,13 +403,20 @@ sealed partial class FylrWindow : Window
     {
         browserSession = session;
         visualTest = screenshot != null;
+        captureLiveExplorerHome = screenshot?.EndsWith(".png", StringComparison.OrdinalIgnoreCase) == true;
         prefs = visualTest ? new() : session?.Preferences ?? LoadPreferences();
+        tabs[0] = new BrowserTab(PreferredExplorerLanding);
         if (pickerOnly) RefreshAccentPalette();
         else InitializeThemeColors();
         if (!pickerOnly && restoreTabs && prefs.RestoreTabs && prefs.PreviousTabs.Count > 0)
         {
-            var restore = prefs.PreviousTabs.Where(IsFolderOrPage).Select(path => new BrowserTab(path)).ToList();
-            if (restore.Count > 0) { tabs.Clear(); tabs.AddRange(restore); currentTab = Math.Clamp(prefs.PreviousActiveTab, 0, tabs.Count - 1); }
+            var (locations, active) = BrowserTabsForRestore(prefs.PreviousTabs, prefs.PreviousActiveTab);
+            if (locations.Count > 0)
+            {
+                tabs.Clear();
+                tabs.AddRange(locations.Select(path => new BrowserTab(path)));
+                currentTab = active;
+            }
         }
         Title = "Fylr";
         Width = 1280;
@@ -455,6 +469,12 @@ sealed partial class FylrWindow : Window
             browserSession?.Closed(this);
         };
         PreviewKeyDown += HandleKeyboard;
+        PreviewMouseUp += (_, args) =>
+        {
+            if (args.ChangedButton is not (MouseButton.XButton1 or MouseButton.XButton2)) return;
+            ActiveSplitBrowser.History(args.ChangedButton == MouseButton.XButton2);
+            args.Handled = true;
+        };
         ConfigureDrop(scroll, () => Directory.Exists(Location) ? Location : null);
         search.TextChanged += (_, _) => { queryTimer.Stop(); queryTimer.Start(); };
         queryTimer.Tick += (_, _) => { queryTimer.Stop(); ChangeQuery(); };
@@ -499,6 +519,7 @@ sealed partial class FylrWindow : Window
             }
             settings.Icons = new(settings.Icons, StringComparer.OrdinalIgnoreCase);
             settings.Tags = new(settings.Tags, StringComparer.OrdinalIgnoreCase);
+            settings.TaskManagerEfficiencyRules = new(settings.TaskManagerEfficiencyRules ?? [], StringComparer.OrdinalIgnoreCase);
             return settings;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
@@ -515,12 +536,14 @@ sealed partial class FylrWindow : Window
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Notify(ex.Message); }
     }
 
-    static void WritePreferences(Preferences settings)
+    static void WritePreferences(Preferences settings) => WritePreferences(settings, SettingsFile);
+
+    internal static void WritePreferences(Preferences settings, string path)
     {
-        Directory.CreateDirectory(DataDirectory);
-        var pending = SettingsFile + ".tmp";
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var pending = path + ".tmp";
         File.WriteAllText(pending, JsonSerializer.Serialize(settings, JsonOptions));
-        File.Move(pending, SettingsFile, true);
+        File.Move(pending, path, true);
     }
 
     static Brush BrushOf(string color)
@@ -530,7 +553,7 @@ sealed partial class FylrWindow : Window
         return brush;
     }
 
-    static bool IsFolderOrPage(string path) => path is Home or Favorites or Recent or Tags or Network or Settings ||
+    static bool IsFolderOrPage(string path) => path is Home or ThisPc or Favorites or Recent or Tags or Network or Settings ||
         WindowsLocationPath(path) != null || Directory.Exists(path);
 
     // The scroll bars are hidden, so the wheel does the scrolling: Shift+wheel goes sideways, and a strip that only
@@ -639,6 +662,7 @@ sealed partial class FylrWindow : Window
         tools.RowDefinitions.Add(new RowDefinition { Height = new GridLength(50) });
         tools.RowDefinitions.Add(new RowDefinition { Height = new GridLength(48) });
         var navigation = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true };
+        navigation.Children.Add(BuildShowNavigationPanelButton());
         navigation.Children.Add(IconButton("\uE72B", "Back (Alt+Left)", () => History(false)));
         navigation.Children.Add(IconButton("\uE72A", "Forward (Alt+Right)", () => History(true)));
         navigation.Children.Add(IconButton("\uE74A", "Up one folder (Alt+Up)", GoUp));
@@ -694,14 +718,6 @@ sealed partial class FylrWindow : Window
         topRight.Children.Add(fileCommands);
         previewPaneButton = IconButton("\uE95F", "Show preview pane (Alt+P)", () => ActiveSplitBrowser.ToggleExplorerPane(details: false));
         topRight.Children.Add(previewPaneButton);
-        var navigationMode = IconButton("\uE700", "Navigation panel display", () => { });
-        SetDropdown(navigationMode, new[] { "Full", "Icons only", "Hidden" }.Select(mode => CheckedMenu(mode, prefs.NavigationPanelMode == mode, () =>
-        { prefs.NavigationPanelMode = mode; Save(); ApplyToBrowsers(window => { window.RenderSidebar(); window.ApplyNavigationPanelMode(); }); })));
-        navigationMode.ContextMenu!.Opened += (_, _) =>
-        {
-            foreach (var item in navigationMode.ContextMenu.Items.OfType<MenuItem>()) item.IsChecked = (string)item.Header == prefs.NavigationPanelMode;
-        };
-        topRight.Children.Add(navigationMode);
         topRight.Children.Add(IconButton("\uE713", "Settings", OpenSettings));
         topRight.Children.Add(BuildMainMenuButton());
         toolCommands = topRight;
@@ -721,7 +737,10 @@ sealed partial class FylrWindow : Window
 
         var navScroll = new ScrollViewer { Content = sidebar, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden };
         WheelScrollsSideways(navScroll, always: false);
-        var navSurface = FrameSurface(navScroll, "#19172A", "#22141025", 0, new Thickness(8, 16, 9, 10));
+        var navigationPanel = new DockPanel();
+        Put(navigationPanel, BuildNavigationPanelDisplayButton(), Dock.Top);
+        Put(navigationPanel, navScroll);
+        var navSurface = FrameSurface(navigationPanel, "#19172A", "#22141025", 0, new Thickness(8, 9, 9, 10));
         navSurface.SetResourceReference(Border.BackgroundProperty, "FylrSidebarSurface");
         navSurface.SetResourceReference(Border.BorderBrushProperty, "FylrSidebarEdge");
         toolSidebar = navSurface;
@@ -792,7 +811,6 @@ sealed partial class FylrWindow : Window
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         address.Template = (ControlTemplate)FindResource("AddressFieldTemplate");
         address.MinHeight = 39;
@@ -807,7 +825,10 @@ sealed partial class FylrWindow : Window
         address.HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden;
         address.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
         System.Windows.Automation.AutomationProperties.SetName(address, "Address");
-        System.Windows.Automation.AutomationProperties.SetHelpText(address, "Type a path and press Enter (Ctrl+L)");
+        AutomationProperties.SetHelpText(address, "Type a path, or use the Up and Down arrow keys to choose a recent path. Press Enter to open it.");
+        addressHost = new Grid { VerticalAlignment = VerticalAlignment.Center, Background = Brushes.Transparent, ClipToBounds = true };
+        addressHost.Children.Add(address);
+        addressHistory = new AddressHistory(this, address, addressHost, CommitEditorAddress);
         address.GotKeyboardFocus += (_, _) =>
         {
             folderCapacity.Visibility = Visibility.Collapsed;
@@ -817,6 +838,7 @@ sealed partial class FylrWindow : Window
                 address.Text = WindowsLocationPath(Location) ?? (Location.StartsWith('@') ? "" : Location);
                 address.SelectAll();
             }
+            addressHistory.Show();
         };
         address.LostKeyboardFocus += (_, _) =>
         {
@@ -826,13 +848,9 @@ sealed partial class FylrWindow : Window
         address.KeyDown += (_, e) =>
         {
             if (e.Key != Key.Enter) return;
-            OpenAddress(address.Text);
-            Keyboard.ClearFocus();
-            ResetAddress();
+            if (!addressHistory.TryCommitSelection()) CommitEditorAddress(address.Text);
             e.Handled = true;
         };
-        addressHost = new Grid { VerticalAlignment = VerticalAlignment.Center, Background = Brushes.Transparent, ClipToBounds = true };
-        addressHost.Children.Add(address);
         addressCrumbs.Margin = new Thickness(3, 0, 3, 0);
         addressBreadcrumbView = new ScrollViewer
         {
@@ -841,8 +859,7 @@ sealed partial class FylrWindow : Window
             Background = Brushes.Transparent
         };
         AutomationProperties.SetName(addressBreadcrumbView, "Clickable folder path");
-        AutomationProperties.SetHelpText(addressBreadcrumbView, "Click a path segment to navigate. Click empty space in the path bar to type a path.");
-        addressBreadcrumbView.ToolTip = "Click a folder segment to navigate. Click empty space in the path bar to type a path.";
+        AutomationProperties.SetHelpText(addressBreadcrumbView, "Click a path segment to navigate, its arrow to browse that location, or the empty address field to edit and view recent paths.");
         WheelScrollsSideways(addressBreadcrumbView);
         addressHost.Children.Add(addressBreadcrumbView);
         addressHost.PreviewMouseLeftButtonDown += (_, e) =>
@@ -854,7 +871,6 @@ sealed partial class FylrWindow : Window
         };
         At(bar, AddressLocationButton(), 0, 0);
         At(bar, addressHost, 0, 1);
-        At(bar, AddressHistoryButton(), 0, 2);
         bar.SizeChanged += (_, e) =>
         {
             if (e.WidthChanged)
@@ -873,16 +889,24 @@ sealed partial class FylrWindow : Window
             button.Margin = new Thickness(4, 0, 0, 0);
             button.Padding = new Thickness(0);
         }
-        At(bar, copyAddressButton, 0, 3);
-        At(bar, pasteAddressButton, 0, 4);
-        At(bar, folderCapacity, 0, 5);
+        At(bar, copyAddressButton, 0, 2);
+        At(bar, pasteAddressButton, 0, 3);
+        At(bar, folderCapacity, 0, 4);
         return bar;
+    }
+
+    void CommitEditorAddress(string path)
+    {
+        addressHistory?.Close();
+        OpenAddress(path);
+        Keyboard.ClearFocus();
+        ResetAddress();
     }
 
     void RefreshAddressCapacityLayout()
     {
         // Keep the location controls and path actions visible before showing storage details.
-        var capacityWidth = Math.Max(0, addressBarWidth - 354);
+        var capacityWidth = Math.Max(0, addressBarWidth - 322);
         folderCapacity.MaxWidth = Math.Min(360, capacityWidth);
         folderCapacityDetail.Visibility = capacityWidth >= 310 ? Visibility.Visible : Visibility.Collapsed;
         folderCapacity.Visibility = !address.IsKeyboardFocusWithin && folderCapacity.Children.Count > 0 && capacityWidth >= 220
@@ -914,6 +938,7 @@ sealed partial class FylrWindow : Window
 
     void ResetAddress()
     {
+        addressHistory?.Close();
         var hasPath = !Location.StartsWith('@');
         var shellPath = WindowsLocationPath(Location);
         address.IsReadOnly = true;
@@ -937,18 +962,22 @@ sealed partial class FylrWindow : Window
         chrome.Children.Clear();
         tabsBar.Children.Clear();
         UpdateWindowTaskbarLocation();
-        var mark = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 24, 0) };
+        var toolTitle = ToolWindowActive;
+        var mark = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, toolTitle ? 24 : 12, 0) };
         titleBarIcon = new Image { Source = Icon, Width = 34, Height = 34 };
         mark.Children.Add(titleBarIcon);
-        var toolTitle = ToolWindowActive;
         if (toolTitle && ControlPanelAppletAt(Location) is { } toolApplet)
         {
             titleBarIcon.Source = ControlPanelIcons.Create(toolApplet.Canonical);
             titleBarIcon.Width = titleBarIcon.Height = 28;
         }
-        var word = Text(toolTitle ? ToolWindowTitle : "Fylr", toolTitle ? 17 : 21, Ink, FontWeights.SemiBold);
-        word.Margin = new Thickness(8, 0, 0, 2);
-        mark.Children.Add(word);
+        if (toolTitle)
+        {
+            var word = Text(ToolWindowTitle, 17, Ink, FontWeights.SemiBold);
+            word.Margin = new Thickness(8, 0, 0, 2);
+            mark.Children.Add(word);
+        }
+        else System.Windows.Automation.AutomationProperties.SetName(titleBarIcon, "Fylr");
         AttachWindowDockingHandle(mark);
         Put(chrome, mark);
         var windowActions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
@@ -956,13 +985,8 @@ sealed partial class FylrWindow : Window
         var maximize = FrameButton(WindowState == WindowState.Maximized ? "\uE923" : "\uE922", "Maximize or restore",
             () => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized,
             "#42E6A0", "#C4FFE7");
-        StateChanged += (_, _) =>
-        {
-            if (maximize.Content is TextBlock mark) mark.Text = WindowState == WindowState.Maximized ? "\uE923" : "\uE922";
-        };
         windowActions.Children.Add(maximize);
         var close = FrameButton("\uE8BB", "Close Fylr", Close, "#FF6478", "#FFC0CA");
-        close.Style = (Style)FindResource("CloseButton");
         windowActions.Children.Add(close);
         Put(chrome, windowActions, Dock.Right);
         for (var i = 0; i < tabs.Count; i++)
@@ -991,6 +1015,7 @@ sealed partial class FylrWindow : Window
             tabSurface.Margin = new Thickness(0, 0, 5, 0);
             tabSurface.Background ??= Clear;
             ConfigureTabDrop(tabSurface, index);
+            ConfigureExplorerTabMenu(tabSurface, index);
             tabsBar.Children.Add(tabSurface);
         }
         var tabScroll = new ScrollViewer
@@ -1002,7 +1027,7 @@ sealed partial class FylrWindow : Window
         tabHost = Horizontal();
         tabHost.HorizontalAlignment = HorizontalAlignment.Left;
         tabHost.VerticalAlignment = VerticalAlignment.Center;
-        Put(tabHost, IconButton("\uE710", "New tab (Ctrl+T)", () => NewTab(Home), Violet), Dock.Right);
+        Put(tabHost, IconButton("\uE710", "New tab (Ctrl+T)", () => NewTab(PreferredExplorerLanding), Violet), Dock.Right);
         Put(tabHost, tabScroll);
         WindowChrome.SetIsHitTestVisibleInChrome(tabHost, true);
         // The last DockPanel child fills the bar; without the tab strip a spacer must do it or the window buttons slide left.
@@ -1042,25 +1067,28 @@ sealed partial class FylrWindow : Window
     void ResizeTabHost()
     {
         if (tabHost == null || chrome.ActualWidth <= 0) return;
-        tabHost.Width = Math.Min(tabs.Count * 153 + 35, Math.Max(48, chrome.ActualWidth - 250));
+        tabHost.Width = Math.Min(tabs.Count * 153 + 35, Math.Max(48, chrome.ActualWidth - 200));
     }
 
     Button FrameButton(string icon, string label, Action action, string accentHex, string highlightHex)
     {
         var button = IconButton(icon, label, action);
+        var closing = label.Contains("Close", StringComparison.OrdinalIgnoreCase);
+        button.Style = (Style)FindResource("FylrFrameButton");
+        if (closing) button.Padding = new Thickness(0);
+        NeonChrome.SetSigned(button, false);
         button.Width = 45;
         button.Height = 40;
         WindowChrome.SetIsHitTestVisibleInChrome(button, true);
         if (FollowsWindowsAppearance)
         {
-            button.Background = Clear;
             button.BorderThickness = new Thickness(0);
             if (button.Content is TextBlock windowsMark)
             {
                 windowsMark.Foreground = Ink;
                 windowsMark.Effect = null;
             }
-            if (label.Contains("Close", StringComparison.OrdinalIgnoreCase) && !SystemParameters.HighContrast)
+            if (closing && !SystemParameters.HighContrast)
             {
                 button.Resources["FylrThemeButtonHover"] = BrushOf("#C42B39");
                 button.Resources["FylrThemeButtonPressed"] = BrushOf("#A32431");
@@ -1098,16 +1126,10 @@ sealed partial class FylrWindow : Window
         button.Resources["FylrThemeButtonPressed"] = Fill(Blend(dark, accent, .43, 255));
         button.Resources["FylrThemeButtonTextHighlight"] = bright;
         button.Resources["FylrThemeWindowFocus"] = bright;
-        button.Background = Fill(Color.FromArgb(22, accent.R, accent.G, accent.B));
-        button.BorderBrush = Fill(Color.FromArgb(76, accent.R, accent.G, accent.B));
-        button.BorderThickness = new Thickness(1);
         button.Foreground = glyph;
         if (button.Content is TextBlock mark) mark.Effect = glow;
         if (ModernDesign.Active)
         {
-            var closing = label.Contains("Close", StringComparison.OrdinalIgnoreCase);
-            button.Background = new SolidColorBrush(ModernDesign.Surface);
-            button.BorderBrush = Brushes.Transparent;
             button.Resources["FylrButtonGlyph"] = closing ? new SolidColorBrush(Color.FromRgb(235, 91, 105)) : ModernDesign.IconBrush;
             button.Resources["FylrButtonLightTone"] = closing ? Color.FromRgb(235, 91, 105) : ModernDesign.Accent;
             if (ModernDesign.Current != WholeAppPresets.Chromatic)
@@ -1131,104 +1153,112 @@ sealed partial class FylrWindow : Window
         sidebar.Children.Clear();
         sidebarSelection.Clear();
         activeSidebarLink = null;
+        windowsSidebarDisclosure = null;
         ApplyNavigationPanelMode();
+        if (prefs.NavigationPanelMode == "Hidden")
+        {
+            AppendExplorerFolderTree();
+            return;
+        }
         SideLabel("LIBRARY");
         SideLink(Home, "Home", "\uE80F");
         SideLink(Favorites, "Favourites", "\uE734");
         SideLink(Recent, "Recent", "\uE823");
         SideLink(Tags, "Tags", "\uE8EC");
-        SideLink(Network, "Network", "\uE968");
-        SideLabel("WINDOWS", 22);
-        foreach (var (path, label, glyph) in WindowsLocations)
-            SideLink(WindowsLocationPrefix + path, label, glyph);
-        SideLink(AppletLocation(FylrTaskManager), "Task Manager", "");
-        SideLabel("THIS PC", 22);
-        for (var i = 0; i < drives.Count; i++)
-        {
-            var drive = drives[i];
-            var color = DriveAccent(i);
-            SideLink(drive.Name, DriveTitle(drive) + "  (" + drive.Name[..2] + ")", "\uEDA2", color);
-        }
+        AppendQuickAccessSidebar();
+        SideLabel("STORAGE", 22);
+        SideLink(ThisPc, "This PC", "\uEDA2");
+        foreach (var drive in drives)
+            SideLink(drive.Name, DriveTitle(drive) + "  (" + drive.Name[..2] + ")", "\uEDA2");
         AppendExplorerFolderTree();
         SideLabel("WORKSPACES", 23);
         foreach (var (name, _) in prefs.Workspaces)
             SideLink("@work:" + name, name, "\uE838");
-        var saveWorkspace = ButtonFor(Inline("\uE710", "Save workspace", BrushOf(InterfaceLightingPresets.Find(prefs.SidebarPreset).Accent)), SaveWorkspace);
-        ApplySidebarButtonAppearance(saveWorkspace);
-        saveWorkspace.HorizontalContentAlignment = HorizontalAlignment.Left;
-        saveWorkspace.Padding = Box(10, 7);
-        if (prefs.NavigationPanelMode != "Icons only") sidebar.Children.Add(saveWorkspace);
+        if (prefs.NavigationPanelMode != "Icons only")
+        {
+            var workspaceLabel = SidebarLabel("Save workspace");
+            var workspaceContent = Horizontal();
+            var workspaceGlyph = SidebarGlyph("\uE710");
+            workspaceGlyph.Margin = new Thickness(0, 0, 9, 0);
+            Put(workspaceContent, workspaceGlyph);
+            Put(workspaceContent, workspaceLabel);
+            var saveWorkspace = SidebarButton(workspaceContent, SaveWorkspace, "Save workspace");
+            saveWorkspace.HorizontalContentAlignment = HorizontalAlignment.Left;
+            saveWorkspace.Padding = Box(10, 7);
+            sidebar.Children.Add(saveWorkspace);
+        }
         SideLabel("PREFERENCES", 22);
         SideLink(Settings, "Settings", "\uE713");
+        AppendWindowsSidebar();
     }
 
     void SideLabel(string title, double top = 0)
     {
         if (prefs.NavigationPanelMode == "Icons only") return;
-        var label = Text(title, 10.5, Muted, FontWeights.SemiBold);
+        var label = Text(title, 10.5, Muted, FontWeights.Medium);
         label.SetResourceReference(TextBlock.ForegroundProperty, "FylrSideHeading");
+        label.Effect = null;
         label.Margin = new Thickness(11, top, 0, 8);
         sidebar.Children.Add(label);
     }
 
-    void SideLink(string destination, string label, string icon, Brush? color = null)
+    void SideLink(string destination, string label, string icon, bool quickAccess = false)
     {
         var content = Horizontal();
-        var (textColor, _) = SidebarStyle(destination, icon);
-        var text = Text(label, 12.5);
+        var text = SidebarLabel(label);
         if (WindowsLocationPath(destination) != null) text.TextWrapping = TextWrapping.Wrap;
-        var button = ButtonFor(content, () =>
+        var button = SidebarButton(content, () =>
         {
             if (destination.StartsWith("@work:", StringComparison.Ordinal)) OpenWorkspace(destination[6..]);
+            else if (quickAccess && !Directory.Exists(destination)) Notify("This pinned folder is unavailable.");
+            else if (quickAccess) ActiveSplitBrowser.Navigate(destination);
             else if (destination == AppletLocation(FylrTaskManager)) OpenTaskManager();
             else Navigate(destination);
         }, label);
         button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         button.Padding = Box(7, 4);
-        button.MinHeight = 36;
-        button.Margin = new Thickness(0, 0, 0, 3);
+        button.MinHeight = 32;
+        button.Margin = new Thickness(0, 0, 0, 2);
+        var mark = !FollowsWindowsAppearance && prefs.Icons.ContainsKey(destination)
+            ? IconVisual(destination, icon, 18, (Brush)FindResource("FylrNavigationGlyph"))
+            : SidebarSymbol(icon, destination);
+        mark.Effect = null;
+        TextBlock? driveBadge = null;
+        if (prefs.NavigationPanelMode == "Icons only")
+        {
+            var column = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+            column.Children.Add(mark);
+            if (Path.IsPathFullyQualified(destination) && Path.GetPathRoot(destination) is { Length: 3 } driveRoot &&
+                string.Equals(driveRoot, destination, StringComparison.OrdinalIgnoreCase))
+            {
+                driveBadge = SidebarLabel(driveRoot[..2], 10.5);
+                column.Children.Add(driveBadge);
+            }
+            Put(content, column);
+        }
+        else
+        {
+            mark.Margin = new Thickness(3, 0, 9, 0);
+            Put(content, mark);
+            Put(content, text);
+        }
         void SetActive(bool active)
         {
-            content.Children.Clear();
-            ApplySidebarButtonAppearance(button, active);
-            var iconTone = new SolidColorBrush(SidebarTone(textColor, active));
-            iconTone.Freeze();
-            var mark = !FollowsWindowsAppearance && prefs.Icons.ContainsKey(destination)
-                ? IconVisual(destination, icon, 20, color ?? iconTone)
-                : SidebarSymbol(icon, destination, textColor, active);
-            mark.Margin = new Thickness(2, 0, 9, 0);
-            Put(content, mark);
-            var labelBase = ThemeColors.NormalizeHex(prefs.SidebarTextColor) is { } customSidebarText
-                ? ThemeColors.Parse(customSidebarText) : SidebarTone(textColor, active);
-            var labelTone = new SolidColorBrush(Blend(labelBase, Colors.White, active ? .65 : .40, 255));
-            labelTone.Freeze();
-            text.Foreground = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : FollowsWindowsAppearance ? Ink : labelTone;
-            text.SetResourceReference(EffectProperty, "FylrSidebarLetterLight");
-            text.FontWeight = active ? FontWeights.SemiBold : FontWeights.Medium;
-            if (prefs.NavigationPanelMode == "Icons only")
-            {
-                mark.Margin = new Thickness(0);
-                var column = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
-                content.Children.Clear(); column.Children.Add(mark);
-                if (destination.Length >= 2 && destination[1] == ':')
-                    column.Children.Add(Text(destination[..2], 11, Ink, FontWeights.Bold));
-                Put(content, column);
-            }
-            else Put(content, text);
+            text.SetResourceReference(TextBlock.ForegroundProperty, active ? "FylrSidebarTextHighlight" : "FylrSidebarLabel");
+            text.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+            driveBadge?.SetResourceReference(TextBlock.ForegroundProperty, active ? "FylrSidebarTextHighlight" : "FylrSidebarLabel");
+            if (mark is TextBlock glyph)
+                glyph.SetResourceReference(TextBlock.ForegroundProperty, active ? "FylrSidebarTextHighlight" : "FylrNavigationGlyph");
             NeonChrome.SetSelected(button, active);
-            VividMotion.DecorateIcon(button, mark);
         }
-        sidebarSelection[destination] = SetActive;
+        sidebarSelection[destination] = sidebarSelection.TryGetValue(destination, out var previous)
+            ? active => { previous(active); SetActive(active); } : SetActive;
         var selected = StringComparer.OrdinalIgnoreCase.Equals(destination, Location);
         if (selected) activeSidebarLink = destination;
         SetActive(selected);
         if (!destination.StartsWith('@')) button.ContextMenu = ItemMenu(destination);
-        if (destination == AppletLocation(FylrTaskManager))
-        {
-            button.ContextMenu = AcrylicMenu();
-            button.ContextMenu.Items.Add(MenuAction("Open Fylr Task Manager", () => OpenFylrTaskManager()));
-        }
-        if (destination.Length >= 2 && destination[1] == ':') ConfigureDrop(button, () => Directory.Exists(destination) ? destination : null);
+        if (quickAccess || destination == ThisPc || Path.IsPathFullyQualified(destination)) AddMiddleClickFolderGesture(button, destination);
+        if (quickAccess || destination.Length >= 2 && destination[1] == ':') ConfigureDrop(button, () => Directory.Exists(destination) ? destination : null);
         else if (destination.Equals(WindowsLocationPrefix + "shell:RecycleBinFolder", StringComparison.OrdinalIgnoreCase)) ConfigureRecycleDrop(button);
         if (destination.StartsWith("@work:", StringComparison.Ordinal))
         {
@@ -1240,19 +1270,24 @@ sealed partial class FylrWindow : Window
 
     string LabelFor(string location) => WindowsLocationLabel(location) ?? (location switch
     {
-        Home => "Home", Favorites => "Favourites", Recent => "Recent", Tags => "Tags", Network => "Network",
+        Home => "Home", ThisPc => "This PC", Favorites => "Favourites", Recent => "Recent", Tags => "Tags", Network => "Network",
         Settings => "Settings", Search => "Search", _ => drives.Find(d => d.Name.Equals(location, StringComparison.OrdinalIgnoreCase)) is DriveInfo drive
             ? $"{DriveTitle(drive)} ({drive.Name[..2]})" : Path.GetFileName(location.TrimEnd(Path.DirectorySeparatorChar)) is { Length: > 0 } name ? name : location
     });
 
     static string IconFor(string location) => WindowsLocationGlyph(location) ?? (location switch
     {
-        Home => "\uE80F", Favorites => "\uE734", Recent => "\uE823", Tags => "\uE8EC", Network => "\uE968", Settings => "\uE713", Search => "\uE721",
+        Home => "\uE80F", ThisPc => "\uEDA2", Favorites => "\uE734", Recent => "\uE823", Tags => "\uE8EC", Network => "\uE968", Settings => "\uE713", Search => "\uE721",
         _ => Path.GetPathRoot(location)?.Equals(location, StringComparison.OrdinalIgnoreCase) == true ? "\uEDA2" : "\uE838"
     });
 
     void Navigate(string destination, bool preserveSearch = false)
     {
+        if (standaloneTaskManager && !IsTaskManagerLocation(destination))
+        {
+            OpenBrowserWindow(destination);
+            return;
+        }
         // Tools never replace the folder you are browsing: they open in their own window.
         if (!ToolWindowActive && IsToolLocation(destination) && splitOwner == null && Location != destination)
         {
@@ -1324,13 +1359,7 @@ sealed partial class FylrWindow : Window
         SwitchTab(tabs.Count - 1);
     }
 
-    void OpenThisPc()
-    {
-        if (Location == Home) return;
-        var homeTab = tabs.FindIndex(tab => tab.Location == Home);
-        if (homeTab < 0) NewTab(Home);
-        else SwitchTab(homeTab);
-    }
+    void OpenThisPc() => Navigate(ThisPc);
 
     void SwitchTab(int index)
     {
@@ -1353,8 +1382,14 @@ sealed partial class FylrWindow : Window
             else Navigate(Home);
             return;
         }
+        var selected = index == currentTab;
         tabs.RemoveAt(index);
-        SwitchTab(index <= currentTab ? Math.Max(0, currentTab - 1) : currentTab);
+        if (selected) SwitchTab(Math.Min(index, tabs.Count - 1));
+        else
+        {
+            if (index < currentTab) currentTab--;
+            RenderTabs();
+        }
     }
 
     void GoUp()
@@ -1362,7 +1397,7 @@ sealed partial class FylrWindow : Window
         if (OpenedArchive(Location) is { } archive) { Navigate(Path.GetDirectoryName(archive) ?? Home); return; }
         if (shownWindowsLocation != null && NavigateWindowsLocation(windowsLocationParent)) return;
         if (Location.StartsWith('@')) return;
-        Navigate(Directory.GetParent(Location)?.FullName ?? Home);
+        Navigate(Directory.GetParent(Location)?.FullName ?? ThisPc);
     }
 
     void OpenAddress(string value)

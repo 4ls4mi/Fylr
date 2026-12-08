@@ -140,8 +140,9 @@ Fresh installs are configured to start Fylr in the background after Setup and at
 
 ### Home, tabs and workspaces
 
-- **Home:** drive cards show capacity, used space and free space. User directories, favourites and recent activity keep common locations close.
-- **Tabs:** keep separate locations open, switch between tabs, and choose what happens when the last tab closes.
+- **This PC:** the default start page shows only devices and drives, with a collapsible group and compact capacity tiles. Drive bars use blue below 85% usage, amber from 85% and red from 95%. Choose Home instead in Settings under Tabs. Explicit folder launches and session restore take precedence.
+- **Home:** Quick access combines known Windows folders, folders from Windows Quick access, and Fylr pins. Favourites and active Fylr LAN shares are available under Favourites & shared. Recent activity, user directories and the original storage cards have their own sections.
+- **Tabs:** middle-click a folder or breadcrumb to open it in the background. Right-click a tab to duplicate it, or middle-click a tab to close it.
 - **Multiple windows:** open another browser window with `Ctrl+N`. Drag a Fylr title onto another window’s tab strip and release when **Drop to join windows** appears to join them.
 - **Workspaces:** save a named collection of tabs and return to it later.
 - **Remembered layout:** window placement, maximized state, sidebar width, and preview visibility/width can be restored. Saved folder and archive layouts keep frequently used locations familiar.
@@ -248,7 +249,7 @@ In **Settings → Navigation → Global search**, choose files and/or folders, e
 
 The **Windows replacement** switch in **Settings → Integrations** controls supported Windows folder launch points, This PC, the Control Panel and File Explorer Start shortcuts, **Ctrl+Alt+E**, Recycle Bin, Network Connections, file dialogs, and Task Manager together. Windows can request administrator approval for Task Manager.
 
-The left navigation panel offers **Full**, **Icons only** and **Hidden** modes; drive-letter badges distinguish partitions in Icons only mode.
+The menu at the top of the sidebar switches between **Full**, **Icons only**, and **Hidden**. When the sidebar is hidden, use **Show navigation panel** next to Back to restore it. The **Windows** group at the bottom expands to reveal Windows tools and network sharing.
 
 The desktop **Recycle Bin** can keep its native Windows icon and shell context menu—including **Empty Recycle Bin**—while its Open action launches Fylr’s Recycle Bin interface. The sidebar also provides Printers, Windows Network and Windows Libraries. ZIP and Windows library associations can be managed through the available Windows defaults settings.
 
@@ -258,9 +259,11 @@ Windows items that Fylr opens keep their native icon with a small Fylr badge in 
 
 ### Task Manager
 
-**Settings → Integrations → Task Manager app** chooses which app opens from Fylr and from Windows Task Manager launch points while Windows replacement is enabled. Fylr uses Argus when available and opens its built-in Task Manager if Argus is unavailable. Install Argus separately from its release page or use **Choose Argus executable** to select the portable application. [Argus releases](https://github.com/Ray-lea/Argus/releases/latest)
+Open **Task Manager** from the Fylr sidebar, or use **Ctrl+Shift+Esc** while Windows replacement is enabled. Task Manager opens in its own window and regular Fylr launches restore your file tabs.
 
-For Fylr’s CPU and memory caps, download limiter, and other App limits, right-click **Task Manager** in the Fylr sidebar and select **Open Fylr Task Manager**. The same action is available in Settings. You can also run `Fylr.exe --fylr-taskmgr`.
+The built-in manager offers **Apps**, **Process tree**, and **List** views, multiple process selection, priority and efficiency controls, and a **Find window** tool. **Resource history** records resource use while Task Manager is open and lets you select a time to inspect the busiest apps. **Connections** lists local TCP and UDP endpoints. Drop a file or folder into Task Manager to check **File locks**. **Startup apps** includes scheduled tasks triggered at boot or sign-in. The process views and tools follow the workflows in [Argus](https://github.com/Ray-lea/Argus).
+
+Use **App limits** for Fylr’s CPU and memory caps, download limiter, and per-app network controls. You can also open Task Manager directly with `Fylr.exe --fylr-taskmgr`.
 
 ### Programs and Features
 
@@ -348,6 +351,7 @@ Fylr verifies the signed release manifest and the installer’s SHA-256 before l
 | Ctrl+Tab / Ctrl+Shift+Tab / Ctrl+1 to 9 | Next tab, previous tab, or go to a numbered tab |
 | Ctrl+N | New browser window |
 | Alt+Left / Alt+Right / Alt+Up | Back / forward / parent folder |
+| Mouse Back / Forward buttons | Previous / next folder |
 | Backspace | Back |
 | Ctrl+A | Select all files in the active file listing |
 | Ctrl+C / Ctrl+X / Ctrl+V | Copy / cut / paste (Ctrl+Insert and Shift+Insert also work) |
@@ -360,9 +364,10 @@ Fylr verifies the signed release manifest and the installer’s SHA-256 before l
 | Ctrl+Num + | Fit all Details columns to their contents |
 | Ctrl+Shift+E | Reveal the current folder in the navigation tree |
 | Ctrl+mouse wheel | Step through the view sizes |
-| F5 | Refresh |
+| F5 / Ctrl+R | Refresh |
 | F6 / Shift+F6 | Cycle forward or backward through the browser regions |
-| F11 | Maximize or restore the window |
+| F11 | Enter or exit full screen |
+| Home / End | Move to the first or last item, including across loaded pages |
 | Alt+P / Alt+Shift+P | Toggle the preview or details pane |
 | Shift+F10 / Menu key | Open the context menu for the focused item |
 | Space | Quick View for one selected item |

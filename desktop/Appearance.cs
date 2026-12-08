@@ -27,6 +27,7 @@ sealed partial class FylrWindow
     {
         var options = new StackPanel();
         options.Children.Add(Toggle("Reopen my tabs at startup", prefs.RestoreTabs, value => prefs.RestoreTabs = value));
+        options.Children.Add(ExplorerHomeOptions());
         options.Children.Add(Toggle("Bold the active tab title", prefs.BoldActiveTab, value => { prefs.BoldActiveTab = value; RenderTabs(); }));
         var lastTab = Capsule("\uE8CB", "When closing the last tab · " + prefs.LastTab, () => { });
         lastTab.HorizontalAlignment = HorizontalAlignment.Left;

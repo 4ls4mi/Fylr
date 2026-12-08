@@ -510,8 +510,11 @@ sealed partial class FylrWindow
 
     void RememberTabs()
     {
-        prefs.PreviousTabs = tabs.Select(tab => tab.Location == Search ? tab.SearchFrom : tab.Location).ToList();
-        prefs.PreviousActiveTab = currentTab;
+        if (standaloneTaskManager) return;
+        var (locations, active) = BrowserTabsForRestore(tabs.Select(tab => tab.Location == Search ? tab.SearchFrom : tab.Location).ToArray(), currentTab);
+        if (locations.Count == 0) return;
+        prefs.PreviousTabs = locations;
+        prefs.PreviousActiveTab = active;
         Save();
     }
 
@@ -560,6 +563,7 @@ sealed partial class FylrWindow
             shares.Add(share);
             CopyText(share.Url);
             if (Location == Network) RenderContent();
+            RefreshExplorerHomeViews();
             Prompt("Share over LAN", "Send this link to a device on the same local network. It expires in 15 minutes.", share.Url, "Done");
         }
         catch (Exception error) when (error is IOException or SocketException or UnauthorizedAccessException or InvalidOperationException)

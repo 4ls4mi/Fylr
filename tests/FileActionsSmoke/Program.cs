@@ -78,6 +78,39 @@ static class Program
         {
             window.Show();
             Pump(300);
+            string Location() => (string)Browser.GetProperty("Location", F)!.GetValue(window)!;
+            object Settings() => Browser.GetField("prefs", F)!.GetValue(window)!;
+            var listing = (System.Windows.Controls.ScrollViewer)Browser.GetField("scroll", F)!.GetValue(window)!;
+            var drawn = (Dictionary<string, System.Windows.Controls.Border>)Browser.GetField("drawnItems", F)!.GetValue(window)!;
+            System.Windows.Controls.Button? Disclosure(string id) => ((System.Windows.Controls.Panel)listing.Content).Children
+                .OfType<System.Windows.Controls.Button>().FirstOrDefault(control => System.Windows.Automation.AutomationProperties.GetAutomationId(control) == id);
+            Check(Location() == "@this-pc" && Disclosure("ThisPcDrives") != null && Disclosure("HomeQuickAccess") == null,
+                "This PC opens by default as the separate drives page");
+            Check(drawn.Count > 0 && drawn.Keys.All(path => path == Path.GetPathRoot(path)), "This PC lists drive roots only");
+            var capacityColor = Browser.GetMethod("DriveCapacityColor", BindingFlags.NonPublic | BindingFlags.Static)!;
+            System.Windows.Media.Color CapacityColor(double usage) => (System.Windows.Media.Color)capacityColor.Invoke(null, [usage])!;
+            Check(CapacityColor(.5) == CapacityColor(.84) && CapacityColor(.84) != CapacityColor(.85) &&
+                CapacityColor(.85) == CapacityColor(.94) && CapacityColor(.94) != CapacityColor(.95),
+                "drive capacity colors change at 85 and 95 percent regardless of drive identity");
+            Disclosure("ThisPcDrives")!.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Check(drawn.Count == 0 && !(bool)Settings().GetType().GetProperty("ThisPcDrivesExpanded")!.GetValue(Settings())!,
+                "collapsing This PC hides drives and persists the disclosure state");
+            Call(window, "Navigate", "@home");
+            Check(Disclosure("HomeQuickAccess") != null && Disclosure("HomeFavouritesAndShared") != null && Disclosure("ThisPcDrives") == null,
+                "Home has Quick access and Favourites & shared sections");
+            Check(Settings().GetType().GetProperty("QuickAccessFolders")!.GetValue(Settings()) == null,
+                "reading default Quick access folders leaves user preferences untouched");
+            Call(window, "ToggleQuickAccessFolder", source);
+            Check((bool)Call(window, "IsQuickAccessFolder", source)!, "a pinned directory appears in Quick access");
+            Call(window, "ToggleQuickAccessFolder", source);
+            Check(!(bool)Call(window, "IsQuickAccessFolder", source)!, "unpinning removes a directory from Quick access");
+            Call(window, "OpenFolderInBackgroundTab", destination);
+            Check(Location() == "@home", "opening a folder in a background tab preserves the active location");
+            Call(window, "DuplicateTab", 1);
+            Check(Location() == destination, "duplicating a background tab opens the same folder in its own tab");
+            Call(window, "Navigate", "@this-pc");
+            Check(drawn.Count == 0, "returning to This PC retains the collapsed drive group");
+            Disclosure("ThisPcDrives")!.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
             Call(window, "Navigate", destination);
             Pump(500);
             HashSet<string> Selected() => new((HashSet<string>)Browser.GetField("selection", F)!.GetValue(window)!, StringComparer.OrdinalIgnoreCase);
@@ -110,7 +143,6 @@ static class Program
             File.WriteAllText(Path.Combine(sortFolder, "File10.txt"), "ten");
             File.WriteAllText(Path.Combine(sortFolder, "File2.txt"), "two");
             Call(window, "Navigate", sortFolder);
-            var drawn = (Dictionary<string, System.Windows.Controls.Border>)Browser.GetField("drawnItems", F)!.GetValue(window)!;
             Check(drawn.Keys.Select(Path.GetFileName).SequenceEqual(["File2.txt", "File10.txt"]), "the name column sorts numeric runs in order");
             Action refresh = () => Call(window, "RenderContent", true, true);
             Call(window, "SetSort", "Name", true, refresh);

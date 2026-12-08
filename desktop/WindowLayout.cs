@@ -68,7 +68,7 @@ sealed partial class FylrWindow
     static string? WindowLayoutTarget(BrowserActivation activation)
     {
         var target = activation.Archive is { } archive ? WindowsLocationPrefix + archive :
-            activation.Location == "--this-pc" ? Home : activation.Location;
+            activation.Location == "--this-pc" ? ThisPc : activation.Location;
         if (target is not { Length: > 0 and <= 2048 }) return null;
         return Path.IsPathFullyQualified(target) ? Path.TrimEndingDirectorySeparator(target) : target;
     }
@@ -129,7 +129,7 @@ sealed partial class FylrWindow
 
     void QueueWindowLayoutCapture()
     {
-        if (browserSession == null || !windowLayoutTracking || windowMovingOrResizing || !IsVisible ||
+        if (browserSession == null || !windowLayoutTracking || windowMovingOrResizing || !IsVisible || explorerFullScreen != null ||
             WindowState == WindowState.Minimized) return;
         pendingLayoutEdit = browserSession.NextWindowLayoutEdit();
         if (pendingLayoutCapture?.Status == DispatcherOperationStatus.Pending) return;
@@ -143,7 +143,7 @@ sealed partial class FylrWindow
 
     void RecordWindowLayout(bool initial = false)
     {
-        if (browserSession == null || !windowLayoutTracking || windowMovingOrResizing || joinedIntoAnotherWindow ||
+        if (browserSession == null || !windowLayoutTracking || windowMovingOrResizing || joinedIntoAnotherWindow || explorerFullScreen != null ||
             ReadWindowLayout() is not { } layout || layout == observedWindowLayout) return;
         if (!initial && observedWindowLayout is { } old && (old.Width != layout.Width || old.Height != layout.Height))
             PlayFeedback(FeedbackCue.Resize);
@@ -156,6 +156,7 @@ sealed partial class FylrWindow
     WindowLayoutSnapshot? ReadWindowLayout(bool allowMinimized = false)
     {
         if (!IsVisible || (!allowMinimized && WindowState == WindowState.Minimized)) return null;
+        if (explorerFullScreen is { } fullscreen) return fullscreen.Layout;
         var handle = new WindowInteropHelper(this).Handle;
         var placement = new NativeWindowPlacement { Length = Marshal.SizeOf<NativeWindowPlacement>() };
         if (handle == IntPtr.Zero || !GetWindowPlacement(handle, ref placement) ||
