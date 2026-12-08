@@ -996,6 +996,7 @@ sealed partial class FylrWindow : Window
         tabsBar.Children.Clear();
         UpdateWindowTaskbarLocation();
         var windowActions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
+        if (!ToolWindowActive) windowActions.Children.Add(DonateCaptionButton());
         windowActions.Children.Add(FrameButton("\uE921", "Minimize", () => WindowState = WindowState.Minimized, "#FFC34F", "#FFE6A4"));
         var maximize = FrameButton(WindowState == WindowState.Maximized ? "\uE923" : "\uE922", "Maximize or restore",
             () => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized,
@@ -1113,7 +1114,8 @@ sealed partial class FylrWindow : Window
     void ResizeTabHost()
     {
         if (tabHost == null || chrome.ActualWidth <= 0) return;
-        tabHost.Width = Math.Min(tabs.Count * 153 + 35, Math.Max(48, chrome.ActualWidth - 200));
+        var reserved = ToolWindowActive ? 200 : 200 + DonateCaptionWidth;
+        tabHost.Width = Math.Min(tabs.Count * 153 + 35, Math.Max(48, chrome.ActualWidth - reserved));
     }
 
     Button FrameButton(string icon, string label, Action action, string accentHex, string highlightHex)

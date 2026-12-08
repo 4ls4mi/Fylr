@@ -22,6 +22,7 @@ namespace Fylr;
 sealed partial class FylrWindow
 {
     const string DonateUrl = "https://www.patreon.com/c/Alsamii";
+    const double DonateCaptionWidth = 34;
     static readonly string InstallBin = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Fylr", "bin");
     static readonly string UpdateCache = Path.Combine(DataDirectory, "updates");
 
@@ -62,12 +63,28 @@ sealed partial class FylrWindow
         menu.Items.Add(MenuAction("New window", () => OpenBrowserWindow(Home), null, "\uE8A7"));
         menu.Items.Add(MenuAction("Settings", OpenSettings, null, "\uE713"));
         menu.Items.Add(MenuAction("Updates", OpenUpdateWindow, null, "\uE895"));
-        menu.Items.Add(MenuAction("Donate", OpenDonationPage, null, "\uEB51"));
         menu.Items.Add(MenuAction("Send to system tray", MoveToTray, null, "\uE73F"));
         var exit = MenuAction("Exit Fylr", ExitFylr, null, "\uE8BB");
         menu.Items.Add(exit);
         menu.Opened += (_, _) => exit.Visibility = browserSession?.KeepsRunningForFileDialogs == true ?
             Visibility.Visible : Visibility.Collapsed;
+        return button;
+    }
+
+    Button DonateCaptionButton()
+    {
+        var artwork = Glyph("\uEB51", 14, SystemParameters.HighContrast ? SystemColors.WindowTextBrush : Muted);
+        var button = ButtonFor(artwork, OpenDonationPage, "Donate on Patreon");
+        button.Style = (Style)FindResource("FylrFrameButton");
+        button.Width = DonateCaptionWidth;
+        button.Height = 40;
+        button.Padding = new Thickness(0);
+        NeonChrome.SetSigned(button, false);
+        System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(button, true);
+        AutomationProperties.SetName(button, "Donate");
+        AutomationProperties.SetAutomationId(button, "FylrDonateCaption");
+        if (!FollowsWindowsAppearance && !SystemParameters.HighContrast)
+            ActionHighlight.Apply(button, BrushOf("#D998AD"));
         return button;
     }
 

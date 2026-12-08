@@ -437,4 +437,4 @@ The official workflow builds the installer, runs its required checks, and publis
 
 Found a problem? [Open an issue](https://github.com/4ls4mi/Fylr/issues) with the Fylr version, Windows version, steps to reproduce it and a screenshot when useful. For picker issues, include the calling application and whether it was an Open or Save request. Remove private file names and paths before posting.
 
-Use **Donate** in Fylr’s main menu or **Settings → Updates & backup → Support Fylr** to help fund development. [Donate on Patreon](https://www.patreon.com/c/Alsamii)
+Use the heart icon next to Minimize or **Settings → Updates & backup → Support Fylr** to help fund development. [Donate on Patreon](https://www.patreon.com/c/Alsamii)

@@ -64,9 +64,15 @@ internal static class SystemViewsSmoke
                 applet.Invoke(null, ["@windows:shell:ConnectionsFolder"]) == null,
                 "The Control Panel adapter link reaches Fylr's applet and the direct Windows alias keeps Shell actions.");
             var menuButton = (Button)Invoke("BuildMainMenuButton")!;
-            Check(menuButton.ContextMenu.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "Donate")) &&
+            Invoke("BuildFrame");
+            Invoke("RenderTabs");
+            var chrome = (DockPanel)type.GetField("chrome", Instance)!.GetValue(window)!;
+            var controls = ((StackPanel)chrome.Children[0]).Children.OfType<Button>().ToArray();
+            Check(controls.Length >= 4 && AutomationProperties.GetAutomationId(controls[0]) == "FylrDonateCaption" &&
+                AutomationProperties.GetName(controls[1]) == "Minimize" &&
+                !menuButton.ContextMenu.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "Donate")) &&
                 AutomationProperties.GetAutomationId((Button)Invoke("SupportSettingsOptions")!) == "FylrDonate",
-                "Donate appears in the main menu and as a labeled Settings action.");
+                "Donate appears beside Minimize and as a labeled Settings action.");
             var result = type.GetMethod("ReadShortcutIcons", Static)!.Invoke(null,
                 [Path.Combine(Environment.SystemDirectory, "shell32.dll"), 0, 6])!;
             Check((int)result.GetType().GetField("Item1")!.GetValue(result)! > 1 &&
