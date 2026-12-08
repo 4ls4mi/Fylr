@@ -65,7 +65,6 @@ sealed partial class FylrWindow
         var titleBar = Horizontal();
         titleBar.Height = titleHeight - 1;
         var close = FrameButton("\uE8BB", "Close window", () => SystemCommands.CloseWindow(dialog), "#FF6478", "#FFC0CA");
-        close.Style = (Style)FindResource("CloseButton");
         close.VerticalAlignment = VerticalAlignment.Top;
         Put(titleBar, close, Dock.Right);
         if (resizable)
@@ -111,7 +110,7 @@ sealed partial class FylrWindow
         dialog.Content = frame;
 
         DispatcherOperation? pendingBackdrop = null;
-        var media = BuildAppearanceMedia(prefs.Background, "background", ParseMediaFit(prefs.BackgroundFit), RefreshVideo);
+        var media = FollowsWindowsAppearance ? null : BuildAppearanceMedia(prefs.Background, "background", ParseMediaFit(prefs.BackgroundFit), RefreshVideo);
         Border? shade = null;
         if (media != null)
         {
@@ -171,7 +170,7 @@ sealed partial class FylrWindow
             }, DispatcherPriority.Loaded);
         }
 
-        void RefreshBackdrop() => Paint(ApplyWindowBackdrop(dialog, prefs.Material));
+        void RefreshBackdrop() => Paint(ApplyWindowBackdrop(dialog, EffectiveMaterial));
 
         void Paint(bool nativeBackdrop)
         {

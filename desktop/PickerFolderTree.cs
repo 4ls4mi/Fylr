@@ -29,7 +29,8 @@ sealed partial class FylrWindow
         TreeViewItem Node(string? path, string label, string icon)
         {
             var header = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0,5,0,5) };
-            var symbol = Glyph(icon,14,Muted); symbol.Margin = new Thickness(0,0,5,0);
+            var symbol = FollowsWindowsAppearance && path != null ? WindowsItemGraphic(path, 14, folder: true, defer: false) : Glyph(icon, 14, Muted);
+            symbol.Margin = new Thickness(0, 0, 5, 0);
             header.Children.Add(symbol);
             header.Children.Add(Text(label,11.5,Ink));
             var item = new TreeViewItem { Header = header, Tag = path, ToolTip = path ?? "Browse all drives" };
@@ -46,8 +47,9 @@ sealed partial class FylrWindow
                 reading = true;
                 try
                 {
+                    var visibility = CurrentFileVisibility;
                     var children = path == null ? DriveInfo.GetDrives().Select(drive => drive.Name).ToArray()
-                        : await Task.Run(() => ReadPickerSubfolders(path, prefs.Hidden, cancellation), cancellation);
+                        : await Task.Run(() => ReadPickerSubfolders(path, visibility, cancellation), cancellation);
                     if (cancellation.IsCancellationRequested) return;
                     item.Items.Clear();
                     var shown = 0;
@@ -78,11 +80,14 @@ sealed partial class FylrWindow
         }
     }
 
-    static string[] ReadPickerSubfolders(string path, bool hidden, CancellationToken cancellation)
+    static string[] ReadPickerSubfolders(string path, ExplorerFileVisibility visibility, CancellationToken cancellation)
     {
         var options = new EnumerationOptions { IgnoreInaccessible = false,
-            AttributesToSkip = FileAttributes.ReparsePoint | (hidden ? 0 : FileAttributes.Hidden | FileAttributes.System) };
-        return Directory.EnumerateDirectories(path,"*",options).Select(child => { cancellation.ThrowIfCancellationRequested(); return child; })
-            .OrderBy(Path.GetFileName,StringComparer.CurrentCultureIgnoreCase).ToArray();
+            AttributesToSkip = FileAttributes.ReparsePoint | visibility.AttributesToSkip };
+        return new DirectoryInfo(path).EnumerateDirectories("*", options).Where(child =>
+        {
+            cancellation.ThrowIfCancellationRequested();
+            return visibility.Includes(child.Attributes);
+        }).OrderBy(child => child.Name, ExplorerNameOrder).Select(child => child.FullName).ToArray();
     }
 }

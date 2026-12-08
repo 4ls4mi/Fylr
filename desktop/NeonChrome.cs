@@ -62,6 +62,12 @@ public sealed class NeonChrome : FrameworkElement
             return;
         }
 
+        if (StyleKey == WindowsAppearance.Id)
+        {
+            if (focused || selected)
+                dc.DrawRoundedRectangle(null, Stroke(Ink(Tone, .85), focused ? 2 : 1), area, 4, 4);
+            return;
+        }
         if (WholeAppPresets.IsModern(StyleKey))
         {
             if (!idle)

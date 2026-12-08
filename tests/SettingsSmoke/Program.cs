@@ -19,6 +19,7 @@ using System.Windows.Threading;
 // dotnet run --project tests/SettingsSmoke -- artifacts/settings
 // Uses the real frame and Settings controls, with the app's visual-test guard to
 // avoid reading or writing the user's preferences and without starting services.
+// Pass --windows-replacement to run just the switch checks against temporary state.
 internal static class Program
 {
     const BindingFlags Instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
@@ -28,6 +29,8 @@ internal static class Program
     static int Main(string[] args)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Settings smoke tests require Windows WPF.");
+        WindowsReplacementSmoke.Run();
+        if (args is ["--windows-replacement"]) return 0;
         var output = Path.GetFullPath(args.FirstOrDefault() ?? "artifacts/settings");
         Directory.CreateDirectory(output);
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -55,6 +58,25 @@ internal static class Program
             window.Activate();
             Pump();
 
+            var chrome = (DockPanel)Field(window, "chrome");
+            var brand = (StackPanel)chrome.Children[0];
+            Check(brand.Children.Count == 1 && brand.Children[0] is Image { Source: not null } mark &&
+                AutomationProperties.GetName(mark) == "Fylr" && window.Title.Contains("Fylr", StringComparison.Ordinal),
+                "The browser title strip must keep the accessible icon and native window title without a visible wordmark.");
+            CheckFrameButtons(window, chrome);
+            CheckNavigationPanel(window, output);
+            if (!SystemParameters.HighContrast)
+            {
+                Check(app.Resources["FylrChromeSurface"] is LinearGradientBrush { GradientStops.Count: >= 5 } sheen &&
+                    sheen.GradientStops[0].Color.R > sheen.GradientStops[2].Color.R &&
+                    sheen.GradientStops[1].Offset < .03,
+                    "The Fylr chrome does not contain a tight, fading reflected edge.");
+                var translucent = Color.FromArgb(71, 31, 47, 62);
+                var reflection = Fylr.WindowMaterials.Reflect(translucent, translucent, 1);
+                Check(reflection.GradientStops.All(stop => stop.Color.A == translucent.A),
+                    "Surface reflections change a custom material's opacity.");
+            }
+
             var scroll = (ScrollViewer)Field(window, "scroll");
             var page = (FrameworkElement)scroll.Content;
             Check(Find<Expander>(page, "Whole-app design").IsExpanded, "The whole-app design gallery is not expanded by default.");
@@ -64,6 +86,24 @@ internal static class Program
             Check(Find<Button>(page, "Apply Graphite Mint whole-app design") != null, "Graphite Mint is missing from the whole-app gallery.");
             Check(Descendants<ComboBox>(page).Count(control => control.IsVisible) == 0, "The preset gallery unexpectedly exposes advanced color dropdowns.");
             Capture(window, Path.Combine(output, "appearance-100.png"));
+
+            var originalChrome = (string)app.Resources["FylrButtonLightMode"];
+            var windowsAppearance = Find<CheckBox>(page, "Follow Windows appearance");
+            windowsAppearance.IsChecked = true;
+            windowsAppearance.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Pump(100);
+            Check((string)app.Resources["FylrButtonLightMode"] == "windows", "Windows appearance did not replace the gallery palette.");
+            Check(app.Resources["FylrChromeSurface"] is SolidColorBrush && app.Resources["FylrFieldFill"] is SolidColorBrush,
+                "Fylr reflections leaked into Follow Windows appearance.");
+            Check(window.FontFamily.Source == SystemFonts.MessageFontFamily.Source, "Windows appearance did not use the system font.");
+            Check((string)preferences.GetType().GetProperty("WholeAppPreset")!.GetValue(preferences)! == "aurora", "Windows appearance discarded the current Fylr preset.");
+            CheckFrameButtons(window, chrome);
+            Capture(window, Path.Combine(output, "appearance-windows.png"));
+            var restoredToggle = Find<CheckBox>((FrameworkElement)scroll.Content, "Follow Windows appearance");
+            restoredToggle.IsChecked = false;
+            restoredToggle.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Pump(100);
+            Check((string)app.Resources["FylrButtonLightMode"] == originalChrome, "Disabling Windows appearance did not restore the Fylr palette.");
 
             foreach (var modernId in new[] { "obsidian_studio", "porcelain_orbit", "chromatic_glass" })
             {
@@ -127,7 +167,7 @@ internal static class Program
             var sections = new[]
             {
                 ("Appearance", "Whole-app design"), ("Files & folders", "File display"),
-                ("Navigation", "Startup and system tray"), ("Integrations", "Default file manager"),
+                ("Navigation", "Startup and system tray"), ("Integrations", "Windows replacement"),
                 ("Feedback", "Interface sounds"), ("Updates & backup", "Updates")
             };
             foreach (var (label, disclosure) in sections)
@@ -137,6 +177,11 @@ internal static class Program
                 CheckWidths(page);
                 Capture(window, Path.Combine(output, Slug(label) + "-100.png"));
             }
+            Click(Find<Button>(page, "Integrations settings"));
+            var replacements = Find<Expander>(page, "Windows replacement");
+            Check(Descendants<CheckBox>(replacements).Count() == 1, "Windows replacements should have one switch.");
+            Check(!Find<CheckBox>(replacements, "Use Fylr for Windows replacements").IsEnabled,
+                "A visual test can change the Windows replacements of the running user.");
 
             Click(Find<Button>(page, "Appearance settings"));
             Find<Expander>(page, "Advanced appearance").IsExpanded = true;
@@ -150,8 +195,8 @@ internal static class Program
             Check(Find<Expander>(page, "Colors and effects").IsExpanded, "Search did not reveal matching advanced controls.");
             Capture(window, Path.Combine(output, "search-sidebar-color.png"));
             search.Text = "Edge";
-            Wait(() => Descendants<Expander>(page).Any(control => AutomationProperties.GetName(control) == "Default file manager"), "Edge search did not complete.");
-            Check(Find<Expander>(page, "Default file manager").IsExpanded, "Edge search did not find the integration settings.");
+            Wait(() => Descendants<Expander>(page).Any(control => AutomationProperties.GetName(control) == "Windows replacement"), "Edge search did not complete.");
+            Check(Find<Expander>(page, "Windows replacement").IsExpanded, "Edge search did not find the integration settings.");
             search.Text = "no-such-setting-4815";
             Wait(() => !Descendants<Expander>(page).Any(), "Empty search did not complete.");
             Check(!Descendants<Expander>(page).Any(), "Empty search shows unrelated settings.");
@@ -173,7 +218,13 @@ internal static class Program
             var popup = (Popup)selector.Template.FindName("PART_Popup", selector);
             Check(popup.IsOpen && popup.Child is Border, "The selector popup did not open.");
             var popupBorder = (Border)popup.Child;
-            Check(popupBorder.Background is SolidColorBrush fill && Math.Max(fill.Color.R, Math.Max(fill.Color.G, fill.Color.B)) < 180,
+            static bool IsDark(Color color) => Math.Max(color.R, Math.Max(color.G, color.B)) < 180;
+            Check(popupBorder.Background switch
+                {
+                    SolidColorBrush fill => IsDark(fill.Color),
+                    GradientBrush fill => fill.GradientStops.All(stop => IsDark(stop.Color)),
+                    _ => false
+                },
                 "The selector popup is not dark.");
             Check(popupBorder.ActualWidth + 1 >= selector.ActualWidth, "The selector popup is narrower than its selected text field.");
             Capture(popupBorder, Path.Combine(output, "preset-dropdown.png"));
@@ -235,12 +286,48 @@ internal static class Program
                 Check(menuItems.Any(item => item.Header?.ToString() == "Sort by"), "The empty-space menu is missing Sort by.");
                 Check(menuItems.Any(item => item.Header?.ToString() == "View"), "The empty-space menu is missing View.");
                 Check(menuItems.Any(item => item.Header?.ToString() == "Refresh"), "The empty-space menu is missing Refresh.");
+                var view = menuItems.Single(item => item.Header?.ToString() == "View");
+                var show = view.Items.OfType<MenuItem>().Single(item => item.Header?.ToString() == "Show");
+                var options = show.Items.OfType<MenuItem>().ToArray();
+                Check(options.Select(item => item.Header?.ToString()).SequenceEqual(new[] { "File name extensions", "Hidden items", "Item check boxes" }),
+                    "The Explorer display controls are missing or out of order.");
                 backgroundMenu.IsOpen = false;
+                options[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                options[2].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 Pump();
+                var checkbox = Find<CheckBox>((DependencyObject)browserScroll.Content!, "Select fixture.txt");
+                checkbox.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                Check(checkbox.IsChecked == true, "The item checkbox did not drive file selection.");
+                Check(File.Exists(Path.Combine(folder, "fixture.txt")), "Changing Explorer display options modified a file.");
+                options[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                options[2].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Pump();
+
+                var windowsMode = preferences.GetType().GetProperty("UseWindowsAppearance")!;
+                windowsMode.SetValue(preferences, true);
+                Invoke(window, "ApplyAccentAppearance");
+                var fixturePath = Path.Combine(folder, "fixture.txt");
+                Wait(() => Descendants<Border>((DependencyObject)browserScroll.Content!)
+                    .Where(item => Equals(item.Tag, fixturePath)).Any(item => Descendants<Image>(item).Any(image => image.Source is BitmapSource)),
+                    "Windows appearance did not load the actual Shell icon for a displayed file.");
+                windowsMode.SetValue(preferences, false);
+                Invoke(window, "ApplyAccentAppearance");
             }
             finally { Directory.Delete(folder, true); }
 
-            Check(before == JsonSerializer.Serialize(preferences, preferences.GetType()), "Browsing settings changed existing preferences.");
+            var after = JsonSerializer.Serialize(preferences, preferences.GetType());
+            if (before != after)
+            {
+                using var initial = JsonDocument.Parse(before);
+                using var final = JsonDocument.Parse(after);
+                var changed = initial.RootElement.EnumerateObject().Where(property =>
+                    !final.RootElement.TryGetProperty(property.Name, out var current) || !JsonElement.DeepEquals(property.Value, current))
+                    .Select(property => property.Name)
+                    .Concat(final.RootElement.EnumerateObject().Where(property => !initial.RootElement.TryGetProperty(property.Name, out _))
+                        .Select(property => property.Name));
+                throw new InvalidOperationException("Browsing settings changed existing preferences: " + string.Join(", ", changed));
+            }
+            AddressBarSmoke.Run(window);
             Console.WriteLine("PASS: terminal commands in the address bar, all three whole-app presets, shared theme resources, six settings categories, lazy editors, search, dark controls, keyboard handlers, scaled layout bounds, empty-space file context menu and unchanged preferences.");
             Console.WriteLine("Actual WPF captures: " + output);
             return 0;
@@ -258,6 +345,76 @@ internal static class Program
     }
 
     static object Field(object target, string name) => Browser.GetField(name, Instance)!.GetValue(target)!;
+
+    static void CheckFrameButtons(Window window, DockPanel chrome)
+    {
+        var makeFrameButton = Browser.GetMethod("FrameButton", Instance)!;
+        var frame = (Style)window.FindResource("FylrFrameButton");
+        Check(frame.Triggers.OfType<Trigger>().Any(trigger => trigger.Property == UIElement.IsMouseOverProperty) &&
+            frame.Triggers.OfType<Trigger>().Any(trigger => trigger.Property == ButtonBase.IsPressedProperty),
+            "Custom caption buttons lost mouse hover or pressed feedback.");
+        var actions = new[] { ("\uE921", "Minimize"), ("\uE922", "Maximize or restore"), ("\uE8BB", "Close Fylr") };
+        foreach (var (glyph, label) in actions)
+        {
+            var actual = Find<Button>(chrome, label);
+            var idle = (Button)makeFrameButton.Invoke(window, [glyph, label, (Action)(() => { }), "#FFC34F", "#FFE6A4"])!;
+            Check(actual.Style == frame && System.Windows.Shell.WindowChrome.GetIsHitTestVisibleInChrome(actual) &&
+                idle.Background is SolidColorBrush { Color.A: 0 } && idle.BorderBrush is SolidColorBrush { Color.A: 0 } &&
+                !Fylr.NeonChrome.GetSigned(idle),
+                "The caption button has lost its clickable hit target or shows a background, border, or accent line at rest: " + label);
+        }
+    }
+
+    static void CheckNavigationPanel(Window window, string output)
+    {
+        var sidebar = (StackPanel)Field(window, "sidebar");
+        var surface = (FrameworkElement)Field(window, "toolSidebar");
+        var viewport = Descendants<ScrollViewer>(surface).First();
+        var commands = (FrameworkElement)Field(window, "toolCommands");
+        var display = Find<Button>(surface, "Navigation panel display");
+        var restore = (Button)Field(window, "showNavigationPanel");
+        Check(!Descendants<Button>(commands).Any(button => AutomationProperties.GetName(button) == "Navigation panel display"),
+            "The sidebar display menu is still in the right toolbar.");
+        Check(restore.Visibility == Visibility.Collapsed, "The show-sidebar control is present while the navigation panel is visible.");
+        var home = Find<Button>(sidebar, "Home");
+        Check(home.Style == window.FindResource("FylrSidebarButton") &&
+            Descendants<TextBlock>(home).All(text => text.Effect == null) && !Descendants<Fylr.NeonChrome>(home).Any(),
+            "The navigation panel still draws decorative icon or text lighting.");
+        var windows = Find<Button>(sidebar, "Windows tools");
+        Check(ReferenceEquals(sidebar.Children[^1], windows) && AutomationProperties.GetItemStatus(windows) == "Collapsed" &&
+            !Descendants<Button>(sidebar).Any(button => AutomationProperties.GetName(button) == "Task Manager"),
+            "The Windows tools section did not start collapsed at the bottom.");
+        Click(windows);
+        Check(AutomationProperties.GetItemStatus(Find<Button>(sidebar, "Windows tools")) == "Expanded" &&
+            Find<Button>(sidebar, "Windows Network") != Find<Button>(sidebar, "Network sharing") &&
+            Find<Button>(sidebar, "Task Manager").IsVisible,
+            "Expanding Windows tools did not show its distinct Windows Network, file sharing, and Task Manager entries.");
+        Find<Button>(sidebar, "Network sharing").BringIntoView();
+        Pump();
+        Capture(window, Path.Combine(output, "navigation-windows-expanded.png"));
+        Click(Find<Button>(sidebar, "Windows tools"));
+        viewport.ScrollToTop();
+        var choices = display.ContextMenu!.Items.OfType<MenuItem>().ToArray();
+        Check(choices.Select(item => item.Header?.ToString()).SequenceEqual(new[] { "Full", "Icons only", "Hidden" }),
+            "The sidebar display menu is missing a supported mode.");
+        choices[1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Pump();
+        Check(surface.IsVisible && !Descendants<TextBlock>(Find<Button>(sidebar, "Home")).Any(label => label.Text == "Home") &&
+            Find<Button>(sidebar, "Windows tools").IsVisible, "Icons-only navigation lost accessibility or still shows full labels.");
+        var desktop = Descendants<Button>(sidebar).SingleOrDefault(button => AutomationProperties.GetName(button) == "Desktop");
+        Check(desktop == null || !Descendants<TextBlock>(desktop).Any(label => label.Text.EndsWith(':')),
+            "A pinned Desktop folder is displaying a drive-root badge.");
+        Capture(window, Path.Combine(output, "navigation-icons.png"));
+        choices[2].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Pump();
+        Check(!surface.IsVisible && restore.IsVisible, "Hiding the sidebar did not reveal its nearby restore control.");
+        Capture(window, Path.Combine(output, "navigation-hidden.png"));
+        Click(restore);
+        Check(surface.IsVisible && !restore.IsVisible && Find<Button>(surface, "Navigation panel display").IsVisible &&
+            Descendants<TextBlock>(Find<Button>(sidebar, "Home")).Any(label => label.Text == "Home"),
+            "The nearby control did not restore full navigation.");
+    }
+
     static void Invoke(object target, string name)
     {
         var candidates = Browser.GetMethods(Instance).Where(method => method.Name == name).ToArray();

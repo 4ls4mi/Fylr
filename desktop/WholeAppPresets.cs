@@ -25,32 +25,32 @@ static class WholeAppPresets
         string SidebarIconColor, string SidebarTextColor, string SidebarHoverColor, string SidebarSelectedColor,
         string ButtonHoverColor, string ButtonPressedColor, string TextHighlightColor,
         string TileStyle, string PartitionStyle, string Material,
-        bool SidebarGlow = true, bool ButtonGlow = true, bool TextShadow = true,
+        bool ButtonGlow = true, bool TextShadow = true,
         string ButtonShape = "Rounded", bool PreserveFileLighting = false);
 
     internal static readonly Preset[] Choices =
     [
         new(Obsidian, "Obsidian Studio", "Matte obsidian, sculpted ivory icons, orange filled controls and quiet shading.",
             "#F58232", Obsidian, Obsidian, Obsidian, "#EAE4DA", "#EAE4DA", "#F58232", "#F58232", "#F58232", "#BF5017", "#EAE4DA",
-            Obsidian, PartitionStyles.Tideglass, "Graphite", false, false, false, "Square"),
+            Obsidian, PartitionStyles.Tideglass, "Graphite", false, false, "Square"),
         new(Porcelain, "Porcelain Orbit", "Warm porcelain surfaces, blue dimensional icons, soft shadows and pill controls.",
             "#2674E8", Porcelain, Porcelain, Porcelain, "#2674E8", "#233650", "#2674E8", "#2674E8", "#2674E8", "#1457BD", "#233650",
-            Porcelain, PartitionStyles.Tideglass, "Graphite", false, false, false, "Pill"),
+            Porcelain, PartitionStyles.Tideglass, "Graphite", false, false, "Pill"),
         new(Chromatic, "Chromatic Glass", "Smoked indigo glass, cyan-violet icons and softly illuminated filled controls.",
             "#66DFFF", Chromatic, Chromatic, Chromatic, "#82DFFF", "#EFF0FF", "#8880F5", "#8880F5", "#8880F5", "#6652CE", "#E5DEFF",
-            Chromatic, PartitionStyles.Lightpipe, "Glass", true, true, false, "Rounded"),
+            Chromatic, PartitionStyles.Lightpipe, "Glass", true, false, "Rounded"),
         new(Aurora, "Aurora",
             "Cool slate surfaces, clear mint accents, compact file views and quiet controls.",
             "#70D1C1", InterfaceLightingPresets.Aurora, InterfaceLightingPresets.Aurora, InterfaceLightingPresets.Aurora,
             "#70D1C1", "#C5CDD7", "#64B6AC", "#64B6AC", "#64B6AC", "#2B8C82", "#DDF7F3",
-            "", "", "Graphite", false, false, false, "Rounded", true),
+            "", "", "Graphite", false, false, "Rounded", true),
         new(MintLine, "Mint Line",
             "Satin graphite, mint line icons, a fine selection rail and precise mint hover lighting.",
             "#38E4C6", InterfaceLightingPresets.MintLine, InterfaceLightingPresets.MintLine, InterfaceLightingPresets.MintLine,
             "", "", "#38E4C6", "#38E4C6", "#38E4C6", "#168B79", "#75F1D9",
             TileStyles.Frostline, PartitionStyles.Tideglass, "Graphite"),
         new(GraphiteSpectrum, "Graphite Spectrum",
-            "Smoky graphite, ice-cyan controls, semantic multicolor navigation icons and crisp selection edges.",
+            "Smoky graphite, ice-cyan controls and crisp selection edges.",
             "#63D8F0", InterfaceLightingPresets.GraphiteSpectrum, InterfaceLightingPresets.GraphiteSpectrum, InterfaceLightingPresets.GraphiteSpectrum,
             "", "", "#53D9F2", "#63D8F0", "#63D8F0", "#176F91", "#A1EEFF",
             TileStyles.PolarFlare, PartitionStyles.Lightpipe, "Graphite"),
@@ -81,7 +81,6 @@ static class WholeAppPresets
         prefs.SidebarTextColor = "#C5CDD7";
         prefs.SidebarHoverColor = "#64B6AC";
         prefs.SidebarSelectedColor = "#64B6AC";
-        prefs.SidebarGlow = false;
         prefs.ButtonHoverColor = "#64B6AC";
         prefs.ButtonPressedColor = "#2B8C82";
         prefs.ButtonGlow = false;
@@ -100,12 +99,13 @@ sealed partial class FylrWindow
     FrameworkElement WholeAppPresetOptions()
     {
         var content = new StackPanel();
+        content.Children.Add(WindowsAppearanceOption());
         var gallery = new WrapPanel { Margin = new Thickness(0, 2, 0, 10) };
 
         for (var index = 0; index < WholeAppPresets.Choices.Length; index++)
         {
             var preset = WholeAppPresets.Choices[index];
-            var selected = prefs.WholeAppPreset == preset.Id;
+            var selected = !FollowsWindowsAppearance && prefs.WholeAppPreset == preset.Id;
             var accent = BrushOf(preset.Accent);
             var card = new StackPanel();
 
@@ -141,7 +141,8 @@ sealed partial class FylrWindow
         }
         content.Children.Add(gallery);
 
-        var active = prefs.WholeAppPreset == WholeAppPresets.Custom
+        var active = FollowsWindowsAppearance ? "Uses Windows light or dark mode, accent color, text and shell icons."
+            : prefs.WholeAppPreset == WholeAppPresets.Custom
             ? "Custom appearance · your independent settings are preserved."
             : WholeAppPresets.Find(prefs.WholeAppPreset).Label + " is applied across Fylr.";
         var summary = Text(active, 12, prefs.WholeAppPreset == WholeAppPresets.Custom ? Muted :
@@ -211,6 +212,7 @@ sealed partial class FylrWindow
     void ApplyWholeAppPreset(string id)
     {
         var preset = WholeAppPresets.Find(id);
+        prefs.UseWindowsAppearance = false;
         prefs.WholeAppPreset = preset.Id;
         prefs.SidebarPreset = preset.SidebarPreset;
         prefs.ButtonPreset = preset.ButtonPreset;
@@ -219,7 +221,6 @@ sealed partial class FylrWindow
         prefs.SidebarTextColor = preset.SidebarTextColor;
         prefs.SidebarHoverColor = preset.SidebarHoverColor;
         prefs.SidebarSelectedColor = preset.SidebarSelectedColor;
-        prefs.SidebarGlow = preset.SidebarGlow;
         prefs.ButtonHoverColor = preset.ButtonHoverColor;
         prefs.ButtonPressedColor = preset.ButtonPressedColor;
         prefs.ButtonGlow = preset.ButtonGlow;

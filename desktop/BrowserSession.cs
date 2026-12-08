@@ -40,7 +40,6 @@ sealed partial class FylrWindow
         readonly Application application;
         readonly List<FylrWindow> windows = [];
         readonly DispatcherTimer preferencesSave;
-        readonly ExternalFileDialogs openDialogs;
         readonly Dictionary<string, long> targetLayoutEdits = new(StringComparer.OrdinalIgnoreCase);
         bool preferencesDirty;
         long currentLayoutEdit;
@@ -55,9 +54,10 @@ sealed partial class FylrWindow
         public FylrWindow? IndexHost { get; private set; }
         public FylrWindow? UpdateHost { get; private set; }
         public FylrWindow? TrayHost => windows.FirstOrDefault(window => window.trayIcon != null);
-        public bool KeepsRunningForFileDialogs => openDialogs.IsRunning;
-        public string FileDialogStatus => openDialogs.Status;
-        public bool CanAutomaticallyRestart => !exiting && !HasFileActions && !openDialogs.IsBusy;
+        public bool KeepsRunningForFileDialogs => DirectFileDialogsRunning;
+        public bool DirectFileDialogsRunning => dialogServer != null;
+        public bool WindowsReplacementChangeInProgress { get; private set; }
+        public bool CanAutomaticallyRestart => !exiting && !HasFileActions && dialogServer?.IsBusy != true && !WindowsReplacementChangeInProgress;
         public string UpdateRestartMode => windows.Any(window => window.IsVisible) ? "show" : TrayHost != null ? "tray" : "hidden";
         public FylrWindow? VisibleWindow => windows.FirstOrDefault(window => window.CanShowUpdateInApp && window.IsActive) ??
             windows.LastOrDefault(window => window.CanShowUpdateInApp);
@@ -65,18 +65,35 @@ sealed partial class FylrWindow
         public BrowserSession(Application application)
         {
             this.application = application;
-            openDialogs = new ExternalFileDialogs(application.Dispatcher, dialog =>
+            try
             {
-                var picker = new FylrWindow(null, pickerOnly: true, this, restoreTabs: false);
-                try { return picker.ChooseFilesForExternalDialog(dialog); }
-                finally { picker.Close(); }
-            });
-            if (Preferences.UseFylrForOpenDialogs) openDialogs.Start();
-            if (Preferences.ReplaceWindowsFileDialogs)
+                // Route compatible requests before Windows displays a chooser. Older watcher-only settings
+                // do not grant permission to register the direct component for the first time.
+                if ((Preferences.WindowsReplacementEnabled ?? Preferences.ReplaceWindowsFileDialogs) == true && InstalledForUpdates)
+                {
+                    if (ShellDialogReplacement.HasRegistration()) StartDialogServer();
+                    var restore = CaptureDirectDialogsRollback();
+                    try
+                    {
+                        if (SetReplaceDialogsEnabled(true, removeOldCopies: true) is { } problem)
+                            throw new IOException(problem);
+                    }
+                    catch (Exception error) when (IsWindowsReplacementError(error)) { restore(); }
+                }
+            }
+            catch (Exception error) when (IsWindowsReplacementError(error)) { }
+            if (Preferences.WindowsReplacementEnabled == true && InstalledForUpdates)
+                try { SetWindowsExplorerShortcut(true); }
+                catch (Exception error) when (IsWindowsReplacementError(error)) { }
+            if (Preferences.WindowsReplacementEnabled == null && InstalledForUpdates)
             {
-                StartDialogServer();
-                // Point the registration at this version's copy of the component (an update installs a new one).
-                _ = System.Threading.Tasks.Task.Run(() => ShellDialogReplacement.Enable(AppContext.BaseDirectory, DialogComponentVersion, out _));
+                // Keep old opt-ins working until the user explicitly changes the combined switch.
+                if (Preferences.OpenNetworkConnectionsInFylr ?? true)
+                    try { ControlPanelStartShortcut.SetNetworkConnections(FolderLauncher, true); }
+                    catch (Exception error) when (IsWindowsReplacementError(error)) { }
+                if (Preferences.OpenDesktopRecycleBinInFylr ?? true)
+                    try { ControlPanelStartShortcut.SetDesktopRecycleBin(FolderLauncher, DataDirectory, true); }
+                    catch (Exception error) when (IsWindowsReplacementError(error)) { }
             }
             preferencesSave = new DispatcherTimer(DispatcherPriority.Background, application.Dispatcher)
             {
@@ -87,11 +104,12 @@ sealed partial class FylrWindow
             application.SessionEnding += (_, _) =>
             {
                 exiting = true;
-                openDialogs.Stop();
+                StopDialogServer();
+                SetWindowsExplorerShortcut(false);
                 foreach (var window in windows) window.FlushPendingWindowLayout();
                 FlushPreferences();
                 foreach (var window in windows) window.sessionEnding = true;
-                if (windows.LastOrDefault() is { } last) last.RememberTabs();
+                if (windows.LastOrDefault(window => !window.standaloneTaskManager) is { } last) last.RememberTabs();
             };
         }
 
@@ -100,8 +118,32 @@ sealed partial class FylrWindow
 
         void StartDialogServer()
         {
-            dialogServer ??= new FileDialogServer(application.Dispatcher, AnswerDialog);
-            dialogServer.Start();
+            if (dialogServer != null) return;
+            var server = new FileDialogServer(application.Dispatcher, AnswerDialog);
+            try { server.Start(); }
+            catch { server.Dispose(); throw; }
+            dialogServer = server;
+        }
+
+        void StopDialogServer()
+        {
+            dialogServer?.Dispose();
+            dialogServer = null;
+        }
+
+        public Action CaptureDirectDialogsRollback()
+        {
+            var restoreRegistration = ShellDialogReplacement.CaptureRollback();
+            var wasRunning = DirectFileDialogsRunning;
+            return () =>
+            {
+                try { restoreRegistration(); }
+                finally
+                {
+                    if (wasRunning) StartDialogServer();
+                    else StopDialogServer();
+                }
+            };
         }
 
         string AnswerDialog(FileDialogRequest request)
@@ -112,31 +154,48 @@ sealed partial class FylrWindow
         }
 
         // Turns Fylr's replacement of the Windows Open/Save dialogs on or off for this user; returns a reason on failure.
-        public string? SetReplaceDialogsEnabled(bool enabled)
+        public string? SetReplaceDialogsEnabled(bool enabled, bool removeOldCopies = false)
         {
             if (enabled)
             {
-                if (!ShellDialogReplacement.Enable(AppContext.BaseDirectory, DialogComponentVersion, out var problem))
-                    return problem ?? "Fylr could not register its file dialog.";
                 StartDialogServer();
-                return null;
+                return ShellDialogReplacement.Enable(InstallBin, DialogComponentVersion, out var problem, removeOldCopies)
+                    ? null : problem ?? "Fylr could not register its file dialog.";
             }
             ShellDialogReplacement.Disable();
-            dialogServer?.Dispose();
-            dialogServer = null;
+            StopDialogServer();
             return null;
         }
 
-        public bool SetOpenDialogsEnabled(bool enabled)
+        WindowsExplorerShortcut? explorerShortcut;
+        public bool WindowsExplorerShortcutRunning => explorerShortcut?.IsRunning == true;
+
+        public void SetWindowsExplorerShortcut(bool enabled)
         {
-            if (enabled) return openDialogs.Start();
-            openDialogs.Stop();
-            return true;
+            if (enabled && WindowsExplorerShortcutRunning) return;
+            explorerShortcut?.Dispose();
+            explorerShortcut = null;
+            if (!enabled) return;
+            explorerShortcut = WindowsExplorerShortcut.Start(() =>
+            {
+                if (application.Dispatcher.HasShutdownStarted) return false;
+                return application.Dispatcher.BeginInvoke(() =>
+                {
+                    if (!exiting && WindowsExplorerShortcutRunning)
+                        Open(new BrowserActivation(Preferences.ExplorerLanding == Home ? Home : ThisPc, null, false));
+                }, DispatcherPriority.Input).Status != DispatcherOperationStatus.Aborted;
+            });
         }
 
         public void Open(BrowserActivation activation)
         {
             if (exiting || (activation.Background && windows.Count > 0)) return;
+            var opensTaskManager = IsTaskManagerLocation(activation.Location);
+            if (opensTaskManager && windows.FirstOrDefault(window => window.standaloneTaskManager) is { } taskManager)
+            {
+                taskManager.BringToFront();
+                return;
+            }
             // "Open the folder and select this file" for a folder that is already open: use that window, bring it
             // to the front and select the file, instead of opening another window behind it.
             if (activation.Select != null && activation.Location != null && activation.Archive == null && !activation.Background)
@@ -151,14 +210,15 @@ sealed partial class FylrWindow
                     return;
                 }
             }
-            if (parkedWindow is { } parked)
+            if (!opensTaskManager && parkedWindow is { } parked)
             {
                 PrepareParkedWindow(parked, activation);
                 parked.ShowBrowserWindow();
                 return;
             }
             var first = windows.Count == 0;
-            var window = CreateWindow(restoreTabs: first && activation.Location == null && activation.Archive == null);
+            var restoreTabs = activation.Location == null && activation.Archive == null && windows.All(open => open.standaloneTaskManager);
+            var window = CreateWindow(restoreTabs);
             var hidden = activation.Hidden || (activation.Startup && Preferences.StartHidden);
             var inTray = activation.Background && !hidden && (!activation.Startup || Preferences.StartInTray);
             if (hidden || inTray)
@@ -211,7 +271,7 @@ sealed partial class FylrWindow
             window.InitializeWindowLayout(target, windows.Count - 1, target != null &&
                 windows.Any(open => open != window && string.Equals(open.windowLayoutTarget, target, StringComparison.OrdinalIgnoreCase)));
             window.ApplyBrowserActivation(activation);
-            if (windows.Count == 1 && activation.Location == null && activation.Archive == null)
+            if (activation.Location == null && activation.Archive == null && windows.All(open => open == window || open.standaloneTaskManager))
                 window.RestoreSplitWorkspace();
         }
 
@@ -219,16 +279,17 @@ sealed partial class FylrWindow
         {
             if (parkedWindow == window) parkedWindow = null;
             windows.Remove(window);
+            if (!window.standaloneTaskManager && !window.joinedIntoAnotherWindow && !exiting && windows.All(open => open.standaloneTaskManager))
+                window.RememberTabs();
             if (windows.Count == 0)
             {
                 FlushPreferences();
-                if (!window.joinedIntoAnotherWindow && !exiting) window.RememberTabs();
                 if (window.updateInstalling) exiting = true;
                 IndexHost?.StopIndex();
                 IndexHost = null;
                 UpdateHost = null;
                 application.MainWindow = null;
-                if (!exiting && openDialogs.IsRunning && Preferences.AutomaticUpdates)
+                if (!exiting && KeepsRunningForFileDialogs && Preferences.AutomaticUpdates)
                     application.Dispatcher.BeginInvoke(() => Open(new BrowserActivation(null, null, true) { Hidden = true }),
                         DispatcherPriority.ContextIdle);
                 ShutdownWhenIdle();
@@ -260,11 +321,24 @@ sealed partial class FylrWindow
 
         public void BeginFileAction() => pendingFileActions++;
 
+        public bool BeginWindowsReplacementChange()
+        {
+            if (exiting || WindowsReplacementChangeInProgress) return false;
+            WindowsReplacementChangeInProgress = true;
+            return true;
+        }
+
+        public void EndWindowsReplacementChange()
+        {
+            WindowsReplacementChangeInProgress = false;
+            if (windows.Count == 0) ShutdownWhenIdle();
+        }
+
         public long NextWindowLayoutEdit() => ++currentLayoutEdit;
 
         public void RecordWindowLayout(WindowLayoutSnapshot layout, long edit)
         {
-            var rememberAsLast = edit > lastRememberedLayoutEdit;
+            var rememberAsLast = !IsTaskManagerLocation(layout.Target) && edit > lastRememberedLayoutEdit;
             if (rememberAsLast) lastRememberedLayoutEdit = edit;
             if (layout.Target != null)
             {
@@ -312,20 +386,21 @@ sealed partial class FylrWindow
 
         void ShutdownWhenIdle()
         {
-            if (HasFileActions || (!exiting && (openDialogs.IsRunning || dialogServer != null))) return;
+            if (HasFileActions || WindowsReplacementChangeInProgress || (!exiting && (KeepsRunningForFileDialogs || WindowsExplorerShortcutRunning))) return;
             exiting = true;
-            openDialogs.Stop();
+            StopDialogServer();
+            SetWindowsExplorerShortcut(false);
             application.Shutdown();
         }
 
         public void Exit(FylrWindow window)
         {
             exiting = true;
-            openDialogs.Stop();
-            dialogServer?.Dispose();
+            StopDialogServer();
+            SetWindowsExplorerShortcut(false);
             foreach (var item in windows) item.FlushPendingWindowLayout();
             FlushPreferences();
-            window.RememberTabs();
+            (window.standaloneTaskManager ? windows.LastOrDefault(item => !item.standaloneTaskManager) : window)?.RememberTabs();
             foreach (var item in windows.ToArray())
             {
                 item.sessionEnding = true;

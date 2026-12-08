@@ -1,7 +1,9 @@
 using System;
 using System.Windows;
 using System.Windows.Media;
+
 namespace Fylr;
+
 static class WindowMaterials
 {
     internal static bool IsNew(string name) => name is "Carbon Satin" or "Midnight Glass" or "Ocean Glass" or "Copper Glass";
@@ -21,5 +23,27 @@ static class WindowMaterials
         bottom.B = (byte)Math.Max(0,bottom.B-8);
         if (backdrop && IsGlass(name)) { baseColor.A=205; bottom.A=225; }
         return new LinearGradientBrush(baseColor,bottom,90);
+    }
+
+    internal static LinearGradientBrush Reflect(Color top, Color bottom, double intensity)
+    {
+        var reflected = Color.FromRgb(247, 249, 254);
+        var brush = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(.12, 1) };
+        Add(0, reflected, .29);
+        Add(.018, reflected, .135);
+        Add(.051, reflected, .066);
+        Add(.155, reflected, .018);
+        Add(.52, reflected, 0);
+        Add(1, Colors.Black, .12);
+        brush.Freeze();
+        return brush;
+
+        void Add(double position, Color light, double amount)
+        {
+            // An edge reflection changes the surface's color while keeping the tint's original opacity.
+            var alpha = (byte)Math.Round(top.A + (bottom.A - top.A) * position);
+            var body = FylrWindow.Blend(top, bottom, position, alpha);
+            brush.GradientStops.Add(new GradientStop(FylrWindow.Blend(body, light, amount * intensity, alpha), position));
+        }
     }
 }

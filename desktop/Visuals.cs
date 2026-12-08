@@ -55,6 +55,7 @@ sealed partial class FylrWindow
         pendingMaterialRefresh = Dispatcher.InvokeAsync(() =>
         {
             if (!IsVisible || WindowState == WindowState.Minimized) return;
+            RefreshWindowsAppearance();
             ApplyMaterial();
         }, DispatcherPriority.Loaded);
     }
@@ -62,20 +63,23 @@ sealed partial class FylrWindow
     static bool ApplyWindowBackdrop(Window window, string style)
     {
         if (PresentationSource.FromVisual(window) is not HwndSource { CompositionTarget: { } target } source) return false;
-        var material = DesktopEffectsEnabled && style != "Graphite" ? style : "Solid";
+        var material = DesktopEffectsEnabled && style != "Graphite" ? style
+            : WindowsAppearance.Active && WindowsAppearance.Light ? "Solid light" : "Solid";
         var chrome = WindowChrome.GetWindowChrome(window);
-        if (chrome != null) chrome.GlassFrameThickness = new Thickness(material == "Solid" ? 0 : -1);
+        if (chrome != null) chrome.GlassFrameThickness = new Thickness(material.StartsWith("Solid", StringComparison.Ordinal) ? 0 : -1);
         var applied = Native.SetBackdrop(source.Handle, material);
         if (!applied && chrome != null) chrome.GlassFrameThickness = new Thickness(0);
-        target.BackgroundColor = applied ? Color.FromArgb(0, 0, 0, 0) : ThemeColors.Tint(Color.FromRgb(25, 23, 42));
+        target.BackgroundColor = applied ? Colors.Transparent : WindowsAppearance.Active ? WindowsAppearance.Background : ThemeColors.Tint(Color.FromRgb(25, 23, 42));
         return applied;
     }
 
     void ApplyMaterial()
     {
-        windowBackdropApplied = ApplyWindowBackdrop(this, prefs.Material);
+        windowBackdropApplied = ApplyWindowBackdrop(this, EffectiveMaterial);
         RefreshMaterialSurfaces();
     }
+
+    string EffectiveMaterial => FollowsWindowsAppearance ? "Mica" : prefs.Material;
 
     void RefreshMaterialSurfaces()
     {
@@ -85,19 +89,36 @@ sealed partial class FylrWindow
         ApplySurfaceTheme();
         if (backgroundMedia == null) ApplyBackgroundSurface();
         else ApplyBackgroundOptions();
-        UpdateWindowGrain();
     }
 
     Brush SurfaceBrush(string solid, string tint) => SurfaceBrush(solid, tint, CanBlend);
 
-    Brush SurfaceBrush(string solid, string tint, bool blend) => WindowMaterials.IsNew(prefs.Material) && !SystemParameters.HighContrast ? WindowMaterials.Surface(prefs.Material, blend, true) : ModernDesign.Active ? ModernDesign.SurfaceBrush(solid) : GraphiteChrome ? GraphiteFrame(solid, tint) : ThemeBrush(!blend ? solid : prefs.Material switch
+    Brush SurfaceBrush(string solid, string tint, bool blend)
     {
-        "Translucent" => WithMaterialAlpha(tint, .68),
-        "Glass" => WithMaterialAlpha(tint, .81),
-        "Blur" => WithMaterialAlpha(tint, 1.20),
-        "Frosted" => WithMaterialAlpha(tint, .86),
-        _ => tint
-    });
+        if (FollowsWindowsAppearance) return new SolidColorBrush(WindowsAppearance.Surface);
+        Brush body = WindowMaterials.IsNew(prefs.Material) && !SystemParameters.HighContrast ? WindowMaterials.Surface(prefs.Material, blend, true)
+            : ModernDesign.Active ? ModernDesign.SurfaceBrush(solid)
+            : GraphiteChrome ? GraphiteFrame(solid, tint)
+            : ThemeBrush(!blend ? solid : prefs.Material switch
+            {
+                "Translucent" => WithMaterialAlpha(tint, .68),
+                "Glass" => WithMaterialAlpha(tint, .81),
+                "Blur" => WithMaterialAlpha(tint, 1.20),
+                "Frosted" => WithMaterialAlpha(tint, .86),
+                _ => tint
+            });
+        return SurfaceReflection(body);
+    }
+
+    Brush SurfaceReflection(Brush surface, double intensity = 1)
+    {
+        if (FollowsWindowsAppearance || SystemParameters.HighContrast) return surface;
+        if (surface is SolidColorBrush { Color.A: > 0 } solid)
+            return WindowMaterials.Reflect(solid.Color, solid.Color, intensity);
+        if (surface is LinearGradientBrush { GradientStops.Count: 2 } linear)
+            return WindowMaterials.Reflect(linear.GradientStops[0].Color, linear.GradientStops[1].Color, intensity);
+        return surface;
+    }
 
     static string WithMaterialAlpha(string value, double scale)
     {
@@ -135,22 +156,24 @@ sealed partial class FylrWindow
     {
         RefreshInteractionBrushes();
         Resources["HomeDriveFill"] = SurfaceBrush("#28282D", "#5137363E");
-        foreach (var (panel, solid, tint) in frameSurfaces) panel.Background = SurfaceBrush(solid, tint);
+        foreach (var (panel, solid, tint) in frameSurfaces)
+            panel.SetCurrentValue(Border.BackgroundProperty, SurfaceBrush(solid, tint));
         ApplyFieldTheme(Application.Current.Resources, CanBlend);
     }
 
     void ApplyFieldTheme(ResourceDictionary resources, bool blend)
     {
         // WPF can freeze resource dictionary brushes, so keep the shared visual brushes outside the dictionary.
+        if (FollowsWindowsAppearance) return;
         if (ModernDesign.Active && !SystemParameters.HighContrast)
         {
-            resources["FylrFieldFill"] = new SolidColorBrush(ModernDesign.Base);
+            resources["FylrFieldFill"] = SurfaceReflection(new SolidColorBrush(ModernDesign.Base), .61);
             resources["FylrFieldEdge"] = new SolidColorBrush(ModernDesign.Edge);
             resources["FylrScrollTrack"] = new SolidColorBrush(ModernDesign.Base);
             return;
         }
         var aurora = prefs.WholeAppPreset == WholeAppPresets.Aurora;
-        resources["FylrFieldFill"] = ThemeBrush(aurora ? "#151C25" : blend ? "#3F242039" : "#211E35").Clone();
+        resources["FylrFieldFill"] = SurfaceReflection(ThemeBrush(aurora ? "#151C25" : blend ? "#3F242039" : "#211E35").Clone(), .61);
         resources["FylrFieldEdge"] = ThemeBrush(aurora ? "#343F4A" : blend ? "#629186A9" : "#3A344E").Clone();
         resources["FylrScrollTrack"] = ThemeBrush(aurora ? "#111720" : blend ? "#161F1731" : "#1426203A").Clone();
     }
@@ -179,11 +202,12 @@ sealed partial class FylrWindow
 
     Brush PopupSurface(Visual popup)
     {
-        if (ModernDesign.Active) return new SolidColorBrush(ModernDesign.Surface);
+        if (FollowsWindowsAppearance) return new SolidColorBrush(WindowsAppearance.Surface);
+        if (ModernDesign.Active) return SurfaceReflection(new SolidColorBrush(ModernDesign.Surface), .72);
         var baseSurface = prefs.WholeAppPreset == WholeAppPresets.Aurora ? "#1B2430" : "#241D35";
-        if (!IsAcrylic || !Native.TransparencyEnabled || SystemParameters.HighContrast) return ThemeBrush(baseSurface);
+        if (!IsAcrylic || !Native.TransparencyEnabled || SystemParameters.HighContrast) return SurfaceReflection(ThemeBrush(baseSurface), .72);
         if (PresentationSource.FromVisual(popup) is HwndSource source && Native.SetPopupAcrylic(source.Handle, prefs.Material))
-            return ThemeBrush(prefs.Material == "Frosted" ? "#75415A6B" : Native.UsesLightBackdrop(prefs.Material) ? "#812B2540" : "#7517112B");
-        return ThemeBrush(prefs.WholeAppPreset == WholeAppPresets.Aurora ? "#EB1B2430" : "#EB241D35");
+            return SurfaceReflection(ThemeBrush(prefs.Material == "Frosted" ? "#75415A6B" : Native.UsesLightBackdrop(prefs.Material) ? "#812B2540" : "#7517112B"), .72);
+        return SurfaceReflection(ThemeBrush(prefs.WholeAppPreset == WholeAppPresets.Aurora ? "#EB1B2430" : "#EB241D35"), .72);
     }
 }

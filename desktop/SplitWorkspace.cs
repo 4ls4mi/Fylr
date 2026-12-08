@@ -25,6 +25,7 @@ sealed partial class FylrWindow
     string? splitView;
     SplitNode? splitTree;
     TextBox? splitPath;
+    Border? splitFocusScope;
     bool restoringSplits;
     FylrWindow? activeSplitBrowser;
     FylrWindow ActiveSplitBrowser => activeSplitBrowser ?? this;
@@ -119,7 +120,19 @@ sealed partial class FylrWindow
             var shell = new DockPanel();
             var path = browser.splitPath = new TextBox { Text = browser.Location.StartsWith('@') ? LabelFor(browser.Location) : browser.Location, MinWidth = 40, Padding = new Thickness(6, 4, 6, 4) };
             AutomationProperties.SetName(path, "Split pane folder path");
-            path.KeyDown += (_, e) => { if (e.Key == Key.Enter) { browser.Navigate(path.Text == (browser.Location.StartsWith('@') ? LabelFor(browser.Location) : browser.Location) ? browser.Location : path.Text == LabelFor(Home) ? Home : path.Text); e.Handled = true; } };
+            var history = browser.splitAddressHistory = new AddressHistory(browser, path, path, location =>
+            {
+                browser.OpenAddress(location);
+                browser.FocusExplorerListing();
+            });
+            path.GotKeyboardFocus += (_, _) => history.Show();
+            path.KeyDown += (_, e) =>
+            {
+                if (e.Key != Key.Enter) return;
+                if (!history.TryCommitSelection())
+                    browser.Navigate(path.Text == (browser.Location.StartsWith('@') ? LabelFor(browser.Location) : browser.Location) ? browser.Location : path.Text == LabelFor(Home) ? Home : path.Text);
+                e.Handled = true;
+            };
             var commands = new DockPanel { Margin = new Thickness(3) };
             var grip = new Border { Child = Glyph("\uE784", 16, Muted), Padding = new Thickness(6), Cursor = Cursors.SizeAll, ToolTip = "Drag this pane into a new window" };
             Point? dragOrigin = null;
@@ -142,18 +155,28 @@ sealed partial class FylrWindow
             {
                 view.ContextMenu.Items.Clear();
                 foreach (var value in Views) view.ContextMenu.Items.Add(CheckedMenu(value, browser.CurrentView == value, () => browser.SetBrowserView(value)));
+                view.ContextMenu.Items.Add(new Separator());
+                foreach (var item in browser.ExplorerPaneMenuItems()) view.ContextMenu.Items.Add(item);
+                view.ContextMenu.Items.Add(browser.ExplorerDisplayMenu());
+                foreach (var item in browser.ExplorerFolderViewMenu()) view.ContextMenu.Items.Add(item);
             };
             Put(commands, view, Dock.Right);
             Put(commands, path);
             Put(shell, commands, Dock.Top);
             Put(shell, node.View!);
-            var border = new Border { ClipToBounds = true, Child = shell, BorderThickness = new Thickness(1), Margin = new Thickness(2), BorderBrush = Edge, Background = Surface };
+            var border = browser.splitFocusScope = new Border { ClipToBounds = true, Child = shell, BorderThickness = new Thickness(1), Margin = new Thickness(2), BorderBrush = Edge, Background = Surface };
             border.PreviewMouseDown += (_, _) =>
             {
                 if (activeSplitBrowser == browser) return;
                 activeSplitBrowser = browser; RenderFolderCommands();
             };
-            border.GotKeyboardFocus += (_, _) => { border.BorderBrush = Violet; activeSplitBrowser = browser; };
+            border.GotKeyboardFocus += (_, _) =>
+            {
+                border.BorderBrush = Violet;
+                if (activeSplitBrowser == browser) return;
+                activeSplitBrowser = browser;
+                RenderFolderCommands();
+            };
             border.LostKeyboardFocus += (_, _) => { if (!border.IsKeyboardFocusWithin) border.BorderBrush = Edge; };
             return border;
         }
@@ -223,7 +246,7 @@ sealed partial class FylrWindow
         OpenBrowserWindow(browser.Location);
         var detached = Application.Current.Windows.OfType<FylrWindow>().LastOrDefault(window => window != this && window.IsVisible);
         if (detached == null) return;
-        detached.prefs.Layouts[detached.ViewKey] = browser.CurrentView;
+        detached.StoreBrowserLayout(browser.CurrentView);
         detached.splitView = null;
         detached.Save();
         detached.RenderContent();
@@ -257,8 +280,9 @@ sealed partial class FylrWindow
         if (main.Parent is Panel parent) parent.Children.Remove(main);
         else if (main.Parent is Decorator decorator) decorator.Child = null;
         splitPath = null;
+        splitAddressHistory = null;
         splitTree = null; activeSplitBrowser = null; splitWorkspaceHost.Children.Clear(); splitWorkspaceHost.Children.Add(main);
-        if (splitView != null) { prefs.Layouts[ViewKey] = splitView; splitView = null; }
+        if (splitView != null) { StoreBrowserLayout(splitView); splitView = null; }
         prefs.SplitWorkspace = null; Save(); RenderContent();
     }
     void SaveSplitWorkspace()
@@ -290,7 +314,7 @@ sealed partial class FylrWindow
             if (state.First != null && state.Second != null)
                 return new() { Direction = state.Direction == "Vertical" ? Orientation.Vertical : Orientation.Horizontal, Ratio = state.Ratio,
                     First = Restore(state.First, depth+1), Second = Restore(state.Second, depth+1) };
-            var location = state.Location is { Length: > 0 } path && (path.StartsWith('@') || Directory.Exists(path)) ? state.Location : Home;
+            var location = state.Location is { Length: > 0 } path && !IsTaskManagerLocation(path) && IsFolderOrPage(path) ? path : Home;
             var view = state.View != null && Views.Contains(state.View) ? state.View : "Details";
             if (count++ == 0) { tabs[currentTab].Location = location!; splitView = view; RenderAll(); return new() { Browser = this, View = main }; }
             return CreateEmbeddedPane(location!, view);

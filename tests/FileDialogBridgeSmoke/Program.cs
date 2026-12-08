@@ -27,7 +27,7 @@ internal static class Program
             return (int)HiddenDialog.GetMethod("RunRestoreGuard", Static)!.Invoke(null, [args])!;
         if (args.Length > 0 && args[0] == "--host") return Host(args);
         if (args.Length > 0 && args[0] == "--edge-watcher") return EdgePickerSmoke.Host(args);
-        if (args.Length > 0 && args[0] == "--edge") return EdgePickerSmoke.Run();
+        if (args is ["--edge"] or ["--edge", "--wait-for-focus"]) return EdgePickerSmoke.Run(args.Length == 2);
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("These tests need an interactive Windows desktop.");
         CheckFolderPickerLabels();
         var folder = Path.Combine(Path.GetTempPath(), "Fylr-picker-smoke-" + Guid.NewGuid().ToString("N"));
@@ -69,16 +69,21 @@ internal static class Program
             IntPtr window = IntPtr.Zero;
             try
             {
-                Wait(() => (window = FindWindowW("#32770", title)) != IntPtr.Zero, name + ": native dialog was not shown.");
-                var accept = GetDlgItem(window, 1);
-                Check(accept != IntPtr.Zero && SetWindowTextW(accept, caption), name + ": could not set test caption.");
-                SetForegroundWindow(window);
+                Wait(() =>
+                {
+                    window = FindWindowW("#32770", title);
+                    return window != IntPtr.Zero && IsWindowVisible(window) && IsWindowEnabled(window);
+                }, name + ": the native dialog did not become visible and ready.");
                 var thread = GetWindowThreadProcessId(window, out var owner);
                 Check(owner == process.Id, name + ": wrong dialog owner.");
+                IntPtr accept = IntPtr.Zero;
+                Wait(() => (accept = GetDlgItem(window, 1)) != IntPtr.Zero, name + ": the native action button was not created.");
+                Check(SetWindowTextW(accept, caption), name + ": could not set test caption.");
+                var activationGranted = SetForegroundWindow(window);
+                Wait(() => GetForegroundWindow() == window, () => name + ": the fixture did not become foreground. " +
+                    $"Foreground request granted={activationGranted}; {DescribeFocus(window, process.Id)}.");
                 if (mode == "ordinary")
                 {
-                    Wait(() => (bool)NativeDialog.GetMethod("IsForegroundWindow", Static)!.Invoke(null, [window])!,
-                        "The ordinary-dialog fixture did not become foreground.");
                     Check(NativeDialog.GetMethod("Inspect", Static)!.Invoke(null, [window, thread]) == null,
                         "An ordinary OK/Cancel dialog was mistaken for a file picker.");
                     PostMessageW(window, 0x0111, (IntPtr)2, GetDlgItem(window, 2));
@@ -95,7 +100,8 @@ internal static class Program
                     request = inspection!.GetType().GetProperty("Dialog")!.GetValue(inspection);
                     return request != null;
                 }, () => name + ": supported picker was not recognized (" +
-                    (inspection?.GetType().GetProperty("Reason")?.GetValue(inspection) ?? "no diagnostic") + ").");
+                    (inspection?.GetType().GetProperty("Reason")?.GetValue(inspection) ?? "no diagnostic") + "). " +
+                    $"Foreground request granted={activationGranted}; {DescribeFocus(window, process.Id)}.");
                 Check((string)NativeDialog.GetProperty("ActionLabel")!.GetValue(request)! == caption,
                     name + ": caller action label was lost.");
                 Check((bool)NativeDialog.GetProperty("FolderOnly")!.GetValue(request)! == (mode == "folder"),
@@ -251,6 +257,14 @@ internal static class Program
         if (!condition) throw new InvalidOperationException(message);
     }
 
+    static string DescribeFocus(IntPtr window, int fixtureProcess)
+    {
+        var foreground = GetForegroundWindow();
+        GetWindowThreadProcessId(foreground, out var foregroundProcess);
+        return $"fixture foreground={foreground == window}, foreground process is fixture={foregroundProcess == fixtureProcess}, " +
+            $"fixture visible={IsWindowVisible(window)}, fixture enabled={IsWindowEnabled(window)}";
+    }
+
     public sealed record Result(bool Accepted, string[] Paths);
     delegate bool WindowProc(IntPtr window, IntPtr parameter);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowW(string className, string title);
@@ -260,6 +274,7 @@ internal static class Program
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool SetWindowTextW(IntPtr window, string value);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr window, StringBuilder text, int maxCount);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr window, StringBuilder className, int maxCount);

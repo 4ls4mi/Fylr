@@ -78,43 +78,153 @@ static class Program
         {
             window.Show();
             Pump(300);
+            string Location() => (string)Browser.GetProperty("Location", F)!.GetValue(window)!;
+            object Settings() => Browser.GetField("prefs", F)!.GetValue(window)!;
+            var listing = (System.Windows.Controls.ScrollViewer)Browser.GetField("scroll", F)!.GetValue(window)!;
+            var drawn = (Dictionary<string, System.Windows.Controls.Border>)Browser.GetField("drawnItems", F)!.GetValue(window)!;
+            System.Windows.Controls.Button? Disclosure(string id) => ((System.Windows.Controls.Panel)listing.Content).Children
+                .OfType<System.Windows.Controls.Button>().FirstOrDefault(control => System.Windows.Automation.AutomationProperties.GetAutomationId(control) == id);
+            Check(Location() == "@this-pc" && Disclosure("ThisPcDrives") != null && Disclosure("HomeQuickAccess") == null,
+                "This PC opens by default as the separate drives page");
+            Check(drawn.Count > 0 && drawn.Keys.All(path => path == Path.GetPathRoot(path)), "This PC lists drive roots only");
+            var capacityColor = Browser.GetMethod("DriveCapacityColor", BindingFlags.NonPublic | BindingFlags.Static)!;
+            System.Windows.Media.Color CapacityColor(double usage) => (System.Windows.Media.Color)capacityColor.Invoke(null, [usage])!;
+            Check(CapacityColor(.5) == CapacityColor(.84) && CapacityColor(.84) != CapacityColor(.85) &&
+                CapacityColor(.85) == CapacityColor(.94) && CapacityColor(.94) != CapacityColor(.95),
+                "drive capacity colors change at 85 and 95 percent regardless of drive identity");
+            Disclosure("ThisPcDrives")!.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Check(drawn.Count == 0 && !(bool)Settings().GetType().GetProperty("ThisPcDrivesExpanded")!.GetValue(Settings())!,
+                "collapsing This PC hides drives and persists the disclosure state");
+            Call(window, "Navigate", "@home");
+            Check(Disclosure("HomeQuickAccess") != null && Disclosure("HomeFavouritesAndShared") != null && Disclosure("ThisPcDrives") == null,
+                "Home has Quick access and Favourites & shared sections");
+            Check(Settings().GetType().GetProperty("QuickAccessFolders")!.GetValue(Settings()) == null,
+                "reading default Quick access folders leaves user preferences untouched");
+            Call(window, "ToggleQuickAccessFolder", source);
+            Check((bool)Call(window, "IsQuickAccessFolder", source)!, "a pinned directory appears in Quick access");
+            Call(window, "ToggleQuickAccessFolder", source);
+            Check(!(bool)Call(window, "IsQuickAccessFolder", source)!, "unpinning removes a directory from Quick access");
+            Call(window, "OpenFolderInBackgroundTab", destination);
+            Check(Location() == "@home", "opening a folder in a background tab preserves the active location");
+            Call(window, "DuplicateTab", 1);
+            Check(Location() == destination, "duplicating a background tab opens the same folder in its own tab");
+            Call(window, "Navigate", "@this-pc");
+            Check(drawn.Count == 0, "returning to This PC retains the collapsed drive group");
+            Disclosure("ThisPcDrives")!.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
             Call(window, "Navigate", destination);
             Pump(500);
             HashSet<string> Selected() => new((HashSet<string>)Browser.GetField("selection", F)!.GetValue(window)!, StringComparer.OrdinalIgnoreCase);
+            var busy = Browser.Assembly.GetType("Fylr.UndoHistory")!.GetProperty("Busy", BindingFlags.NonPublic | BindingFlags.Static)!;
+            var operation = (System.Threading.SemaphoreSlim)Browser.GetField("fileActions", F)!.GetValue(window)!;
+            bool HistoryReady() => !(bool)busy.GetValue(null)! && operation.CurrentCount != 0;
+
+            var dropEffect = Browser.GetMethod("DropEffect", BindingFlags.NonPublic | BindingFlags.Static)!;
+            var linkSource = Path.Combine(source, "three.txt");
+            DragDropEffects Effect(DragDropKeyStates modifiers, DragDropEffects allowed) =>
+                (DragDropEffects)dropEffect.Invoke(null, [new[] { linkSource }, destination, modifiers, allowed])!;
+            const DragDropEffects allEffects = DragDropEffects.Copy | DragDropEffects.Move | DragDropEffects.Link;
+            Check(Effect(DragDropKeyStates.AltKey, allEffects) == DragDropEffects.Link, "Alt drag requests a shortcut");
+            Check(Effect(DragDropKeyStates.ControlKey | DragDropKeyStates.ShiftKey, allEffects) == DragDropEffects.Link,
+                "Ctrl+Shift drag requests a shortcut");
+            Check(Effect(DragDropKeyStates.AltKey, DragDropEffects.Move) == DragDropEffects.None,
+                "a link-only gesture cannot move the source");
+            Call(window, "CreateLinks", new[] { linkSource }, destination);
+            Check(Directory.GetFiles(destination, "*.lnk").Length == 1 && File.ReadAllText(linkSource) == "three",
+                "dropping as a shortcut writes a link and preserves the source");
+            Check((bool)Call(window, "FitDetailsColumns")!, "Details view sizes columns to displayed content");
+            Call(window, "ToggleExplorerPane", true);
+            Check((bool)Browser.GetField("showExplorerDetails", F)!.GetValue(window)!, "the right pane switches to file details");
+            Call(window, "ToggleExplorerPane", false);
+            Check(!(bool)Browser.GetField("showExplorerDetails", F)!.GetValue(window)!, "the preview pane replaces the details pane");
+            Call(window, "ToggleExplorerPane", false);
+            Check((bool)Call(window, "RevealExplorerLocation", destination)!, "the folder tree reveals the current path");
+            var sortFolder = Path.Combine(root, "sorting");
+            Directory.CreateDirectory(sortFolder);
+            File.WriteAllText(Path.Combine(sortFolder, "File10.txt"), "ten");
+            File.WriteAllText(Path.Combine(sortFolder, "File2.txt"), "two");
+            Call(window, "Navigate", sortFolder);
+            Check(drawn.Keys.Select(Path.GetFileName).SequenceEqual(["File2.txt", "File10.txt"]), "the name column sorts numeric runs in order");
+            Action refresh = () => Call(window, "RenderContent", true, true);
+            Call(window, "SetSort", "Name", true, refresh);
+            Check(drawn.Keys.Select(Path.GetFileName).SequenceEqual(["File10.txt", "File2.txt"]), "descending order reverses the name column");
+            Call(window, "SetBrowserView", "Small icons");
+            Call(window, "SetGroup", "Size", refresh);
+            var settings = Settings();
+            var settingsType = settings.GetType();
+            var views = settingsType.GetProperty("ExplorerFolderViews")!;
+            string CurrentView() => (string)Browser.GetProperty("CurrentView", F)!.GetValue(window)!;
+            string CurrentGroup()
+            {
+                var profile = Browser.GetProperty("CurrentExplorerView", F)!.GetValue(window)!;
+                return (string)profile.GetType().GetProperty("Group")!.GetValue(profile)!;
+            }
+            Call(window, "Navigate", destination);
+            Check(CurrentView() == "Details" && CurrentGroup() == "None", "a customized view does not change another folder");
+            var serialized = System.Text.Json.JsonSerializer.Serialize(settings, settingsType);
+            views.SetValue(settings, views.GetValue(System.Text.Json.JsonSerializer.Deserialize(serialized, settingsType)));
+            Call(window, "Navigate", sortFolder + Path.DirectorySeparatorChar);
+            Check(CurrentView() == "Small icons" && CurrentGroup() == "Size" &&
+                drawn.Keys.Select(Path.GetFileName).SequenceEqual(["File10.txt", "File2.txt"]),
+                "folder layout, grouping and sort round trip in preferences and recognize an alternate trailing separator");
+
+            var visibilityFolder = Path.Combine(root, "visibility");
+            Directory.CreateDirectory(visibilityFolder);
+            foreach (var (name, attributes) in new[] { ("visible.txt", FileAttributes.Normal), ("ordinary.txt", FileAttributes.Hidden),
+                         ("protected.txt", FileAttributes.Hidden | FileAttributes.System) })
+            {
+                var fixture = Path.Combine(visibilityFolder, name);
+                File.WriteAllText(fixture, name);
+                File.SetAttributes(fixture, attributes);
+            }
+            Call(window, "Navigate", visibilityFolder);
+            Check(drawn.Keys.Select(Path.GetFileName).SequenceEqual(["visible.txt"]), "default listing hides ordinary and protected hidden files");
+            settingsType.GetProperty("Hidden")!.SetValue(settings, true);
+            refresh();
+            Check(drawn.Keys.Select(Path.GetFileName).SequenceEqual(["ordinary.txt", "visible.txt"]), "showing hidden files leaves protected operating system files hidden");
+            settingsType.GetProperty("ShowProtectedSystemFiles")!.SetValue(settings, true);
+            refresh();
+            Check(drawn.Keys.Select(Path.GetFileName).SequenceEqual(["ordinary.txt", "protected.txt", "visible.txt"]), "protected operating system files can be shown independently");
+            settingsType.GetProperty("Hidden")!.SetValue(settings, false);
+            refresh();
+            Check(drawn.Keys.Select(Path.GetFileName).SequenceEqual(["protected.txt", "visible.txt"]), "ordinary hidden files can be hidden while protected ones are visible");
+            settingsType.GetProperty("ShowProtectedSystemFiles")!.SetValue(settings, false);
+            Check((string)Call(window, "HiddenExtension", "Sample.lnk")! == ".lnk" &&
+                (string)Call(window, "HiddenExtension", "Sample.txt")! == "", "shortcut extension honors its Shell registration even when other extensions are shown");
+            Call(window, "Navigate", destination);
 
             // Copy and paste, then the new file is selected for the user.
             Call(window, "Stage", new[] { Path.Combine(source, "one.txt") }, false);
             Call(window, "Paste", destination);
             var copied = Path.Combine(destination, "one.txt");
             Until(() => File.Exists(copied), "the copy did not arrive");
-            Until(() => Selected().Contains(copied), "the pasted file was not selected");
+            Until(() => Selected().Contains(copied) && HistoryReady(), "the pasted file was not selected");
             Check(File.Exists(Path.Combine(source, "one.txt")), "copy keeps the original");
             Check(Selected().SetEquals([copied]), "the pasted file is the selection");
 
             // Undo removes the copy; redo copies it again.
             Call(window, "UndoOrRedo", false);
-            Until(() => !File.Exists(copied), "undo did not remove the copy");
+            Until(() => !File.Exists(copied) && HistoryReady(), "undo did not remove the copy");
             Check(File.Exists(Path.Combine(source, "one.txt")), "undo of a copy leaves the original alone");
             Call(window, "UndoOrRedo", true);
-            Until(() => File.Exists(copied), "redo did not copy again");
+            Until(() => File.Exists(copied) && HistoryReady(), "redo did not copy again");
             Check(true, "redo copies it again");
 
             // Move and undo.
             var two = Path.Combine(source, "two.txt");
             Call(window, "Stage", new[] { two }, true);
             Call(window, "Paste", destination);
-            Until(() => File.Exists(Path.Combine(destination, "two.txt")) && !File.Exists(two), "the move did not finish");
+            Until(() => File.Exists(Path.Combine(destination, "two.txt")) && !File.Exists(two) && HistoryReady(), "the move did not finish");
             Check(true, "move relocates the file");
             Call(window, "UndoOrRedo", false);
-            Until(() => File.Exists(two) && !File.Exists(Path.Combine(destination, "two.txt")), "undo did not move it back");
+            Until(() => File.Exists(two) && !File.Exists(Path.Combine(destination, "two.txt")) && HistoryReady(), "undo did not move it back");
             Check(File.ReadAllText(two) == "two", "undo of a move puts the file back in its folder");
 
             // Delete to the Recycle Bin and restore.
             Call(window, "Remove", new[] { copied }, true, null);
-            Until(() => !File.Exists(copied), "the file was not deleted");
+            Until(() => !File.Exists(copied) && HistoryReady(), "the file was not deleted");
             Check(true, "delete moves the file to the Recycle Bin");
             Call(window, "UndoOrRedo", false);
-            Until(() => File.Exists(copied), "undo did not restore the deleted file");
+            Until(() => File.Exists(copied) && HistoryReady(), "undo did not restore the deleted file");
             Check(File.ReadAllText(copied) == "one", "undo of a delete restores the file with its contents");
 
             // Fylr's own copy engine: conflicts, folders, speed and permanent delete.

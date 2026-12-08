@@ -10,11 +10,11 @@ namespace Fylr;
 
 sealed partial class FylrWindow
 {
-    sealed record ListingRequest(string Location, string Sort, bool Hidden, string[]? Paths)
+    sealed record ListingRequest(string Location, string Sort, ExplorerFileVisibility Visibility, string[]? Paths, bool? SortDescending)
     {
         public bool Matches(ListingRequest other) =>
             string.Equals(Location, other.Location, StringComparison.OrdinalIgnoreCase) &&
-            Sort == other.Sort && Hidden == other.Hidden &&
+            Sort == other.Sort && SortDescending == other.SortDescending && Visibility == other.Visibility &&
             (Paths == null ? other.Paths == null : other.Paths != null && Paths.SequenceEqual(other.Paths, StringComparer.OrdinalIgnoreCase));
     }
 
@@ -25,7 +25,8 @@ sealed partial class FylrWindow
 
     ListingResult? BrowserListing(IReadOnlyList<string>? paths)
     {
-        var request = new ListingRequest(Location, prefs.Sort, prefs.Hidden, paths?.ToArray());
+        var view = CurrentExplorerView;
+        var request = new ListingRequest(Location, view.Sort, CurrentFileVisibility, paths?.ToArray(), view.SortDescending);
         if (visualTest) return ReadListing(request, CancellationToken.None);
         if (requestedListing?.Matches(request) == true) return readyListing;
         InvalidateBrowserListing();
@@ -80,27 +81,28 @@ sealed partial class FylrWindow
                 {
                     token.ThrowIfCancellationRequested();
                     var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
-                    if (ReadFileEntry(path, name.Length == 0 ? path : name) is { } item) items.Add(item);
+                    if (ReadFileEntry(path, name.Length == 0 ? path : name, request.Location == Search ? request.Visibility : null) is { } item)
+                        items.Add(item);
                 }
             }
             else
             {
                 var options = new EnumerationOptions
                 {
-                    IgnoreInaccessible = true, AttributesToSkip = request.Hidden ? 0 : FileAttributes.Hidden | FileAttributes.System
+                    IgnoreInaccessible = true, AttributesToSkip = request.Visibility.AttributesToSkip
                 };
                 foreach (var info in new DirectoryInfo(request.Location).EnumerateFileSystemInfos("*", options))
                 {
                     token.ThrowIfCancellationRequested();
                     try
                     {
-                        items.Add(EntryFromInfo(info, info.FullName, info.Name));
+                        if (request.Visibility.Includes(info.Attributes)) items.Add(EntryFromInfo(info, info.FullName, info.Name));
                     }
                     catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
                 }
             }
             token.ThrowIfCancellationRequested();
-            return new(SortEntries(items, request.Sort, request.Location is Recent or Search).ToList());
+            return new(SortEntries(items, request.Sort, request.Location is Recent or Search, request.SortDescending).ToList());
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
         {
@@ -116,13 +118,13 @@ sealed partial class FylrWindow
             file == null ? "Folder" : ext.Length == 0 ? "File" : ext + " file");
     }
 
-    static FileEntry? ReadFileEntry(string path, string name)
+    static FileEntry? ReadFileEntry(string path, string name, ExplorerFileVisibility? visibility = null)
     {
         try
         {
             var info = new FileInfo(path);
             var attributes = info.Attributes;
-            if (attributes == (FileAttributes)(-1)) return null;
+            if (attributes == (FileAttributes)(-1) || visibility is { } filter && !filter.Includes(attributes)) return null;
             return EntryFromInfo((attributes & FileAttributes.Directory) == 0 ? info : new DirectoryInfo(path), path, name);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { return null; }

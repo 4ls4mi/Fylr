@@ -248,6 +248,21 @@ static class Native
     static readonly Dictionary<string, bool> iconAssociations = new(StringComparer.OrdinalIgnoreCase);
     static long refreshIconAssociations;
 
+    public static string? AssociatedProgramId(string extension)
+    {
+        const uint ignoreUnknown = 0x0400, programId = 20;
+        uint length = 0;
+        if (AssocQueryStringW(ignoreUnknown, programId, extension, null, IntPtr.Zero, ref length) < 0 || length is < 2 or > 1024)
+            return null;
+        var buffer = Marshal.AllocHGlobal(checked((int)length * sizeof(char)));
+        try
+        {
+            return AssocQueryStringW(ignoreUnknown, programId, extension, null, buffer, ref length) == 0
+                ? Marshal.PtrToStringUni(buffer) : null;
+        }
+        finally { Marshal.FreeHGlobal(buffer); }
+    }
+
     static bool HasIconAssociation(string extension)
     {
         if (extension.Length == 0) return false;

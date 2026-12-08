@@ -34,7 +34,7 @@ internal static class TaskManagerSystem
                 if (key == null) return;
                 foreach (var name in key.GetValueNames())
                 {
-                    var command = key.GetValue(name)?.ToString() ?? "";
+                    var command = key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string ?? "";
                     if (command.Length == 0) continue;
                     var file = ExecutableOf(command);
                     items.Add(new StartupItem(name, command, location, PublisherOf(file), IsApproved(hive, approvedName, name), "Registry", hiveName, approvedName, name, file));
@@ -87,6 +87,26 @@ internal static class TaskManagerSystem
             return true;
         }
         catch (Exception error) when (error is System.Security.SecurityException or UnauthorizedAccessException or IOException) { return false; }
+    }
+
+    internal static string? StartupRegistryPath(StartupItem item) => (item.Kind, item.Hive, item.ApprovalKey) switch
+    {
+        ("Registry", "HKCU" or "HKLM", "Run") => RunKey,
+        ("Registry", "HKLM", "Run32") => RunWow,
+        _ => null
+    };
+
+    internal static bool RemoveStartupValue(RegistryKey hive, string path, string name, string expectedCommand)
+    {
+        try
+        {
+            using var key = hive.OpenSubKey(path, writable: true);
+            if (key == null || !string.Equals(key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string,
+                    expectedCommand, StringComparison.Ordinal)) return false;
+            key.DeleteValue(name);
+            return true;
+        }
+        catch (Exception error) when (error is System.Security.SecurityException or UnauthorizedAccessException or IOException or ArgumentException) { return false; }
     }
 
     internal static string? ExecutableOf(string command)

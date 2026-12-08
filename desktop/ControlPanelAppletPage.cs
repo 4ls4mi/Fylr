@@ -157,7 +157,9 @@ sealed partial class FylrWindow
     FrameworkElement BuildFolderOptionsApplet()
     {
         var controls = new StackPanel();
-        controls.Children.Add(Toggle("Show hidden and system items in Fylr", prefs.Hidden, value => prefs.Hidden = value));
+        controls.Children.Add(Toggle("Show hidden items in Fylr", prefs.Hidden, value => SetExplorerDisplay(() => prefs.Hidden = value)));
+        controls.Children.Add(Toggle("Show protected operating system files in Fylr", prefs.ShowProtectedSystemFiles,
+            value => SetExplorerDisplay(() => prefs.ShowProtectedSystemFiles = value)));
         controls.Children.Add(Toggle("Always show the preview pane in Fylr", IsPreviewPaneEnabled, SetPreviewPane));
         return controls;
     }

@@ -140,8 +140,9 @@ Fresh installs are configured to start Fylr in the background after Setup and at
 
 ### Home, tabs and workspaces
 
-- **Home:** drive cards show capacity, used space and free space. User directories, favourites and recent activity keep common locations close.
-- **Tabs:** keep separate locations open, switch between tabs, and choose what happens when the last tab closes.
+- **This PC:** the default start page shows only devices and drives, with a collapsible group and compact capacity tiles. Drive bars use blue below 85% usage, amber from 85% and red from 95%. Choose Home instead in Settings under Tabs. Explicit folder launches and session restore take precedence.
+- **Home:** Quick access combines known Windows folders, folders from Windows Quick access, and Fylr pins. Favourites and active Fylr LAN shares are available under Favourites & shared. Recent activity, user directories and the original storage cards have their own sections.
+- **Tabs:** middle-click a folder or breadcrumb to open it in the background. Right-click a tab to duplicate it, or middle-click a tab to close it.
 - **Multiple windows:** open another browser window with `Ctrl+N`. Drag a Fylr title onto another window’s tab strip and release when **Drop to join windows** appears to join them.
 - **Workspaces:** save a named collection of tabs and return to it later.
 - **Remembered layout:** window placement, maximized state, sidebar width, and preview visibility/width can be restored. Saved folder and archive layouts keep frequently used locations familiar.
@@ -171,7 +172,11 @@ The address area also offers location and recent-path menus. In the main browser
 | Tiles | 48-pixel artwork with the name, type and size beside it |
 | Content | Reading item information in wider rows |
 
-Sort by name, modification date, size or type. Group items by type, show hidden items, adjust item spacing, and enable the preview pane from Settings. Folder sizes are calculated in the background; `≥` marks a partial total when scanning is limited or some files cannot be read.
+Folders remember their view, sort direction, and grouping by name, date modified, size, or type. Use the View menu to reset a folder or make its current view the default. Split panes keep their own view selections.
+
+Show ordinary hidden items from View. Protected operating system files have a separate control in Settings. File names respect Windows association rules for suffixes that are always shown or hidden, including `.lnk` shortcuts. Folder sizes are calculated in the background, and `≥` marks a partial total when scanning is limited or some files cannot be read.
+
+Use **View → Show** to manage file name extensions, hidden items, and selection check boxes. When extensions are hidden, renaming a file keeps its extension.
 
 ## Selection and file actions
 
@@ -210,7 +215,7 @@ Right-click blank space for **New folder**, **New text document**, **Paste**, **
 
 ![Fylr’s actual themed picker with two sample folders selected](docs/media/file-picker.png)
 
-Enable **Settings → Integrations → Default file manager → Use Fylr for supported Windows file dialogs**. While Fylr is running, it can provide its own interface for compatible native Windows **Open** and **Save** dialogs.
+Enable **Settings → Integrations → Windows replacement → Use Fylr for Windows replacements**. While Fylr is running, compatible Windows **Open**, **Save**, and **Select Folder** requests go straight to the Fylr picker. Reopen applications that already had a chooser loaded when you changed the switch.
 
 The picker remembers view choices separately for Open, Save and folder requests. Resizing or maximizing the picker is saved and restored the next time that request type opens.
 
@@ -220,7 +225,7 @@ It also includes quick-access locations, view choices, clickable/editable paths,
 
 For Open, select files and confirm. For Save, choose a folder and enter a filename. For a folder request, such as an app's **Select Folder** dialog, choose one folder and confirm. The originating application remains responsible for validation and overwrite confirmation. **Cancel**, Esc or closing the picker cancels the request and returns control to the caller. **Use Windows picker** returns to the native chooser when its additional options are needed.
 
-**Compatibility:** this works with supported native dialogs, including standard Windows folder pickers and translated and caller-customized action labels. Application-specific custom pickers, older tree-style folder browsers, and dialogs Windows prevents Fylr from accessing retain their original interface. Detection requires Fylr to remain running; the setting shows the watcher’s status. **Exit Fylr** stops it.
+Custom pickers, older tree-style folder browsers, and other callers that bypass the registered dialog keep their own interfaces. **Exit Fylr** pauses the direct service until the next launch.
 
 ## Local indexed search
 
@@ -244,15 +249,29 @@ In **Settings → Navigation → Global search**, choose files and/or folders, e
 
 ### Folder and desktop integration
 
-Setup and **Settings → Integrations → Default file manager** manage supported Windows folder launch points, This PC, Control Panel and File Explorer Start menu shortcuts, and the optional **Ctrl+Alt+E** shortcut.
+The **Windows replacement** switch in **Settings → Integrations** controls supported Windows folder launch points, This PC, the Control Panel and File Explorer Start shortcuts, **Win+E**, **Ctrl+Alt+E**, Recycle Bin, Network Connections, file dialogs, and Task Manager together. **Win+E** opens Fylr’s selected start page while the installed app is running. Windows can request administrator approval for Task Manager.
 
-The left navigation panel offers **Full**, **Icons only** and **Hidden** modes; drive-letter badges distinguish partitions in Icons only mode.
+**Open Fylr in Windows Default apps** opens Fylr’s ZIP and Windows library file associations in Settings. The separate File Explorer entry in Windows Default apps lists its Burn, Erase and Zip command handlers. Use Fylr’s **Windows replacement** switch to route folder browsing.
+
+The menu at the top of the sidebar switches between **Full**, **Icons only**, and **Hidden**. When the sidebar is hidden, use **Show navigation panel** next to Back to restore it. The **Windows** group at the bottom expands to reveal Windows tools and network sharing.
 
 The desktop **Recycle Bin** can keep its native Windows icon and shell context menu—including **Empty Recycle Bin**—while its Open action launches Fylr’s Recycle Bin interface. The sidebar also provides Printers, Windows Network and Windows Libraries. ZIP and Windows library associations can be managed through the available Windows defaults settings.
 
 Supported **Network Connections** shell Open actions can be routed to Fylr, with a **View network connections (Fylr)** Start shortcut. Its adapter page defaults to **All connections**, including disabled, disconnected and virtual connections, while hiding driver/filter duplicates. Choose Connected, Disconnected or Connected physical adapters to narrow the list; the choice is remembered. The integration is reversible in Settings. Direct `control.exe` / `ncpa.cpl` launches remain Windows dialogs.
 
-Windows items that Fylr opens keep their native icon with a small Fylr badge in the corner, so you can tell at a glance where they open: ZIP archives, Windows libraries, the desktop Recycle Bin (empty and full), Network Connections and its Start shortcut, and the redirected Control Panel and File Explorer Start shortcuts. Turning an integration off restores the original Windows icon. Fylr itself, its tray icon, the **Fylr File Browser** shortcut and the **Open in Fylr** command keep the plain Fylr icon.
+Windows items that Fylr opens keep their native icon with a small Fylr badge in the corner. These include ZIP archives, Windows libraries, the desktop Recycle Bin (empty and full), Network Connections and its Start shortcut, and the redirected Control Panel and File Explorer Start shortcuts. Turning the switch off restores the original icons for redirected Windows items. Change ZIP and library associations from **Windows defaults for ZIP and library files**.
+
+### Task Manager
+
+Open **Task Manager** from the Fylr sidebar, or use **Ctrl+Shift+Esc** while Windows replacement is enabled. Task Manager opens in its own window and regular Fylr launches restore your file tabs.
+
+The built-in manager offers **Apps**, **Process tree**, and **List** views, multiple process selection, priority and efficiency controls, and a **Find window** tool. **Resource history** records resource use while Task Manager is open and lets you select a time to inspect the busiest apps. **Connections** lists local TCP and UDP endpoints. Drop a file or folder into Task Manager to check **File locks**. **Startup apps** includes scheduled tasks triggered at boot or sign-in. The process views and tools follow the workflows in [Argus](https://github.com/Ray-lea/Argus).
+
+Use **App limits** for Fylr’s CPU and memory caps, download limiter, and per-app network controls. You can also open Task Manager directly with `Fylr.exe --fylr-taskmgr`.
+
+From **Performance → Mini monitor**, open a floating window with live CPU, memory, GPU, disk and network graphs. It stays visible while Task Manager is minimized and shares Task Manager’s update and pause settings.
+
+In **Task Manager → Settings**, you can allow local MCP clients to read Fylr’s Task Manager data. **Copy MCP configuration** sets up a client to run `Fylr.exe --mcp` over standard input and output. Access starts off and exposes read-only resource, process, service, startup and history tools when enabled.
 
 ### Programs and Features
 
@@ -295,6 +314,8 @@ Choose **Settings → Appearance → Whole-app design**. Presets coordinate side
 
 You can fine-tune the **sidebar**, **buttons**, and **text** independently in Advanced appearance. Adjust icon/text colors, hover and pressed colors, glow, text shadows and button shape. Independent changes can turn the active coordinated design into a custom appearance.
 
+Enable **Settings → Appearance → Whole-app design → Follow Windows appearance** to use Windows light or dark mode, accent color, system text font, and shell artwork for files, folders, and drives. Turn it off to return to your selected Fylr design.
+
 ### Window materials
 
 Choose a smooth **Carbon Satin** finish, or the translucent **Midnight Glass**, **Ocean Glass**, and **Copper Glass** variants. Existing choices include **Graphite, Solid, Translucent, Frosted, Blur, Glass, Mica, Mica Alt, and Acrylic**, with available light/dark variants.
@@ -332,11 +353,13 @@ Fylr verifies the signed release manifest and the installer’s SHA-256 before l
 | Shortcut | Action |
 | --- | --- |
 | Ctrl+K / Ctrl+F / Ctrl+E / F3 | Focus search |
-| Ctrl+L / F4 / Alt+D | Edit the address field |
+| Ctrl+L / Alt+D | Edit the address field |
+| F4 | Open the address history |
 | Ctrl+T / Ctrl+W | Open / close a tab |
-| Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
+| Ctrl+Tab / Ctrl+Shift+Tab / Ctrl+1 to 9 | Next tab, previous tab, or go to a numbered tab |
 | Ctrl+N | New browser window |
 | Alt+Left / Alt+Right / Alt+Up | Back / forward / parent folder |
+| Mouse Back / Forward buttons | Previous / next folder |
 | Backspace | Back |
 | Ctrl+A | Select all files in the active file listing |
 | Ctrl+C / Ctrl+X / Ctrl+V | Copy / cut / paste (Ctrl+Insert and Shift+Insert also work) |
@@ -346,11 +369,18 @@ Fylr verifies the signed release manifest and the installer’s SHA-256 before l
 | F2 | Rename the selected item; with several selected, rename them as a numbered set |
 | Alt+Enter | Windows Properties for the selected item |
 | Ctrl+Shift+1 to 8 | Extra large, Large, Medium, Small, List, Details, Tiles and Content views |
+| Ctrl+Num + | Fit all Details columns to their contents |
+| Ctrl+Shift+E | Reveal the current folder in the navigation tree |
 | Ctrl+mouse wheel | Step through the view sizes |
-| F5 | Refresh |
+| F5 / Ctrl+R | Refresh |
+| F6 / Shift+F6 | Cycle forward or backward through the browser regions |
+| F11 | Enter or exit full screen |
+| Home / End | Move to the first or last item, including across loaded pages |
+| Alt+P / Alt+Shift+P | Toggle the preview or details pane |
+| Shift+F10 / Menu key | Open the context menu for the focused item |
 | Space | Quick View for one selected item |
 | Delete / Ctrl+D / Shift+Delete | Recycle / recycle / permanently delete the selection |
-| Repeated letter or number | Cycle matching initial characters while the file listing has focus |
+| Type a name or repeat its first character | Select a matching prefix or cycle through items with the same initial |
 | Ctrl+Alt+E | Open Fylr to This PC when the Windows shortcut is enabled |
 
 ### Copying, moving and undo

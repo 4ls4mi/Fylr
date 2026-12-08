@@ -47,6 +47,74 @@ namespace Fylr
             return WantsIntegration(Registry.CurrentUser, launcher);
         }
 
+        internal static bool HasRegistration(string launcher)
+        {
+            using (var classes = Registry.CurrentUser.OpenSubKey(Classes))
+            {
+                if (classes == null) return false;
+                if (HasRegistration(classes, launcher)) return true;
+                foreach (var association in Associations)
+                foreach (var verbName in ExplicitVerbs)
+                    using (var verb = classes.OpenSubKey(association + @"\shell\" + verbName))
+                        if (verb != null && Matches(verb, ExplicitOwner, launcher)) return true;
+                return false;
+            }
+        }
+
+        internal static Action CaptureRollback(string launcher)
+        {
+            var rollback = CaptureRollback(Registry.CurrentUser, launcher, useMergedClasses: true);
+            return () => WithRegistrationLock(() =>
+            {
+                try { rollback(); }
+                finally { SHChangeNotify(ShellAssociationsChanged, ShellItemIdList, IntPtr.Zero, IntPtr.Zero); }
+            });
+        }
+
+        internal static Action CaptureRollback(RegistryKey user, string launcher, bool useMergedClasses)
+        {
+            var previousChoice = ReadChoice(user, launcher);
+            var previousDefaults = new HashSet<string>();
+            var previousExplicit = new HashSet<string>();
+            using (var classes = user.OpenSubKey(Classes))
+            {
+                if (classes != null)
+                foreach (var association in Associations)
+                {
+                    if (UsesDefaultVerb(useMergedClasses ? Registry.ClassesRoot : classes, association, launcher))
+                        previousDefaults.Add(association);
+                    foreach (var verbName in ExplicitVerbs)
+                    {
+                        var path = association + @"\shell\" + verbName;
+                        using (var verb = classes.OpenSubKey(path))
+                            if (verb != null && Matches(verb, ExplicitOwner, launcher)) previousExplicit.Add(path);
+                    }
+                }
+            }
+            return () =>
+            {
+                try
+                {
+                    using (var classes = user.OpenSubKey(Classes, true))
+                    {
+                        if (classes == null) return;
+                        foreach (var association in Associations)
+                        {
+                            if (previousDefaults.Contains(association)) Register(classes, association, launcher);
+                            else Restore(classes, association, launcher);
+                            foreach (var verbName in ExplicitVerbs)
+                            {
+                                var path = association + @"\shell\" + verbName;
+                                if (!previousExplicit.Contains(path)) RestoreExplicitVerb(classes, association, path, launcher);
+                            }
+                        }
+                        RegisterExplicitVerbs(classes, useMergedClasses ? Registry.ClassesRoot : classes, launcher, previousExplicit.Contains);
+                    }
+                }
+                finally { SaveChoice(user, launcher, previousChoice); }
+            };
+        }
+
         internal static bool WantsIntegration(RegistryKey user, string launcher)
         {
             return ReadChoice(user, launcher) ?? HasUserRegistration(user, launcher);
@@ -67,10 +135,13 @@ namespace Fylr
             }
         }
 
-        static void SaveChoice(RegistryKey user, string launcher, bool enabled)
+        static void SaveChoice(RegistryKey user, string launcher, bool? enabled)
         {
-            using (var choices = user.CreateSubKey(ChoiceKey))
-                choices.SetValue(launcher, enabled ? 1 : 0, RegistryValueKind.DWord);
+            using (var choices = enabled.HasValue ? user.CreateSubKey(ChoiceKey) : user.OpenSubKey(ChoiceKey, true))
+            {
+                if (enabled.HasValue) choices.SetValue(launcher, enabled.Value ? 1 : 0, RegistryValueKind.DWord);
+                else if (choices != null) choices.DeleteValue(launcher, false);
+            }
         }
 
         internal static bool IsEnabled(RegistryKey classes, string launcher)
@@ -144,7 +215,7 @@ namespace Fylr
                 // the user or another application already made to a default.
                 var effectiveClasses = useMergedClasses ? Registry.ClassesRoot : classes;
                 if (ReadChoice(user, launcher) == true && IsEnabled(effectiveClasses, launcher))
-                    RegisterExplicitVerbs(classes, effectiveClasses, launcher);
+                    RegisterExplicitVerbs(classes, effectiveClasses, launcher, _ => true);
                 else
                     RestoreExplicitVerbs(classes, launcher);
             }
@@ -197,7 +268,7 @@ namespace Fylr
             {
                 foreach (var association in Associations)
                     if (Register(classes, association, launcher)) changed.Add(association);
-                RegisterExplicitVerbs(classes, effectiveClasses, launcher);
+                RegisterExplicitVerbs(classes, effectiveClasses, launcher, _ => true);
             }
             catch
             {
@@ -206,7 +277,8 @@ namespace Fylr
             }
         }
 
-        static void RegisterExplicitVerbs(RegistryKey classes, RegistryKey effectiveClasses, string launcher)
+        static void RegisterExplicitVerbs(RegistryKey classes, RegistryKey effectiveClasses, string launcher,
+            Predicate<string> include)
         {
             var added = new List<KeyValuePair<string, string>>();
             try
@@ -215,6 +287,7 @@ namespace Fylr
                 foreach (var verbName in ExplicitVerbs)
                 {
                     var path = association + @"\shell\" + verbName;
+                    if (!include(path)) continue;
                     using (var own = classes.OpenSubKey(path))
                     using (var existing = ReferenceEquals(effectiveClasses, classes) ? null : effectiveClasses.OpenSubKey(path))
                         if (own != null || existing != null) continue;

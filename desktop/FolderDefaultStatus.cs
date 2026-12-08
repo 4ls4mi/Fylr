@@ -1,7 +1,7 @@
 using System;
 using System.IO;
-using System.Runtime.InteropServices;
-using System.Security;
+using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
@@ -11,23 +11,54 @@ namespace Fylr;
 sealed partial class FylrWindow
 {
     static string FolderLauncher => Path.Combine(InstallBin, "Fylr.exe");
-    Border? folderDefaultBanner;
-    CheckBox? folderDefaultSetting;
-    TextBlock? folderDefaultStatus;
+    bool CanManageWindowsReplacement => !visualTest && browserSession != null && InstalledForUpdates;
 
-    bool CanManageFolderDefault => !visualTest && File.Exists(FolderLauncher) && File.Exists(Path.Combine(InstallBin, "fylr-engine.exe"));
+    Border? folderDefaultBanner;
+    CheckBox? windowsReplacementSwitch;
+    TextBlock? windowsReplacementStatus;
+
+    static bool IsWindowsReplacementError(Exception error) => WindowsReplacement.ExpectedFailure(error);
+
+    void OpenWindowsReplacementSettings()
+    {
+        if (standaloneTaskManager && browserSession is { } session)
+        {
+            session.OpenWindowsReplacementSettings();
+            return;
+        }
+        activeSettingsSection = "integrations";
+        settingsSearchQuery = "";
+        if (Location == Settings) RenderContent();
+        else Navigate(Settings);
+    }
+
+    sealed partial class BrowserSession
+    {
+        public void OpenWindowsReplacementSettings()
+        {
+            var browser = windows.LastOrDefault(window => !window.standaloneTaskManager && window.IsVisible);
+            if (browser == null)
+            {
+                Open(new BrowserActivation(Settings, null, false));
+                browser = windows.LastOrDefault(window => !window.standaloneTaskManager && window.IsVisible);
+            }
+            if (browser == null) return;
+            browser.OpenWindowsReplacementSettings();
+            browser.BringToFront();
+        }
+    }
 
     Border BuildFolderDefaultBanner()
     {
         var row = Horizontal();
-        var action = Capsule("\uE8B7", "Make Fylr the default", () => ChangeFolderDefault(true));
+        var action = Capsule("\uE713", "Open integration settings", OpenWindowsReplacementSettings);
         action.Margin = new Thickness(12, 0, 0, 0);
         action.VerticalAlignment = VerticalAlignment.Center;
         Put(row, action, Dock.Right);
         var icon = Glyph("\uE7BA", 16, Violet);
         icon.Margin = new Thickness(0, 0, 10, 0);
         Put(row, icon);
-        var message = Text("Fylr is no longer the default file manager.", 13, Ink, FontWeights.SemiBold);
+        var message = Text("Some Windows replacements need attention.", 13, Ink, FontWeights.SemiBold);
         message.TextWrapping = TextWrapping.Wrap;
         message.VerticalAlignment = VerticalAlignment.Center;
         Put(row, message);
@@ -40,281 +71,158 @@ sealed partial class FylrWindow
 
     void InitializeFolderDefaultStatus()
     {
-        if (!CanManageFolderDefault) return;
-        if (prefs.OpenNetworkConnectionsInFylr)
-        {
-            try { ControlPanelStartShortcut.SetNetworkConnections(FolderLauncher, true); }
-            catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException or COMException)
-            { Notify("Fylr could not redirect Network Connections. " + error.Message); }
-        }
-        if (prefs.OpenDesktopRecycleBinInFylr)
-        {
-            try { ControlPanelStartShortcut.SetDesktopRecycleBin(FolderLauncher, DataDirectory, true); }
-            catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException or COMException)
-            { Notify("Fylr could not redirect the Desktop Recycle Bin. " + error.Message); }
-        }
+        if (!CanManageWindowsReplacement) return;
         var monitor = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
         {
             Interval = TimeSpan.FromSeconds(20)
         };
-        monitor.Tick += (_, _) => RefreshFolderDefaultStatus();
+        monitor.Tick += (_, _) => RefreshWindowsReplacement();
         IsVisibleChanged += (_, _) =>
         {
             if (IsVisible)
             {
-                RefreshFolderDefaultStatus();
+                RefreshWindowsReplacement();
                 monitor.Start();
             }
             else monitor.Stop();
         };
-        Activated += (_, _) => RefreshFolderDefaultStatus();
+        Activated += (_, _) => RefreshWindowsReplacement();
         Closed += (_, _) => monitor.Stop();
-        RefreshFolderDefaultStatus();
+        RefreshWindowsReplacement();
     }
 
     Border FolderDefaultOptions()
     {
-        var folderDefault = new CheckBox
-        {
-            Content = "Open folders, drives, and This PC in Fylr by default",
-            IsEnabled = CanManageFolderDefault,
-            Padding = new Thickness(5, 0, 0, 0)
-        };
-        folderDefaultSetting = folderDefault;
-        folderDefault.Click += (_, _) => ChangeFolderDefault(folderDefault.IsChecked == true);
-        var windowsDefaults = Capsule("\uE713", "Choose ZIP and Windows library defaults", () =>
+        var toggle = WindowsReplacement.CreateSwitch(ChangeWindowsReplacement);
+        windowsReplacementSwitch = toggle;
+
+        var status = Text("", 12, Muted);
+        status.TextWrapping = TextWrapping.Wrap;
+        status.TextTrimming = TextTrimming.None;
+        status.Margin = new Thickness(5, 5, 0, 9);
+        windowsReplacementStatus = status;
+
+        var help = Text("Covers folders, drives, This PC, supported File Explorer and Control Panel Start shortcuts, Desktop Recycle Bin, Network Connections, compatible Open and Save dialogs, Win+E, Ctrl+Alt+E, and Task Manager. Keep Fylr running for Win+E and file dialogs. Windows asks for administrator approval when changing the Task Manager replacement.", 12, Muted);
+        help.TextWrapping = TextWrapping.Wrap;
+        help.TextTrimming = TextTrimming.None;
+        help.Margin = new Thickness(5, 0, 0, 10);
+
+        var fileDefaults = Text("Windows Default apps lets you choose Fylr for ZIP archives (.zip) and Windows library files (.library-ms). Use the switch above for folders, drives, and This PC.", 12, Muted);
+        fileDefaults.TextWrapping = TextWrapping.Wrap;
+        fileDefaults.TextTrimming = TextTrimming.None;
+        fileDefaults.Margin = new Thickness(5, 2, 0, 6);
+
+        var chooseFileTypes = Capsule("\uE713", "Open Fylr in Windows Default apps", () =>
         {
             try
             {
                 WindowsDefaultApps.Register(FolderLauncher);
                 ShellExecute(WindowsDefaultApps.SettingsUri);
             }
-            catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException)
-            { Notify("Windows could not register Fylr. " + error.Message); }
+            catch (Exception error) when (IsWindowsReplacementError(error))
+            { Notify("Windows could not open its file defaults. " + error.Message); }
         });
-        windowsDefaults.IsEnabled = folderDefault.IsEnabled;
-        windowsDefaults.HorizontalAlignment = HorizontalAlignment.Left;
+        chooseFileTypes.IsEnabled = CanManageWindowsReplacement;
+        chooseFileTypes.HorizontalAlignment = HorizontalAlignment.Left;
+
         var options = new StackPanel();
-        options.Children.Add(folderDefault);
-        if (CanManageFolderDefault)
-        {
-            folderDefaultStatus = Text("", 12, Muted);
-            folderDefaultStatus.TextWrapping = TextWrapping.Wrap;
-            folderDefaultStatus.TextTrimming = TextTrimming.None;
-            folderDefaultStatus.Margin = new Thickness(5, 4, 0, 9);
-            options.Children.Add(folderDefaultStatus);
-        }
-        options.Children.Add(ShellShortcutOption("Open Control Panel from Windows Start in Fylr", "Control Panel Start",
-            () => ControlPanelStartShortcut.IsAvailable(FolderLauncher, DataDirectory),
-            () => ControlPanelStartShortcut.IsEnabled(FolderLauncher, DataDirectory),
-            enabled => ControlPanelStartShortcut.SetEnabled(FolderLauncher, DataDirectory, enabled)));
-        options.Children.Add(ShellShortcutOption("Open File Explorer from Windows Start in Fylr", "File Explorer Start",
-            () => ControlPanelStartShortcut.IsExplorerAvailable(FolderLauncher, DataDirectory),
-            () => ControlPanelStartShortcut.IsExplorerEnabled(FolderLauncher, DataDirectory),
-            enabled => ControlPanelStartShortcut.SetExplorerEnabled(FolderLauncher, DataDirectory, enabled)));
-        options.Children.Add(ShellShortcutOption("Open Fylr with Ctrl+Alt+E", "Fylr keyboard",
-            () => true, () => ControlPanelStartShortcut.HasBrowserHotkey(FolderLauncher),
-            enabled => ControlPanelStartShortcut.SetBrowserHotkey(FolderLauncher, enabled)));
-        var recycleBin = new CheckBox
-        {
-            Content = "Open the Desktop Recycle Bin in Fylr",
-            Margin = new Thickness(0, 2, 0, 8),
-            Padding = new Thickness(5, 0, 0, 0)
-        };
-        var recycleBinHelp = Text("", 12, Muted);
-        recycleBinHelp.TextWrapping = TextWrapping.Wrap;
-        recycleBinHelp.Margin = new Thickness(5, 0, 0, 8);
-        void RefreshRecycleBinOption()
-        {
-            var available = CanManageFolderDefault && ControlPanelStartShortcut.IsDesktopRecycleBinAvailable(FolderLauncher);
-            recycleBin.IsEnabled = available;
-            recycleBin.IsChecked = available && prefs.OpenDesktopRecycleBinInFylr;
-            recycleBinHelp.Text = !CanManageFolderDefault ? "Install Fylr to open the Desktop Recycle Bin in Fylr."
-                : available ? recycleBin.IsChecked == true
-                    ? "The native Windows icon and context menu stay in place; Open launches Fylr."
-                    : "Windows opens the Recycle Bin normally."
-                : "Windows could not find the Desktop folder or Fylr launcher.";
-        }
-        RefreshRecycleBinOption();
-        recycleBin.Click += (_, _) =>
-        {
-            var requested = recycleBin.IsChecked == true;
-            try
-            {
-                ControlPanelStartShortcut.SetDesktopRecycleBin(FolderLauncher, DataDirectory, requested);
-                prefs.OpenDesktopRecycleBinInFylr = requested;
-                Save();
-                RefreshRecycleBinOption();
-            }
-            catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException or COMException)
-            {
-                RefreshRecycleBinOption();
-                Notify("Fylr could not change the Desktop Recycle Bin setting. " + error.Message);
-            }
-        };
-        options.Children.Add(recycleBin);
-        options.Children.Add(recycleBinHelp);
-        options.Children.Add(ShellShortcutOption("Open Network Connections in Fylr", "Network Connections",
-            () => CanManageFolderDefault,
-            () => ControlPanelStartShortcut.IsNetworkConnectionsEnabled(FolderLauncher),
-            enabled => { ControlPanelStartShortcut.SetNetworkConnections(FolderLauncher, enabled); prefs.OpenNetworkConnectionsInFylr = enabled; Save(); }));
-        var networkHelp = Text("Routes supported shell Open actions and adds View network connections (Fylr) to Start. Direct control.exe / ncpa.cpl launches remain Windows dialogs.", 12, Muted);
-        networkHelp.TextWrapping = TextWrapping.Wrap;
-        networkHelp.Margin = new Thickness(5, 0, 0, 8);
-        options.Children.Add(networkHelp);
-        if (CanManageFolderDefault)
-        {
-            var taskbar = Text("For a permanent taskbar launcher, find Fylr in Start and choose Pin to taskbar.", 12, Muted);
-            taskbar.TextWrapping = TextWrapping.Wrap;
-            taskbar.Margin = new Thickness(5, 1, 0, 9);
-            options.Children.Add(taskbar);
-        }
-        options.Children.Add(windowsDefaults);
-        var associationHelp = Text("Windows Default Apps lists file and link types. To change how folders and This PC open, use the switch above.", 12, Muted);
-        associationHelp.TextWrapping = TextWrapping.Wrap;
-        associationHelp.TextTrimming = TextTrimming.None;
-        associationHelp.Margin = new Thickness(5, 6, 0, 0);
-        options.Children.Add(associationHelp);
-        var openDialogs = new CheckBox
-        {
-            Content = "Use Fylr for supported Windows file dialogs",
-            IsEnabled = browserSession != null,
-            IsChecked = prefs.UseFylrForOpenDialogs,
-            Padding = new Thickness(5, 0, 0, 0),
-            Margin = new Thickness(0, 10, 0, 0)
-        };
-        openDialogs.Click += (_, _) =>
-        {
-            var enabled = openDialogs.IsChecked == true;
-            if (browserSession?.SetOpenDialogsEnabled(enabled) != true)
-            {
-                openDialogs.IsChecked = prefs.UseFylrForOpenDialogs;
-                Notify("Fylr could not watch for Windows file dialogs.");
-                return;
-            }
-            prefs.UseFylrForOpenDialogs = enabled;
-            Save();
-            ApplyToBrowsers(window => { if (window != this && window.Location == Settings) window.RenderContent(); });
-        };
-        options.Children.Add(openDialogs);
-        var openDialogsHelp = Text("Handles standard Windows Open and Save dialogs, including localized or renamed action buttons. The original app keeps its filters and validation. Custom, folder-only, and elevated-app pickers may stay with Windows. Fylr must be running; enable launch at sign-in to keep it available after restarting Windows.", 12, Muted);
-        openDialogsHelp.TextWrapping = TextWrapping.Wrap;
-        openDialogsHelp.Margin = new Thickness(5, 4, 0, 0);
-        options.Children.Add(openDialogsHelp);
-        var replaceDialogs = new CheckBox
-        {
-            Content = "Replace the Windows file dialogs in every app",
-            IsEnabled = browserSession != null,
-            IsChecked = prefs.ReplaceWindowsFileDialogs,
-            Padding = new Thickness(5, 0, 0, 0),
-            Margin = new Thickness(0, 14, 0, 0)
-        };
-        replaceDialogs.Click += (_, _) =>
-        {
-            var enabled = replaceDialogs.IsChecked == true;
-            var problem = browserSession?.SetReplaceDialogsEnabled(enabled);
-            if (problem != null)
-            {
-                replaceDialogs.IsChecked = prefs.ReplaceWindowsFileDialogs;
-                Notify(problem);
-                return;
-            }
-            prefs.ReplaceWindowsFileDialogs = enabled;
-            Save();
-            Notify(enabled ? "Apps you open from now on get Fylr's picker directly." : "The Windows file dialogs are back for apps you open from now on.");
-        };
-        options.Children.Add(replaceDialogs);
-        var replaceDialogsHelp = Text("Fylr's picker opens directly, with no Windows dialog shown first. It works for apps that use the standard Windows Open, Save and Select Folder dialogs, such as browsers and most programs; apps with their own pickers are not affected. This is a per-user setting that does not change Windows itself, and turning it off removes it. Apps that are already open keep the Windows dialog until you reopen them. If Fylr is not running, apps use the normal Windows dialog. Some security software may flag a per-user file dialog replacement.", 12, Muted);
-        replaceDialogsHelp.TextWrapping = TextWrapping.Wrap;
-        replaceDialogsHelp.Margin = new Thickness(5, 4, 0, 0);
-        options.Children.Add(replaceDialogsHelp);
-        var pickerStatus = Text(browserSession?.FileDialogStatus ?? "File-picker detection is unavailable in this preview.", 12, Muted);
-        pickerStatus.TextWrapping = TextWrapping.Wrap;
-        pickerStatus.Margin = new Thickness(5, 5, 0, 0);
-        var pickerStatusTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
-        {
-            Interval = TimeSpan.FromSeconds(1)
-        };
-        pickerStatusTimer.Tick += (_, _) => pickerStatus.Text = browserSession?.FileDialogStatus ?? "File-picker detection is unavailable.";
-        pickerStatus.Loaded += (_, _) => pickerStatusTimer.Start();
-        pickerStatus.Unloaded += (_, _) => pickerStatusTimer.Stop();
-        options.Children.Add(pickerStatus);
-        RefreshFolderDefaultStatus();
-        return SettingCard("Default file manager", folderDefault.IsEnabled
-            ? "Choose how Windows opens folders, drives, and This PC through Fylr."
-            : "Install Fylr to use it as your default file manager.", options);
+        options.Children.Add(toggle);
+        options.Children.Add(status);
+        options.Children.Add(help);
+        options.Children.Add(fileDefaults);
+        options.Children.Add(chooseFileTypes);
+        RefreshWindowsReplacement();
+        return SettingCard("Windows replacement", "Switch supported Windows entry points to Fylr together.", options);
     }
 
-    CheckBox ShellShortcutOption(string label, string name, Func<bool> available, Func<bool> enabled, Action<bool> change)
-    {
-        var option = new CheckBox
-        {
-            Content = label,
-            Margin = new Thickness(0, 2, 0, 8),
-            Padding = new Thickness(5, 0, 0, 0)
-        };
-        void Refresh()
-        {
-            option.IsEnabled = false;
-            option.IsChecked = false;
-            if (!CanManageFolderDefault) return;
-            try
+    WindowsReplacement CreateWindowsReplacement(BrowserSession session) => new([
+        new("folders, drives and This PC",
+            enabled => enabled ? FolderAssociation.IsEnabled(FolderLauncher) :
+                !FolderAssociation.HasRegistration(FolderLauncher) && !FolderAssociation.WantsIntegration(FolderLauncher),
+            enabled => FolderAssociation.SetEnabled(FolderLauncher, enabled),
+            CaptureRollback: () => FolderAssociation.CaptureRollback(FolderLauncher)),
+        new("Control Panel (Start)",
+            enabled => ControlPanelStartShortcut.IsEnabled(FolderLauncher, DataDirectory) == enabled,
+            enabled => ControlPanelStartShortcut.SetEnabled(FolderLauncher, DataDirectory, enabled),
+            () => ControlPanelStartShortcut.IsAvailable(FolderLauncher, DataDirectory)),
+        new("File Explorer (Start)",
+            enabled => ControlPanelStartShortcut.IsExplorerEnabled(FolderLauncher, DataDirectory) == enabled,
+            enabled => ControlPanelStartShortcut.SetExplorerEnabled(FolderLauncher, DataDirectory, enabled),
+            () => ControlPanelStartShortcut.IsExplorerAvailable(FolderLauncher, DataDirectory)),
+        new("Ctrl+Alt+E",
+            enabled => ControlPanelStartShortcut.HasBrowserHotkey(FolderLauncher) == enabled,
+            enabled => ControlPanelStartShortcut.SetBrowserHotkey(FolderLauncher, enabled),
+            () => ControlPanelStartShortcut.IsBrowserHotkeyAvailable(FolderLauncher)),
+        new("Win+E", enabled => session.WindowsExplorerShortcutRunning == enabled, session.SetWindowsExplorerShortcut),
+        new("Desktop Recycle Bin",
+            enabled => enabled ? ControlPanelStartShortcut.IsDesktopRecycleBinEnabled(FolderLauncher) : !ControlPanelStartShortcut.HasDesktopRecycleBinIntegration(FolderLauncher),
+            enabled => ControlPanelStartShortcut.SetDesktopRecycleBin(FolderLauncher, DataDirectory, enabled),
+            () => ControlPanelStartShortcut.IsDesktopRecycleBinAvailable(FolderLauncher)),
+        new("Network Connections",
+            enabled => enabled ? ControlPanelStartShortcut.IsNetworkConnectionsEnabled(FolderLauncher) : !ControlPanelStartShortcut.HasNetworkConnectionsIntegration(FolderLauncher),
+            enabled => ControlPanelStartShortcut.SetNetworkConnections(FolderLauncher, enabled)),
+        new("native file dialogs",
+            enabled => enabled ? ShellDialogReplacement.IsEnabled(InstallBin) && session.DirectFileDialogsRunning
+                : !ShellDialogReplacement.HasRegistration() && !session.DirectFileDialogsRunning,
+            enabled =>
             {
-                option.IsEnabled = available();
-                option.IsChecked = enabled();
-            }
-            catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException or COMException) { }
-        }
-        option.Click += (_, _) =>
-        {
-            try { change(option.IsChecked == true); }
-            catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException or COMException)
-            { Notify("Fylr could not change the " + name + " shortcut. " + error.Message); }
-            Refresh();
-        };
-        Refresh();
-        return option;
-    }
+                if (session.SetReplaceDialogsEnabled(enabled) is { } problem) throw new IOException(problem);
+            }, CaptureRollback: session.CaptureDirectDialogsRollback)
+    ],
+    new(
+        () => TaskManagerReplacement.IsEnabled(FolderLauncher),
+        () => TaskManagerReplacement.HasRegistration(FolderLauncher),
+        () => TaskManagerReplacement.IsOccupiedByAnotherApp(FolderLauncher),
+        enabled => RunNetworkPowerShell(TaskManagerReplacement.Script(enabled, FolderLauncher))));
 
-    bool? RefreshFolderDefaultStatus()
+    void RefreshWindowsReplacement()
     {
-        if (!CanManageFolderDefault) return null;
-        bool active, requested;
-        try
+        if (!CanManageWindowsReplacement || browserSession is not { } session)
         {
-            active = FolderAssociation.IsEnabled(FolderLauncher);
-            requested = FolderAssociation.WantsIntegration(FolderLauncher);
-        }
-        catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException)
-        {
-            if (folderDefaultStatus != null) folderDefaultStatus.Text = "Windows did not report the current folder associations.";
-            return null;
-        }
-
-        if (folderDefaultSetting != null) folderDefaultSetting.IsChecked = requested;
-        if (folderDefaultStatus != null)
-            folderDefaultStatus.Text = active ? "Fylr is selected for folders, drives, and This PC."
-                : requested ? "One or more folder actions still open in another app. Use Make Fylr the default above to retry."
-                : "Fylr folder integration is off.";
-        if (folderDefaultBanner != null)
-            folderDefaultBanner.Visibility = requested && !active ? Visibility.Visible : Visibility.Collapsed;
-        return active;
-    }
-
-    void ChangeFolderDefault(bool enabled)
-    {
-        if (!CanManageFolderDefault) return;
-        try
-        {
-            FolderAssociation.SetEnabled(FolderLauncher, enabled);
-        }
-        catch (Exception error) when (error is SecurityException or UnauthorizedAccessException or IOException)
-        {
-            RefreshFolderDefaultStatus();
-            Notify("Windows could not change the default file manager. " + error.Message);
+            if (windowsReplacementSwitch != null) windowsReplacementSwitch.IsEnabled = false;
+            if (windowsReplacementStatus != null) windowsReplacementStatus.Text = "Run the installed copy of Fylr to change Windows replacements.";
             return;
         }
-        if (RefreshFolderDefaultStatus() == false && enabled)
-            Notify("Windows or another app still controls one or more folder actions.");
+
+        if (windowsReplacementSwitch != null) windowsReplacementSwitch.IsEnabled = !session.WindowsReplacementChangeInProgress;
+        if (session.WindowsReplacementChangeInProgress)
+        {
+            if (windowsReplacementStatus != null) windowsReplacementStatus.Text = "Updating Windows replacements…";
+            return;
+        }
+
+        try
+        {
+            var requested = prefs.WindowsReplacementEnabled ?? FolderAssociation.WantsIntegration(FolderLauncher);
+            var state = CreateWindowsReplacement(session).Inspect(requested);
+            if (windowsReplacementSwitch != null) windowsReplacementSwitch.IsChecked = state.IsChecked;
+            if (windowsReplacementStatus != null) windowsReplacementStatus.Text = state.Message;
+            if (folderDefaultBanner != null)
+                folderDefaultBanner.Visibility = state.NeedsAttention ? Visibility.Visible : Visibility.Collapsed;
+        }
+        catch (Exception error) when (IsWindowsReplacementError(error))
+        {
+            if (windowsReplacementSwitch != null) windowsReplacementSwitch.IsChecked = prefs.WindowsReplacementEnabled;
+            if (windowsReplacementStatus != null) windowsReplacementStatus.Text = "Windows could not report the current replacements. " + error.Message;
+        }
+    }
+
+    async Task ChangeWindowsReplacement(bool enabled)
+    {
+        if (!CanManageWindowsReplacement || browserSession is not { } session || !session.BeginWindowsReplacementChange())
+            return;
+
+        try
+        {
+            ApplyToBrowsers(window => window.RefreshWindowsReplacement());
+            var result = await CreateWindowsReplacement(session).Apply(enabled, prefs, WritePreferences);
+            if (result.Applied && !result.Saved) session.QueuePreferencesSave();
+            Notify(result.Message);
+        }
+        finally
+        {
+            session.EndWindowsReplacementChange();
+            ApplyToBrowsers(window => window.RefreshWindowsReplacement());
+        }
     }
 }

@@ -44,8 +44,6 @@ sealed partial class FylrWindow
         if (previewBorder?.Child is ScrollViewer outer) outer.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
     }
 
-    bool ContentsKey(Key key, bool ctrl) => contentsPane?.HandleKey(key, ctrl) == true;
-
     sealed class FolderContentsPane : DockPanel, IDisposable
     {
         sealed class ContentsList(FylrWindow window) : ListBox
@@ -71,14 +69,14 @@ sealed partial class FylrWindow
                 size.Margin = new Thickness(4, 0, 0, 0);
                 size.VerticalAlignment = VerticalAlignment.Center;
                 Put(content, size, Dock.Right);
-                var name = Text(entry.Name, 12, Ink);
+                var name = Text(window.DisplayFileName(entry), 12, Ink);
                 name.ToolTip = entry.Name;
                 name.TextTrimming = TextTrimming.CharacterEllipsis;
                 name.VerticalAlignment = VerticalAlignment.Center;
                 content.Children.Add(name);
                 if (entry.Folder) window.BindFolderMetrics(content, entry, size);
                 row.Content = content;
-                AutomationProperties.SetName(row, entry.Name);
+                AutomationProperties.SetName(row, window.DisplayFileName(entry));
             }
 
             protected override void ClearContainerForItemOverride(DependencyObject element, object item)
@@ -100,7 +98,9 @@ sealed partial class FylrWindow
         FileSystemWatcher? watcher;
         CancellationTokenSource? reading;
         string sort, tileStyle;
-        bool showHidden, autoLoad, loaded, disposed;
+        bool? sortDescending;
+        ExplorerFileVisibility visibility;
+        bool autoLoad, loaded, disposed, showExtensions;
         Point? dragStart;
         string[] dragPaths = [];
         int watcherDispatchQueued;
@@ -110,8 +110,10 @@ sealed partial class FylrWindow
             this.window = window;
             Root = directory = entry.Path;
             sort = window.prefs.Sort;
+            sortDescending = window.prefs.SortDescending;
             tileStyle = window.prefs.TileStyle;
-            showHidden = window.prefs.Hidden;
+            visibility = window.CurrentFileVisibility;
+            showExtensions = window.prefs.ShowFileNameExtensions;
             autoLoad = window.prefs.AutoPreviewLists;
             Background = Brushes.Transparent;
             var head = new StackPanel { Margin = new Thickness(0, 0, 0, 6) };
@@ -199,10 +201,13 @@ sealed partial class FylrWindow
         internal void UpdateOptions()
         {
             bool requestedAutoLoad = window.prefs.AutoPreviewLists;
-            var listingChanged = sort != window.prefs.Sort || showHidden != window.prefs.Hidden || tileStyle != window.prefs.TileStyle;
+            var listingChanged = sort != window.prefs.Sort || sortDescending != window.prefs.SortDescending ||
+                visibility != window.CurrentFileVisibility || tileStyle != window.prefs.TileStyle || showExtensions != window.prefs.ShowFileNameExtensions;
             sort = window.prefs.Sort;
+            sortDescending = window.prefs.SortDescending;
             tileStyle = window.prefs.TileStyle;
-            showHidden = window.prefs.Hidden;
+            visibility = window.CurrentFileVisibility;
+            showExtensions = window.prefs.ShowFileNameExtensions;
             if (autoLoad != requestedAutoLoad)
             {
                 autoLoad = requestedAutoLoad;
@@ -249,14 +254,18 @@ sealed partial class FylrWindow
             StartReading();
         }
 
-        internal bool HandleKey(Key key, bool ctrl)
+        internal bool HandleKey(Key key, ModifierKeys modifiers)
         {
-            if (ctrl && key is Key.C or Key.X) window.Stage(Paths(), key == Key.X);
-            else if (ctrl && key == Key.V) window.Paste(directory);
+            if (modifiers.HasFlag(ModifierKeys.Alt)) return false;
+            var ctrl = modifiers.HasFlag(ModifierKeys.Control);
+            var shift = modifiers.HasFlag(ModifierKeys.Shift);
+            if (ctrl && key is Key.C or Key.X or Key.Insert) window.Stage(Paths(), key == Key.X);
+            else if (ctrl && key == Key.V || shift && key == Key.Insert) window.Paste(directory);
             else if (ctrl && key == Key.A) list.SelectAll();
-            else if (ctrl && key == Key.Z) window.UndoOrRedo(redo: false);
+            else if (ctrl && key == Key.Z) window.UndoOrRedo(redo: shift);
             else if (ctrl && key == Key.Y) window.UndoOrRedo(redo: true);
-            else if (key == Key.Delete) window.Remove(Paths(), true);
+            else if (key == Key.Delete && modifiers is ModifierKeys.None or ModifierKeys.Shift) window.Remove(Paths(), !shift);
+            else if (key == Key.D && modifiers == ModifierKeys.Control) window.Remove(Paths(), true);
             else if (!list.IsKeyboardFocusWithin) return false; // Keep keyboard activation of the focused action button.
             else if (key == Key.Enter) OpenSelected();
             else if (key == Key.Back) Up();
@@ -275,7 +284,7 @@ sealed partial class FylrWindow
             var paths = dragPaths;
             dragPaths = [];
             if (paths.Length != 0)
-                DragDrop.DoDragDrop(list, new DataObject(DataFormats.FileDrop, paths), DragDropEffects.Copy);
+                DragDrop.DoDragDrop(list, new DataObject(DataFormats.FileDrop, paths), DragDropEffects.Copy | DragDropEffects.Link);
         }
 
         void StartReading()
@@ -292,7 +301,7 @@ sealed partial class FylrWindow
             reading?.Cancel();
             var cancellation = reading = new CancellationTokenSource();
             summary.Text = "Loading contents…";
-            _ = ReadAsync(new ListingRequest(directory, sort, showHidden, null), cancellation);
+            _ = ReadAsync(new ListingRequest(directory, sort, visibility, null, sortDescending), cancellation);
         }
 
         async Task ReadAsync(ListingRequest request, CancellationTokenSource cancellation)

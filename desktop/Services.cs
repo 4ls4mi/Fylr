@@ -334,6 +334,7 @@ sealed partial class FylrWindow
         var includeFolders = prefs.SearchFolders;
         var exactMatch = prefs.SearchExact;
         var typoTolerance = prefs.SearchTypos;
+        var visibility = CurrentFileVisibility;
         var limit = Math.Clamp(prefs.SearchLimit, 25, 5000);
         SearchBatch[] sets;
         var host = IndexHost;
@@ -341,7 +342,7 @@ sealed partial class FylrWindow
         try
         {
             var hits = await Task.Run(() => QueryIndex(sets, request, exclusions, includeFiles, includeFolders,
-                exactMatch, typoTolerance, limit, token), token);
+                exactMatch, typoTolerance, limit, token, item => visibility.IncludesPath(item.Path)), token);
             if (token.IsCancellationRequested || search.Text.Trim() != query || Location != Search) return;
             if (!searchResults.SequenceEqual(hits, StringComparer.OrdinalIgnoreCase) || forceSearchStatus)
             {
@@ -510,8 +511,11 @@ sealed partial class FylrWindow
 
     void RememberTabs()
     {
-        prefs.PreviousTabs = tabs.Select(tab => tab.Location == Search ? tab.SearchFrom : tab.Location).ToList();
-        prefs.PreviousActiveTab = currentTab;
+        if (standaloneTaskManager) return;
+        var (locations, active) = BrowserTabsForRestore(tabs.Select(tab => tab.Location == Search ? tab.SearchFrom : tab.Location).ToArray(), currentTab);
+        if (locations.Count == 0) return;
+        prefs.PreviousTabs = locations;
+        prefs.PreviousActiveTab = active;
         Save();
     }
 
@@ -560,6 +564,7 @@ sealed partial class FylrWindow
             shares.Add(share);
             CopyText(share.Url);
             if (Location == Network) RenderContent();
+            RefreshExplorerHomeViews();
             Prompt("Share over LAN", "Send this link to a device on the same local network. It expires in 15 minutes.", share.Url, "Done");
         }
         catch (Exception error) when (error is IOException or SocketException or UnauthorizedAccessException or InvalidOperationException)

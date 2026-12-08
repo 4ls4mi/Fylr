@@ -218,7 +218,7 @@ sealed partial class FylrWindow
     void ApplyFont()
     {
         AppTypography.SetBaseSize(this, 13);
-        FontFamily = ResolveAppFont(prefs.Font);
+        FontFamily = FollowsWindowsAppearance ? SystemFonts.MessageFontFamily : ResolveAppFont(prefs.Font);
         if (Application.Current is { } application) application.Resources["FylrAppFontFamily"] = FontFamily;
         if (fontSummary != null) fontSummary.Text = FontSummary();
     }

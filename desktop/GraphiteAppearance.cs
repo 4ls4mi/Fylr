@@ -1,57 +1,33 @@
 using System;
 using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 
 namespace Fylr;
 
 sealed partial class FylrWindow
 {
-    static ImageBrush? graphiteGrain;
-    Border? windowGrain;
-
     // Retain the native backdrop choice of existing installations while giving the original
     // dark acrylic preset the same neutral topcoat when no personal wallpaper is showing.
-    bool GraphiteChrome => !SystemParameters.HighContrast && prefs.Material is "Graphite" or "Acrylic dark";
-    bool ShowGraphiteGrain(bool media) => !ModernDesign.Active && GraphiteChrome && !media && RGBFill() == null;
-
-    static ImageBrush GraphiteGrain()
-    {
-        if (graphiteGrain != null) return graphiteGrain;
-        const int side = 96;
-        var random = new Random(24047);
-        var noise = new byte[side * side];
-        random.NextBytes(noise);
-        var bits = BitmapSource.Create(side, side, 96, 96, PixelFormats.Gray8, null, noise, side);
-        bits.Freeze();
-        var brush = new ImageBrush(bits)
-        {
-            TileMode = TileMode.Tile, ViewportUnits = BrushMappingMode.Absolute,
-            Viewport = new Rect(0, 0, side * .5, side * .5), Opacity = .05
-        };
-        brush.Freeze();
-        return graphiteGrain = brush;
-    }
+    bool GraphiteChrome => !FollowsWindowsAppearance && !SystemParameters.HighContrast && prefs.Material is "Graphite" or "Acrylic dark";
 
     static Brush GraphiteBase(bool blend, bool aurora)
     {
-        var brush = new RadialGradientBrush
+        var brush = new LinearGradientBrush
         {
-            Center = new Point(.49, .34), GradientOrigin = new Point(.48, .32), RadiusX = .70, RadiusY = 1.04,
+            StartPoint = new Point(.12, 0), EndPoint = new Point(.54, 1),
             Opacity = blend ? .84 : 1
         };
         if (aurora)
         {
-            brush.GradientStops.Add(new GradientStop(Color.FromRgb(42, 52, 63), 0));
-            brush.GradientStops.Add(new GradientStop(Color.FromRgb(27, 32, 41), .55));
+            brush.GradientStops.Add(new GradientStop(Color.FromRgb(33, 43, 53), 0));
+            brush.GradientStops.Add(new GradientStop(Color.FromRgb(27, 33, 42), .49));
             brush.GradientStops.Add(new GradientStop(Color.FromRgb(23, 29, 38), 1));
         }
         else
         {
-            brush.GradientStops.Add(new GradientStop(Color.FromRgb(50, 55, 60), 0));
-            brush.GradientStops.Add(new GradientStop(Color.FromRgb(40, 42, 47), .55));
-            brush.GradientStops.Add(new GradientStop(Color.FromRgb(37, 34, 41), 1));
+            brush.GradientStops.Add(new GradientStop(Color.FromRgb(42, 47, 54), 0));
+            brush.GradientStops.Add(new GradientStop(Color.FromRgb(36, 39, 46), .49));
+            brush.GradientStops.Add(new GradientStop(Color.FromRgb(32, 31, 39), 1));
         }
         brush.Freeze();
         return brush;
@@ -71,14 +47,4 @@ sealed partial class FylrWindow
         return new SolidColorBrush(color);
     }
 
-    void UpdateWindowGrain()
-    {
-        if (!ShowGraphiteGrain(backgroundMedia != null))
-        {
-            if (windowGrain != null) background.Children.Remove(windowGrain);
-            return;
-        }
-        windowGrain ??= new Border { Background = GraphiteGrain(), IsHitTestVisible = false };
-        if (!background.Children.Contains(windowGrain)) background.Children.Add(windowGrain);
-    }
 }

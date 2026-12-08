@@ -9,6 +9,7 @@ namespace Fylr;
 sealed class ShellMenu : IDisposable
 {
     const uint FirstCommand = 1;
+    const uint ExtendedVerbs = 0x0100;
     readonly IntPtr owner;
     readonly Context context;
     IntPtr popup;
@@ -24,10 +25,10 @@ sealed class ShellMenu : IDisposable
         Actions = ReadActions(popup, 0);
     }
 
-    public static ShellMenu? Open(IntPtr owner, string path)
+    public static ShellMenu? Open(IntPtr owner, string path, bool extended = false)
     {
         if (SHParseDisplayName(path, IntPtr.Zero, out var absolute, 0, out _) < 0) return null;
-        try { return Open(owner, absolute); }
+        try { return Open(owner, absolute, extended); }
         finally { Marshal.FreeCoTaskMem(absolute); }
     }
 
@@ -39,7 +40,7 @@ sealed class ShellMenu : IDisposable
         finally { Marshal.FreeCoTaskMem(absolute); }
     }
 
-    static ShellMenu? Open(IntPtr owner, IntPtr absolute)
+    static ShellMenu? Open(IntPtr owner, IntPtr absolute, bool extended = false)
     {
         Folder? folder = null;
         Context? menu = null;
@@ -51,7 +52,7 @@ sealed class ShellMenu : IDisposable
             var menuId = typeof(Context).GUID;
             if (folder.GetUIObjectOf(owner, 1, [relative], ref menuId, IntPtr.Zero, out menu) < 0 || menu == null) return null;
             popup = CreatePopupMenu();
-            if (popup == IntPtr.Zero || menu.QueryContextMenu(popup, 0, FirstCommand, 0x4000, 0) < 0) return null;
+            if (popup == IntPtr.Zero || menu.QueryContextMenu(popup, 0, FirstCommand, 0x4000, extended ? ExtendedVerbs : 0) < 0) return null;
             var result = new ShellMenu(owner, menu, popup);
             menu = null;
             popup = IntPtr.Zero;

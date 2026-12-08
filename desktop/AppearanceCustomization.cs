@@ -51,7 +51,7 @@ sealed partial class FylrWindow
         var options = new WrapPanel();
         foreach (var preset in PartitionStyles.Choices)
         {
-            var preview = new PartitionLighting(preset.Id, .88, ThemeColors.Parse(preset.Accent))
+            var preview = new PartitionLighting(preset.Id, .88, DriveCapacityColor(.88), compact: true)
             {
                 Width = 62, Height = 30
             };
@@ -76,7 +76,7 @@ sealed partial class FylrWindow
             option.Checked += (_, _) => SetPartitionStyle(preset.Id);
             options.Children.Add(option);
         }
-        return SettingCard("Partition lighting", "Choose the capacity meter and hover highlight for your drives.", options);
+        return SettingCard("Partition lighting", "Choose the storage indicator shown beside the address bar.", options);
     }
 
     void SetPartitionStyle(string style)
@@ -87,7 +87,7 @@ sealed partial class FylrWindow
         Save();
         ApplyToBrowsers(window =>
         {
-            if (window.Location == Home || window.Location == Settings)
+            if (window.Location == Settings)
                 window.RenderContent(keepCount: true, refreshCommands: false);
             else if (!window.Location.StartsWith('@'))
                 window.RenderFolderCapacity();
@@ -190,7 +190,7 @@ sealed partial class FylrWindow
 
             var idle = new Border
             {
-                Background = BrushOf("#171B22"), BorderBrush = BrushOf(accentHex),
+                Background = Brushes.Transparent, BorderBrush = Brushes.Transparent,
                 BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6),
                 Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(5, 7, 5, 4),
                 Child = Text(glyph, 18, BrushOf(accentHex))
@@ -469,7 +469,7 @@ sealed partial class FylrWindow
                 controls.Children.Add(Toggle("Shadow", prefs.TextShadow, value =>
                 { prefs.TextShadow = value; ApplyInterfacePresetChange(); }));
             }),
-        _ => InterfacePresetOptions("Left sidebar", "Navigation icons, labels and selection lighting.",
+        _ => InterfacePresetOptions("Left sidebar", "Navigation icons, labels and selection colors.",
             prefs.SidebarPreset, "sidebar", SetSidebarPreset, controls =>
             {
                 controls.Children.Add(ColorChoiceRow("Icon color", prefs.SidebarIconColor, value =>
@@ -480,8 +480,6 @@ sealed partial class FylrWindow
                 { prefs.SidebarHoverColor = value; Save(); ApplyInterfacePresetChange(); }));
                 controls.Children.Add(ColorChoiceRow("Selected color", prefs.SidebarSelectedColor, value =>
                 { prefs.SidebarSelectedColor = value; Save(); ApplyInterfacePresetChange(); }));
-                controls.Children.Add(Toggle("Glow", prefs.SidebarGlow, value =>
-                { prefs.SidebarGlow = value; ApplyInterfacePresetChange(); }));
             })
     };
 
