@@ -82,7 +82,6 @@ sealed partial class FylrWindow
             Root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(190) });
             Root.ColumnDefinitions.Add(new ColumnDefinition());
             Root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            Root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             Root.RowDefinitions.Add(new RowDefinition());
 
             // Header: title, search and the actions of the current tab.
@@ -119,35 +118,10 @@ sealed partial class FylrWindow
             search.Margin = new Thickness(0);
             top.Children.Add(searchHost);
             Root.Children.Add(top);
-            // One-time offer: send every "open Task Manager" request on this PC to Fylr.
-            if (TaskManagerReplacement.CanManage(w) && !TaskManagerReplacement.IsEnabled() && !w.prefs.TaskManagerOfferDismissed)
-            {
-                var offer = new Border { CornerRadius = new CornerRadius(10), Padding = new Thickness(14, 10, 14, 10), Margin = new Thickness(0, 0, 0, 12), Background = Solid("#FFFFFF", 16), BorderBrush = edge, BorderThickness = new Thickness(1) };
-                Grid.SetRow(offer, 1);
-                Grid.SetColumnSpan(offer, 2);
-                var line = new DockPanel();
-                var buttons = new StackPanel { Orientation = Orientation.Horizontal };
-                DockPanel.SetDock(buttons, Dock.Right);
-                var use = w.Capsule("", "Use Fylr", async () =>
-                {
-                    if (await w.SetTaskManagerReplacement(true)) { offer.Visibility = Visibility.Collapsed; w.Notify("Fylr is now your Task Manager."); }
-                });
-                var later = w.Capsule("", "Not now", () => { w.prefs.TaskManagerOfferDismissed = true; w.Save(); offer.Visibility = Visibility.Collapsed; });
-                later.Margin = new Thickness(8, 0, 0, 0);
-                buttons.Children.Add(use);
-                buttons.Children.Add(later);
-                line.Children.Add(buttons);
-                var message = Text("Open this Task Manager from anywhere: the taskbar menu, Ctrl+Shift+Esc and Ctrl+Alt+Del. Windows asks you to approve it once.", 12.5, ink);
-                message.VerticalAlignment = VerticalAlignment.Center;
-                message.TextWrapping = TextWrapping.Wrap;
-                line.Children.Add(message);
-                offer.Child = line;
-                Root.Children.Add(offer);
-            }
 
             // Rail
             var railHost = new Border { Margin = new Thickness(0, 0, 18, 0) };
-            Grid.SetRow(railHost, 2);
+            Grid.SetRow(railHost, 1);
             var railPanel = new DockPanel();
             foreach (var (id, label, glyph) in Tabs) rail.Children.Add(RailButton(id, label, glyph));
             DockPanel.SetDock(rail, Dock.Top);
@@ -159,7 +133,7 @@ sealed partial class FylrWindow
             railHost.Child = railPanel;
             Root.Children.Add(railHost);
 
-            Grid.SetRow(body, 2);
+            Grid.SetRow(body, 1);
             Grid.SetColumn(body, 1);
             body.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             body.VerticalContentAlignment = VerticalAlignment.Stretch;

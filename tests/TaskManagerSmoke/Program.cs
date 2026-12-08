@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
@@ -15,10 +16,11 @@ static class Program
 
     static int Main()
     {
+        CheckTaskManagerProvider();
         var data = T("TaskManagerData");
         var limits = T("TaskManagerLimits");
         var read = data.GetMethod("ReadProcesses", S)!;
-        var first = (IList)read.Invoke(null, [null])!;
+        var first = (IList)read.Invoke(null, [null, false])!;
         Check(first.Count > 20, "lists the running processes (" + first.Count + ")");
         var system = data.GetMethod("ReadSystem", S)!.Invoke(null, null)!;
         Thread.Sleep(700);
@@ -42,9 +44,9 @@ static class Program
             Thread.Sleep(1500);
             double Measure()
             {
-                read.Invoke(null, [null]);
+                read.Invoke(null, [null, false]);
                 Thread.Sleep(2500);
-                var list = (IList)read.Invoke(null, [null])!;
+                var list = (IList)read.Invoke(null, [null, false])!;
                 foreach (var item in list)
                     if ((int)item.GetType().GetField("Pid")!.GetValue(item)! == busy.Id) return (double)item.GetType().GetField("Cpu")!.GetValue(item)!;
                 return -1;
@@ -151,5 +153,25 @@ static class Program
         Check(menuItems!.Contains("Limits"), "the process right-click menu has a Limits entry (" + string.Join(", ", menuItems!) + ")");
         Console.WriteLine("PASS: Task Manager data checks completed.");
         return 0;
+    }
+
+    static void CheckTaskManagerProvider()
+    {
+        var provider = T("TaskManagerProvider");
+        var read = provider.GetMethod("ReadSelection", S)!;
+        var verifyExecutable = provider.GetMethod("IsArgusExecutable", S)!;
+        var file = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(file, "{}");
+            Check(((bool, string?))read.Invoke(null, [file])! == (true, null), "old preferences use Argus when available");
+            File.WriteAllText(file, """{"PreferArgusTaskManager":false,"ArgusExecutable":"C:\\Argus\\argus.exe"}""");
+            Check(((bool, string?))read.Invoke(null, [file])! == (false, @"C:\Argus\argus.exe"), "Windows Task Manager launch reads the saved provider choice");
+            File.WriteAllText(file, "[invalid");
+            Check(((bool, string?))read.Invoke(null, [file])! == (true, null), "invalid settings leave Task Manager launch available");
+            Check(verifyExecutable.Invoke(null, [Environment.ProcessPath]) is false, "rejects an unrelated executable as Argus");
+            Check(verifyExecutable.Invoke(null, ["argus.exe"]) is false, "Argus launch does not resolve a relative path through PATH");
+        }
+        finally { File.Delete(file); }
     }
 }

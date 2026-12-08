@@ -33,6 +33,8 @@ sealed partial class FylrWindow
     FileSelectionGesture? fileSelectionGesture;
     string? focusedFile;
     string? fileKeyboardLocation;
+    string fileNamePrefix = "";
+    long fileNamePrefixAt;
     HashSet<string>? keyboardRangeBase;
     bool deferItemSelection;
     ModifierKeys itemSelectionModifiers;
@@ -48,7 +50,7 @@ sealed partial class FylrWindow
         // Ctrl + mouse wheel steps through the view sizes, as in File Explorer.
         scroll.PreviewMouseWheel += (_, e) =>
         {
-            if (!Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) return;
+            if (e.Delta == 0 || !Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) return;
             var index = Array.IndexOf(Views, CurrentView);
             if (index < 0) return;
             var next = Math.Clamp(index + (e.Delta > 0 ? -1 : 1), 0, Views.Length - 1);
@@ -56,6 +58,8 @@ sealed partial class FylrWindow
             e.Handled = true;
         };
         scroll.PreviewMouseLeftButtonDown += StartFileSelectionGesture;
+        scroll.PreviewMouseDown += (_, _) => fileNamePrefix = "";
+        scroll.PreviewTextInput += SelectFileByTyping;
         scroll.PreviewMouseMove += MoveFileSelectionGesture;
         scroll.PreviewMouseLeftButtonUp += FinishFileSelectionGesture;
         scroll.LostMouseCapture += (_, e) =>
@@ -298,6 +302,7 @@ sealed partial class FylrWindow
         fileKeyboardLocation = Location;
         focusedFile = null;
         keyboardRangeBase = null;
+        fileNamePrefix = "";
     }
 
     void ClearFileSelection()
@@ -375,28 +380,55 @@ sealed partial class FylrWindow
     static string? LetterForKey(Key key, ModifierKeys modifiers)
     {
         if ((modifiers & (ModifierKeys.Control | ModifierKeys.Alt | ModifierKeys.Windows)) != 0) return null;
-        if (key >= Key.A && key <= Key.Z) return ((char)('A' + (key - Key.A))).ToString();
-        if (key >= Key.D0 && key <= Key.D9) return ((char)('0' + (key - Key.D0))).ToString();
+        if (key is >= Key.A and <= Key.Z) return ((char)('A' + (key - Key.A))).ToString();
+        if (key is >= Key.D0 and <= Key.D9) return ((char)('0' + (key - Key.D0))).ToString();
         return null;
     }
 
-    bool SelectNextByLetter(Key key, ModifierKeys modifiers)
+    void SelectFileByTyping(object sender, TextCompositionEventArgs args)
     {
-        var letter = LetterForKey(key, modifiers);
-        if (letter == null || !scroll.IsKeyboardFocusWithin) return false;
-        var start = visible.FindIndex(entry => entry.Path == focusedFile);
-        for (var offset = 1; offset <= visible.Count; offset++)
+        if (Location is Home or Settings or Network || Keyboard.FocusedElement is TextBoxBase or ButtonBase ||
+            Keyboard.Modifiers.HasFlag(ModifierKeys.Windows) || string.IsNullOrWhiteSpace(args.Text) ||
+            args.Text.Any(char.IsControl) || visible.Count == 0) return;
+
+        const StringComparison comparison = StringComparison.CurrentCultureIgnoreCase;
+        var now = Environment.TickCount64;
+        var extend = fileNamePrefix.Length != 0 && now - fileNamePrefixAt <= 850 &&
+            !string.Equals(fileNamePrefix, args.Text, comparison);
+        fileNamePrefix = extend ? fileNamePrefix + args.Text : args.Text;
+        fileNamePrefixAt = now;
+        var current = visible.FindIndex(entry => selection.Comparer.Equals(entry.Path, focusedFile));
+        var match = FindMatch(fileNamePrefix, current + (extend ? 0 : 1));
+        if (match < 0 && extend)
         {
-            var index = (start + offset) % visible.Count;
-            var entry = visible[index];
-            if (!entry.Name.StartsWith(letter, StringComparison.CurrentCultureIgnoreCase)) continue;
-            if (index >= shown) { shown = index + 1; RenderContent(true); }
-            SelectItem(entry.Path, ModifierKeys.None);
-            focusedFile = entry.Path;
-            if (drawnItems.TryGetValue(entry.Path, out var tile)) { Keyboard.Focus(tile); tile.BringIntoView(); }
-            return true;
+            fileNamePrefix = args.Text;
+            match = FindMatch(fileNamePrefix, current + 1);
         }
-        return true;
+        if (match >= 0)
+        {
+            var entry = visible[match];
+            if (prefs.Group && collapsedGroups.Remove(Location + "\0" + entry.Kind)) RenderContent(keepCount: true);
+            if (!drawnItems.TryGetValue(entry.Path, out var tile)) Reveal([entry.Path], Location);
+            else
+            {
+                SelectItem(entry.Path, ModifierKeys.None);
+                focusedFile = entry.Path;
+                Keyboard.Focus(tile);
+                tile.BringIntoView();
+            }
+        }
+        args.Handled = true;
+
+        int FindMatch(string prefix, int start)
+        {
+            start = Math.Max(0, start);
+            for (var offset = 0; offset < visible.Count; offset++)
+            {
+                var index = (start + offset) % visible.Count;
+                if (DisplayFileName(visible[index]).StartsWith(prefix, comparison)) return index;
+            }
+            return -1;
+        }
     }
 
     bool HandleFileSelectionKey(Key key, ModifierKeys modifiers)

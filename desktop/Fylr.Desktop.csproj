@@ -19,4 +19,15 @@
     <EmbeddedResource Include="../installer/default-preferences.json" LogicalName="Fylr.DefaultPreferences" />
     <EmbeddedResource Include="$(FylrUpdateChannel)" LogicalName="Fylr.UpdateChannel" Condition="'$(FylrUpdateChannel)' != ''" />
   </ItemGroup>
+  <Target Name="EmbedTaskManagerBridge" BeforeTargets="AssignTargetPaths">
+    <PropertyGroup>
+      <_TaskManagerBridge>$(IntermediateOutputPath)Fylr.TaskManagerBridge.exe</_TaskManagerBridge>
+      <_TaskManagerBridgeCompiler>$(WINDIR)\Microsoft.NET\Framework64\v4.0.30319\csc.exe</_TaskManagerBridgeCompiler>
+    </PropertyGroup>
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <Exec Command="&quot;$(_TaskManagerBridgeCompiler)&quot; /nologo /target:winexe /platform:anycpu /optimize+ /r:Microsoft.CSharp.dll /out:&quot;$(_TaskManagerBridge)&quot; &quot;$(MSBuildProjectDirectory)\..\installer\TaskManagerBridge.cs&quot;" />
+    <ItemGroup>
+      <EmbeddedResource Include="$(_TaskManagerBridge)" LogicalName="Fylr.TaskManagerBridge.exe" />
+    </ItemGroup>
+  </Target>
 </Project>

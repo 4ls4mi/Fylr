@@ -241,6 +241,7 @@ sealed partial class FylrWindow
 
     FrameworkElement CompactEntryGraphic(FileEntry entry, double size, bool themeConsistentSmallView = false, bool thumbnails = false)
     {
+        if (FollowsWindowsAppearance) return WindowsItemGraphic(entry.Path, size, entry.Folder, thumbnails);
         var style = prefs.TileStyle;
         var host = new Grid { Width = size, Height = size, VerticalAlignment = VerticalAlignment.Center };
         var graphic = new Image { Source = MaterialFace(style, entry.Folder, alternate: AlternateFace(entry)), Stretch = Stretch.Uniform };
@@ -253,6 +254,35 @@ sealed partial class FylrWindow
             else graphic.Source = picture;
         }, allowStockFallback: !themeConsistentSmallView, allowSystemArtwork: !themeConsistentSmallView, allowThumbnails: thumbnails);
         return host;
+    }
+
+    FrameworkElement WindowsItemGraphic(string path, double size, bool folder, bool thumbnails = false, bool defer = true)
+    {
+        var image = new Image { Width = size, Height = size, Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+        int pixels = Math.Clamp((int)Math.Ceiling(size * Native.SystemDpiScale), 16, 256);
+        if (defer) LoadItemInViewport(image, Load);
+        else image.Loaded += OnLoaded;
+        return image;
+
+        void OnLoaded(object sender, RoutedEventArgs args)
+        {
+            image.Loaded -= OnLoaded;
+            _ = CompleteAuxiliaryArtwork(Load);
+        }
+
+        async Task Load()
+        {
+            var picture = await systemIcons.Get($"shell:{pixels}:{thumbnails}:{path}", () => PreviewWork<ImageSource?>(() =>
+                (thumbnails && pixels >= 48 ? Native.Thumbnail(path, pixels) : null) ??
+                Native.SystemIcon(path, pixels) ?? (folder ? Native.StockFolderIcon() : null)));
+            image.Source = picture;
+        }
+    }
+
+    static async Task CompleteAuxiliaryArtwork(Func<Task> load)
+    {
+        try { await load(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or OperationCanceledException) { }
     }
 
     sealed class MaterialTile : Border
@@ -359,7 +389,7 @@ sealed partial class FylrWindow
         Brush idleText = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : ThemeColors.TextBrush(labelColor, labelColor);
         Brush litText = SystemParameters.HighContrast ? SystemColors.HotTrackBrush : ThemeColors.TextBrush(hoverAccent, hoverColor);
         // 9 pt (12 DIP) like Explorer; long names wrap onto as many lines as they need.
-        var shortName = ShortName(entry.Name, cellWidth);
+        var shortName = ShortName(DisplayFileName(entry), cellWidth);
         var title = Text(Breakable(shortName), 12, idleText, FontWeights.SemiBold);
         title.Tag = NameTag;
         title.TextWrapping = TextWrapping.Wrap;
@@ -540,7 +570,7 @@ sealed partial class FylrWindow
 
     static LinearGradientBrush VerticalGradient(Color top, Color bottom) => new(top, bottom, 90);
 
-    static Color Blend(Color a, Color b, double weight, byte alpha) => Color.FromArgb(alpha,
+    internal static Color Blend(Color a, Color b, double weight, byte alpha) => Color.FromArgb(alpha,
         (byte)(a.R * (1 - weight) + b.R * weight), (byte)(a.G * (1 - weight) + b.G * weight),
         (byte)(a.B * (1 - weight) + b.B * weight));
 }

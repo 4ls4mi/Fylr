@@ -85,7 +85,6 @@ sealed class Preferences
     public bool VividHighlights { get; set; } = true;
     public bool AnimatedHighlights { get; set; } = true;
     public string NavigationPanelMode { get; set; } = "Full";
-    public bool OpenNetworkConnectionsInFylr { get; set; } = true;
     public string NetworkAdapterFilter { get; set; } = "All connections";
     public string MediaPlayerId { get; set; } = "windows-media-player";
     public List<MediaPlayerChoice> CustomMediaPlayers { get; set; } = new();
@@ -114,19 +113,27 @@ sealed class Preferences
     public int FontScale { get; set; } = 100;
     public string FontColor { get; set; } = "";
     public string Sort { get; set; } = "Name";
-    public string LastTab { get; set; } = "Go to Home";
+    public bool? SortDescending { get; set; }
+    public string LastTab { get; set; } = "Close window";
     public bool BoldActiveTab { get; set; } = true;
     public bool RestoreTabs { get; set; } = true;
     public bool StartHidden { get; set; } = true;
     public bool StartInTray { get; set; }
-    public bool UseFylrForOpenDialogs { get; set; } = true;
-    // Registers Fylr's stand-in for the Windows Open/Save dialogs for this user, so every program gets Fylr's picker directly.
-    public bool ReplaceWindowsFileDialogs { get; set; }
-    public bool OpenDesktopRecycleBinInFylr { get; set; } = true;
+    public bool? WindowsReplacementEnabled { get; set; }
+    // Read old preferences until the user first chooses how the combined switch should work.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? UseFylrForOpenDialogs { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ReplaceWindowsFileDialogs { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? OpenDesktopRecycleBinInFylr { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? OpenNetworkConnectionsInFylr { get; set; }
     public string TaskManagerTab { get; set; } = "Processes";
     public string TaskManagerSpeed { get; set; } = "Normal";
+    public bool PreferArgusTaskManager { get; set; } = TaskManagerProvider.DefaultPreferArgus;
+    public string ArgusExecutable { get; set; } = "";
     public bool TaskManagerTopmost { get; set; }
-    public bool TaskManagerOfferDismissed { get; set; }
     public bool TaskManagerVirtualAdapters { get; set; }
     public bool TaskManagerFullAccount { get; set; }
     public bool AutomaticUpdates { get; set; }
@@ -148,6 +155,8 @@ sealed class Preferences
     public int SearchLimit { get; set; } = 600;
     public bool Group { get; set; }
     public bool Hidden { get; set; }
+    public bool ShowFileNameExtensions { get; set; } = true;
+    public bool ShowItemCheckBoxes { get; set; }
     public bool Directories { get; set; }
     // The old Preview setting was enabled automatically. The persistent pane is opt-in.
     [JsonPropertyName("ShowPreviewPane")]
@@ -155,6 +164,7 @@ sealed class Preferences
     public int? TooltipDelayMilliseconds { get; set; }
     public bool WindowsFolderIcons { get; set; }
     public bool WindowsFileIcons { get; set; }
+    public bool UseWindowsAppearance { get; set; }
     public bool AutoPreviewImages { get; set; } = true;
     public bool AutoPreviewVideos { get; set; } = true;
     public bool AutoPreviewAudio { get; set; } = true;
@@ -267,8 +277,15 @@ sealed partial class FylrWindow : Window
             else if (IsWindowsLibrary(path)) args = ["--show", WindowsLocationPrefix + Path.GetFullPath(path)];
             else return 2;
         }
-        // Windows runs "Fylr.exe --taskmgr <taskmgr command line>" once Fylr is registered as the Task Manager.
-        if (args.Length != 0 && args[0] == "--taskmgr") args = ["--show", AppletLocation("Fylr.TaskManager")];
+        // Windows supplies its own Task Manager command line after --taskmgr. The companion takes no arguments.
+        if (args.Length != 0 && args[0] is "--taskmgr" or DesktopTaskManagerArgument)
+        {
+            if (args[0] == "--taskmgr" && TryOpenTaskManagerFromDesktop()) return 0;
+            var (preferArgus, executable) = TaskManagerProvider.ReadSelection(SettingsFile);
+            if (preferArgus && TaskManagerProvider.TryOpenArgus(executable)) return 0;
+            args = ["--show", AppletLocation(FylrTaskManager)];
+        }
+        else if (args is ["--fylr-taskmgr"]) args = ["--show", AppletLocation(FylrTaskManager)];
         if (args is ["--shell-folder", var shellFolder])
         {
             var folder = ResolveShellFolder(shellFolder, out var nativeFolder);
@@ -473,10 +490,6 @@ sealed partial class FylrWindow : Window
             var json = File.ReadAllText(SettingsFile);
             var settings = JsonSerializer.Deserialize<Preferences>(json) ?? new();
             using var document = JsonDocument.Parse(json);
-            if (!document.RootElement.TryGetProperty(nameof(Preferences.UseFylrForOpenDialogs), out _))
-                settings.UseFylrForOpenDialogs = true;
-            if (!document.RootElement.TryGetProperty(nameof(Preferences.OpenDesktopRecycleBinInFylr), out _))
-                settings.OpenDesktopRecycleBinInFylr = true;
             if (!document.RootElement.TryGetProperty(nameof(Preferences.AppearanceDesignVersion), out _))
             {
                 WholeAppPresets.ApplyAuroraDefaults(settings);
@@ -679,11 +692,7 @@ sealed partial class FylrWindow : Window
         var topRight = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         fileCommands.Margin = new Thickness(0, 0, 6, 0);
         topRight.Children.Add(fileCommands);
-        previewPaneButton = IconButton("\uE95F", "Show preview pane", () =>
-        {
-            SetPreviewPane(!IsPreviewPaneEnabled);
-            Save();
-        });
+        previewPaneButton = IconButton("\uE95F", "Show preview pane (Alt+P)", () => ActiveSplitBrowser.ToggleExplorerPane(details: false));
         topRight.Children.Add(previewPaneButton);
         var navigationMode = IconButton("\uE700", "Navigation panel display", () => { });
         SetDropdown(navigationMode, new[] { "Full", "Icons only", "Hidden" }.Select(mode => CheckedMenu(mode, prefs.NavigationPanelMode == mode, () =>
@@ -1039,6 +1048,26 @@ sealed partial class FylrWindow : Window
     Button FrameButton(string icon, string label, Action action, string accentHex, string highlightHex)
     {
         var button = IconButton(icon, label, action);
+        button.Width = 45;
+        button.Height = 40;
+        WindowChrome.SetIsHitTestVisibleInChrome(button, true);
+        if (FollowsWindowsAppearance)
+        {
+            button.Background = Clear;
+            button.BorderThickness = new Thickness(0);
+            if (button.Content is TextBlock windowsMark)
+            {
+                windowsMark.Foreground = Ink;
+                windowsMark.Effect = null;
+            }
+            if (label.Contains("Close", StringComparison.OrdinalIgnoreCase) && !SystemParameters.HighContrast)
+            {
+                button.Resources["FylrThemeButtonHover"] = BrushOf("#C42B39");
+                button.Resources["FylrThemeButtonPressed"] = BrushOf("#A32431");
+                button.Resources["FylrThemeButtonTextHighlight"] = Brushes.White;
+            }
+            return button;
+        }
         var accent = ThemeColors.Parse(accentHex);
         var highlight = ThemeColors.Parse(highlightHex);
         var glyph = new SolidColorBrush(accent);
@@ -1085,9 +1114,6 @@ sealed partial class FylrWindow : Window
                 button.Resources["FylrButtonLight"] = new System.Windows.Media.Effects.DropShadowEffect { Opacity = 0 };
             if (button.Content is TextBlock modernMark) modernMark.Effect = null;
         }
-        button.Width = 45;
-        button.Height = 40;
-        WindowChrome.SetIsHitTestVisibleInChrome(button, true);
         return button;
     }
 
@@ -1115,7 +1141,7 @@ sealed partial class FylrWindow : Window
         SideLabel("WINDOWS", 22);
         foreach (var (path, label, glyph) in WindowsLocations)
             SideLink(WindowsLocationPrefix + path, label, glyph);
-        SideLink(AppletLocation("Fylr.TaskManager"), "Task Manager", "");
+        SideLink(AppletLocation(FylrTaskManager), "Task Manager", "");
         SideLabel("THIS PC", 22);
         for (var i = 0; i < drives.Count; i++)
         {
@@ -1123,6 +1149,7 @@ sealed partial class FylrWindow : Window
             var color = DriveAccent(i);
             SideLink(drive.Name, DriveTitle(drive) + "  (" + drive.Name[..2] + ")", "\uEDA2", color);
         }
+        AppendExplorerFolderTree();
         SideLabel("WORKSPACES", 23);
         foreach (var (name, _) in prefs.Workspaces)
             SideLink("@work:" + name, name, "\uE838");
@@ -1153,6 +1180,7 @@ sealed partial class FylrWindow : Window
         var button = ButtonFor(content, () =>
         {
             if (destination.StartsWith("@work:", StringComparison.Ordinal)) OpenWorkspace(destination[6..]);
+            else if (destination == AppletLocation(FylrTaskManager)) OpenTaskManager();
             else Navigate(destination);
         }, label);
         button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
@@ -1165,7 +1193,7 @@ sealed partial class FylrWindow : Window
             ApplySidebarButtonAppearance(button, active);
             var iconTone = new SolidColorBrush(SidebarTone(textColor, active));
             iconTone.Freeze();
-            var mark = prefs.Icons.ContainsKey(destination)
+            var mark = !FollowsWindowsAppearance && prefs.Icons.ContainsKey(destination)
                 ? IconVisual(destination, icon, 20, color ?? iconTone)
                 : SidebarSymbol(icon, destination, textColor, active);
             mark.Margin = new Thickness(2, 0, 9, 0);
@@ -1174,7 +1202,7 @@ sealed partial class FylrWindow : Window
                 ? ThemeColors.Parse(customSidebarText) : SidebarTone(textColor, active);
             var labelTone = new SolidColorBrush(Blend(labelBase, Colors.White, active ? .65 : .40, 255));
             labelTone.Freeze();
-            text.Foreground = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : labelTone;
+            text.Foreground = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : FollowsWindowsAppearance ? Ink : labelTone;
             text.SetResourceReference(EffectProperty, "FylrSidebarLetterLight");
             text.FontWeight = active ? FontWeights.SemiBold : FontWeights.Medium;
             if (prefs.NavigationPanelMode == "Icons only")
@@ -1195,6 +1223,11 @@ sealed partial class FylrWindow : Window
         if (selected) activeSidebarLink = destination;
         SetActive(selected);
         if (!destination.StartsWith('@')) button.ContextMenu = ItemMenu(destination);
+        if (destination == AppletLocation(FylrTaskManager))
+        {
+            button.ContextMenu = AcrylicMenu();
+            button.ContextMenu.Items.Add(MenuAction("Open Fylr Task Manager", () => OpenFylrTaskManager()));
+        }
         if (destination.Length >= 2 && destination[1] == ':') ConfigureDrop(button, () => Directory.Exists(destination) ? destination : null);
         else if (destination.Equals(WindowsLocationPrefix + "shell:RecycleBinFolder", StringComparison.OrdinalIgnoreCase)) ConfigureRecycleDrop(button);
         if (destination.StartsWith("@work:", StringComparison.Ordinal))

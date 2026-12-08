@@ -31,27 +31,72 @@ namespace Fylr
             return @"Software\Classes\" + (thirtyTwoBit ? @"WOW6432Node\" : "") + @"CLSID\" + clsid;
         }
 
-        // True while the registration points at a Fylr copy that exists.
-        public static bool IsEnabled()
+        public static bool IsEnabled(string installFolder)
         {
-            try
+            var user = Registry.CurrentUser;
+            var has32BitComponent = File.Exists(Path.Combine(installFolder, "fylrdlg32.dll"));
+            foreach (var clsid in Classes)
+                if (!IsRegistered(user, clsid, false, true) || (has32BitComponent && !IsRegistered(user, clsid, true, true))) return false;
+            return true;
+        }
+
+        public static bool HasRegistration()
+        {
+            var user = Registry.CurrentUser;
+            foreach (var clsid in Classes)
+                if (IsRegistered(user, clsid, false, false) || IsRegistered(user, clsid, true, false)) return true;
+            return false;
+        }
+
+        public static Action CaptureRollback()
+        {
+            return CaptureRollback(Registry.CurrentUser);
+        }
+
+        internal static Action CaptureRollback(RegistryKey user)
+        {
+            var paths = new string[Classes.Length, 2];
+            var classes = Classes;
+            for (var i = 0; i < classes.Length; i++)
+            for (var bitness = 0; bitness < 2; bitness++)
             {
-                using (var key = Registry.CurrentUser.OpenSubKey(Key(OpenDialog, false) + Server))
+                using (var server = user.OpenSubKey(Key(classes[i], bitness == 1) + Server))
                 {
-                    var path = key == null ? null : key.GetValue("") as string;
-                    return path != null && IsFylrFile(path) && File.Exists(path);
+                    var path = server == null ? null : server.GetValue("") as string;
+                    if (path != null && IsFylrFile(path)) paths[i, bitness] = path;
                 }
             }
-            catch (Exception error)
+            return () =>
             {
-                if (error is System.Security.SecurityException || error is UnauthorizedAccessException || error is IOException) return false;
-                throw;
+                for (var i = 0; i < classes.Length; i++)
+                for (var bitness = 0; bitness < 2; bitness++)
+                {
+                    var path = paths[i, bitness];
+                    if (path == null) Unregister(user, classes[i], bitness == 1);
+                    else Register(user, classes[i], bitness == 1, path);
+                }
+            };
+        }
+
+        static bool IsRegistered(RegistryKey user, string clsid, bool thirtyTwoBit, bool requireFile)
+        {
+            using (var server = user.OpenSubKey(Key(clsid, thirtyTwoBit) + Server))
+            {
+                var path = server == null ? null : server.GetValue("") as string;
+                return path != null && IsFylrFile(path) && (!requireFile || File.Exists(path));
             }
+        }
+
+        static void EnsureAvailable(RegistryKey user, string clsid, bool thirtyTwoBit)
+        {
+            using (var server = user.OpenSubKey(Key(clsid, thirtyTwoBit) + Server))
+                if (server != null && server.GetValue("") != null && !IsRegistered(user, clsid, thirtyTwoBit, false))
+                    throw new IOException("Another app already handles a Windows file dialog for this user.");
         }
 
         // Copies the component out of the install folder (programs keep a loaded copy locked, which would otherwise
         // block updates) and registers the copy. Returns false and an explanation when that is not possible.
-        public static bool Enable(string installFolder, string version, out string problem)
+        public static bool Enable(string installFolder, string version, out string problem, bool removeOldCopies)
         {
             problem = null;
             try
@@ -62,23 +107,30 @@ namespace Fylr
                     problem = "The file dialog component is not part of this copy of Fylr.";
                     return false;
                 }
+                var source32 = Path.Combine(installFolder, "fylrdlg32.dll");
+                var has32BitComponent = File.Exists(source32);
+                var user = Registry.CurrentUser;
+                foreach (var clsid in Classes)
+                {
+                    EnsureAvailable(user, clsid, false);
+                    if (has32BitComponent) EnsureAvailable(user, clsid, true);
+                }
                 Directory.CreateDirectory(CopyFolder);
                 var copy64 = Path.Combine(CopyFolder, "fylrdlg-" + version + "-x64.dll");
                 if (!File.Exists(copy64)) File.Copy(source64, copy64);
-                var source32 = Path.Combine(installFolder, "fylrdlg32.dll");
                 string copy32 = null;
-                if (File.Exists(source32))
+                if (has32BitComponent)
                 {
                     copy32 = Path.Combine(CopyFolder, "fylrdlg-" + version + "-x86.dll");
                     if (!File.Exists(copy32)) File.Copy(source32, copy32);
                 }
                 foreach (var clsid in Classes)
                 {
-                    Register(Key(clsid, false), copy64);
-                    if (copy32 != null) Register(Key(clsid, true), copy32);
-                    else Unregister(clsid, true);
+                    Register(user, clsid, false, copy64);
+                    if (copy32 != null) Register(user, clsid, true, copy32);
+                    else Unregister(user, clsid, true);
                 }
-                RemoveOldCopies(copy64, copy32);
+                if (removeOldCopies) RemoveOldCopies(copy64, copy32);
                 return true;
             }
             catch (Exception error)
@@ -95,16 +147,18 @@ namespace Fylr
         // Removes the registration. Programs that already loaded the component keep working until they close.
         public static void Disable()
         {
+            var user = Registry.CurrentUser;
             foreach (var clsid in Classes)
             {
-                Unregister(clsid, false);
-                Unregister(clsid, true);
+                Unregister(user, clsid, false);
+                Unregister(user, clsid, true);
             }
         }
 
-        static void Register(string key, string dll)
+        static void Register(RegistryKey user, string clsid, bool thirtyTwoBit, string dll)
         {
-            using (var server = Registry.CurrentUser.CreateSubKey(key + Server))
+            EnsureAvailable(user, clsid, thirtyTwoBit);
+            using (var server = user.CreateSubKey(Key(clsid, thirtyTwoBit) + Server))
             {
                 server.SetValue("", dll, RegistryValueKind.String);
                 server.SetValue("ThreadingModel", "Apartment", RegistryValueKind.String);
@@ -112,27 +166,34 @@ namespace Fylr
         }
 
         // Only entries that point at a Fylr file are removed; anything else under these keys belongs to someone else.
-        static void Unregister(string clsid, bool thirtyTwoBit)
+        static void Unregister(RegistryKey user, string clsid, bool thirtyTwoBit)
         {
-            try
+            if (!IsRegistered(user, clsid, thirtyTwoBit, false)) return;
+            var key = Key(clsid, thirtyTwoBit);
+            using (var server = user.OpenSubKey(key + Server, true))
             {
-                var key = Key(clsid, thirtyTwoBit);
-                using (var server = Registry.CurrentUser.OpenSubKey(key + Server))
-                {
-                    var path = server == null ? null : server.GetValue("") as string;
-                    if (path == null || !IsFylrFile(path)) return;
-                }
-                Registry.CurrentUser.DeleteSubKeyTree(key, false);
+                if (server == null) return;
+                var path = server.GetValue("") as string;
+                if (path == null || !IsFylrFile(path)) return;
+                server.DeleteValue("", false);
+                if (string.Equals(server.GetValue("ThreadingModel") as string, "Apartment", StringComparison.OrdinalIgnoreCase))
+                    server.DeleteValue("ThreadingModel", false);
             }
-            catch (Exception error)
-            {
-                if (!(error is System.Security.SecurityException || error is UnauthorizedAccessException || error is IOException || error is ArgumentException)) throw;
-            }
+            DeleteEmptyKey(user, key + Server);
+            DeleteEmptyKey(user, key);
+        }
+
+        static void DeleteEmptyKey(RegistryKey user, string path)
+        {
+            using (var key = user.OpenSubKey(path))
+                if (key == null || key.SubKeyCount != 0 || key.ValueCount != 0) return;
+            user.DeleteSubKey(path, false);
         }
 
         static bool IsFylrFile(string path)
         {
             return path.StartsWith(CopyFolder + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(Path.GetDirectoryName(path), CopyFolder, StringComparison.OrdinalIgnoreCase) &&
                 Path.GetFileName(path).StartsWith("fylrdlg-", StringComparison.OrdinalIgnoreCase);
         }
 

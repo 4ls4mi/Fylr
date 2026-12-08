@@ -426,10 +426,7 @@ sealed partial class FylrWindow
             selectAll.IsEnabled = displayed.Count > 0;
             menu.Items.Add(selectAll);
             var sort = MenuEntry("Sort by");
-            foreach (var (label, value) in new[] { ("Name", "Name"), ("Date modified", "Modified"), ("Size", "Size"), ("Type", "Type") })
-                sort.Items.Add(CheckedMenu(label, prefs.Sort == value, () => { prefs.Sort = value; Save(); _ = Browse(folder); }));
-            sort.Items.Add(new Separator());
-            sort.Items.Add(CheckedMenu("Group by type", prefs.Group, () => { prefs.Group = !prefs.Group; Save(); _ = Browse(folder); }));
+            foreach (var item in ExplorerSortMenu(() => _ = Browse(folder))) sort.Items.Add(item);
             menu.Items.Add(sort);
             var view = MenuEntry("View");
             foreach (var value in Views)
@@ -710,7 +707,9 @@ sealed partial class FylrWindow
             message.Text = "Loading…";
             try
             {
-                var nextEntries = await Task.Run(() => PickerEntries(destination, chooseFolder, extensions, prefs.Hidden, prefs.Sort));
+                var sort = prefs.Sort;
+                var sortDescending = prefs.SortDescending;
+                var nextEntries = await Task.Run(() => PickerEntries(destination, chooseFolder, extensions, prefs.Hidden, sort, sortDescending));
                 if (generation != request) return;
                 if (!string.Equals(folder, destination, StringComparison.OrdinalIgnoreCase)) PlayFeedback(FeedbackCue.Navigation);
                 if (!string.Equals(folder, destination, StringComparison.OrdinalIgnoreCase)) searchField.Clear();
@@ -881,7 +880,7 @@ sealed partial class FylrWindow
         {
             var tile = FileTileVisual(entry, layout, isDrive);
             tile.ToolTip = entry.Path;
-            AutomationProperties.SetName(tile, entry.Name);
+            AutomationProperties.SetName(tile, DisplayFileName(entry));
             return tile;
         }
 
@@ -1071,7 +1070,7 @@ sealed partial class FylrWindow
     static bool PickerMatches(string path, string[] extensions) =>
         extensions.Length == 0 || extensions.Any(extension => extension is "*" or "*.*" or ".*") || extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
 
-    FileEntry[] PickerEntries(string? folder, bool chooseFolder, string[] extensions, bool showHidden, string sort)
+    FileEntry[] PickerEntries(string? folder, bool chooseFolder, string[] extensions, bool showHidden, string sort, bool? sortDescending)
     {
         if (folder == null)
             return DriveInfo.GetDrives().Select(drive => ReadItem(drive.Name) ??
@@ -1084,7 +1083,7 @@ sealed partial class FylrWindow
         var entries = new DirectoryInfo(folder).EnumerateFileSystemInfos("*", options)
             .Where(entry => entry is DirectoryInfo || (!chooseFolder && PickerMatches(entry.FullName, extensions)))
             .Select(entry => ReadItem(entry.FullName)).OfType<FileEntry>();
-        var sorted = SortEntries(entries, sort);
+        var sorted = SortEntries(entries, sort, descending: sortDescending);
         if (prefs.Group)
             sorted = sorted.GroupBy(entry => entry.Kind).OrderByDescending(group => group.Key == "Folder")
                 .ThenBy(group => group.Key).SelectMany(group => group);

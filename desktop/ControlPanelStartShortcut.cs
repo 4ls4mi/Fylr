@@ -70,6 +70,14 @@ namespace Fylr
             });
         }
 
+        internal static bool HasNetworkConnectionsIntegration(string launcher)
+        {
+            if (IsNetworkConnectionsEnabled(launcher)) return true;
+            var shortcut = NetworkShortcut();
+            return TryInspect(() => IsPlainFile(shortcut) && ReadShellLink(shortcut,
+                link => MatchesTarget(link, launcher, NetworkArguments, NetworkDescription)));
+        }
+
         // Only Open is redirected. Windows retains its other connection-folder shell actions.
         internal static void SetNetworkConnections(string launcher, bool enabled)
         {
@@ -258,6 +266,13 @@ namespace Fylr
         {
             return TryInspect(() => IsRecycleBinOpenCommandOwned(launcher) &&
                 !RecycleBinIconBranches.Any(IsRecycleBinIconHidden));
+        }
+
+        internal static bool HasDesktopRecycleBinIntegration(string launcher)
+        {
+            var shortcut = DesktopRecycleBinShortcut();
+            return TryInspect(() => IsRecycleBinOpenCommandOwned(launcher) ||
+                (!string.IsNullOrEmpty(shortcut) && IsPlainFile(shortcut) && OwnsRecycleBinShortcut(shortcut, launcher)));
         }
 
         internal static void SetDesktopRecycleBin(string launcher, string dataDirectory, bool enabled)

@@ -14,7 +14,9 @@ sealed partial class FylrWindow
     {
         var switches = new StackPanel();
         switches.Children.Add(Toggle("Group files by type", prefs.Group, value => prefs.Group = value));
-        switches.Children.Add(Toggle("Show hidden items", prefs.Hidden, value => prefs.Hidden = value));
+        switches.Children.Add(Toggle("Show hidden items", prefs.Hidden, value => SetExplorerDisplay(() => prefs.Hidden = value)));
+        switches.Children.Add(Toggle("Show file name extensions", prefs.ShowFileNameExtensions, value => SetExplorerDisplay(() => prefs.ShowFileNameExtensions = value)));
+        switches.Children.Add(Toggle("Show item check boxes", prefs.ShowItemCheckBoxes, value => SetExplorerDisplay(() => prefs.ShowItemCheckBoxes = value)));
         switches.Children.Add(Toggle("Show the selected item’s preview", IsPreviewPaneEnabled, SetPreviewPane));
         switches.Children.Add(Toggle("Expand user directories on Home", prefs.Directories, value => prefs.Directories = value));
         switches.Children.Add(Toggle("Give file cards more space", prefs.WiderItems, value => prefs.WiderItems = value));
@@ -201,7 +203,7 @@ sealed partial class FylrWindow
         backgroundShade = null;
         background.Children.Clear();
         background.ClipToBounds = true;
-        if (BuildAppearanceMedia(prefs.Background, "background", ParseMediaFit(prefs.BackgroundFit)) is { } media)
+        if (!FollowsWindowsAppearance && BuildAppearanceMedia(prefs.Background, "background", ParseMediaFit(prefs.BackgroundFit)) is { } media)
         {
             backgroundMedia = media;
             video = media as MediaElement;
@@ -216,6 +218,8 @@ sealed partial class FylrWindow
 
     Brush AppearanceBackgroundFill(bool blend, bool media = false)
     {
+        if (FollowsWindowsAppearance)
+            return new SolidColorBrush(blend ? Color.FromArgb(40, WindowsAppearance.Background.R, WindowsAppearance.Background.G, WindowsAppearance.Background.B) : WindowsAppearance.Background);
         if (WindowMaterials.IsNew(prefs.Material) && !SystemParameters.HighContrast) return WindowMaterials.Surface(prefs.Material, blend);
         if (ModernDesign.Active) return new SolidColorBrush(ModernDesign.Base);
         if (RGBFill() is Color fill)

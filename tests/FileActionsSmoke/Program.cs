@@ -81,40 +81,76 @@ static class Program
             Call(window, "Navigate", destination);
             Pump(500);
             HashSet<string> Selected() => new((HashSet<string>)Browser.GetField("selection", F)!.GetValue(window)!, StringComparer.OrdinalIgnoreCase);
+            var busy = Browser.Assembly.GetType("Fylr.UndoHistory")!.GetProperty("Busy", BindingFlags.NonPublic | BindingFlags.Static)!;
+            var operation = (System.Threading.SemaphoreSlim)Browser.GetField("fileActions", F)!.GetValue(window)!;
+            bool HistoryReady() => !(bool)busy.GetValue(null)! && operation.CurrentCount != 0;
+
+            var dropEffect = Browser.GetMethod("DropEffect", BindingFlags.NonPublic | BindingFlags.Static)!;
+            var linkSource = Path.Combine(source, "three.txt");
+            DragDropEffects Effect(DragDropKeyStates modifiers, DragDropEffects allowed) =>
+                (DragDropEffects)dropEffect.Invoke(null, [new[] { linkSource }, destination, modifiers, allowed])!;
+            const DragDropEffects allEffects = DragDropEffects.Copy | DragDropEffects.Move | DragDropEffects.Link;
+            Check(Effect(DragDropKeyStates.AltKey, allEffects) == DragDropEffects.Link, "Alt drag requests a shortcut");
+            Check(Effect(DragDropKeyStates.ControlKey | DragDropKeyStates.ShiftKey, allEffects) == DragDropEffects.Link,
+                "Ctrl+Shift drag requests a shortcut");
+            Check(Effect(DragDropKeyStates.AltKey, DragDropEffects.Move) == DragDropEffects.None,
+                "a link-only gesture cannot move the source");
+            Call(window, "CreateLinks", new[] { linkSource }, destination);
+            Check(Directory.GetFiles(destination, "*.lnk").Length == 1 && File.ReadAllText(linkSource) == "three",
+                "dropping as a shortcut writes a link and preserves the source");
+            Check((bool)Call(window, "FitDetailsColumns")!, "Details view sizes columns to displayed content");
+            Call(window, "ToggleExplorerPane", true);
+            Check((bool)Browser.GetField("showExplorerDetails", F)!.GetValue(window)!, "the right pane switches to file details");
+            Call(window, "ToggleExplorerPane", false);
+            Check(!(bool)Browser.GetField("showExplorerDetails", F)!.GetValue(window)!, "the preview pane replaces the details pane");
+            Call(window, "ToggleExplorerPane", false);
+            Check((bool)Call(window, "RevealExplorerLocation", destination)!, "the folder tree reveals the current path");
+            var sortFolder = Path.Combine(root, "sorting");
+            Directory.CreateDirectory(sortFolder);
+            File.WriteAllText(Path.Combine(sortFolder, "File10.txt"), "ten");
+            File.WriteAllText(Path.Combine(sortFolder, "File2.txt"), "two");
+            Call(window, "Navigate", sortFolder);
+            var drawn = (Dictionary<string, System.Windows.Controls.Border>)Browser.GetField("drawnItems", F)!.GetValue(window)!;
+            Check(drawn.Keys.Select(Path.GetFileName).SequenceEqual(["File2.txt", "File10.txt"]), "the name column sorts numeric runs in order");
+            Action refresh = () => Call(window, "RenderContent", true, true);
+            Call(window, "SetSort", "Name", true, refresh);
+            Check(drawn.Keys.Select(Path.GetFileName).SequenceEqual(["File10.txt", "File2.txt"]), "descending order reverses the name column");
+            Call(window, "SetSort", "Name", null, refresh);
+            Call(window, "Navigate", destination);
 
             // Copy and paste, then the new file is selected for the user.
             Call(window, "Stage", new[] { Path.Combine(source, "one.txt") }, false);
             Call(window, "Paste", destination);
             var copied = Path.Combine(destination, "one.txt");
             Until(() => File.Exists(copied), "the copy did not arrive");
-            Until(() => Selected().Contains(copied), "the pasted file was not selected");
+            Until(() => Selected().Contains(copied) && HistoryReady(), "the pasted file was not selected");
             Check(File.Exists(Path.Combine(source, "one.txt")), "copy keeps the original");
             Check(Selected().SetEquals([copied]), "the pasted file is the selection");
 
             // Undo removes the copy; redo copies it again.
             Call(window, "UndoOrRedo", false);
-            Until(() => !File.Exists(copied), "undo did not remove the copy");
+            Until(() => !File.Exists(copied) && HistoryReady(), "undo did not remove the copy");
             Check(File.Exists(Path.Combine(source, "one.txt")), "undo of a copy leaves the original alone");
             Call(window, "UndoOrRedo", true);
-            Until(() => File.Exists(copied), "redo did not copy again");
+            Until(() => File.Exists(copied) && HistoryReady(), "redo did not copy again");
             Check(true, "redo copies it again");
 
             // Move and undo.
             var two = Path.Combine(source, "two.txt");
             Call(window, "Stage", new[] { two }, true);
             Call(window, "Paste", destination);
-            Until(() => File.Exists(Path.Combine(destination, "two.txt")) && !File.Exists(two), "the move did not finish");
+            Until(() => File.Exists(Path.Combine(destination, "two.txt")) && !File.Exists(two) && HistoryReady(), "the move did not finish");
             Check(true, "move relocates the file");
             Call(window, "UndoOrRedo", false);
-            Until(() => File.Exists(two) && !File.Exists(Path.Combine(destination, "two.txt")), "undo did not move it back");
+            Until(() => File.Exists(two) && !File.Exists(Path.Combine(destination, "two.txt")) && HistoryReady(), "undo did not move it back");
             Check(File.ReadAllText(two) == "two", "undo of a move puts the file back in its folder");
 
             // Delete to the Recycle Bin and restore.
             Call(window, "Remove", new[] { copied }, true, null);
-            Until(() => !File.Exists(copied), "the file was not deleted");
+            Until(() => !File.Exists(copied) && HistoryReady(), "the file was not deleted");
             Check(true, "delete moves the file to the Recycle Bin");
             Call(window, "UndoOrRedo", false);
-            Until(() => File.Exists(copied), "undo did not restore the deleted file");
+            Until(() => File.Exists(copied) && HistoryReady(), "undo did not restore the deleted file");
             Check(File.ReadAllText(copied) == "one", "undo of a delete restores the file with its contents");
 
             // Fylr's own copy engine: conflicts, folders, speed and permanent delete.

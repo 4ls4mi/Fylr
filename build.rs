@@ -54,6 +54,7 @@ fn launcher_icon(output: &Path, project: &Path) {
 
 fn main() {
     println!("cargo:rerun-if-changed=desktop");
+    println!("cargo:rerun-if-changed=installer/TaskManagerBridge.cs");
     println!("cargo:rerun-if-env-changed=FYLR_UPDATE_BASE_URL");
     println!("cargo:rerun-if-env-changed=FYLR_UPDATE_PUBLIC_KEY_PEM");
     let output = env::var_os("OUT_DIR").expect("Cargo output directory");

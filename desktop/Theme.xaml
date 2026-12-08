@@ -368,6 +368,13 @@
                             <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/>
                             <Setter TargetName="Knob" Property="Fill" Value="{DynamicResource FylrThemeToggleEnabledKnob}"/>
                         </Trigger>
+                        <Trigger Property="IsChecked" Value="{x:Null}">
+                            <Setter TargetName="Well" Property="BorderBrush" Value="{DynamicResource FylrThemeToggleEnabledEdge}"/>
+                            <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Center"/>
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="{x:Null}">
+                            <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Center"/>
+                        </Trigger>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Well" Property="BorderBrush" Value="{DynamicResource FylrThemeToggleHoverEdge}"/>
                         </Trigger>

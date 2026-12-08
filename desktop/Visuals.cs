@@ -55,6 +55,7 @@ sealed partial class FylrWindow
         pendingMaterialRefresh = Dispatcher.InvokeAsync(() =>
         {
             if (!IsVisible || WindowState == WindowState.Minimized) return;
+            RefreshWindowsAppearance();
             ApplyMaterial();
         }, DispatcherPriority.Loaded);
     }
@@ -62,20 +63,23 @@ sealed partial class FylrWindow
     static bool ApplyWindowBackdrop(Window window, string style)
     {
         if (PresentationSource.FromVisual(window) is not HwndSource { CompositionTarget: { } target } source) return false;
-        var material = DesktopEffectsEnabled && style != "Graphite" ? style : "Solid";
+        var material = DesktopEffectsEnabled && style != "Graphite" ? style
+            : WindowsAppearance.Active && WindowsAppearance.Light ? "Solid light" : "Solid";
         var chrome = WindowChrome.GetWindowChrome(window);
-        if (chrome != null) chrome.GlassFrameThickness = new Thickness(material == "Solid" ? 0 : -1);
+        if (chrome != null) chrome.GlassFrameThickness = new Thickness(material.StartsWith("Solid", StringComparison.Ordinal) ? 0 : -1);
         var applied = Native.SetBackdrop(source.Handle, material);
         if (!applied && chrome != null) chrome.GlassFrameThickness = new Thickness(0);
-        target.BackgroundColor = applied ? Color.FromArgb(0, 0, 0, 0) : ThemeColors.Tint(Color.FromRgb(25, 23, 42));
+        target.BackgroundColor = applied ? Colors.Transparent : WindowsAppearance.Active ? WindowsAppearance.Background : ThemeColors.Tint(Color.FromRgb(25, 23, 42));
         return applied;
     }
 
     void ApplyMaterial()
     {
-        windowBackdropApplied = ApplyWindowBackdrop(this, prefs.Material);
+        windowBackdropApplied = ApplyWindowBackdrop(this, EffectiveMaterial);
         RefreshMaterialSurfaces();
     }
+
+    string EffectiveMaterial => FollowsWindowsAppearance ? "Mica" : prefs.Material;
 
     void RefreshMaterialSurfaces()
     {
@@ -90,7 +94,7 @@ sealed partial class FylrWindow
 
     Brush SurfaceBrush(string solid, string tint) => SurfaceBrush(solid, tint, CanBlend);
 
-    Brush SurfaceBrush(string solid, string tint, bool blend) => WindowMaterials.IsNew(prefs.Material) && !SystemParameters.HighContrast ? WindowMaterials.Surface(prefs.Material, blend, true) : ModernDesign.Active ? ModernDesign.SurfaceBrush(solid) : GraphiteChrome ? GraphiteFrame(solid, tint) : ThemeBrush(!blend ? solid : prefs.Material switch
+    Brush SurfaceBrush(string solid, string tint, bool blend) => FollowsWindowsAppearance ? new SolidColorBrush(WindowsAppearance.Surface) : WindowMaterials.IsNew(prefs.Material) && !SystemParameters.HighContrast ? WindowMaterials.Surface(prefs.Material, blend, true) : ModernDesign.Active ? ModernDesign.SurfaceBrush(solid) : GraphiteChrome ? GraphiteFrame(solid, tint) : ThemeBrush(!blend ? solid : prefs.Material switch
     {
         "Translucent" => WithMaterialAlpha(tint, .68),
         "Glass" => WithMaterialAlpha(tint, .81),
@@ -142,6 +146,7 @@ sealed partial class FylrWindow
     void ApplyFieldTheme(ResourceDictionary resources, bool blend)
     {
         // WPF can freeze resource dictionary brushes, so keep the shared visual brushes outside the dictionary.
+        if (FollowsWindowsAppearance) return;
         if (ModernDesign.Active && !SystemParameters.HighContrast)
         {
             resources["FylrFieldFill"] = new SolidColorBrush(ModernDesign.Base);
@@ -179,6 +184,7 @@ sealed partial class FylrWindow
 
     Brush PopupSurface(Visual popup)
     {
+        if (FollowsWindowsAppearance) return new SolidColorBrush(WindowsAppearance.Surface);
         if (ModernDesign.Active) return new SolidColorBrush(ModernDesign.Surface);
         var baseSurface = prefs.WholeAppPreset == WholeAppPresets.Aurora ? "#1B2430" : "#241D35";
         if (!IsAcrylic || !Native.TransparencyEnabled || SystemParameters.HighContrast) return ThemeBrush(baseSurface);

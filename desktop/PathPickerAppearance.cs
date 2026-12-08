@@ -111,7 +111,7 @@ sealed partial class FylrWindow
         dialog.Content = frame;
 
         DispatcherOperation? pendingBackdrop = null;
-        var media = BuildAppearanceMedia(prefs.Background, "background", ParseMediaFit(prefs.BackgroundFit), RefreshVideo);
+        var media = FollowsWindowsAppearance ? null : BuildAppearanceMedia(prefs.Background, "background", ParseMediaFit(prefs.BackgroundFit), RefreshVideo);
         Border? shade = null;
         if (media != null)
         {
@@ -171,7 +171,7 @@ sealed partial class FylrWindow
             }, DispatcherPriority.Loaded);
         }
 
-        void RefreshBackdrop() => Paint(ApplyWindowBackdrop(dialog, prefs.Material));
+        void RefreshBackdrop() => Paint(ApplyWindowBackdrop(dialog, EffectiveMaterial));
 
         void Paint(bool nativeBackdrop)
         {

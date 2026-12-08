@@ -29,7 +29,8 @@ sealed partial class FylrWindow
         TreeViewItem Node(string? path, string label, string icon)
         {
             var header = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0,5,0,5) };
-            var symbol = Glyph(icon,14,Muted); symbol.Margin = new Thickness(0,0,5,0);
+            var symbol = FollowsWindowsAppearance && path != null ? WindowsItemGraphic(path, 14, folder: true, defer: false) : Glyph(icon, 14, Muted);
+            symbol.Margin = new Thickness(0, 0, 5, 0);
             header.Children.Add(symbol);
             header.Children.Add(Text(label,11.5,Ink));
             var item = new TreeViewItem { Header = header, Tag = path, ToolTip = path ?? "Browse all drives" };

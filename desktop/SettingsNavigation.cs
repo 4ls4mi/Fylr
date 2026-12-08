@@ -33,7 +33,7 @@ sealed partial class FylrWindow
     SettingsEntry[] SettingsEntries() =>
     [
         new("appearance", "whole-app", "Whole-app design", "Choose one coordinated design for every Fylr-owned window.",
-            "whole app preset aurora mint line graphite spectrum graphite mint global theme all windows control panel recycle bin picker menu buttons icons text material", WholeAppPresetOptions, true),
+            "whole app preset aurora mint line graphite spectrum graphite mint global theme follow windows light dark shell icons control panel recycle bin picker menu buttons icons text material", WholeAppPresetOptions, true),
         new("appearance", "interface", "Advanced appearance", "Fine-tune the sidebar, buttons and text after choosing a whole-app design.",
             "design preset sidebar left panel navigation icons color colors colour colours hover selected pressed button shape glow highlight shadow text", InterfaceAppearanceOptions),
         new("appearance", "font", "App font", "Font family, size and text color.", "typography font size import scale color", AppFontSetting),
@@ -44,7 +44,7 @@ sealed partial class FylrWindow
         new("appearance", "background", "Background", "Choose a still image or looping video.", "wallpaper media image video", BackgroundSettingsOptions),
         new("appearance", "effects", "Background effects", "Opacity, dimming, blur and background fit.", "media opacity darken blur fit fill pause video", BackgroundEffectsOptions),
         new("appearance", "banner", "Home banner", "A separate image or video for Home.", "media banner height fit home", HomeBannerOptions),
-        new("files", "display", "File display", "Choose what appears in folders and on Home.", "hidden grouping group type directories preview cards space", FileDisplayOptions, true),
+        new("files", "display", "File display", "Choose what appears in folders and on Home.", "hidden grouping group type directories preview cards space file name extensions checkbox check boxes selection", FileDisplayOptions, true),
         new("files", "tiles", "File & folder lighting", "Choose artwork for file and folder tiles.", "design icon tile folder style neon artwork", TileStyleOptions),
         new("files", "partitions", "Partition lighting", "Choose drive meters and their hover highlight.", "drive storage capacity percentage bar partition neon", PartitionStyleOptions),
         new("files", "media-player", "Media player", "Choose an installed player and thumbnail sound.", "video player windows media vlc potplayer thumbnail sound quick view", MediaPlayerOptions),
@@ -53,7 +53,8 @@ sealed partial class FylrWindow
         new("navigation", "startup", "Startup and system tray", "Choose how Fylr starts and stays available.", "launch sign in login startup tray background hidden", StartupAndTrayOptions, true),
         new("navigation", "tabs", "Tabs and workspaces", "Restore tabs, save split workspaces and choose what closing a tab does.", "reopen bold active tabs close window home workspace split panes ten divider", TabSettingsOptions),
         new("navigation", "search", "Global search", prefs.SearchExclusions.Count == 0 ? "Choose search behavior, indexing and excluded paths." : $"{prefs.SearchExclusions.Count} excluded path pattern(s). Choose search behavior and indexing.", "find exact names typos index rescan drives excluded paths result limit files folders", GlobalSearchSettings),
-        new("integrations", "windows", "Default file manager", "Windows folder handling and supported file dialogs.", "edge browser picker open save file dialogs default windows associations startup", FolderDefaultOptions, true),
+        new("integrations", "windows", "Windows replacement", "One switch for supported Windows replacements, including Task Manager.", "edge browser picker open save file dialogs default windows associations task manager recycle bin explorer start shortcut", FolderDefaultOptions, true),
+        new("integrations", "task-manager-provider", "Task Manager app", "Choose which Task Manager Fylr opens.", "Argus processes network limiter download app limits companion", TaskManagerProviderOptions, true),
         new("integrations", "extensions", "Included extensions", "Available from the file context menu.", "archive zip quick view print lan sharing favourites tags shell actions", IncludedExtensionsOptions),
         new("feedback", "sounds", "Interface sounds", "Per-event mute, volume and six sound sets for interface and file actions.", "audio volume hover click copy paste delete confirmation test sound mute selection navigation tabs resize notification split glass digital warm wood arcade", InterfaceSoundOptions, true),
         new("feedback", "motion", "File and folder effects", "Artwork emphasis and highlight animation.", "vivid animated highlights motion lighting", FileArtworkEffectsOptions),

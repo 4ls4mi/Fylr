@@ -86,6 +86,7 @@ static class ThemeColors
 
     static Color BrushColor(Color original, Color? vivid, bool isText)
     {
+        if (WindowsAppearance.Active) return WindowsAppearance.Map(original, isText);
         if (SystemParameters.HighContrast) return original;
         if (ModernDesign.Active) return ModernDesign.Map(original, isText);
         if (isText && CustomText is Color custom) return CustomTextIsTint ? TintText(original, custom) : custom;
@@ -228,6 +229,14 @@ sealed partial class FylrWindow
     {
         if (args.PropertyName == nameof(SystemParameters.HighContrast))
             Dispatcher.BeginInvoke(ApplyAccentAppearance);
+        else if (args.PropertyName == nameof(SystemParameters.WindowGlassColor) && FollowsWindowsAppearance)
+            Dispatcher.BeginInvoke(RefreshWindowsAppearance);
+    }
+
+    void RefreshWindowsAppearance()
+    {
+        if (FollowsWindowsAppearance && WindowsAppearance.Update(true))
+            ApplyToBrowsers(window => window.ApplyAccentAppearance());
     }
 
     void SetAccentColor(string value)
@@ -243,17 +252,18 @@ sealed partial class FylrWindow
     void ApplyAccentAppearance()
     {
         RefreshAccentPalette();
+        ApplyFont();
         UpdateWindowTaskbarLocation();
-        if (!File.Exists(prefs.Background)) ApplyBackground();
+        if (FollowsWindowsAppearance || backgroundMedia == null || !File.Exists(prefs.Background)) ApplyBackground();
         else ApplyMaterial();
         RenderAll();
     }
 
     void RefreshAccentPalette()
     {
-        ThemeColors.Vivid = prefs.VividHighlights;
+        ThemeColors.Vivid = prefs.VividHighlights && !FollowsWindowsAppearance;
         var resources = Application.Current.Resources;
-        resources["FylrAnimateHighlights"] = prefs.AnimatedHighlights;
+        resources["FylrAnimateHighlights"] = prefs.AnimatedHighlights && !FollowsWindowsAppearance;
         RefreshTypography();
     }
 
@@ -264,7 +274,8 @@ sealed partial class FylrWindow
         ThemeColors.CustomTextIsTint = customText == null;
         var textTint = prefs.WholeAppPreset == WholeAppPresets.Aurora
             ? "#C5CDD7" : InterfaceLightingPresets.Find(prefs.TextPreset).Accent;
-        ModernDesign.Current = prefs.WholeAppPreset;
+        WindowsAppearance.Update(FollowsWindowsAppearance);
+        ModernDesign.Current = FollowsWindowsAppearance ? WindowsAppearance.Id : prefs.WholeAppPreset;
         ThemeColors.CustomText = customText is { } color ? ThemeColors.Parse(color) : ThemeColors.Parse(textTint);
         AppTypography.Apply(prefs.FontScale, resources);
         ThemeColors.Apply(prefs.AccentColor, resources);

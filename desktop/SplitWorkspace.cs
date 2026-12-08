@@ -25,6 +25,7 @@ sealed partial class FylrWindow
     string? splitView;
     SplitNode? splitTree;
     TextBox? splitPath;
+    Border? splitFocusScope;
     bool restoringSplits;
     FylrWindow? activeSplitBrowser;
     FylrWindow ActiveSplitBrowser => activeSplitBrowser ?? this;
@@ -142,18 +143,27 @@ sealed partial class FylrWindow
             {
                 view.ContextMenu.Items.Clear();
                 foreach (var value in Views) view.ContextMenu.Items.Add(CheckedMenu(value, browser.CurrentView == value, () => browser.SetBrowserView(value)));
+                view.ContextMenu.Items.Add(new Separator());
+                foreach (var item in browser.ExplorerPaneMenuItems()) view.ContextMenu.Items.Add(item);
+                view.ContextMenu.Items.Add(browser.ExplorerDisplayMenu());
             };
             Put(commands, view, Dock.Right);
             Put(commands, path);
             Put(shell, commands, Dock.Top);
             Put(shell, node.View!);
-            var border = new Border { ClipToBounds = true, Child = shell, BorderThickness = new Thickness(1), Margin = new Thickness(2), BorderBrush = Edge, Background = Surface };
+            var border = browser.splitFocusScope = new Border { ClipToBounds = true, Child = shell, BorderThickness = new Thickness(1), Margin = new Thickness(2), BorderBrush = Edge, Background = Surface };
             border.PreviewMouseDown += (_, _) =>
             {
                 if (activeSplitBrowser == browser) return;
                 activeSplitBrowser = browser; RenderFolderCommands();
             };
-            border.GotKeyboardFocus += (_, _) => { border.BorderBrush = Violet; activeSplitBrowser = browser; };
+            border.GotKeyboardFocus += (_, _) =>
+            {
+                border.BorderBrush = Violet;
+                if (activeSplitBrowser == browser) return;
+                activeSplitBrowser = browser;
+                RenderFolderCommands();
+            };
             border.LostKeyboardFocus += (_, _) => { if (!border.IsKeyboardFocusWithin) border.BorderBrush = Edge; };
             return border;
         }

@@ -691,27 +691,9 @@ sealed partial class FylrWindow
             virtualAdapters.Unchecked += (_, _) => { w.prefs.TaskManagerVirtualAdapters = false; w.Save(); };
             card.Children.Add(virtualAdapters);
 
-            card.Children.Add(Text("Windows Task Manager", 13.5, ink, FontWeights.SemiBold));
-            var note = Text("Open Fylr's Task Manager whenever Windows would open its own: right-click the taskbar, Ctrl+Shift+Esc, Ctrl+Alt+Del, Win+X or running taskmgr. Windows asks for approval once, and you can turn it off here.", 12, muted);
-            note.TextWrapping = TextWrapping.Wrap;
-            note.Margin = new Thickness(0, 4, 0, 8);
-            card.Children.Add(note);
-            var replacement = new CheckBox { Content = "Use Fylr as my Task Manager", IsChecked = TaskManagerReplacement.IsEnabled(), IsEnabled = TaskManagerReplacement.CanManage(w), Margin = new Thickness(0, 0, 0, 6) };
-            var busy = false;
-            async void Changed()
-            {
-                if (busy) return;
-                var wanted = replacement.IsChecked == true;
-                var ok = await w.SetTaskManagerReplacement(wanted);
-                busy = true;
-                replacement.IsChecked = TaskManagerReplacement.IsEnabled();
-                busy = false;
-                w.Notify(ok ? (wanted ? "Fylr is now your Task Manager." : "The Windows Task Manager is back.") : "Windows could not change the Task Manager setting.");
-            }
-            replacement.Checked += (_, _) => Changed();
-            replacement.Unchecked += (_, _) => Changed();
-            card.Children.Add(replacement);
-            if (!replacement.IsEnabled) card.Children.Add(Text("Install Fylr to use it as your Task Manager.", 12, faint));
+            var replacementSettings = w.Capsule("\uE713", "Windows replacement settings", w.OpenWindowsReplacementSettings);
+            replacementSettings.HorizontalAlignment = HorizontalAlignment.Left;
+            card.Children.Add(replacementSettings);
             settingsPanel.Children.Add(card);
         }
     }

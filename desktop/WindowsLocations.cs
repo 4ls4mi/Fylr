@@ -160,6 +160,11 @@ sealed partial class FylrWindow
 
     void OpenControlPanelLocation(string location, bool newWindow)
     {
+        if (location == AppletLocation(FylrTaskManager))
+        {
+            OpenTaskManager(newWindow);
+            return;
+        }
         // A vendor's Control Panel item without a canonical name (a graphics or audio panel) has no Fylr page. Start it like Windows does.
         if (ControlPanelAppletAt(location) is { } vendor && !HasNativeApplet(vendor.Canonical) && vendor.Canonical.StartsWith('{'))
         {

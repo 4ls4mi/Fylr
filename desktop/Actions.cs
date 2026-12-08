@@ -99,7 +99,8 @@ sealed partial class FylrWindow
             }
             if (!visualTest)
             {
-                shellMenu = ShellMenu.Open(new WindowInteropHelper(shellOwner ?? this).Handle, path);
+                shellMenu = ShellMenu.Open(new WindowInteropHelper(shellOwner ?? BrowserOwner).Handle, path,
+                    Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
                 if (shellMenu?.Actions.Count > 0)
                 {
                     foreach (var command in shellMenu.Actions.Where(command => !DuplicatesFylrAction(command.Label)))
@@ -409,8 +410,10 @@ sealed partial class FylrWindow
         // The name under the item becomes editable in place; the dialog is only the fallback for items that are not on screen.
         if (selection.Count > 1 && selection.Contains(path)) { RenameMany(selection.ToArray()); return; }
         if (BeginInlineRename(path, typed => RenameTo(path, typed, completed))) return;
-        var name = Prompt("Rename", "Enter a new name.", Path.GetFileName(path), "Rename");
-        if (!string.IsNullOrWhiteSpace(name)) RenameTo(path, name, completed);
+        var original = Path.GetFileName(path);
+        var hiddenExtension = Directory.Exists(path) ? "" : HiddenExtension(original);
+        var name = Prompt("Rename", "Enter a new name.", original[..(original.Length - hiddenExtension.Length)], "Rename");
+        if (!string.IsNullOrWhiteSpace(name)) RenameTo(path, name.Trim() + hiddenExtension, completed);
     }
 
     void RenameTo(string path, string name, Action? completed = null)
@@ -509,15 +512,19 @@ sealed partial class FylrWindow
         if (origin.IsMouseCaptured) origin.ReleaseMouseCapture();
         var paths = selection.Contains(path) ? selection.ToArray() : [path];
         paths = paths.Where(item => !string.Equals(item, Path.GetPathRoot(item), StringComparison.OrdinalIgnoreCase)).ToArray();
-        if (paths.Length > 0) DragDrop.DoDragDrop(origin, new DataObject(DataFormats.FileDrop, paths), DragDropEffects.Copy | DragDropEffects.Move);
+        if (paths.Length > 0) DragDrop.DoDragDrop(origin, new DataObject(DataFormats.FileDrop, paths),
+            DragDropEffects.Copy | DragDropEffects.Move | DragDropEffects.Link);
     }
 
-    // File Explorer's rule: Shift moves, Ctrl copies, and otherwise dragging moves within a drive and copies to another one.
     static DragDropEffects DropEffect(string[] sources, string destination, DragDropKeyStates keys, DragDropEffects allowed)
     {
+        var shift = keys.HasFlag(DragDropKeyStates.ShiftKey);
+        var control = keys.HasFlag(DragDropKeyStates.ControlKey);
+        if (keys.HasFlag(DragDropKeyStates.AltKey) || shift && control)
+            return allowed.HasFlag(DragDropEffects.Link) ? DragDropEffects.Link : DragDropEffects.None;
         DragDropEffects effect;
-        if (keys.HasFlag(DragDropKeyStates.ShiftKey)) effect = DragDropEffects.Move;
-        else if (keys.HasFlag(DragDropKeyStates.ControlKey)) effect = DragDropEffects.Copy;
+        if (shift) effect = DragDropEffects.Move;
+        else if (control) effect = DragDropEffects.Copy;
         else
         {
             var root = Path.GetPathRoot(destination);
@@ -525,7 +532,9 @@ sealed partial class FylrWindow
                 ? DragDropEffects.Move : DragDropEffects.Copy;
         }
         if (allowed.HasFlag(effect)) return effect;
-        return allowed.HasFlag(DragDropEffects.Copy) ? DragDropEffects.Copy : allowed.HasFlag(DragDropEffects.Move) ? DragDropEffects.Move : DragDropEffects.None;
+        if (shift || control) return DragDropEffects.None;
+        return allowed.HasFlag(DragDropEffects.Copy) ? DragDropEffects.Copy : allowed.HasFlag(DragDropEffects.Move) ? DragDropEffects.Move :
+            allowed.HasFlag(DragDropEffects.Link) ? DragDropEffects.Link : DragDropEffects.None;
     }
 
     void ConfigureDrop(UIElement target, Func<string?> getFolder)
@@ -544,8 +553,10 @@ sealed partial class FylrWindow
             if (getFolder() is not { } folder || args.Data.GetData(DataFormats.FileDrop) is not string[] paths || paths.Length == 0) return;
             args.Handled = true;
             var effect = DropEffect(paths, folder, args.KeyStates, args.AllowedEffects);
+            args.Effects = effect;
             if (effect == DragDropEffects.None) return;
-            Transfer(paths, folder, effect == DragDropEffects.Move);
+            if (effect == DragDropEffects.Link) CreateLinks(paths, folder);
+            else Transfer(paths, folder, effect == DragDropEffects.Move);
         };
     }
 
@@ -553,17 +564,19 @@ sealed partial class FylrWindow
     void ConfigureRecycleDrop(UIElement target)
     {
         target.AllowDrop = true;
+        static bool CanRecycle(DragEventArgs args) => args.AllowedEffects.HasFlag(DragDropEffects.Move) &&
+            (args.KeyStates & (DragDropKeyStates.AltKey | DragDropKeyStates.ControlKey)) == 0;
         target.DragOver += (_, args) =>
         {
             if (args.Data.GetData(DataFormats.FileDrop) is not string[] { Length: > 0 }) return;
-            args.Effects = args.AllowedEffects.HasFlag(DragDropEffects.Move) ? DragDropEffects.Move : DragDropEffects.None;
+            args.Effects = CanRecycle(args) ? DragDropEffects.Move : DragDropEffects.None;
             args.Handled = true;
         };
         target.Drop += (_, args) =>
         {
             if (args.Data.GetData(DataFormats.FileDrop) is not string[] { Length: > 0 } paths) return;
             args.Handled = true;
-            Remove(paths, true);
+            if (CanRecycle(args)) Remove(paths, true);
         };
     }
 
@@ -798,19 +811,42 @@ sealed partial class FylrWindow
     {
         var targetFolder = PickFolder("Choose where to save the shortcut", Directory.Exists(Location) ? Location : Path.GetDirectoryName(path));
         if (targetFolder == null) return;
-        var target = UniqueTarget(targetFolder, LabelFor(path) + ".lnk", false);
-        object? shell = null, shortcut = null;
+        CreateLinks([path], targetFolder);
+    }
+
+    void CreateLinks(string[] paths, string folder)
+    {
+        var created = new List<string>();
+        object? shell = null;
         try
         {
             shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!);
-            shortcut = ((dynamic)shell!).CreateShortcut(target);
-            ((dynamic)shortcut).TargetPath = path;
-            ((dynamic)shortcut).Save();
-            Refresh();
-            Notify("Shortcut created.");
+            foreach (var path in paths)
+            {
+                var target = UniqueTarget(folder, LabelFor(path) + " - Shortcut.lnk", false);
+                object? shortcut = null;
+                try
+                {
+                    shortcut = ((dynamic)shell!).CreateShortcut(target);
+                    ((dynamic)shortcut).TargetPath = path;
+                    ((dynamic)shortcut).Save();
+                    created.Add(target);
+                }
+                finally { Release(shortcut); }
+            }
+            Notify(created.Count == 1 ? "Shortcut created." : $"{created.Count:N0} shortcuts created.");
         }
         catch (Exception error) when (error is COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { Notify(error.Message); }
-        finally { Release(shortcut); Release(shell); }
+        finally
+        {
+            Release(shell);
+            if (created.Count > 0)
+            {
+                Refresh();
+                if (string.Equals(Path.TrimEndingDirectorySeparator(folder), Path.TrimEndingDirectorySeparator(Location), StringComparison.OrdinalIgnoreCase))
+                    Reveal(created, folder);
+            }
+        }
     }
 
     string? PickFolder(string title, string? start) => ChoosePath(title, start);
@@ -1138,68 +1174,102 @@ sealed partial class FylrWindow
 
     void HandleKeyboard(object sender, KeyEventArgs e)
     {
-        if (splitOwner == null && splitTree != null && !(Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && e.Key is Key.K or Key.F))
-        {
-            var pane = SplitLeaves(splitTree).Select(node => node.Browser!).FirstOrDefault(browser => browser != this && browser.root.IsKeyboardFocusWithin);
-            if (pane != null) { pane.HandleKeyboard(sender, e); return; }
-        }
-        var ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
-        var shift = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
-        var alt = Keyboard.Modifiers.HasFlag(ModifierKeys.Alt);
-        if (ctrl && shift && (e.Key == Key.Escape)) { Navigate(AppletLocation("Fylr.TaskManager")); e.Handled = true; return; }
-        var text = Keyboard.FocusedElement is TextBox;
+        var modifiers = Keyboard.Modifiers;
+        var ctrl = modifiers.HasFlag(ModifierKeys.Control);
+        var shift = modifiers.HasFlag(ModifierKeys.Shift);
+        var alt = modifiers.HasFlag(ModifierKeys.Alt);
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
-        if (address.IsKeyboardFocusWithin && !(ctrl && key == Key.L)) return;
-        if (contentsPane?.IsKeyboardFocusWithin == true && key != Key.F5 && !(alt && key is Key.Left or Key.Right or Key.Up) &&
-            !(ctrl && key is Key.K or Key.F or Key.L or Key.T or Key.W or Key.Tab) && !(ctrl && !shift && key == Key.N))
+
+        // Tabs and shared chrome belong to the visible window, even with keyboard focus in an embedded pane.
+        var pane = ActiveSplitBrowser;
+        if (ctrl && shift && key == Key.Escape) OpenTaskManager();
+        else if (ctrl && !alt && !shift && key == Key.T) NewTab(Home);
+        else if (ctrl && !alt && !shift && key == Key.N) OpenBrowserWindow(pane.Location == Search ? pane.tabs[pane.currentTab].SearchFrom : pane.Location);
+        else if (ctrl && !alt && !shift && key == Key.W) CloseTab(currentTab);
+        else if (ctrl && !alt && key == Key.Tab) SwitchTab((currentTab + (shift ? tabs.Count - 1 : 1)) % tabs.Count);
+        else if (ctrl && !alt && !shift && key is >= Key.D1 and <= Key.D9)
         {
-            e.Handled = !alt && ContentsKey(key, ctrl);
+            var index = key - Key.D1;
+            if (index < tabs.Count && index != currentTab) SwitchTab(index);
+        }
+        else if ((ctrl && !shift && !alt && key is Key.K or Key.F or Key.E) || (modifiers == ModifierKeys.None && key == Key.F3))
+        {
+            if (!search.IsVisible) return;
+            search.Focus();
+            search.SelectAll();
+        }
+        else if (key == Key.F6 && (modifiers == ModifierKeys.None || modifiers == ModifierKeys.Shift))
+        {
+            e.Handled = CycleExplorerFocus(shift);
             return;
         }
-        // Let a focused button handle its own activation even when a file remains selected.
-        if (Keyboard.Modifiers == ModifierKeys.None && key is Key.Space or Key.Enter &&
-            Keyboard.FocusedElement is Button) return;
-        if (!text && (SelectNextByLetter(key, Keyboard.Modifiers) || HandleFileSelectionKey(key, Keyboard.Modifiers)))
+        else if (key == Key.F11 && modifiers == ModifierKeys.None)
         {
-            e.Handled = true;
+            WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+        }
+        else if (alt && !ctrl && key == Key.P && pane.CanShowExplorerPane) pane.ToggleExplorerPane(details: shift);
+        else if (ctrl && shift && !alt && key == Key.E && !ToolWindowActive)
+        {
+            e.Handled = RevealExplorerLocation(pane.Location);
             return;
         }
-        if (ctrl && key is Key.K or Key.F) { search.Focus(); search.SelectAll(); }
-        else if (ctrl && key == Key.L)
+        else
         {
-            if (splitPath != null) { splitPath.Focus(); splitPath.SelectAll(); }
-            else BeginAddressEdit(selectAll: true);
+            var focusedPane = splitTree == null ? this : SplitLeaves(splitTree).Select(node => node.Browser!)
+                .FirstOrDefault(browser => browser.splitFocusScope?.IsKeyboardFocusWithin == true) ?? pane;
+            e.Handled = focusedPane.HandleExplorerFileKey(key, modifiers);
+            return;
         }
-        else if (ctrl && key == Key.T) NewTab(Home);
-        else if (ctrl && !shift && key == Key.N) OpenBrowserWindow(Location == Search ? tabs[currentTab].SearchFrom : Location);
-        else if (ctrl && key == Key.W) CloseTab(currentTab);
-        else if (ctrl && key == Key.Tab) SwitchTab((currentTab + (shift ? tabs.Count - 1 : 1)) % tabs.Count);
-        else if (alt && key == Key.Left) History(false);
+        e.Handled = true;
+    }
+
+    bool HandleExplorerFileKey(Key key, ModifierKeys modifiers)
+    {
+        var ctrl = modifiers.HasFlag(ModifierKeys.Control);
+        var shift = modifiers.HasFlag(ModifierKeys.Shift);
+        var alt = modifiers.HasFlag(ModifierKeys.Alt);
+        if (ctrl && !alt && key == Key.L || alt && !ctrl && key == Key.D)
+        {
+            if (splitPath is { IsVisible: true } localPath) { localPath.Focus(); localPath.SelectAll(); }
+            else if (addressHost?.IsVisible == true) BeginAddressEdit(selectAll: true);
+            else return false;
+            return true;
+        }
+        if (key == Key.F4 && modifiers == ModifierKeys.None) return ShowKeyboardAddressHistory();
+        if (contentsPane?.IsKeyboardFocusWithin == true && key != Key.F5 && !(alt && key is Key.Left or Key.Right or Key.Up))
+            return contentsPane.HandleKey(key, modifiers);
+        if (!alt && Keyboard.FocusedElement is not TextBox && HandleFileSelectionKey(key, modifiers)) return true;
+        if (alt && key == Key.Left) History(false);
         else if (alt && key == Key.Right) History(true);
         else if (alt && key == Key.Up) GoUp();
         else if (key == Key.F5) Refresh();
-        else if (key == Key.Escape && search.Text.Length > 0) search.Clear();
+        else if (key == Key.Escape && address.IsKeyboardFocusWithin) FocusExplorerListing();
+        else if (key == Key.Escape && (splitOwner ?? this).search is { IsKeyboardFocusWithin: true, Text.Length: > 0 } focusedSearch)
+            focusedSearch.Clear();
+        else if (Keyboard.FocusedElement is TextBox) return false;
+        else if (modifiers == ModifierKeys.None && key is Key.Space or Key.Enter && Keyboard.FocusedElement is Button) return false;
+        else if (key == Key.Escape && (splitOwner ?? this).search.Text.Length > 0) (splitOwner ?? this).search.Clear();
         else if (key == Key.Escape && selection.Count > 0) ClearFileSelection();
-        else if (key == Key.F4 || (alt && key == Key.D)) BeginAddressEdit(selectAll: true);
-        else if (key == Key.F3 || (ctrl && key == Key.E)) { search.Focus(); search.SelectAll(); }
-        else if (text) return;
         else if (ctrl && key == Key.Z && !shift) UndoOrRedo(redo: false);
         else if (ctrl && (key == Key.Y || (shift && key == Key.Z))) UndoOrRedo(redo: true);
         else if (ctrl && shift && key >= Key.D1 && key <= Key.D8) SetBrowserView(Views[key - Key.D1]);
+        else if (ctrl && !alt && !shift && key == Key.Add) return FitDetailsColumns();
+        else if (key == Key.Apps && modifiers == ModifierKeys.None || key == Key.F10 && modifiers == ModifierKeys.Shift)
+            return ShowKeyboardFileMenu();
         else if (ctrl && key == Key.A) SelectAllFiles();
         else if (ctrl && shift && key == Key.C && selection.Count > 0) CopyText(string.Join(Environment.NewLine, selection.Select(path => "\"" + path + "\"")));
         else if ((ctrl && key is Key.C or Key.X) || (ctrl && key == Key.Insert)) Stage(selection.ToArray(), key == Key.X);
         else if ((ctrl && key == Key.V) || (shift && key == Key.Insert)) Paste(Location);
         else if (alt && key == Key.Enter && selection.Count > 0) ShellExecute(selection.First(), "properties");
-        else if (ctrl && key == Key.D && selection.Count > 0) Remove(selection.ToArray(), !shift);
+        else if (modifiers == ModifierKeys.Control && key == Key.D && selection.Count > 0) Remove(selection.ToArray(), true);
         else if (key == Key.Back && Keyboard.Modifiers == ModifierKeys.None) History(false);
         else if (ctrl && shift && key == Key.N && Directory.Exists(Location)) CreateItem(Location, true);
         else if (key == Key.F2 && selection.Count == 1) Rename(selection.First());
         else if (key == Key.F2 && selection.Count > 1) RenameMany(selection.ToArray());
-        else if (key == Key.Delete && selection.Count > 0) Remove(selection.ToArray(), !shift);
+        else if (key == Key.Delete && (modifiers is ModifierKeys.None or ModifierKeys.Shift) && selection.Count > 0) Remove(selection.ToArray(), !shift);
         else if (key == Key.Space && selection.Count == 1) QuickView(selection.First());
         else if (key == Key.Enter && selection.Count == 1) OpenPath(selection.First());
-        else return;
-        e.Handled = true;
+        else return false;
+        return true;
     }
 }

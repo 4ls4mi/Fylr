@@ -39,7 +39,7 @@ sealed partial class FylrWindow
         }
         return new Border
         {
-            Background = SystemParameters.HighContrast ? SystemColors.WindowBrush : BrushOf("#18212935"),
+            Background = SystemParameters.HighContrast ? SystemColors.WindowBrush : FollowsWindowsAppearance ? new SolidColorBrush(WindowsAppearance.Surface) : BrushOf("#18212935"),
             BorderBrush = Muted, BorderThickness = new Thickness(0, 0, 0, .35),
             Padding = new Thickness(9, 3, 9, 3), Child = row
         };
@@ -49,11 +49,11 @@ sealed partial class FylrWindow
     {
         var row = BrowserListColumns();
         var title = Horizontal();
-        FrameworkElement icon = drive ? Glyph("\uEDA2", 13.6, Muted) : CompactEntryGraphic(entry, 16);
+        FrameworkElement icon = drive && !FollowsWindowsAppearance ? Glyph("\uEDA2", 13.6, Muted) : CompactEntryGraphic(entry, 16);
         icon.Margin = new Thickness(0, 0, 8, 0);
         icon.VerticalAlignment = VerticalAlignment.Center;
         Put(title, icon);
-        var nameLabel = BrowserListText(FylrWindow.Breakable(entry.Name), true);
+        var nameLabel = BrowserListText(Breakable(DisplayFileName(entry)), true);
         nameLabel.Tag = NameTag;
         nameLabel.TextWrapping = TextWrapping.Wrap;
         nameLabel.TextTrimming = TextTrimming.None;

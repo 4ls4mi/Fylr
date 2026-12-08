@@ -216,10 +216,12 @@ sealed partial class FylrWindow
             resources[$"FylrCategory{id}Link"] = contrast ? SystemColors.HotTrackBrush : Tone(BlendSafe(categoryColor, textBright, .53));
             resources[$"FylrCategory{id}Icon"] = ControlPanelCategoryArtwork.Create(id);
         }
+        if (FollowsWindowsAppearance) WindowsAppearance.ApplyResources(resources);
     }
 
     void ApplySidebarButtonAppearance(Button button, bool active = false)
     {
+        if (FollowsWindowsAppearance) return;
         var preset = InterfaceLightingPresets.Find(prefs.SidebarPreset);
         Color PreferenceColor(string value, Color fallback) =>
             ThemeColors.NormalizeHex(value) is { } hex ? ThemeColors.Parse(hex) : fallback;
@@ -279,6 +281,12 @@ sealed partial class FylrWindow
 
     FrameworkElement SidebarSymbol(string glyph, string destination, string tone, bool active)
     {
+        if (FollowsWindowsAppearance)
+        {
+            if (System.IO.Path.IsPathFullyQualified(destination) && System.IO.Directory.Exists(destination))
+                return WindowsItemGraphic(destination, 20, folder: true, defer: false);
+            return Glyph(glyph, 16, Ink);
+        }
         if (SystemParameters.HighContrast) return Glyph(glyph, 20, SystemColors.WindowTextBrush);
         if (ModernDesign.Active) return ModernDesign.Symbol(glyph, 22);
         var secondary = ThemeColors.Parse(InterfaceLightingPresets.Find(prefs.SidebarPreset).Secondary);

@@ -28,10 +28,13 @@ sealed partial class FylrWindow
         if (AdornerLayer.GetAdornerLayer(tile) is not { } layer) return false;
         tile.BringIntoView();
         var original = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
+        var folder = Directory.Exists(path);
+        var hiddenExtension = folder ? "" : HiddenExtension(original);
+        var displayName = original[..(original.Length - hiddenExtension.Length)];
         var centered = label.TextAlignment == TextAlignment.Center || label.HorizontalAlignment == HorizontalAlignment.Center;
         var box = new TextBox
         {
-            Text = original, FontSize = label.FontSize, FontFamily = label.FontFamily, FontWeight = label.FontWeight,
+            Text = displayName, FontSize = label.FontSize, FontFamily = label.FontFamily, FontWeight = label.FontWeight,
             TextWrapping = TextWrapping.Wrap, TextAlignment = centered ? TextAlignment.Center : TextAlignment.Left,
             AcceptsReturn = false, Padding = new Thickness(3, 2, 3, 2), BorderThickness = new Thickness(1.5),
             Foreground = Ink, CaretBrush = Ink, Background = SurfaceBrush("#1E1B30", "#F3F0FA"),
@@ -49,7 +52,7 @@ sealed partial class FylrWindow
             finished = true;
             var text = box.Text.Trim();
             layer.Remove(adorner);
-            if (save && text.Length > 0 && !string.Equals(text, original, StringComparison.Ordinal)) commit(text);
+            if (save && text.Length > 0 && !string.Equals(text, displayName, StringComparison.Ordinal)) commit(text + hiddenExtension);
             else if (BrowserFocusTarget() is { } target) Keyboard.Focus(target);
         }
         box.KeyDown += (_, e) =>
@@ -63,8 +66,8 @@ sealed partial class FylrWindow
         {
             box.Focus();
             Keyboard.Focus(box);
-            var stem = Directory.Exists(path) ? original.Length : Path.GetFileNameWithoutExtension(original).Length;
-            box.Select(0, stem == 0 ? original.Length : stem);
+            var stem = folder || hiddenExtension.Length > 0 ? displayName.Length : Path.GetFileNameWithoutExtension(displayName).Length;
+            box.Select(0, stem == 0 ? displayName.Length : stem);
         };
         return true;
     }

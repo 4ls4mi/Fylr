@@ -65,6 +65,21 @@ internal static class Program
             Check(Descendants<ComboBox>(page).Count(control => control.IsVisible) == 0, "The preset gallery unexpectedly exposes advanced color dropdowns.");
             Capture(window, Path.Combine(output, "appearance-100.png"));
 
+            var originalChrome = (string)app.Resources["FylrButtonLightMode"];
+            var windowsAppearance = Find<CheckBox>(page, "Follow Windows appearance");
+            windowsAppearance.IsChecked = true;
+            windowsAppearance.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Pump(100);
+            Check((string)app.Resources["FylrButtonLightMode"] == "windows", "Windows appearance did not replace the gallery palette.");
+            Check(window.FontFamily.Source == SystemFonts.MessageFontFamily.Source, "Windows appearance did not use the system font.");
+            Check((string)preferences.GetType().GetProperty("WholeAppPreset")!.GetValue(preferences)! == "aurora", "Windows appearance discarded the current Fylr preset.");
+            Capture(window, Path.Combine(output, "appearance-windows.png"));
+            var restoredToggle = Find<CheckBox>((FrameworkElement)scroll.Content, "Follow Windows appearance");
+            restoredToggle.IsChecked = false;
+            restoredToggle.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Pump(100);
+            Check((string)app.Resources["FylrButtonLightMode"] == originalChrome, "Disabling Windows appearance did not restore the Fylr palette.");
+
             foreach (var modernId in new[] { "obsidian_studio", "porcelain_orbit", "chromatic_glass" })
             {
                 Browser.GetMethod("ApplyWholeAppPreset", Instance)!.Invoke(window, [modernId]);
@@ -127,7 +142,7 @@ internal static class Program
             var sections = new[]
             {
                 ("Appearance", "Whole-app design"), ("Files & folders", "File display"),
-                ("Navigation", "Startup and system tray"), ("Integrations", "Default file manager"),
+                ("Navigation", "Startup and system tray"), ("Integrations", "Windows replacement"),
                 ("Feedback", "Interface sounds"), ("Updates & backup", "Updates")
             };
             foreach (var (label, disclosure) in sections)
@@ -137,6 +152,11 @@ internal static class Program
                 CheckWidths(page);
                 Capture(window, Path.Combine(output, Slug(label) + "-100.png"));
             }
+            Click(Find<Button>(page, "Integrations settings"));
+            var replacements = Find<Expander>(page, "Windows replacement");
+            Check(Descendants<CheckBox>(replacements).Count() == 1, "Windows replacements should have one switch.");
+            Check(!Find<CheckBox>(replacements, "Use Fylr for Windows replacements").IsEnabled,
+                "A visual test can change the Windows replacements of the running user.");
 
             Click(Find<Button>(page, "Appearance settings"));
             Find<Expander>(page, "Advanced appearance").IsExpanded = true;
@@ -150,8 +170,8 @@ internal static class Program
             Check(Find<Expander>(page, "Colors and effects").IsExpanded, "Search did not reveal matching advanced controls.");
             Capture(window, Path.Combine(output, "search-sidebar-color.png"));
             search.Text = "Edge";
-            Wait(() => Descendants<Expander>(page).Any(control => AutomationProperties.GetName(control) == "Default file manager"), "Edge search did not complete.");
-            Check(Find<Expander>(page, "Default file manager").IsExpanded, "Edge search did not find the integration settings.");
+            Wait(() => Descendants<Expander>(page).Any(control => AutomationProperties.GetName(control) == "Windows replacement"), "Edge search did not complete.");
+            Check(Find<Expander>(page, "Windows replacement").IsExpanded, "Edge search did not find the integration settings.");
             search.Text = "no-such-setting-4815";
             Wait(() => !Descendants<Expander>(page).Any(), "Empty search did not complete.");
             Check(!Descendants<Expander>(page).Any(), "Empty search shows unrelated settings.");
@@ -235,8 +255,32 @@ internal static class Program
                 Check(menuItems.Any(item => item.Header?.ToString() == "Sort by"), "The empty-space menu is missing Sort by.");
                 Check(menuItems.Any(item => item.Header?.ToString() == "View"), "The empty-space menu is missing View.");
                 Check(menuItems.Any(item => item.Header?.ToString() == "Refresh"), "The empty-space menu is missing Refresh.");
+                var view = menuItems.Single(item => item.Header?.ToString() == "View");
+                var show = view.Items.OfType<MenuItem>().Single(item => item.Header?.ToString() == "Show");
+                var options = show.Items.OfType<MenuItem>().ToArray();
+                Check(options.Select(item => item.Header?.ToString()).SequenceEqual(new[] { "File name extensions", "Hidden items", "Item check boxes" }),
+                    "The Explorer display controls are missing or out of order.");
                 backgroundMenu.IsOpen = false;
+                options[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                options[2].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 Pump();
+                var checkbox = Find<CheckBox>((DependencyObject)browserScroll.Content!, "Select fixture.txt");
+                checkbox.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                Check(checkbox.IsChecked == true, "The item checkbox did not drive file selection.");
+                Check(File.Exists(Path.Combine(folder, "fixture.txt")), "Changing Explorer display options modified a file.");
+                options[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                options[2].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Pump();
+
+                var windowsMode = preferences.GetType().GetProperty("UseWindowsAppearance")!;
+                windowsMode.SetValue(preferences, true);
+                Invoke(window, "ApplyAccentAppearance");
+                var fixturePath = Path.Combine(folder, "fixture.txt");
+                Wait(() => Descendants<Border>((DependencyObject)browserScroll.Content!)
+                    .Where(item => Equals(item.Tag, fixturePath)).Any(item => Descendants<Image>(item).Any(image => image.Source is BitmapSource)),
+                    "Windows appearance did not load the actual Shell icon for a displayed file.");
+                windowsMode.SetValue(preferences, false);
+                Invoke(window, "ApplyAccentAppearance");
             }
             finally { Directory.Delete(folder, true); }
 

@@ -56,8 +56,10 @@ sealed partial class FylrWindow
         public FylrWindow? UpdateHost { get; private set; }
         public FylrWindow? TrayHost => windows.FirstOrDefault(window => window.trayIcon != null);
         public bool KeepsRunningForFileDialogs => openDialogs.IsRunning;
+        public bool DirectFileDialogsRunning => dialogServer != null;
         public string FileDialogStatus => openDialogs.Status;
-        public bool CanAutomaticallyRestart => !exiting && !HasFileActions && !openDialogs.IsBusy;
+        public bool WindowsReplacementChangeInProgress { get; private set; }
+        public bool CanAutomaticallyRestart => !exiting && !HasFileActions && !openDialogs.IsBusy && !WindowsReplacementChangeInProgress;
         public string UpdateRestartMode => windows.Any(window => window.IsVisible) ? "show" : TrayHost != null ? "tray" : "hidden";
         public FylrWindow? VisibleWindow => windows.FirstOrDefault(window => window.CanShowUpdateInApp && window.IsActive) ??
             windows.LastOrDefault(window => window.CanShowUpdateInApp);
@@ -71,12 +73,28 @@ sealed partial class FylrWindow
                 try { return picker.ChooseFilesForExternalDialog(dialog); }
                 finally { picker.Close(); }
             });
-            if (Preferences.UseFylrForOpenDialogs) openDialogs.Start();
-            if (Preferences.ReplaceWindowsFileDialogs)
+            if (Preferences.WindowsReplacementEnabled ?? Preferences.UseFylrForOpenDialogs ?? true) openDialogs.Start();
+            try
             {
-                StartDialogServer();
-                // Point the registration at this version's copy of the component (an update installs a new one).
-                _ = System.Threading.Tasks.Task.Run(() => ShellDialogReplacement.Enable(AppContext.BaseDirectory, DialogComponentVersion, out _));
+                var startDirectDialogs = Preferences.WindowsReplacementEnabled is true
+                    ? ShellDialogReplacement.HasRegistration()
+                    : Preferences.WindowsReplacementEnabled == null && Preferences.ReplaceWindowsFileDialogs == true;
+                if (startDirectDialogs && InstalledForUpdates)
+                {
+                    StartDialogServer();
+                    SetReplaceDialogsEnabled(true, removeOldCopies: true);
+                }
+            }
+            catch (Exception error) when (IsWindowsReplacementError(error)) { }
+            if (Preferences.WindowsReplacementEnabled == null && InstalledForUpdates)
+            {
+                // Keep old opt-ins working until the user explicitly changes the combined switch.
+                if (Preferences.OpenNetworkConnectionsInFylr ?? true)
+                    try { ControlPanelStartShortcut.SetNetworkConnections(FolderLauncher, true); }
+                    catch (Exception error) when (IsWindowsReplacementError(error)) { }
+                if (Preferences.OpenDesktopRecycleBinInFylr ?? true)
+                    try { ControlPanelStartShortcut.SetDesktopRecycleBin(FolderLauncher, DataDirectory, true); }
+                    catch (Exception error) when (IsWindowsReplacementError(error)) { }
             }
             preferencesSave = new DispatcherTimer(DispatcherPriority.Background, application.Dispatcher)
             {
@@ -104,6 +122,27 @@ sealed partial class FylrWindow
             dialogServer.Start();
         }
 
+        void StopDialogServer()
+        {
+            dialogServer?.Dispose();
+            dialogServer = null;
+        }
+
+        public Action CaptureDirectDialogsRollback()
+        {
+            var restoreRegistration = ShellDialogReplacement.CaptureRollback();
+            var wasRunning = DirectFileDialogsRunning;
+            return () =>
+            {
+                try { restoreRegistration(); }
+                finally
+                {
+                    if (wasRunning) StartDialogServer();
+                    else StopDialogServer();
+                }
+            };
+        }
+
         string AnswerDialog(FileDialogRequest request)
         {
             var picker = new FylrWindow(null, pickerOnly: true, this, restoreTabs: false);
@@ -112,18 +151,17 @@ sealed partial class FylrWindow
         }
 
         // Turns Fylr's replacement of the Windows Open/Save dialogs on or off for this user; returns a reason on failure.
-        public string? SetReplaceDialogsEnabled(bool enabled)
+        public string? SetReplaceDialogsEnabled(bool enabled, bool removeOldCopies = false)
         {
             if (enabled)
             {
-                if (!ShellDialogReplacement.Enable(AppContext.BaseDirectory, DialogComponentVersion, out var problem))
+                if (!ShellDialogReplacement.Enable(InstallBin, DialogComponentVersion, out var problem, removeOldCopies))
                     return problem ?? "Fylr could not register its file dialog.";
                 StartDialogServer();
                 return null;
             }
             ShellDialogReplacement.Disable();
-            dialogServer?.Dispose();
-            dialogServer = null;
+            StopDialogServer();
             return null;
         }
 
@@ -260,6 +298,19 @@ sealed partial class FylrWindow
 
         public void BeginFileAction() => pendingFileActions++;
 
+        public bool BeginWindowsReplacementChange()
+        {
+            if (exiting || WindowsReplacementChangeInProgress) return false;
+            WindowsReplacementChangeInProgress = true;
+            return true;
+        }
+
+        public void EndWindowsReplacementChange()
+        {
+            WindowsReplacementChangeInProgress = false;
+            if (windows.Count == 0) ShutdownWhenIdle();
+        }
+
         public long NextWindowLayoutEdit() => ++currentLayoutEdit;
 
         public void RecordWindowLayout(WindowLayoutSnapshot layout, long edit)
@@ -312,7 +363,7 @@ sealed partial class FylrWindow
 
         void ShutdownWhenIdle()
         {
-            if (HasFileActions || (!exiting && (openDialogs.IsRunning || dialogServer != null))) return;
+            if (HasFileActions || WindowsReplacementChangeInProgress || (!exiting && (openDialogs.IsRunning || dialogServer != null))) return;
             exiting = true;
             openDialogs.Stop();
             application.Shutdown();

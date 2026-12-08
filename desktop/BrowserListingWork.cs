@@ -10,11 +10,11 @@ namespace Fylr;
 
 sealed partial class FylrWindow
 {
-    sealed record ListingRequest(string Location, string Sort, bool Hidden, string[]? Paths)
+    sealed record ListingRequest(string Location, string Sort, bool Hidden, string[]? Paths, bool? SortDescending)
     {
         public bool Matches(ListingRequest other) =>
             string.Equals(Location, other.Location, StringComparison.OrdinalIgnoreCase) &&
-            Sort == other.Sort && Hidden == other.Hidden &&
+            Sort == other.Sort && SortDescending == other.SortDescending && Hidden == other.Hidden &&
             (Paths == null ? other.Paths == null : other.Paths != null && Paths.SequenceEqual(other.Paths, StringComparer.OrdinalIgnoreCase));
     }
 
@@ -25,7 +25,7 @@ sealed partial class FylrWindow
 
     ListingResult? BrowserListing(IReadOnlyList<string>? paths)
     {
-        var request = new ListingRequest(Location, prefs.Sort, prefs.Hidden, paths?.ToArray());
+        var request = new ListingRequest(Location, prefs.Sort, prefs.Hidden, paths?.ToArray(), prefs.SortDescending);
         if (visualTest) return ReadListing(request, CancellationToken.None);
         if (requestedListing?.Matches(request) == true) return readyListing;
         InvalidateBrowserListing();
@@ -100,7 +100,7 @@ sealed partial class FylrWindow
                 }
             }
             token.ThrowIfCancellationRequested();
-            return new(SortEntries(items, request.Sort, request.Location is Recent or Search).ToList());
+            return new(SortEntries(items, request.Sort, request.Location is Recent or Search, request.SortDescending).ToList());
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
         {

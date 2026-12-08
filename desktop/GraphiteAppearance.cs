@@ -13,7 +13,7 @@ sealed partial class FylrWindow
 
     // Retain the native backdrop choice of existing installations while giving the original
     // dark acrylic preset the same neutral topcoat when no personal wallpaper is showing.
-    bool GraphiteChrome => !SystemParameters.HighContrast && prefs.Material is "Graphite" or "Acrylic dark";
+    bool GraphiteChrome => !FollowsWindowsAppearance && !SystemParameters.HighContrast && prefs.Material is "Graphite" or "Acrylic dark";
     bool ShowGraphiteGrain(bool media) => !ModernDesign.Active && GraphiteChrome && !media && RGBFill() == null;
 
     static ImageBrush GraphiteGrain()

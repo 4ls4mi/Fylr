@@ -100,12 +100,13 @@ sealed partial class FylrWindow
     FrameworkElement WholeAppPresetOptions()
     {
         var content = new StackPanel();
+        content.Children.Add(WindowsAppearanceOption());
         var gallery = new WrapPanel { Margin = new Thickness(0, 2, 0, 10) };
 
         for (var index = 0; index < WholeAppPresets.Choices.Length; index++)
         {
             var preset = WholeAppPresets.Choices[index];
-            var selected = prefs.WholeAppPreset == preset.Id;
+            var selected = !FollowsWindowsAppearance && prefs.WholeAppPreset == preset.Id;
             var accent = BrushOf(preset.Accent);
             var card = new StackPanel();
 
@@ -141,7 +142,8 @@ sealed partial class FylrWindow
         }
         content.Children.Add(gallery);
 
-        var active = prefs.WholeAppPreset == WholeAppPresets.Custom
+        var active = FollowsWindowsAppearance ? "Uses Windows light or dark mode, accent color, text and shell icons."
+            : prefs.WholeAppPreset == WholeAppPresets.Custom
             ? "Custom appearance · your independent settings are preserved."
             : WholeAppPresets.Find(prefs.WholeAppPreset).Label + " is applied across Fylr.";
         var summary = Text(active, 12, prefs.WholeAppPreset == WholeAppPresets.Custom ? Muted :
@@ -211,6 +213,7 @@ sealed partial class FylrWindow
     void ApplyWholeAppPreset(string id)
     {
         var preset = WholeAppPresets.Find(id);
+        prefs.UseWindowsAppearance = false;
         prefs.WholeAppPreset = preset.Id;
         prefs.SidebarPreset = preset.SidebarPreset;
         prefs.ButtonPreset = preset.ButtonPreset;
