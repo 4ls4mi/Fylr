@@ -26,7 +26,7 @@ sealed partial class FylrWindow
         AutomationProperties.SetLiveSetting(validation, AutomationLiveSetting.Polite);
         var addressHost = new Grid();
         addressHost.Children.Add(address);
-        var addressHint = Text(@"\computershare", 12, Muted);
+        var addressHint = Text(@"\\computer\share", 12, Muted);
         addressHint.Margin = new Thickness(12, 0, 10, 0);
         addressHint.IsHitTestVisible = false;
         addressHost.Children.Add(addressHint);

@@ -12,11 +12,9 @@
 
 </div>
 
-![Fylr in Acrylic dark browsing a sample workspace with detailed navigation icons and a selected item](docs/media/current-files.webp)
-
 Fylr is a native Windows file manager that brings folder browsing, file previews, multiple tasks, a themed file picker, and Windows management into one customizable app. Its right panel can act as a second place to work with files, while split workspaces let you arrange up to ten independent folder views.
 
-The 0.3.78 captures use the real interface with sample files and share entries, Acrylic dark, Violet Echo item artwork, and Janna LT typography. Older walkthroughs show earlier versions of the interface. [Capture notes](docs/media/README.md)
+The walkthroughs below use sample data and show earlier releases of Fylr. [Capture notes](docs/media/README.md)
 
 [Properties](#compact-file-and-folder-properties) · [Recycle Bin](#recycle-bin-views-and-icons) · [Windows tools](#windows-integration-and-control-panel) · [Split workspace](#up-to-ten-tasks-in-one-workspace) · [Picker](#your-file-picker-in-the-same-theme) · [Install](#install) · [Appearance](#make-fylr-your-own) · [Shortcuts](#keyboard-shortcuts) · [Build](#build-from-source)
 
@@ -24,15 +22,11 @@ The 0.3.78 captures use the real interface with sample files and share entries, 
 
 Open **Properties** from an item’s menu or press **Alt+Enter**. General keeps the name, location, size, dates and attributes together. Other tabs appear when relevant, including Details, Security, Sharing, Shortcut, Previous versions, and Customize.
 
-![A walkthrough of the compact Fylr Properties window on sample items](docs/media/current-properties.gif)
-
 Security and Sharing use selectable Windows accounts, permission presets, and inheritance scopes. Use **Find account** to look up a specific user or group. The Shortcut tab lets you edit the target and working directory, select the starting window mode, and choose a replacement icon. Details exposes editable metadata where the file type supports it.
 
 ## Recycle Bin views and icons
 
 Open the Recycle Bin in Fylr and choose **View** for Details, Tiles, Content, List, or the four icon sizes. Details shows each item's original location, deletion date, type, and size. Use **Item icons** to choose Fylr artwork or Windows icons, or customize the location icon and item-type icons separately.
-
-![Recycle Bin with fictional deleted items switching between Details, Tiles, and large icons](docs/media/current-recycle-bin.gif)
 
 ## A right panel you can work in
 
@@ -263,11 +257,7 @@ In **Settings → Navigation → Global search**, choose files and/or folders, e
 
 ## Windows integration and Control Panel
 
-![Fylr Control Panel displaying a themed gallery of common Windows tools](docs/media/current-control-panel.webp)
-
 The themed Control Panel supports Category, Large icons, Small icons, and Details views where applicable. Search for an applet and right-click its entry to change its icon. The Network page separates locally hosted SMB shares from temporary Fylr sharing links and offers quick actions to open a share, copy its path, or see its folder properties.
-
-![Fylr Network showing sample SMB shares with path and folder properties actions](docs/media/current-network.webp)
 
 ### Folder and desktop integration
 
