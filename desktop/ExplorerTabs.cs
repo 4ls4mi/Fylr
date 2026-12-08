@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -6,6 +7,15 @@ namespace Fylr;
 
 sealed partial class FylrWindow
 {
+    static (List<string> Locations, int Active) BrowserStartupTabs(string landing, IReadOnlyList<string> saved)
+    {
+        var (locations, _) = BrowserTabsForRestore(saved, 0);
+        var tab = locations.IndexOf(landing);
+        if (tab >= 0) return (locations, tab);
+        locations.Insert(0, landing);
+        return (locations, 0);
+    }
+
     void OpenFolderInBackgroundTab(string location)
     {
         var window = splitOwner ?? this;

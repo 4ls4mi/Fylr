@@ -19,44 +19,64 @@ internal sealed class WindowsReplacement(WindowsReplacement.Step[] steps, Window
     internal sealed record State(bool? IsChecked, bool NeedsAttention, string Message);
     internal sealed record Result(bool Applied, bool Saved, string Message);
 
+    internal const string RestoreLabel = "Turn off and restore Windows";
+
     internal static bool ExpectedFailure(Exception error) =>
         WindowsManagementQuery.ExpectedFailure(error) || error is COMException;
+
+    sealed class ReplacementSwitch(Func<bool, Task> change) : CheckBox
+    {
+        // A mixed state represents an incomplete configuration. Activating the switch repairs it.
+        protected override async void OnToggle()
+        {
+            var enabled = IsChecked != true;
+            SetCurrentValue(IsCheckedProperty, enabled);
+            await change(enabled);
+        }
+    }
 
     internal static CheckBox CreateSwitch(Func<bool, Task> change)
     {
         const string label = "Use Fylr for Windows replacements";
-        var toggle = new CheckBox { Content = label, Padding = new Thickness(5, 0, 0, 0) };
+        var toggle = new ReplacementSwitch(change) { Content = label, Padding = new Thickness(5, 0, 0, 0) };
+        toggle.SetResourceReference(FrameworkElement.StyleProperty, typeof(CheckBox));
         AutomationProperties.SetName(toggle, label);
-        toggle.Click += async (_, _) => await change(toggle.IsChecked == true);
         return toggle;
     }
 
     internal State Inspect(bool requested)
     {
         var unavailable = steps.Where(step => step.IsAvailable?.Invoke() == false).ToArray();
-        var active = taskManager.IsEnabled() && steps.All(step => unavailable.Contains(step) || step.Matches(true));
-        var any = taskManager.HasRegistration() || steps.Any(step => !step.Matches(false));
-        bool? isChecked = active ? true : any || requested ? null : false;
+        var taskManagerActive = taskManager.IsEnabled();
+        var active = taskManagerActive && steps.All(step => unavailable.Contains(step) || step.Matches(true));
         if (active)
         {
             var message = unavailable.Length == 0 ? "Windows replacements are on."
                 : "Windows replacements are on. Unavailable on this PC: " + string.Join(", ", unavailable.Select(step => step.Name)) + ".";
-            return new State(isChecked, false, message);
+            return new State(true, false, message);
         }
-        return new State(isChecked, requested, any || requested
-            ? "Some replacements are active or need repair. Switch off to restore Windows, then switch on to enable all available replacements."
-            : "Windows replacements are off.");
+        var hasTaskManagerRegistration = taskManager.HasRegistration();
+        var any = hasTaskManagerRegistration || steps.Any(step => !step.Matches(false));
+        if (!any && !requested) return new State(false, false, "Windows replacements are off.");
+
+        var needsTaskManagerRepair = hasTaskManagerRegistration && !taskManagerActive;
+        var detail = needsTaskManagerRepair ? "The Task Manager replacement needs repair. "
+            : "Some Windows replacements are incomplete. ";
+        return new State(null, requested || needsTaskManagerRepair, detail + "Turn on the switch to finish setting them up.");
     }
 
     internal async Task<Result> Apply(bool enabled, Preferences preferences, Action<Preferences> save)
     {
         var attempted = new Stack<(string Name, Action Restore)>();
+        const string taskManagerName = "Task Manager";
+        var currentStep = taskManagerName;
         try
         {
             if (enabled && taskManager.IsOccupiedByAnotherApp())
                 throw new IOException("Another application already replaces Windows Task Manager.");
             foreach (var step in steps)
             {
+                currentStep = step.Name;
                 if ((enabled && step.IsAvailable?.Invoke() == false) || step.Matches(enabled)) continue;
                 var restore = step.CaptureRollback?.Invoke() ?? (() =>
                 {
@@ -65,14 +85,16 @@ internal sealed class WindowsReplacement(WindowsReplacement.Step[] steps, Window
                 });
                 attempted.Push((step.Name, restore));
                 step.Change(enabled);
-                if (!step.Matches(enabled)) throw new IOException("Windows could not change " + step.Name + ".");
+                if (!step.Matches(enabled)) throw new IOException("Windows did not report the expected configuration after the change.");
             }
 
+            currentStep = taskManagerName;
             if (enabled ? !taskManager.IsEnabled() : taskManager.HasRegistration())
             {
                 var exit = await taskManager.Change(enabled);
                 var changed = enabled ? taskManager.IsEnabled() : !taskManager.HasRegistration();
-                if (exit != 0 || !changed) throw new IOException("Windows could not change Task Manager.");
+                if (exit != 0) throw new IOException("The administrator operation exited with code " + exit + ".");
+                if (!changed) throw new IOException("Windows did not report the expected registration after the change.");
             }
         }
         catch (Exception error) when (ExpectedFailure(error))
@@ -83,7 +105,8 @@ internal sealed class WindowsReplacement(WindowsReplacement.Step[] steps, Window
                 try { restore(); }
                 catch (Exception restoreError) when (ExpectedFailure(restoreError)) { recoveryErrors.Add(name); }
             }
-            return new Result(false, false, "Windows replacements could not be changed. " + error.Message +
+            return new Result(false, false, "Windows could not " + (enabled ? "enable" : "disable") +
+                " the replacement for " + currentStep + ". " + error.Message +
                 (recoveryErrors.Count == 0 ? "" : " Check these settings before trying again: " + string.Join(", ", recoveryErrors) + "."));
         }
 

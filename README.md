@@ -62,7 +62,7 @@ Use **Split**, beside Sort and View, to add side-by-side or stacked panes. Split
 - Mix horizontal and vertical splits, then drag the dividers to give each task the space it needs.
 - Click a pane to target the shared file commands; use its own path, View menu and context menus for local navigation and actions.
 - Drag a pane's header handle into a new window, including onto another display, or choose **Move this pane to a new window**.
-- Restore pane locations, views and divider proportions on a normal launch. Close one pane or return to a single view from the Split menu.
+- Open the Split menu to restore saved pane locations, views and divider proportions, close one pane, or return to a single view.
 
 The walkthrough shows two and three panes for readability; the workspace supports up to ten.
 
@@ -140,7 +140,7 @@ Fresh installs are configured to start Fylr in the background after Setup and at
 
 ### Home, tabs and workspaces
 
-- **This PC:** the default start page shows only devices and drives, with a collapsible group and compact capacity tiles. Drive bars use blue below 85% usage, amber from 85% and red from 95%. Choose Home instead in Settings under Tabs. Explicit folder launches and session restore take precedence.
+- **This PC:** the default start page shows only devices and drives, with a collapsible group and compact capacity tiles. Drive bars use blue below 85% usage, amber from 85% and red from 95%. Choose Home instead in Settings under Tabs. Previously open tabs can reopen alongside the start page. A folder shortcut opens the requested folder.
 - **Home:** Quick access combines known Windows folders, folders from Windows Quick access, and Fylr pins. Favourites and active Fylr LAN shares are available under Favourites & shared. Recent activity, user directories and the original storage cards have their own sections.
 - **Tabs:** middle-click a folder or breadcrumb to open it in the background. Right-click a tab to duplicate it, or middle-click a tab to close it.
 - **Multiple windows:** open another browser window with `Ctrl+N`. Drag a Fylr title onto another window’s tab strip and release when **Drop to join windows** appears to join them.
@@ -151,7 +151,7 @@ Fresh installs are configured to start Fylr in the background after Setup and at
 
 Use **Split**, beside Sort and View, to divide the workspace horizontally or vertically. Split an existing pane again to work with up to **10 independent panes**. Each pane has its own folder path and view selection. Click a pane to target the shared file commands, or use its own path, View and context menus. Drag the dividers to resize panes, and drag a pane’s header handle to move that task into a separate window for another display.
 
-Pane locations, view choices and divider ratios are saved and restored on a normal launch. Use the pane’s Split menu to close it or return to one pane.
+Fylr saves pane locations, view choices and divider ratios. Choose **Split → Restore saved split panes** to continue working in the saved layout.
 
 ### Breadcrumbs and editable paths
 

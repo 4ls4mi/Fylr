@@ -9,6 +9,9 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Threading;
 using Fylr;
@@ -53,16 +56,34 @@ internal static class WindowsReplacementSmoke
         Require(fixture.Reload().WindowsReplacementEnabled == false, "Off did not survive preference reload.");
 
         fixture.SetLegacyMixedState();
-        Require(fixture.Inspect() is { IsChecked: null, NeedsAttention: true }, "Legacy partial registration must show a mixed state.");
+        Require(fixture.Inspect() is { IsChecked: null, NeedsAttention: true } mixed &&
+            mixed.Message.Contains("Task Manager replacement needs repair", StringComparison.Ordinal),
+            "Legacy partial registration must show a mixed state and identify Task Manager.");
         fixture.CancelApproval = true;
         var canceledLegacy = fixture.Click();
         Require(!canceledLegacy.Applied && fixture.Inspect().IsChecked == null && fixture.HasLegacyFolderSelection &&
-            fixture.LegacyTask && fixture.Reload().UseFylrForOpenDialogs == true,
-            "Canceling legacy cleanup did not preserve the earlier folder, picker and Task Manager selections.");
+            fixture.LegacyTask && fixture.Reload().UseFylrForOpenDialogs == true &&
+            fixture.Changes[fixture.IndexOfApproval] == "task manager:on" &&
+            canceledLegacy.Message.Contains("Task Manager", StringComparison.Ordinal),
+            "Canceling a mixed-state repair did not preserve the earlier settings or identify the failing step.");
         fixture.CancelApproval = false;
-        var legacy = fixture.Click();
-        Require(legacy.Applied && !fixture.LegacyTask && fixture.Inspect().IsChecked == false && fixture.AllPerUser(false),
-            "The mixed switch did not clear legacy Task Manager ownership or other partial registrations.");
+        var repaired = fixture.ToggleWithAutomation();
+        Require(repaired is { Applied: true, Saved: true } && !fixture.LegacyTask && fixture.Inspect().IsChecked == true &&
+            fixture.AllPerUser(true) && fixture.TaskActive && fixture.Reload().WindowsReplacementEnabled == true,
+            "Activating the mixed switch through accessibility did not repair the legacy state and finish enabling.");
+        Require(fixture.Click().Applied, "The fixture could not restore Off after repairing the mixed state.");
+
+        fixture.SetLegacyMixedState();
+        fixture.CancelApproval = true;
+        var canceledRestore = fixture.RestoreWindows();
+        Require(!canceledRestore.Applied && fixture.LegacyTask && fixture.HasLegacyFolderSelection &&
+            fixture.Changes[fixture.IndexOfApproval] == "task manager:off",
+            "Canceling the explicit mixed-state restore lost a legacy registration or asked to enable Task Manager.");
+        fixture.CancelApproval = false;
+        var legacy = fixture.RestoreWindows();
+        Require(legacy.Applied && !fixture.LegacyTask && fixture.Inspect().IsChecked == false && fixture.AllPerUser(false) &&
+            fixture.Reload().WindowsReplacementEnabled == false,
+            "The explicit mixed-state restore did not clear legacy Task Manager ownership and other partial registrations.");
 
         fixture.ForeignTask = true;
         var refused = fixture.Click();
@@ -73,8 +94,9 @@ internal static class WindowsReplacementSmoke
         fixture.FailNetworkChange = true;
         var failed = fixture.Click();
         Require(!failed.Applied && fixture.AllPerUser(false) && fixture.IndexOfApproval == -1 &&
-            fixture.Reload().WindowsReplacementEnabled == false,
-            "A per-user failure did not undo every attempted step before requesting approval.");
+            fixture.Reload().WindowsReplacementEnabled == false &&
+            failed.Message.Contains("replacement for Network Connections", StringComparison.Ordinal),
+            "A per-user failure did not identify the failed integration or undo every attempted step before requesting approval.");
         fixture.FailNetworkChange = false;
 
         fixture.ControlPanelAvailable = false;
@@ -90,7 +112,7 @@ internal static class WindowsReplacementSmoke
             "A preferences write failure did not preserve the active switch state for retry.");
         fixture.FailPreferencesSave = false;
         Require(fixture.Click() is { Applied: true, Saved: true }, "The fixture could not restore Off after a preferences write failure.");
-        Console.WriteLine("Windows replacement switch passed On, Off, mixed migration, persistence, canceled approval, rollback, unavailable shortcuts and foreign ownership.");
+        Console.WriteLine("Windows replacement switch passed On, Off, accessible mixed-state repair, explicit mixed-state restore, persistence, canceled approval, rollback, unavailable shortcuts and foreign ownership.");
     }
 
     static void CheckShortcutPress()
@@ -201,25 +223,27 @@ internal static class WindowsReplacementSmoke
                 Simulated("Network Connections", () => network, wanted =>
                 {
                     network = wanted;
-                    if (wanted && FailNetworkChange) throw new IOException("Simulated error after changing Network Connections.");
+                    if (wanted && FailNetworkChange) throw new IOException("Simulated error after a partial write.");
                 }),
                 Simulated("native file dialogs", () => dialogs, wanted => dialogs = wanted)
             ];
             operation = new WindowsReplacement(perUser,
                 new(() => TaskActive, () => TaskActive || LegacyTask, () => ForeignTask, ChangeTaskManager));
-            toggle = WindowsReplacement.CreateSwitch(async wanted =>
+            toggle = WindowsReplacement.CreateSwitch(Change);
+        }
+
+        async Task Change(bool wanted)
+        {
+            try
             {
-                try
+                var result = await operation.Apply(wanted, prefs, settings =>
                 {
-                    var result = await operation.Apply(wanted, prefs, settings =>
-                    {
-                        if (FailPreferencesSave) throw new IOException("Simulated preferences write failure.");
-                        FylrWindow.WritePreferences(settings, settingsPath);
-                    });
-                    completion!.SetResult(result);
-                }
-                catch (Exception error) { completion!.SetException(error); }
-            });
+                    if (FailPreferencesSave) throw new IOException("Simulated preferences write failure.");
+                    FylrWindow.WritePreferences(settings, settingsPath);
+                });
+                completion!.SetResult(result);
+            }
+            catch (Exception error) { completion!.SetException(error); }
         }
 
         bool FolderMatches(bool wanted)
@@ -290,7 +314,18 @@ internal static class WindowsReplacementSmoke
             LegacyTask = true;
         }
 
-        public WindowsReplacement.Result Click()
+        public WindowsReplacement.Result Click() => RunAction(() => ClickMethod.Invoke(toggle, null));
+
+        public WindowsReplacement.Result ToggleWithAutomation() => RunAction(() =>
+        {
+            var provider = (IToggleProvider)new CheckBoxAutomationPeer(toggle).GetPattern(PatternInterface.Toggle);
+            Require(provider.ToggleState == ToggleState.Indeterminate, "Accessibility did not expose the mixed state.");
+            provider.Toggle();
+        });
+
+        public WindowsReplacement.Result RestoreWindows() => RunAction(() => _ = Change(false));
+
+        WindowsReplacement.Result RunAction(Action activate)
         {
             Changes.Clear();
             toggle.IsChecked = Inspect().IsChecked;
@@ -299,7 +334,7 @@ internal static class WindowsReplacementSmoke
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(dispatcher));
             try
             {
-                ClickMethod.Invoke(toggle, null);
+                activate();
                 if (!completion.Task.IsCompleted)
                 {
                     var frame = new DispatcherFrame();

@@ -182,6 +182,15 @@ jobs:
           Copy-Item -LiteralPath $setup.FullName -Destination (Join-Path $artifactPath "Fylr-$version-x64-setup.exe")
           "version=$version" >> $env:GITHUB_OUTPUT
 
+      - name: Verify packaged file manager startup
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location -LiteralPath $env:FYLR_SOURCE
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/TaskManagerSmoke/LaunchSmoke.ps1 -AppPath target/installer/payload/Fylr.exe -StartupOnly
+          if ($LASTEXITCODE) { throw 'Fylr did not open the expected startup page.' }
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: fylr-windows-x64
