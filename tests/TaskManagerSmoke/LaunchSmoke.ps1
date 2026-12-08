@@ -60,8 +60,9 @@ function Start-BrowserFixture([string] $Arguments = '', [string] $TaskTab = '') 
     return $process
 }
 
-function Find-FixtureControl([IntPtr] $Window, [string] $Name) {
-    $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $Name)
+function Find-FixtureControl([IntPtr] $Window, [string] $Name, [switch] $AutomationId) {
+    $property = if ($AutomationId) { [Windows.Automation.AutomationElement]::AutomationIdProperty } else { [Windows.Automation.AutomationElement]::NameProperty }
+    $condition = [Windows.Automation.PropertyCondition]::new($property, $Name)
     $watch = [Diagnostics.Stopwatch]::StartNew()
     do {
         $root = [Windows.Automation.AutomationElement]::FromHandle($Window)
@@ -127,8 +128,12 @@ try {
             @{ Name = 'fixture app'; CpuSeconds = 4; IoBytes = 5; PeakMemory = 6 }
         )
     } | ConvertTo-Json -Depth 4 -Compress | Set-Content -LiteralPath (Join-Path $profile 'task-manager-history.json') -Encoding UTF8
-    $primary = Start-BrowserFixture '--taskmgr-desktop'
+    $primary = Start-BrowserFixture '--taskmgr-desktop' 'Processes'
     $tool = Find-FixtureWindow $primary 'Task Manager'
+    foreach ($id in 'FylrTaskManagerTabs', 'FylrTaskManagerVitals', 'FylrTaskManagerInspector', 'FylrTaskManagerTabLimits') {
+        $null = Find-FixtureControl $tool $id -AutomationId
+    }
+    Write-Host 'PASS: the packaged Task Manager opens with page tabs, resource cards, the process inspector and App limits.'
     $null = Start-BrowserFixture
     $browser = Find-FixtureWindow $primary 'This PC'
     if ($browser -eq $tool) { throw 'Normal launch reused the dedicated Task Manager window.' }

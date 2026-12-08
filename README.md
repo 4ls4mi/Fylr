@@ -263,7 +263,7 @@ Windows items that Fylr opens keep their native icon with a small Fylr badge in 
 
 ### Task Manager
 
-Open **Task Manager** from the Fylr sidebar, or use **Ctrl+Shift+Esc** while Windows replacement is enabled. Task Manager opens in its own window and regular Fylr launches restore your file tabs.
+Open **Task Manager** from the Fylr sidebar, or use **Ctrl+Shift+Esc** while Windows replacement is enabled. Task Manager opens in its own window. It has top tabs, live CPU, memory, disk, network and GPU cards, and a side inspector for the PC or selected processes.
 
 The built-in manager offers **Apps**, **Process tree**, and **List** views, multiple process selection, priority and efficiency controls, and a **Find window** tool. **Resource history** records resource use while Task Manager is open and lets you select a time to inspect the busiest apps. **Connections** lists local TCP and UDP endpoints. Drop a file or folder into Task Manager to check **File locks**. **Startup apps** includes scheduled tasks triggered at boot or sign-in. The process views and tools follow the workflows in [Argus](https://github.com/Ray-lea/Argus).
 

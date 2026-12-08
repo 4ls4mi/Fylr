@@ -182,14 +182,43 @@ jobs:
           Copy-Item -LiteralPath $setup.FullName -Destination (Join-Path $artifactPath "Fylr-$version-x64-setup.exe")
           "version=$version" >> $env:GITHUB_OUTPUT
 
-      - name: Verify packaged file manager startup
+      - name: Verify packaged startup and Task Manager layout
         timeout-minutes: 5
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           Set-Location -LiteralPath $env:FYLR_SOURCE
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/TaskManagerSmoke/LaunchSmoke.ps1 -AppPath target/installer/payload/Fylr.exe -StartupOnly
-          if ($LASTEXITCODE) { throw 'Fylr did not open the expected startup page.' }
+          if ($LASTEXITCODE) { throw 'The packaged startup or Task Manager layout check failed.' }
+
+      - name: Capture the packaged Task Manager preview
+        id: taskmanagerpreview
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.self_hosted }}
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location -LiteralPath $env:FYLR_SOURCE
+          $preview = Join-Path $env:RUNNER_TEMP 'Fylr Task Manager.png'
+          $start = [Diagnostics.ProcessStartInfo]::new((Resolve-Path -LiteralPath 'target/installer/payload/Fylr.exe').ProviderPath)
+          $start.UseShellExecute = $false
+          foreach ($argument in '--screenshot', $preview, '@windows:control:Fylr.TaskManager', '--offscreen') {
+            $start.ArgumentList.Add($argument)
+          }
+          $start.EnvironmentVariables['FYLR_TM_TAB'] = 'Processes'
+          $process = [Diagnostics.Process]::Start($start)
+          try {
+            if (!$process.WaitForExit(60000)) { $process.Kill(); throw 'Task Manager preview timed out.' }
+            if ($process.ExitCode -ne 0 -or !(Test-Path -LiteralPath $preview)) { throw 'Task Manager preview could not be saved.' }
+          } finally { $process.Dispose() }
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ steps.taskmanagerpreview.outcome == 'success' }}
+        with:
+          name: fylr-task-manager-preview
+          path: ${{ runner.temp }}/Fylr Task Manager.png
+          if-no-files-found: error
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
