@@ -14,7 +14,7 @@ using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 
 // Checks the Task Manager's data layer against the real machine: process list, CPU cap through a job object, connections.
-static class Program
+static partial class Program
 {
     const BindingFlags S = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
     const BindingFlags I = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
@@ -23,8 +23,15 @@ static class Program
     static void Check(bool ok, string message) { if (!ok) throw new InvalidOperationException(message); Console.WriteLine("PASS: " + message); }
 
     [STAThread]
-    static int Main()
+    static int Main(string[] args)
     {
+        if (args is ["--process-network"] or ["--process-network", "--live"])
+        {
+            ProcessNetworkSmoke.Run(live: args.Length == 2);
+            ProcessNetworkSmoke.VerifyProcessTable();
+            return 0;
+        }
+        ProcessNetworkSmoke.Run(live: false);
         CheckBrowserTabRestore();
         CheckResourceTimeline();
         CheckFileLocks();
@@ -153,6 +160,7 @@ static class Program
         var page = Activator.CreateInstance(pageType, window)!;
         CheckTaskManagerDashboard(pageType, page);
         CheckProcessSelection(pageType, page);
+        CheckTaskManagerTableControls(pageType, page);
         var processType = T("TaskProcess");
         var process = Activator.CreateInstance(processType)!;
         processType.GetField("Pid")!.SetValue(process, Environment.ProcessId);
@@ -166,6 +174,12 @@ static class Program
         var menu = (System.Windows.Controls.ContextMenu)pageType.GetMethod("ProcessMenu", I)!.Invoke(page, [row])!;
         var menuItems = menu.Items.OfType<System.Windows.Controls.MenuItem>().Select(item => item.Header?.ToString() ?? "").ToArray();
         Check(menuItems.Contains("Limits"), "the process right-click menu has a Limits entry (" + string.Join(", ", menuItems) + ")");
+        var limitsMenu = menu.Items.OfType<MenuItem>().Single(item => item.Header as string == "Limits");
+        Check(limitsMenu.Items.Count == 1 && pageType.GetField("rulesRead", I)!.GetValue(page) == null,
+            "opening the main process menu leaves limit submenu construction and rule reads for later");
+        pageType.GetMethod("BuildLimitEntries", I)!.Invoke(page, [limitsMenu, process]);
+        Check(limitsMenu.Items.OfType<MenuItem>().Any(item => item.Header as string == "Limit download speed"),
+            "the lazily built Limits submenu keeps the download limiter");
         Console.WriteLine("PASS: Task Manager data checks completed.");
         return 0;
     }

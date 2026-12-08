@@ -64,11 +64,12 @@ sealed partial class FylrWindow
         }
         var install = Capsule("", "Install fonts…", () =>
         {
-            var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Fonts (*.ttf;*.otf;*.ttc)|*.ttf;*.otf;*.ttc", Title = "Choose fonts to install", Multiselect = true };
-            if (dialog.ShowDialog(BrowserOwner) != true) return;
+            var sources = WaitForPicker(ChoosePickerPathsAsync("Choose fonts to install", null,
+                [("Fonts", [".ttf", ".otf", ".ttc"])], allowMultiple: true)).Paths;
+            if (sources == null) return;
             var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "Windows", "Fonts");
             var added = 0;
-            foreach (var source in dialog.FileNames)
+            foreach (var source in sources)
             {
                 try
                 {

@@ -60,6 +60,18 @@ sealed partial class FylrWindow
             if (dashboardStatus == null || updateStatus == null) return;
             var counts = sys is { } system ? $"{system.ProcessCount:N0} processes   ·   {system.ThreadCount:N0} threads   ·   {system.HandleCount:N0} handles" : "Waiting for system data";
             dashboardStatus.Text = tab == "Processes" && inspected.Length > 0 ? $"{inspected.Length:N0} selected   ·   {counts}" : counts;
+            var network = tab == "Processes" && !paused ? processNetworkStatus switch
+            {
+                ProcessNetworkStatus.Denied => "Restart Fylr as administrator for live app network rates",
+                ProcessNetworkStatus.Unavailable => "App network rates unavailable",
+                ProcessNetworkStatus.LostSamples => "Windows dropped network samples",
+                ProcessNetworkStatus.Waiting => "Measuring app network rates…",
+                _ => null
+            } : null;
+            if (network != null) dashboardStatus.Text += "   ·   " + network;
+            dashboardStatus.ToolTip = tab == "Processes" && !paused && processNetworkStatus == ProcessNetworkStatus.Denied
+                ? "Exit Fylr from its tray menu, then run Fylr as administrator and open Task Manager to enable live download and upload rates."
+                : network;
             updateStatus.Text = paused ? "Updates paused" : $"Refresh interval {timer.Interval.TotalSeconds:0.##} s";
         }
 
@@ -77,15 +89,7 @@ sealed partial class FylrWindow
             var table = new DockPanel();
             DockPanel.SetDock(modes, Dock.Top);
             table.Children.Add(modes);
-            processTable!.Root.MinWidth = 180 + processTable.Columns.Sum(column => column.Width);
-            table.Children.Add(new ScrollViewer
-            {
-                Content = processTable.Root,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Focusable = false
-            });
+            table.Children.Add(processTable!.BuildHorizontalScroller());
             workspace.Children.Add(DashboardSurface(table));
 
             var splitter = new GridSplitter
@@ -277,7 +281,9 @@ sealed partial class FylrWindow
             inspectorMemory.Text = Megabytes(selection.Sum(item => item.PrivateBytes));
             var read = SumProcessIo(selection, item => item.ReadBytesPerSecond);
             var write = SumProcessIo(selection, item => item.WriteBytesPerSecond);
+            var (download, upload) = SumProcessNetwork(selection);
             var facts = $"I/O read · {ProcessRate(read)}\nI/O write · {ProcessRate(write)}\nGPU · {Percent(selection.Sum(item => item.Gpu))}\n" +
+                $"Download · {ProcessRate(download)}\nUpload · {ProcessRate(upload)}\n" +
                 $"TCP connections · {selection.Sum(item => connectionCount.GetValueOrDefault(item.Pid)):N0}\n" +
                 $"Threads · {selection.Sum(item => item.Threads):N0}\nHandles · {selection.Sum(item => item.Handles):N0}";
             if (selection is [var lead])
@@ -291,6 +297,18 @@ sealed partial class FylrWindow
         }
 
         static string ProcessSubtitle(string executable, string status) => status.Length > 0 ? executable + " · " + status : executable;
+
+        static (double? Download, double? Upload) SumProcessNetwork(IReadOnlyCollection<TaskProcess> processes)
+        {
+            double received = 0, sent = 0;
+            foreach (var process in processes)
+            {
+                if (process.DownloadBytesPerSecond is not { } download || process.UploadBytesPerSecond is not { } upload) return default;
+                received += download;
+                sent += upload;
+            }
+            return (received, sent);
+        }
 
         static double? SumProcessIo(IReadOnlyCollection<TaskProcess> processes, Func<TaskProcess, double?> rate)
         {
@@ -314,10 +332,13 @@ sealed partial class FylrWindow
             var write = SumProcessIo(members, item => item.WriteBytesPerSecond);
             var gpu = members.Sum(item => item.Gpu);
             var tcp = members.Sum(item => connectionCount.GetValueOrDefault(item.Pid));
-            row.Cells = [name, pid?.ToString(CultureInfo.CurrentCulture) ?? "", Percent(cpu), Megabytes(memory), ProcessRate(read), ProcessRate(write), Percent(gpu), tcp.ToString(CultureInfo.CurrentCulture)];
+            var (download, upload) = SumProcessNetwork(members);
+            row.Cells = [name, pid?.ToString(CultureInfo.CurrentCulture) ?? "", Percent(cpu), Megabytes(memory), ProcessRate(read), ProcessRate(write), Percent(gpu),
+                tcp.ToString(CultureInfo.CurrentCulture), ProcessRate(download), ProcessRate(upload)];
             row.Heat = [0, 0, Math.Clamp(cpu / 40, 0, 1), Math.Clamp(memory / Math.Max(1, sys!.MemoryTotal * 0.08), 0, 1),
-                Math.Clamp((read ?? 0) / (20 << 20), 0, 1), Math.Clamp((write ?? 0) / (20 << 20), 0, 1), Math.Clamp(gpu / 40, 0, 1), 0];
-            row.Sorts = [name, pid ?? -1, cpu, memory, read ?? -1, write ?? -1, gpu, tcp];
+                Math.Clamp((read ?? 0) / (20 << 20), 0, 1), Math.Clamp((write ?? 0) / (20 << 20), 0, 1), Math.Clamp(gpu / 40, 0, 1), 0,
+                Math.Clamp((download ?? 0) / (20 << 20), 0, 1), Math.Clamp((upload ?? 0) / (20 << 20), 0, 1)];
+            row.Sorts = [name, pid ?? -1, cpu, memory, read ?? -1, write ?? -1, gpu, tcp, download, upload];
         }
     }
 }

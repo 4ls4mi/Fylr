@@ -71,6 +71,7 @@ sealed partial class FylrWindow
             var paths = selectedPaths?.Invoke(path) ?? (selection.Contains(path) ? selection.ToArray() : [path]);
             var rootDrive = Path.GetPathRoot(path)?.Equals(path, StringComparison.OrdinalIgnoreCase) == true;
             var isFile = File.Exists(path);
+            var locked = isFile && ProtectedFiles.IsLocked(path);
             if (!rootDrive)
             {
                 var actions = new UniformActionRow();
@@ -85,6 +86,12 @@ sealed partial class FylrWindow
                 menu.Items.Add(new Separator());
             }
             menu.Items.Add(MenuAction("Open", () => { if (openAction != null) openAction(path); else OpenPath(path); }, "Enter", "\uE8E5"));
+            if (!rootDrive && CanEditItemAttributes(path) && ReadItemAttributes(path) is { } attributes)
+            {
+                var hide = !attributes.HasFlag(FileAttributes.Hidden);
+                menu.Items.Add(MenuAction(hide ? "Hide" : "Unhide", () => ChangeItemVisibility(paths, hide, refreshPicker),
+                    null, hide ? "\uED1A" : "\uE7B3"));
+            }
             // Search, Recent, Favourites and Tags list items from many folders; jump to the real folder with the item selected.
             if (openAction == null && !rootDrive && !string.Equals(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(path)),
                 Path.TrimEndingDirectorySeparator(Location), StringComparison.OrdinalIgnoreCase))
@@ -100,8 +107,9 @@ sealed partial class FylrWindow
             if (Directory.Exists(path) || IsQuickAccessFolder(path))
                 menu.Items.Add(MenuAction(IsQuickAccessFolder(path) ? "Unpin from Quick access" : "Pin to Quick access",
                     () => ToggleQuickAccessFolder(path), null, "\uE718"));
-            menu.Items.Add(MenuAction("Properties", () => ShellExecute(path, "properties"), shellOwner == null ? "Alt+Enter" : null, "\uE946"));
-            AddPasswordFileAction(menu, path, isFile, rootDrive, refreshPicker);
+            menu.Items.Add(MenuAction("Properties", () => ShowItemProperties(path, shellOwner, refreshPicker), shellOwner == null ? "Alt+Enter" : null, "\uE946"));
+            AddPasswordFileAction(menu, path, isFile, rootDrive, locked, refreshPicker);
+            if (isFile && !locked) AddAppPasswordAction(menu, path);
             if (!visualTest)
             {
                 shellMenu = ShellMenu.Open(new WindowInteropHelper(shellOwner ?? BrowserOwner).Handle, path,
@@ -149,6 +157,7 @@ sealed partial class FylrWindow
         if (action.Children.Count == 0)
             return MenuAction(action.Label, () =>
             {
+                if (!AuthorizeAppLaunch(path)) return;
                 if (shellMenu.Invoke(action.Command, path)) completed?.Invoke();
                 else Notify("Windows could not run that action.");
             });
@@ -159,7 +168,7 @@ sealed partial class FylrWindow
 
     static bool DuplicatesFylrAction(string label) => label.ToLowerInvariant() is
         "open" or "open in fylr" or "open in new tab" or "open in new window" or "rename" or "copy" or "cut" or
-        "delete" or "create shortcut" or "print" or "properties" or "pin to quick access" or "unpin from quick access";
+        "delete" or "create shortcut" or "print" or "properties" or "hide" or "unhide" or "pin to quick access" or "unpin from quick access";
 
     sealed class UniformActionRow : System.Windows.Controls.Primitives.UniformGrid
     {
@@ -232,7 +241,12 @@ sealed partial class FylrWindow
         catch (Exception ex) when (ex is COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException or ArgumentException) { }
         finally { Release(verbs); Release(entry); Release(folder); Release(shell); }
         foreach (var item in nativeItems.DistinctBy(x => x.name))
-            menu.Items.Add(MenuAction(item.name, () => { InvokeShellVerb(path, item.index); completed?.Invoke(); }));
+            menu.Items.Add(MenuAction(item.name, () =>
+            {
+                if (!AuthorizeAppLaunch(path)) return;
+                InvokeShellVerb(path, item.index);
+                completed?.Invoke();
+            }));
     }
 
     void InvokeShellVerb(string path, int index)
@@ -259,8 +273,10 @@ sealed partial class FylrWindow
 
     void OpenPath(string path)
     {
+        var isFolder = Directory.Exists(path);
+        if (!isFolder && ProtectedFiles.IsLocked(path)) { UnlockItemInPlace(path, openAfter: true); return; }
         var entry = drawnItems.TryGetValue(path, out var tile) ? tile.DataContext as FileEntry : null;
-        if (entry?.Folder ?? Directory.Exists(path))
+        if (isFolder || entry?.Folder == true)
         {
             var fileAreaFocused = scroll.IsKeyboardFocusWithin;
             TrackRecent(path, refreshView: false);
@@ -270,7 +286,7 @@ sealed partial class FylrWindow
         }
         else if (entry != null || File.Exists(path))
         {
-            if (IsPasswordProtectedFile(path)) { UnlockProtectedCopy(path); return; }
+            if (IsProtectedCopy(path)) { UnlockProtectedCopy(path); return; }
             if (UsesBuiltInViewer(path)) { OpenInBuiltInViewer(path); return; }
             if (IsVideo(path)) { PlayInMediaPlayer(path); return; }
             if (ShellExecute(path)) { PlayFeedback(FeedbackCue.Open); TrackRecent(path); }
@@ -283,13 +299,8 @@ sealed partial class FylrWindow
         try
         {
             if (string.Equals(verb, "properties", StringComparison.OrdinalIgnoreCase))
-            {
-                if (SHObjectProperties(new WindowInteropHelper(BrowserOwner).Handle, 0x2, path, null)) return true;
-                var error = Marshal.GetLastWin32Error();
-                throw error != 0
-                    ? new System.ComponentModel.Win32Exception(error)
-                    : new InvalidOperationException("Windows could not open Properties for this item.");
-            }
+                return ShowItemProperties(path);
+            if (!AuthorizeAppLaunch(path)) return false;
             // Start programs in their own folder, as File Explorer does. Without this they inherit Fylr's install folder
             // as the working directory, which breaks apps that load files relative to themselves.
             var folder = Directory.Exists(path) ? path : Path.GetDirectoryName(path);
@@ -315,11 +326,6 @@ sealed partial class FylrWindow
             return false;
         }
     }
-
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
-    static extern bool SHObjectProperties(IntPtr owner, uint objectType,
-        [MarshalAs(UnmanagedType.LPWStr)] string objectName,
-        [MarshalAs(UnmanagedType.LPWStr)] string? propertyPage);
 
     void TrackRecent(string path, bool refreshView = true)
     {
@@ -415,6 +421,11 @@ sealed partial class FylrWindow
         // The name under the item becomes editable in place; the dialog is only the fallback for items that are not on screen.
         if (selection.Count > 1 && selection.Contains(path)) { RenameMany(selection.ToArray()); return; }
         if (BeginInlineRename(path, typed => RenameTo(path, typed, completed))) return;
+        PromptToRename(path, completed);
+    }
+
+    void PromptToRename(string path, Action? completed)
+    {
         var original = Path.GetFileName(path);
         var hiddenExtension = Directory.Exists(path) ? "" : HiddenExtension(original);
         var name = Prompt("Rename", "Enter a new name.", original[..(original.Length - hiddenExtension.Length)], "Rename");
@@ -1033,6 +1044,11 @@ sealed partial class FylrWindow
 
     async void ShowQuickView(string path, bool zipActivation = false)
     {
+        if (ProtectedFiles.IsLocked(path))
+        {
+            UnlockItemInPlace(path);
+            return;
+        }
         var item = ReadItem(path);
         if (item == null) return;
         var page = new StackPanel { Margin = new Thickness(20) };

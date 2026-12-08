@@ -2,9 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace Fylr;
 
@@ -73,6 +76,7 @@ internal sealed class TmGraph : FrameworkElement
 
 internal sealed class TmColumn
 {
+    public string Id = "";
     public string Header = "";
     public double Width;           // 0 means "take the rest"
     public bool Right;
@@ -107,12 +111,20 @@ internal sealed class TmTable
     readonly FylrWindow owner;
     public readonly Grid Root = new();
     readonly Grid header = new();
-    readonly ScrollViewer scroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, Focusable = false };
-    readonly StackPanel body = new();
+    readonly RowHost body;
     readonly Dictionary<string, RowView> views = new();
+    Dictionary<string, TmRow> rowsByKey = new(StringComparer.Ordinal);
+    readonly Dictionary<string, double> columnWidths = new(StringComparer.Ordinal);
+    Action<string, double?>? saveColumnWidth;
+    static readonly ControlTemplate resizeGripTemplate = CreateResizeGripTemplate();
+    RowView? contextPress;
+    ContextMenu? openRowMenu;
+    IReadOnlyList<TmRow>? deferredRows;
     readonly Brush ink, muted, faint, accent, hover, selected, edge;
     public List<TmColumn> Columns { get; } = [];
     IReadOnlyList<TmRow> rows = [];
+    string[] rowOrder = [];
+    int rowOrderVersion;
     public string ExportCsv() => TaskManagerCsv.Serialize(Columns.Select(column => column.Header),
         rows.Select(row => row.Cells), Columns.Count);
     readonly HashSet<string> selection = new(StringComparer.Ordinal);
@@ -128,7 +140,6 @@ internal sealed class TmTable
     public event Action<TmRow>? ToggleRequested;
     public Func<TmRow, ContextMenu?>? MenuFor;
     public Action? SortChanged;
-    public double MinWidth = 0;
 
     sealed class RowView
     {
@@ -144,44 +155,259 @@ internal sealed class TmTable
         public bool Hovered;
     }
 
+    sealed class RowContainer : ListBoxItem
+    {
+        public RowView? View;
+    }
+
+    sealed class RowHost : ListBox
+    {
+        static readonly ControlTemplate hostTemplate = CreateHostTemplate();
+        static readonly ControlTemplate itemTemplate = new(typeof(ListBoxItem))
+        {
+            VisualTree = new FrameworkElementFactory(typeof(ContentPresenter))
+        };
+        readonly TmTable table;
+
+        public RowHost(TmTable table)
+        {
+            this.table = table;
+            Template = hostTemplate;
+            ItemsPanel = new ItemsPanelTemplate(new FrameworkElementFactory(typeof(VirtualizingStackPanel)));
+            VirtualizingPanel.SetIsVirtualizing(this, true);
+            VirtualizingPanel.SetVirtualizationMode(this, VirtualizationMode.Recycling);
+            VirtualizingPanel.SetScrollUnit(this, ScrollUnit.Pixel);
+            Focusable = false;
+        }
+
+        public ScrollViewer? Scroller => Template.FindName("RowsScroll", this) as ScrollViewer;
+
+        protected override bool IsItemItsOwnContainerOverride(object item) => false;
+
+        protected override DependencyObject GetContainerForItemOverride() =>
+            new RowContainer { Template = itemTemplate, Focusable = false, IsTabStop = false, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+
+        protected override void PrepareContainerForItemOverride(DependencyObject element, object item)
+        {
+            base.PrepareContainerForItemOverride(element, item);
+            if (element is RowContainer container && item is string key && table.rowsByKey.TryGetValue(key, out var row))
+            {
+                if (container.View == null) container.View = table.Create(row);
+                else table.ApplyColumns(container.View.Grid);
+                table.views[key] = container.View;
+                container.View.Hovered = false;
+                table.Update(container.View, row);
+                container.Content = container.View.Frame;
+            }
+        }
+
+        protected override void ClearContainerForItemOverride(DependencyObject element, object item)
+        {
+            if (item is string key && element is RowContainer container && table.views.GetValueOrDefault(key) == container.View)
+                table.views.Remove(key);
+            base.ClearContainerForItemOverride(element, item);
+        }
+
+        static ControlTemplate CreateHostTemplate()
+        {
+            var scroll = new FrameworkElementFactory(typeof(ScrollViewer), "RowsScroll");
+            scroll.SetValue(ScrollViewer.VerticalScrollBarVisibilityProperty, ScrollBarVisibility.Auto);
+            scroll.SetValue(ScrollViewer.HorizontalScrollBarVisibilityProperty, ScrollBarVisibility.Disabled);
+            scroll.SetValue(ScrollViewer.CanContentScrollProperty, true);
+            scroll.SetValue(UIElement.FocusableProperty, false);
+            scroll.AppendChild(new FrameworkElementFactory(typeof(ItemsPresenter)));
+            return new ControlTemplate(typeof(ListBox)) { VisualTree = scroll };
+        }
+    }
+
     public TmTable(FylrWindow owner, Brush ink, Brush muted, Brush faint, Brush accent, Brush hover, Brush selected, Brush edge)
     {
         this.owner = owner; this.ink = ink; this.muted = muted; this.faint = faint; this.accent = accent; this.hover = hover; this.selected = selected; this.edge = edge;
+        body = new RowHost(this);
         Root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Root.RowDefinitions.Add(new RowDefinition());
         Grid.SetRow(header, 0);
-        Grid.SetRow(scroll, 1);
-        scroll.Content = body;
+        header.Margin = new Thickness(0, 0, 0, 2);
+        Grid.SetRow(body, 1);
         Root.Children.Add(header);
-        Root.Children.Add(scroll);
-        // The scroll bars stay out of sight; the wheel scrolls, Shift+wheel goes sideways.
-        scroll.PreviewMouseWheel += (_, e) =>
+        Root.Children.Add(body);
+        body.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, e) =>
         {
-            if (Keyboard.Modifiers == ModifierKeys.Shift) { scroll.ScrollToHorizontalOffset(scroll.HorizontalOffset - e.Delta); e.Handled = true; }
-        };
+            if (e.OriginalSource != body.Scroller || e.ViewportWidth <= 0) return;
+            var gutter = Math.Max(0, body.ActualWidth - e.ViewportWidth);
+            if (Math.Abs(header.Margin.Right - gutter) > .1) header.Margin = new Thickness(0, 0, gutter, 2);
+        }));
         Root.Focusable = true;
         Root.KeyDown += (_, e) => HandleKey(e);
+        Root.Unloaded += (_, _) =>
+        {
+            ReleaseContextPress();
+            if (openRowMenu != null) openRowMenu.IsOpen = false;
+            FlushDeferredRows();
+        };
     }
 
     void ApplyColumns(Grid grid)
     {
         grid.ColumnDefinitions.Clear();
-        foreach (var column in Columns)
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = column.Width <= 0 ? new GridLength(1, GridUnitType.Star) : new GridLength(column.Width), MinWidth = column.Width <= 0 ? 160 : 0 });
+        for (var index = 0; index < Columns.Count; index++)
+        {
+            var width = ColumnLength(index);
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = width, MinWidth = width.IsStar ? DefaultFlexibleWidth : 0 });
+        }
+    }
+
+    const double DefaultFlexibleWidth = 160;
+    const double MaximumColumnWidth = 1600;
+    static double MinimumColumnWidth(int index) => index == 0 ? 96 : 44;
+
+    GridLength ColumnLength(int index)
+    {
+        var column = Columns[index];
+        if (columnWidths.TryGetValue(column.Id, out var width)) return new GridLength(width);
+        return column.Width > 0 ? new GridLength(column.Width) : new GridLength(1, GridUnitType.Star);
+    }
+
+    public void EnableColumnResize(IReadOnlyDictionary<string, double>? saved, Action<string, double?> persist)
+    {
+        saveColumnWidth = persist;
+        for (var index = 0; index < Columns.Count; index++)
+            if (Columns[index].Id.Length > 0 && saved != null && saved.TryGetValue(Columns[index].Id, out var width) && double.IsFinite(width))
+                columnWidths[Columns[index].Id] = Math.Clamp(width, MinimumColumnWidth(index), MaximumColumnWidth);
+        UpdateMinimumTableWidth();
+    }
+
+    void UpdateMinimumTableWidth() => Root.MinWidth = SystemParameters.VerticalScrollBarWidth + Enumerable.Range(0, Columns.Count).Sum(index =>
+    {
+        var width = ColumnLength(index);
+        return width.IsAbsolute ? width.Value : DefaultFlexibleWidth;
+    });
+
+    public ScrollViewer BuildHorizontalScroller()
+    {
+        UpdateMinimumTableWidth();
+        var scroller = new ScrollViewer
+        {
+            Content = Root, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Focusable = false
+        };
+        scroller.PreviewMouseWheel += (_, e) =>
+        {
+            if (Keyboard.Modifiers != ModifierKeys.Shift || scroller.ScrollableWidth <= 0) return;
+            scroller.ScrollToHorizontalOffset(scroller.HorizontalOffset - e.Delta);
+            e.Handled = true;
+        };
+        return scroller;
+    }
+
+    void SetColumnWidth(int index, double? width)
+    {
+        if (width != null)
+            columnWidths[Columns[index].Id] = Math.Clamp(width.Value, MinimumColumnWidth(index), MaximumColumnWidth);
+        else
+            columnWidths.Remove(Columns[index].Id);
+        var length = ColumnLength(index);
+        UpdateDefinition(header);
+        foreach (var view in views.Values) UpdateDefinition(view.Grid);
+        UpdateMinimumTableWidth();
+
+        void UpdateDefinition(Grid grid)
+        {
+            var definition = grid.ColumnDefinitions[index];
+            definition.MinWidth = length.IsStar ? DefaultFlexibleWidth : 0;
+            definition.Width = length;
+        }
+    }
+
+    Thumb BuildResizeGrip(int index)
+    {
+        var column = Columns[index];
+        var grip = new Thumb
+        {
+            Width = 9, Cursor = Cursors.SizeWE, HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Stretch, Focusable = true, Template = resizeGripTemplate,
+            Background = edge, ToolTip = "Drag to resize. Double-click to restore the default width."
+        };
+        AutomationProperties.SetName(grip, "Resize " + column.Header + " column");
+        AutomationProperties.SetAutomationId(grip, "FylrTaskColumnResize_" + column.Id);
+        double? beforeDrag = null;
+        grip.DragStarted += (_, _) => beforeDrag = CustomWidth();
+        grip.DragDelta += (_, e) => SetColumnWidth(index, (CustomWidth() ?? DisplayWidth()) + e.HorizontalChange);
+        grip.DragCompleted += (_, e) =>
+        {
+            if (e.Canceled) SetColumnWidth(index, beforeDrag);
+            else if (CustomWidth() != beforeDrag) saveColumnWidth?.Invoke(column.Id, CustomWidth());
+        };
+        grip.MouseDoubleClick += (_, e) =>
+        {
+            if (e.ChangedButton != MouseButton.Left) return;
+            grip.CancelDrag();
+            Restore();
+            e.Handled = true;
+        };
+        grip.KeyDown += (_, e) =>
+        {
+            switch (e.Key)
+            {
+                case Key.Left: Resize(-12); break;
+                case Key.Right: Resize(12); break;
+                case Key.Home: Restore(); break;
+                case Key.Escape when grip.IsDragging: grip.CancelDrag(); break;
+                default: return;
+            }
+            e.Handled = true;
+        };
+        return grip;
+
+        double? CustomWidth() => columnWidths.TryGetValue(column.Id, out var width) ? width : null;
+        double DisplayWidth() => header.ColumnDefinitions[index].ActualWidth is > 0 and var width
+            ? width : column.Width > 0 ? column.Width : DefaultFlexibleWidth;
+        void Resize(double delta)
+        {
+            SetColumnWidth(index, (CustomWidth() ?? DisplayWidth()) + delta);
+            saveColumnWidth?.Invoke(column.Id, CustomWidth());
+        }
+        void Restore()
+        {
+            if (CustomWidth() == null) return;
+            SetColumnWidth(index, null);
+            saveColumnWidth?.Invoke(column.Id, null);
+        }
+    }
+
+    static ControlTemplate CreateResizeGripTemplate()
+    {
+        var hitArea = new FrameworkElementFactory(typeof(Border));
+        hitArea.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+        var line = new FrameworkElementFactory(typeof(Border), "Divider");
+        line.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        line.SetValue(FrameworkElement.WidthProperty, 1d);
+        line.SetValue(FrameworkElement.MarginProperty, new Thickness(0, 5, 0, 5));
+        line.SetValue(UIElement.IsHitTestVisibleProperty, false);
+        line.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
+        hitArea.AppendChild(line);
+        var template = new ControlTemplate(typeof(Thumb)) { VisualTree = hitArea };
+        var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+        hover.Setters.Add(new Setter(FrameworkElement.WidthProperty, 2d, "Divider"));
+        template.Triggers.Add(hover);
+        var focus = new Trigger { Property = UIElement.IsKeyboardFocusedProperty, Value = true };
+        focus.Setters.Add(new Setter(FrameworkElement.WidthProperty, 2d, "Divider"));
+        template.Triggers.Add(focus);
+        return template;
     }
 
     public void BuildHeader()
     {
         header.Children.Clear();
         ApplyColumns(header);
-        header.Margin = new Thickness(0, 0, 0, 2);
         if (ProcessLayout) header.SetResourceReference(Panel.BackgroundProperty, "FylrThemeMenuFill");
         for (var index = 0; index < Columns.Count; index++)
         {
             var column = Columns[index];
             var at = index;
             var stack = new StackPanel { HorizontalAlignment = column.Right ? HorizontalAlignment.Right : HorizontalAlignment.Left, Margin = new Thickness(column.Right ? 0 : 12, ProcessLayout ? 7 : 4, ProcessLayout ? 9 : 12, ProcessLayout ? 7 : 4) };
-            var label = new TextBlock { Text = column.Header + (SortColumn == index ? (SortDescending ? "  ↓" : "  ↑") : ""), Foreground = SortColumn == index ? ink : muted, FontSize = 12, FontWeight = FontWeights.SemiBold, TextAlignment = column.Right ? TextAlignment.Right : TextAlignment.Left };
+            var label = new TextBlock { Text = column.Header + (SortColumn == index ? (SortDescending ? "  ↓" : "  ↑") : ""), Foreground = SortColumn == index ? ink : muted, FontSize = 12, FontWeight = FontWeights.SemiBold, TextAlignment = column.Right ? TextAlignment.Right : TextAlignment.Left, TextTrimming = TextTrimming.CharacterEllipsis };
             stack.Children.Add(label);
             if (column.Sub.Length > 0) stack.Children.Add(new TextBlock { Text = column.Sub, Foreground = ink, FontSize = 15, FontWeight = FontWeights.SemiBold, TextAlignment = column.Right ? TextAlignment.Right : TextAlignment.Left });
             var cell = new Border { Background = Brushes.Transparent, Child = stack, Cursor = column.Sort != null ? Cursors.Hand : Cursors.Arrow };
@@ -192,6 +418,7 @@ internal sealed class TmTable
                     "PID" => "Process ID. App groups show the lead process ID.",
                     "I/O read" or "I/O write" => "Process I/O rate from Windows counters, which include file and device I/O.",
                     "TCP" => "Number of active TCP connections.",
+                    "Download" or "Upload" => "Measured TCP and UDP traffic for this process. A dash means no measurement.",
                     _ => null
                 };
             }
@@ -204,6 +431,12 @@ internal sealed class TmTable
             };
             Grid.SetColumn(cell, index);
             header.Children.Add(cell);
+            if (saveColumnWidth != null && column.Id.Length > 0)
+            {
+                var grip = BuildResizeGrip(index);
+                Grid.SetColumn(grip, index);
+                header.Children.Add(grip);
+            }
         }
         var line = new Border { Height = 1, Background = edge, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false };
         Grid.SetColumnSpan(line, Math.Max(1, Columns.Count));
@@ -212,40 +445,47 @@ internal sealed class TmTable
 
     public void SetRows(IReadOnlyList<TmRow> rows)
     {
+        if (contextPress != null || openRowMenu != null)
+        {
+            deferredRows = rows;
+            return;
+        }
+        rowsByKey = new Dictionary<string, TmRow>(rows.Count, StringComparer.Ordinal);
+        foreach (var row in rows) rowsByKey.TryAdd(row.Key, row);
+        if (rowsByKey.Count != rows.Count) rows = rows.DistinctBy(row => row.Key).ToArray();
         this.rows = rows;
-        var keep = new HashSet<string>(rows.Select(row => row.Key));
-        foreach (var gone in views.Keys.Where(key => !keep.Contains(key)).ToList())
-        {
-            body.Children.Remove(views[gone].Frame);
-            views.Remove(gone);
-        }
-        for (var index = 0; index < rows.Count; index++)
-        {
-            var row = rows[index];
-            if (!views.TryGetValue(row.Key, out var view)) { view = Create(row); views[row.Key] = view; }
-            Update(view, row);
-            if (index >= body.Children.Count || !ReferenceEquals(body.Children[index], view.Frame))
-            {
-                body.Children.Remove(view.Frame);
-                body.Children.Insert(Math.Min(index, body.Children.Count), view.Frame);
-            }
-        }
         var selectionChanged = selection.RemoveWhere(key => !CanSelect(key)) > 0;
         if (selectionAnchor != null && !CanSelect(selectionAnchor)) selectionAnchor = null;
         if (SelectedKey != null && !CanSelect(SelectedKey)) SelectedKey = SelectedRows.FirstOrDefault()?.Key;
-        PaintAll();
+        if (rowOrder.Length != rows.Count || !rowOrder.SequenceEqual(rows.Select(row => row.Key), StringComparer.Ordinal))
+        {
+            rowOrder = rows.Select(row => row.Key).ToArray();
+            var offset = body.Scroller?.VerticalOffset ?? 0;
+            var version = ++rowOrderVersion;
+            body.ItemsSource = rowOrder;
+            if (offset > 0)
+            {
+                body.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+                {
+                    if (rowOrderVersion == version) body.Scroller?.ScrollToVerticalOffset(offset);
+                }));
+            }
+        }
+        foreach (var (key, view) in views)
+            if (rowsByKey.TryGetValue(key, out var row)) Update(view, row);
         if (selectionChanged) NotifySelectionChanged();
-
-        bool CanSelect(string key) => views.TryGetValue(key, out var view) &&
-            (!AllowMultipleSelection || !view.Row.IsHeader && !view.Row.IsContext);
     }
+
+    bool CanSelect(string key) => rowsByKey.TryGetValue(key, out var row) &&
+        (!AllowMultipleSelection || !row.IsHeader && !row.IsContext);
 
     public void Select(string? key) => Select(key, ModifierKeys.None);
 
     internal void Select(string? key, ModifierKeys modifiers)
     {
         if (!AllowMultipleSelection) modifiers = ModifierKeys.None;
-        if (AllowMultipleSelection && key != null && (!views.TryGetValue(key, out var target) || target.Row.IsHeader || target.Row.IsContext)) return;
+        if (AllowMultipleSelection && key != null && !CanSelect(key)) return;
+        var before = selection.ToArray();
         if (key != null && modifiers.HasFlag(ModifierKeys.Shift) && selectionAnchor != null)
         {
             if (!modifiers.HasFlag(ModifierKeys.Control)) selection.Clear();
@@ -270,7 +510,8 @@ internal sealed class TmTable
             selectionAnchor = key;
         }
         SelectedKey = key;
-        PaintAll();
+        foreach (var changed in before.Concat(selection))
+            if (views.TryGetValue(changed, out var view)) Paint(view);
         NotifySelectionChanged();
     }
 
@@ -286,17 +527,25 @@ internal sealed class TmTable
 
     public void ShowSelection()
     {
-        if (SelectedKey != null && views.TryGetValue(SelectedKey, out var view)) view.Frame.BringIntoView();
+        if (SelectedKey == null) return;
+        if (views.TryGetValue(SelectedKey, out var view)) view.Frame.BringIntoView();
+        else body.ScrollIntoView(SelectedKey);
     }
 
     void NotifySelectionChanged() => SelectionChanged?.Invoke(SelectedKey != null && selection.Contains(SelectedKey) &&
-        views.TryGetValue(SelectedKey, out var current) ? current.Row : SelectedRows.FirstOrDefault());
+        rowsByKey.TryGetValue(SelectedKey, out var current) ? current : SelectedRows.FirstOrDefault());
 
     public void Clear()
     {
-        body.Children.Clear();
+        deferredRows = null;
+        ReleaseContextPress();
+        if (openRowMenu != null) openRowMenu.IsOpen = false;
+        ++rowOrderVersion;
+        body.ItemsSource = null;
         views.Clear();
         rows = [];
+        rowOrder = [];
+        rowsByKey.Clear();
         selection.Clear();
         SelectedKey = selectionAnchor = null;
     }
@@ -367,18 +616,75 @@ internal sealed class TmTable
             Root.Focus();
             Select(view.Row.Key, Keyboard.Modifiers);
             if (e.ClickCount == 2) Activated?.Invoke(view.Row);
+            e.Handled = true;
         };
-        view.Frame.PreviewMouseRightButtonDown += (_, _) =>
+        view.Frame.PreviewMouseRightButtonDown += (_, e) =>
         {
-            if (!AllowMultipleSelection || !selection.Contains(view.Row.Key)) Select(view.Row.Key);
+            if (!CanOpenContextMenu(view)) return;
+            if (view.Frame.CaptureMouse()) contextPress = view;
+            e.Handled = true;
         };
-        view.Frame.ContextMenuOpening += (_, e) =>
+        view.Frame.PreviewMouseRightButtonUp += (_, e) =>
         {
-            var menu = MenuFor?.Invoke(view.Row);
-            if (menu == null) { e.Handled = true; return; }
-            view.Frame.ContextMenu = menu;
+            if (!CanOpenContextMenu(view)) return;
+            e.Handled = true;
+            var hit = new Rect(view.Frame.RenderSize).Contains(e.GetPosition(view.Frame));
+            ReleaseContextPress();
+            if (hit) OpenContextMenu(view, keyboard: false);
+            FlushDeferredRows();
+        };
+        view.Frame.LostMouseCapture += (_, _) =>
+        {
+            if (!ReferenceEquals(contextPress, view)) return;
+            contextPress = null;
+            FlushDeferredRows();
         };
         return view;
+    }
+
+    bool CanOpenContextMenu(RowView view) => MenuFor != null && !view.Row.IsHeader && !view.Row.IsContext;
+
+    ContextMenu? PrepareContextMenu(RowView view, bool keyboard)
+    {
+        if (!CanOpenContextMenu(view)) return null;
+        if (!selection.Contains(view.Row.Key)) Select(view.Row.Key);
+        var menu = MenuFor!(view.Row);
+        if (menu == null || menu.Items.Count == 0) return null;
+        menu.PlacementTarget = keyboard ? view.Frame : Root;
+        menu.Placement = keyboard ? PlacementMode.Bottom : PlacementMode.MousePoint;
+        return menu;
+    }
+
+    bool OpenContextMenu(RowView view, bool keyboard)
+    {
+        if (openRowMenu != null) return false;
+        Root.Focus();
+        if (PrepareContextMenu(view, keyboard) is not { } menu) return false;
+        openRowMenu = menu;
+        menu.Closed += OnClosed;
+        menu.IsOpen = true;
+        return true;
+
+        void OnClosed(object sender, RoutedEventArgs e)
+        {
+            menu.Closed -= OnClosed;
+            openRowMenu = null;
+            FlushDeferredRows();
+        }
+    }
+
+    void ReleaseContextPress()
+    {
+        var pressed = contextPress;
+        contextPress = null;
+        if (pressed?.Frame.IsMouseCaptured == true) pressed.Frame.ReleaseMouseCapture();
+    }
+
+    void FlushDeferredRows()
+    {
+        if (contextPress != null || openRowMenu != null || deferredRows is not { } pending) return;
+        deferredRows = null;
+        SetRows(pending);
     }
 
     void Update(RowView view, TmRow row)
@@ -464,6 +770,12 @@ internal sealed class TmTable
 
     void HandleKey(KeyEventArgs e)
     {
+        if ((e.Key == Key.Apps || e.Key == Key.F10 && Keyboard.Modifiers == ModifierKeys.Shift) &&
+            SelectedKey != null && views.TryGetValue(SelectedKey, out var contextRow))
+        {
+            e.Handled = OpenContextMenu(contextRow, keyboard: true);
+            return;
+        }
         var keys = rows.Where(row => !row.IsHeader && !row.IsContext).Select(row => row.Key).ToList();
         if (keys.Count == 0) return;
         var at = SelectedKey == null ? -1 : keys.IndexOf(SelectedKey);
@@ -474,10 +786,10 @@ internal sealed class TmTable
             case Key.Up: Select(keys[Math.Max(0, at - 1)], range); e.Handled = true; break;
             case Key.Home: Select(keys[0], range); e.Handled = true; break;
             case Key.End: Select(keys[^1], range); e.Handled = true; break;
-            case Key.Right or Key.Left when SelectedKey != null && views.TryGetValue(SelectedKey, out var view) && view.Row.Expandable:
-                if (view.Row.Expanded != (e.Key == Key.Right)) ToggleRequested?.Invoke(view.Row);
+            case Key.Right or Key.Left when SelectedKey != null && rowsByKey.TryGetValue(SelectedKey, out var row) && row.Expandable:
+                if (row.Expanded != (e.Key == Key.Right)) ToggleRequested?.Invoke(row);
                 e.Handled = true; break;
-            case Key.Enter when SelectedKey != null && views.TryGetValue(SelectedKey, out var chosen): Activated?.Invoke(chosen.Row); e.Handled = true; break;
+            case Key.Enter when SelectedKey != null && rowsByKey.TryGetValue(SelectedKey, out var chosen): Activated?.Invoke(chosen); e.Handled = true; break;
         }
         if (e.Handled) ShowSelection();
     }

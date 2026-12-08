@@ -6,5 +6,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../desktop/ProtectedFiles.cs" Link="ProtectedFiles.cs" />
+    <Compile Include="../../desktop/ProtectedFiles.InPlace.cs" Link="ProtectedFiles.InPlace.cs" />
   </ItemGroup>
 </Project>

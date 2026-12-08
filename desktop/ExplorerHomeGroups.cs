@@ -29,7 +29,7 @@ sealed partial class FylrWindow
             body.Children.Add(BuildHomeShares());
             return;
         }
-        var shortcuts = prefs.Favorites.Select(ReadItem).OfType<FileEntry>().ToList();
+        var shortcuts = prefs.Favorites.Select(ReadVisibleItem).OfType<FileEntry>().ToList();
         if (prefs.Group && shortcuts.Count > 0)
             foreach (var group in shortcuts.GroupBy(item => item.Kind)) AddFileGroup(body, "Favourites · " + group.Key, group.ToList());
         else if (shortcuts.Count > 0) body.Children.Add(FileLayout(shortcuts, CurrentView));

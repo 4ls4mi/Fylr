@@ -7,6 +7,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -49,7 +50,12 @@ sealed partial class FylrWindow
             var grid = new Grid();
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(290) });
             grid.ColumnDefinitions.Add(new ColumnDefinition());
-            var list = new ScrollViewer { Content = tileList, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Margin = new Thickness(0, 0, 14, 0) };
+            var list = new ScrollViewer
+            {
+                Content = tileList, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Margin = new Thickness(0, 0, 14, 0)
+            };
+            AutomationProperties.SetName(list, "Performance metrics");
             grid.Children.Add(list);
             var scroll = new ScrollViewer { Content = detail, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden };
             Grid.SetColumn(scroll, 1);
@@ -835,7 +841,12 @@ sealed partial class FylrWindow
 
         TmTable? servicesTable;
         List<ServiceItem> services = [];
+        Dictionary<string, string?> serviceIcons = new(StringComparer.Ordinal);
+        (List<ServiceItem>?, string, int, bool) renderedServices;
+        Task? serviceRead;
+        int serviceRevision;
         DateTime servicesAt = DateTime.MinValue;
+        static readonly Brush runningService = Solid("#5BE3A8");
 
         FrameworkElement BuildServicesTab()
         {
@@ -868,24 +879,66 @@ sealed partial class FylrWindow
                 menu.Items.Add(MenuAction("Search online", () => { try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://www.bing.com/search?q=" + Uri.EscapeDataString(item.Display + " windows service")) { UseShellExecute = true })?.Dispose(); } catch (Win32Exception) { } }, null, ""));
                 return menu;
             };
-            return servicesTable.Root;
+            return servicesTable.BuildHorizontalScroller();
         }
 
         void RefreshServices()
         {
+            if (serviceRead is not { IsCompleted: false } && DateTime.UtcNow - servicesAt > TimeSpan.FromSeconds(3))
+                serviceRead = ReadServiceSnapshot();
+            RenderServices();
+        }
+
+        async Task ReadServiceSnapshot()
+        {
+            int revision;
+            do
+            {
+                revision = serviceRevision;
+                try
+                {
+                    var (snapshot, icons) = await Task.Run(() =>
+                    {
+                        var entries = TaskManagerSystem.ReadServices();
+                        return (entries, entries.ToDictionary(item => item.Name,
+                            item => TaskManagerSystem.ExecutableOf(item.ImagePath ?? ""), StringComparer.Ordinal));
+                    });
+                    if (revision == serviceRevision && !services.SequenceEqual(snapshot))
+                    {
+                        services = snapshot;
+                        serviceIcons = icons;
+                    }
+                }
+                catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error)) { }
+            } while (revision != serviceRevision);
+            servicesAt = DateTime.UtcNow;
+            if (loaded && tab == "Services") RenderServices();
+        }
+
+        void RenderServices()
+        {
             if (servicesTable == null) return;
-            if ((DateTime.UtcNow - servicesAt).TotalSeconds > 3 || services.Count == 0) { services = TaskManagerSystem.ReadServices(); servicesAt = DateTime.UtcNow; }
             var query = search.Text.Trim();
             var column = servicesTable.SortColumn;
+            var signature = (services, query, column, servicesTable.SortDescending);
+            if (renderedServices == signature) return;
+            renderedServices = signature;
             var rows = services.Where(item => query.Length == 0 || item.Display.Contains(query, StringComparison.OrdinalIgnoreCase) || item.Name.Contains(query, StringComparison.OrdinalIgnoreCase) || item.Description.Contains(query, StringComparison.OrdinalIgnoreCase)).Select(item => new TmRow
             {
                 Key = "s:" + item.Name, Tag = item,
                 Cells = [item.Display, item.Pid > 0 ? item.Pid.ToString() : "", item.State, item.StartType, item.Description],
                 Sorts = [item.Display, item.Pid, item.State, item.StartType, item.Description],
-                Marker = item.State == "Running" ? Solid("#5BE3A8") : null, IconPath = TaskManagerSystem.ExecutableOf(item.ImagePath ?? ""), Tip = item.Name
+                Marker = item.State == "Running" ? runningService : null, IconPath = serviceIcons.GetValueOrDefault(item.Name), Tip = item.Name
             }).ToList();
             var ordered = servicesTable.SortDescending ? rows.OrderByDescending(row => row.Sorts[column] ?? "", Comparer<IComparable>.Create(Compare)) : rows.OrderBy(row => row.Sorts[column] ?? "", Comparer<IComparable>.Create(Compare));
-            servicesTable.SetRows(ordered.ToList());
+            servicesTable.SetRows(ordered.ThenBy(row => row.Key, StringComparer.Ordinal).ToList());
+        }
+
+        void InvalidateServices()
+        {
+            ++serviceRevision;
+            servicesAt = DateTime.MinValue;
+            Refresh();
         }
 
         void ServiceAction(string verb)
@@ -906,8 +959,7 @@ sealed partial class FylrWindow
                 w.Notify(exit == 0 ? item.Display + ": " + verb.ToLowerInvariant() + " finished." : "Windows could not " + verb.ToLowerInvariant() + " " + item.Display + ".");
             }
             catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error)) { w.Notify(ManagementOperationFailure(error)); }
-            servicesAt = DateTime.MinValue;
-            Refresh();
+            InvalidateServices();
         }
 
         async void ServiceStartup(ServiceItem item, string type, string mode)
@@ -919,8 +971,7 @@ sealed partial class FylrWindow
                 w.Notify(exit == 0 ? "Startup type set to " + type + "." : "Windows could not change the startup type.");
             }
             catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error)) { w.Notify(ManagementOperationFailure(error)); }
-            servicesAt = DateTime.MinValue;
-            Refresh();
+            InvalidateServices();
         }
 
         async Task DeleteService(ServiceItem item)
@@ -933,8 +984,7 @@ sealed partial class FylrWindow
                 w.Notify(exit == 0 ? "Windows accepted the service deletion." : "Windows could not delete that service.");
             }
             catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error)) { w.Notify(ManagementOperationFailure(error)); }
-            servicesAt = DateTime.MinValue;
-            Refresh();
+            InvalidateServices();
         }
 
         // ---- Settings ----

@@ -24,7 +24,8 @@ sealed partial class FylrWindow
 
     static Border PickerBand(UIElement content, string background, Thickness border, Thickness padding)
     {
-        var band = new Border { Child = content, BorderBrush = Edge, BorderThickness = border, Padding = padding };
+        var band = new Border { Child = content, BorderThickness = border, Padding = padding };
+        band.SetResourceReference(Border.BorderBrushProperty, "FylrChromeEdge");
         band.SetResourceReference(Border.BackgroundProperty, background);
         return band;
     }
@@ -38,11 +39,11 @@ sealed partial class FylrWindow
     }
 
     Window PickerWindow(string title, FrameworkElement content, double width, double height, Window? owner,
-        bool resizable = true, IntPtr nativeOwner = default)
+        bool resizable = true, IntPtr nativeOwner = default, bool showTitleIcon = true, bool independent = false)
     {
         if (owner is FylrWindow browser) owner = browser.BrowserOwner;
-        // A window that was never shown (the hidden picker host, a tray-only window) cannot own a dialog.
-        owner = ShownOwner(owner) ?? ShownOwner(openPicker);
+        // An independent file picker must be able to move behind the browser. Native requests keep their own HWND owner.
+        owner = independent || nativeOwner != IntPtr.Zero ? null : ShownOwner(owner) ?? ShownOwner(openPicker is { IsActive: true } ? openPicker : null);
         const double titleHeight = 53;
         var owned = owner != null || nativeOwner != IntPtr.Zero;
         var dialog = new Window
@@ -54,6 +55,7 @@ sealed partial class FylrWindow
             WindowStartupLocation = owned ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen
         };
         if (nativeOwner != IntPtr.Zero) new WindowInteropHelper(dialog).Owner = nativeOwner;
+        dialog.SetResourceReference(ForegroundProperty, "FylrThemeText");
         AppTypography.SetBaseSize(dialog, 13);
         var windowChrome = new WindowChrome
         {
@@ -76,7 +78,7 @@ sealed partial class FylrWindow
             }, "#42E6A0", "#C4FFE7");
             maximize.VerticalAlignment = VerticalAlignment.Top;
             Put(titleBar, maximize, Dock.Right);
-            if (!owned)
+            if (!owned || independent)
             {
                 var minimize = FrameButton("\uE921", "Minimize window", () => SystemCommands.MinimizeWindow(dialog), "#FFC34F", "#FFE6A4");
                 minimize.VerticalAlignment = VerticalAlignment.Top;
@@ -90,15 +92,18 @@ sealed partial class FylrWindow
                 AutomationProperties.SetName(maximize, (string)maximize.ToolTip);
             };
         }
-        Put(titleBar, new Image
+        var titleLabel = Text(title, 17, Ink, FontWeights.SemiBold);
+        if (showTitleIcon) Put(titleBar, new Image
         {
             Source = Icon, Width = 34, Height = 34, Margin = new Thickness(16, 0, 11, 0),
             VerticalAlignment = VerticalAlignment.Center
         });
-        Put(titleBar, Text(title, 17, Ink, FontWeights.SemiBold));
+        else titleLabel.Margin = new Thickness(16, 0, 0, 0);
+        Put(titleBar, titleLabel);
         var header = Pill(titleBar, Clear, 0);
         header.BorderThickness = new Thickness(0, 0, 0, 1);
-        header.BorderBrush = Edge;
+        header.SetResourceReference(Border.BorderBrushProperty, "FylrChromeEdge");
+        header.SetResourceReference(Border.BackgroundProperty, "FylrChromeSurface");
 
         var backdrop = new Grid { ClipToBounds = true, IsHitTestVisible = false };
         var foreground = new DockPanel();
@@ -177,12 +182,6 @@ sealed partial class FylrWindow
             var blend = !SystemParameters.HighContrast && (nativeBackdrop || media != null);
             backdrop.Background = AppearanceBackgroundFill(nativeBackdrop, media != null);
             if (media != null && shade != null) ApplyAppearanceEffects(media, shade, nativeBackdrop);
-            header.Background = SurfaceBrush("#20262D", "#262B343C", blend);
-            dialog.Resources["FylrPickerToolFill"] = SurfaceBrush("#20262D", "#222B343C", blend);
-            dialog.Resources["FylrPickerFooterFill"] = SurfaceBrush("#1B2027", "#22252D36", blend);
-            // Tracked brushes follow accent changes even while this picker remains open.
-            dialog.Resources["FylrPickerActionFill"] = ThemeColors.Brush("#252D35");
-            dialog.Resources["FylrPickerPrimaryFill"] = ThemeColors.Brush("#29444A");
             ApplyFieldTheme(dialog.Resources, blend);
         }
     }

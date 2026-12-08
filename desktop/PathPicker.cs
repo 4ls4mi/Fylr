@@ -17,23 +17,20 @@ namespace Fylr;
 sealed partial class FylrWindow
 {
     string? filePickerDirectory;
-    int lastPickerFilter;
-    bool wantedWindowsPicker;
+    sealed record PickerOutcome(string[]? Paths, int FilterIndex = 1, bool UseWindows = false);
 
     // Answers a request from the stand-in Windows file dialog (fylrdlg.dll) loaded into another program.
     // Reply: "ok<TAB>filterIndex<TAB>path...", "cancel", or "windows" (the user asked for the Windows dialog).
-    internal string AnswerDialogRequest(FileDialogRequest request)
+    internal async Task<string> AnswerDialogRequestAsync(FileDialogRequest request)
     {
-        lastPickerFilter = 1;
-        wantedWindowsPicker = false;
         var owner = request.Owner != IntPtr.Zero && IsWindow(request.Owner) ? request.Owner : IntPtr.Zero;
         var folder = Directory.Exists(request.Folder) ? request.Folder : null;
-        string[]? chosen;
+        PickerOutcome outcome;
         // The program's own button text when it set one, otherwise what the Windows dialog would show.
         var action = request.OkLabel.Length > 0 ? request.OkLabel :
             request.Kind == "folder" ? "Select Folder" : request.Kind == "save" ? "Save" : "Open";
         if (request.Kind == "folder")
-            chosen = ChoosePickerPaths(request.Title.Length > 0 ? request.Title : "Choose a folder with Fylr", folder, [],
+            outcome = await ChoosePickerPathsAsync(request.Title.Length > 0 ? request.Title : "Choose a folder with Fylr", folder, [],
                 allowMultiple: false, externalOwner: owner, nativeActionLabel: action,
                 ownerIsApplication: true, onShown: request.Shown, onClosing: () => { request.Closing?.Invoke(); if (owner != IntPtr.Zero) PickerFocus.Return(owner); });
         else
@@ -41,18 +38,18 @@ sealed partial class FylrWindow
             var filters = request.Filters.Select(item => (item.Name, ExtensionsFromSpec(item.Spec))).ToArray();
             if (filters.Length == 0) filters = [("All files", [])];
             var name = request.FileName.Trim().Trim('"');
-            chosen = ChoosePickerPaths(request.Title.Length > 0 ? request.Title :
+            outcome = await ChoosePickerPathsAsync(request.Title.Length > 0 ? request.Title :
                 request.Multiple ? "Select files with Fylr" : request.Kind == "save" ? "Save with Fylr" : "Choose a file with Fylr",
                 folder, filters, saveName: ValidDownloadFileName(name) ? name : "", allowMultiple: request.Multiple && request.Kind == "open",
-                externalOwner: owner, nativeActionLabel: action,
+                externalOwner: owner, nativeActionLabel: action, saveMode: request.Kind == "save",
                 ownerIsApplication: true, initialFilter: request.FilterIndex - 1, onShown: request.Shown, onClosing: () => { request.Closing?.Invoke(); if (owner != IntPtr.Zero) PickerFocus.Return(owner); });
         }
-        if (chosen is not { Length: > 0 }) return wantedWindowsPicker ? "windows" : "cancel";
+        if (outcome.Paths is not { Length: > 0 } chosen) return outcome.UseWindows ? "windows" : "cancel";
         // A Save dialog adds the program's default extension when the typed name has none, as the Windows dialog does.
         if (request.Kind == "save" && request.DefaultExtension.Length > 0 && chosen.Length == 1 &&
             !Path.HasExtension(chosen[0]) && !Directory.Exists(chosen[0]))
             chosen[0] += "." + request.DefaultExtension.TrimStart('.');
-        return "ok	" + lastPickerFilter + "	" + string.Join('	', chosen);
+        return "ok	" + outcome.FilterIndex + "	" + string.Join('	', chosen);
     }
 
     // "*.png;*.jpg" -> [".png", ".jpg"]; anything that is not a plain extension mask means every file.
@@ -101,8 +98,21 @@ sealed partial class FylrWindow
     }
 
     string? ChoosePickerPath(string title, string? initialDirectory, (string Label, string[] Extensions)[] filters,
-        string? saveName = null, Window? owner = null) =>
-        ChoosePickerPaths(title, initialDirectory, filters, saveName, owner)?[0];
+        string? saveName = null, Window? owner = null, bool allowExistingFile = false) =>
+        WaitForPicker(ChoosePickerPathsAsync(title, initialDirectory, filters, saveName, owner, allowExistingFile: allowExistingFile)).Paths?[0];
+
+    static PickerOutcome WaitForPicker(Task<PickerOutcome> operation)
+    {
+        // Existing synchronous Fylr commands still wait for their selection while WPF dispatches input
+        // for the picker and every other window. External requests await their own result asynchronously.
+        if (!operation.IsCompleted)
+        {
+            var frame = new DispatcherFrame();
+            _ = operation.ContinueWith(_ => frame.Continue = false, TaskScheduler.Default);
+            Dispatcher.PushFrame(frame);
+        }
+        return operation.IsCompleted ? operation.GetAwaiter().GetResult() : new PickerOutcome(null);
+    }
 
     string[]? ChooseFilesForExternalDialog(WindowsOpenDialog request)
     {
@@ -121,14 +131,14 @@ sealed partial class FylrWindow
         {
             // No filters and no save name puts ChoosePickerPaths in its folder mode.
             if (request.FolderOnly)
-                return ChoosePickerPaths("Choose a folder with Fylr", request.InitialDirectory, [], allowMultiple: false,
-                    externalOwner: request.Handle, hideOriginal: HideOriginal, nativeActionLabel: request.ActionLabel);
+                return WaitForPicker(ChoosePickerPathsAsync("Choose a folder with Fylr", request.InitialDirectory, [], allowMultiple: false,
+                    externalOwner: request.Handle, hideOriginal: HideOriginal, nativeActionLabel: request.ActionLabel)).Paths;
             var original = request.OriginalName.Trim().Trim('"');
             var initialName = original.Contains('"') ? "" : Path.GetFileName(original);
             if (!ValidDownloadFileName(initialName)) initialName = "";
-            return ChoosePickerPaths(request.AllowMultiple ? "Select files with Fylr" : "Choose a file with Fylr", request.InitialDirectory,
+            return WaitForPicker(ChoosePickerPathsAsync(request.AllowMultiple ? "Select files with Fylr" : "Choose a file with Fylr", request.InitialDirectory,
                 [("Files", request.Extensions)], saveName: initialName, allowMultiple: request.AllowMultiple,
-                externalOwner: request.Handle, hideOriginal: HideOriginal, nativeActionLabel: request.ActionLabel);
+                externalOwner: request.Handle, hideOriginal: HideOriginal, nativeActionLabel: request.ActionLabel, saveMode: false)).Paths;
         }
         finally
         {
@@ -136,13 +146,13 @@ sealed partial class FylrWindow
         }
     }
 
-    string[]? ChoosePickerPaths(string title, string? initialDirectory, (string Label, string[] Extensions)[] filters,
+    async Task<PickerOutcome> ChoosePickerPathsAsync(string title, string? initialDirectory, (string Label, string[] Extensions)[] filters,
         string? saveName = null, Window? owner = null, bool allowMultiple = false, IntPtr? externalOwner = null,
         Func<HiddenOpenDialog?>? hideOriginal = null, string? nativeActionLabel = null, bool ownerIsApplication = false,
-        int initialFilter = 0, Action? onShown = null, Action? onClosing = null)
+        int initialFilter = 0, Action? onShown = null, Action? onClosing = null, bool allowExistingFile = false, bool? saveMode = null)
     {
         HiddenOpenDialog? hiddenOwner = null;
-        var saving = saveName != null;
+        var saving = saveMode ?? (saveName != null);
         var chooseFolder = !saving && filters.Length == 0;
         var filter = Math.Clamp(initialFilter, 0, Math.Max(0, filters.Length - 1));
         var request = 0;
@@ -183,25 +193,36 @@ sealed partial class FylrWindow
 
         var path = PickerField(chooseFolder || saving ? "Folder path" : "File or folder path");
         AutomationProperties.SetAutomationId(path, "FylrPickerPath");
+        AutomationProperties.SetHelpText(path, "Type a path, or use Up and Down to choose a recent path. Press Enter to open it.");
+        path.Template = (ControlTemplate)FindResource("AddressFieldTemplate");
+        path.Padding = Box(10, 0);
+        path.Foreground = Ink;
+        path.CaretBrush = Ink;
+        path.SetResourceReference(TextBox.SelectionBrushProperty, SystemColors.HighlightBrushKey);
+        path.SetResourceReference(TextBox.SelectionTextBrushProperty, SystemColors.HighlightTextBrushKey);
+        path.SelectionOpacity = 1;
         path.MinWidth = 90;
-        path.Margin = new Thickness(6, 0, 7, 0);
         path.Visibility = Visibility.Collapsed;
-        var pathCrumbs = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var pathCrumbs = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(3, 0, 3, 0) };
         var pathView = new ScrollViewer
         {
             Content = pathCrumbs, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalAlignment = VerticalAlignment.Center,
             Background = Brushes.Transparent
         };
-        var pathHost = new Grid { Background = Brushes.Transparent, ClipToBounds = true, VerticalAlignment = VerticalAlignment.Center };
-        pathHost.ToolTip = "Click a path segment to navigate. Click empty space in the path bar to type a path.";
-        AutomationProperties.SetHelpText(pathHost, "Click a path segment to navigate. Click empty space in the path bar to edit the path.");
+        var pathHost = new Grid { Background = Brushes.Transparent, ClipToBounds = true, VerticalAlignment = VerticalAlignment.Center, MinHeight = 39 };
+        AutomationProperties.SetAutomationId(pathHost, "FylrPickerAddress");
+        AutomationProperties.SetName(pathView, "Clickable folder path");
+        AutomationProperties.SetHelpText(pathView, "Click a path segment to navigate, its arrow to browse that location, or the empty address field to edit and view recent paths.");
         WheelScrollsSideways(pathView);
         pathHost.Children.Add(pathView);
         pathHost.Children.Add(path);
+        Action<string>? browseRecentPath = null;
+        var pickerHistory = new AddressHistory(this, path, pathHost, destination => browseRecentPath?.Invoke(destination));
+        path.GotKeyboardFocus += (_, _) => pickerHistory.Show();
         var go = IconButton("\uE70F", "Edit path", () => { });
+        go.Focusable = false;
         Button? locationMenuButton = null;
-        Button? historyMenuButton = null;
         var up = IconButton("\uE74A", "Up one folder", () => { });
         Button? newFolder = null;
 
@@ -216,11 +237,11 @@ sealed partial class FylrWindow
         Put(content, message, Dock.Bottom);
 
         TextBox? filename = null;
-        if (saving)
+        if (saving || externalOwner.HasValue && !chooseFolder)
         {
             var nameRow = Horizontal();
             nameRow.Margin = new Thickness(16, 7, 16, 2);
-            filename = PickerField("File name", saveName!);
+            filename = PickerField("File name", saveName ?? "");
             AutomationProperties.SetAutomationId(filename, "FylrPickerFileName");
             var nameLabel = new Label { Content = "_File name", Target = filename, Foreground = Muted, VerticalAlignment = VerticalAlignment.Center };
             nameLabel.Margin = new Thickness(0, 0, 6, 0);
@@ -258,25 +279,12 @@ sealed partial class FylrWindow
         Put(list, more, Dock.Bottom);
         Put(list, items);
 
-        var dialog = PickerWindow(title, content, 780, 550, owner ?? (saving || externalOwner.HasValue ? null : this),
-            nativeOwner: externalOwner.GetValueOrDefault());
-        // Dialogs opened from inside the picker (delete, rename, new folder, properties) are owned by the picker.
-        var previousPicker = openPicker;
-        dialog.Loaded += (_, _) => openPicker = dialog;
-        // An unexpected error in a picker action must never take Fylr down: that would hand the user back to the
-        // Windows dialog mid-task. Report it in the picker and keep it open instead.
-        void PickerActionFailed(object? sender, DispatcherUnhandledExceptionEventArgs args)
-        {
-            if (!dialog.IsVisible) return;
-            args.Handled = true;
-            PlayFeedback(FeedbackCue.Error);
-            message.Text = "That action could not be completed: " + args.Exception.Message;
-        }
-        dialog.Dispatcher.UnhandledException += PickerActionFailed;
+        var dialog = PickerWindow(title, content, 780, 550, owner,
+            nativeOwner: externalOwner.GetValueOrDefault(), showTitleIcon: false, independent: true);
+        dialog.Activated += (_, _) => openPicker = dialog;
         dialog.Closed += (_, _) =>
         {
-            dialog.Dispatcher.UnhandledException -= PickerActionFailed;
-            if (openPicker == dialog) openPicker = previousPicker;
+            if (openPicker == dialog) openPicker = null;
         };
         if (hideOriginal != null)
         {
@@ -308,9 +316,8 @@ sealed partial class FylrWindow
         AutomationProperties.SetAutomationId(confirm, "FylrPickerAccept");
         confirm.IsEnabled = false;
         Put(footer, confirm, Dock.Right);
-        var cancel = PickerAction("\uE711", "Cancel", () => dialog.DialogResult = false);
+        var cancel = PickerAction("\uE711", "Cancel", dialog.Close);
         AutomationProperties.SetAutomationId(cancel, "FylrPickerCancel");
-        cancel.IsCancel = true;
         cancel.Margin = new Thickness(0, 0, 7, 0);
         Put(footer, cancel, Dock.Right);
         if (externalOwner.HasValue)
@@ -318,7 +325,7 @@ sealed partial class FylrWindow
             var windowsPicker = PickerAction("\uE8A7", "Use Windows picker", () =>
             {
                 useWindowsPicker = true;
-                dialog.DialogResult = false;
+                dialog.Close();
             });
             windowsPicker.Margin = new Thickness(0, 0, 7, 0);
             Put(footer, windowsPicker, Dock.Right);
@@ -331,13 +338,15 @@ sealed partial class FylrWindow
         locationMenuButton = PickerAction("\uE8B7", "Browse locations", () => { });
         var locationGlyphs = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         locationGlyphs.Children.Add(Glyph("\uE8B7", 14, ThemeBrush("#70D1C1")));
-        locationGlyphs.Children.Add(Glyph("\uE70D", 8, Muted));
+        var locationArrow = Glyph(AddressChevronRight, 8, Muted);
+        locationGlyphs.Children.Add(locationArrow);
         locationMenuButton.Content = locationGlyphs;
         locationMenuButton.Width = 42;
         locationMenuButton.Height = 39;
         locationMenuButton.Padding = new Thickness(4, 0, 4, 0);
         AutomationProperties.SetName(locationMenuButton, "Browse locations");
         SetDropdown(locationMenuButton, PickerLocationMenuItems());
+        SetAddressChevron(locationMenuButton.ContextMenu!, locationArrow);
         Put(navigation, locationMenuButton);
         var viewButton = PickerAction("\uE80A", "View", () => { });
         SetDropdown(viewButton, []);
@@ -346,20 +355,11 @@ sealed partial class FylrWindow
         go.Click += (_, _) =>
         {
             if (path.Visibility == Visibility.Collapsed) BeginPickerPathEdit(selectAll: true);
-            else OpenPath(navigateOnly: true);
+            else if (!pickerHistory.TryCommitSelection()) OpenPath(navigateOnly: true);
         };
         AutomationProperties.SetAutomationId(go, "FylrPickerGo");
         go.Margin = new Thickness(0, 0, 7, 0);
         Put(navigation, go, Dock.Right);
-        historyMenuButton = PickerAction("\uE70D", "Recent paths", () => { });
-        historyMenuButton.Content = Glyph("\uE70D", 9, Muted);
-        historyMenuButton.Width = 28;
-        historyMenuButton.Height = 34;
-        historyMenuButton.Padding = new Thickness(3, 0, 3, 0);
-        AutomationProperties.SetName(historyMenuButton, "Show recent paths");
-        SetDropdown(historyMenuButton, []);
-        historyMenuButton.ContextMenu!.Opened += (_, _) => PopulateAddressHistoryMenu(historyMenuButton.ContextMenu, destination => _ = Browse(destination));
-        Put(navigation, historyMenuButton, Dock.Right);
         Put(navigation, pathHost);
         confirm.Click += (_, _) => OpenPath(navigateOnly: false);
         if (chooseFolder || saving)
@@ -397,19 +397,10 @@ sealed partial class FylrWindow
         pathHost.PreviewMouseLeftButtonDown += (_, e) =>
         {
             if (pathView.Visibility != Visibility.Visible ||
-                IsPickerBreadcrumbButton(e.OriginalSource as DependencyObject)) return;
+                IsBreadcrumbButton(pathCrumbs, e.OriginalSource as DependencyObject)) return;
             BeginPickerPathEdit(selectAll: true);
             e.Handled = true;
         };
-        bool IsPickerBreadcrumbButton(DependencyObject? element)
-        {
-            while (element != null && element != pathCrumbs)
-            {
-                if (element is Button button && pathCrumbs.Children.Contains(button)) return true;
-                element = VisualTreeHelper.GetParent(element);
-            }
-            return false;
-        }
         path.LostKeyboardFocus += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Background,
             new Action(() => { if (!path.IsKeyboardFocusWithin) RefreshPickerBreadcrumbs(); }));
         items.ContextMenu = AcrylicMenu();
@@ -451,7 +442,10 @@ sealed partial class FylrWindow
             var terminal = MenuAction("Open in Terminal", () => { if (folder != null) OpenTerminal(folder); }, null, "\uE756");
             terminal.IsEnabled = folder != null;
             menu.Items.Add(terminal);
-            var properties = MenuAction("Open Windows Properties", () => { if (folder != null) ShellExecute(folder, "properties"); }, null, "\uE946");
+            var properties = MenuAction("Properties", () =>
+            {
+                if (folder != null) ShowItemProperties(folder, dialog, () => _ = Browse(folder));
+            }, null, "\uE946");
             properties.IsEnabled = folder != null;
             menu.Items.Add(properties);
             menu.Items.Add(new Separator());
@@ -481,46 +475,8 @@ sealed partial class FylrWindow
             args.Handled = true;
         };
 
-        var pickerBody = new Grid { Margin = new Thickness(8, 8, 0, 0) };
-        pickerBody.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
-        pickerBody.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1) });
-        pickerBody.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var places = new StackPanel { Margin = new Thickness(5, 0, 7, 0) };
-        places.Children.Add(Text("QUICK ACCESS", 10, Faint, FontWeights.SemiBold));
-        AddPlace("Home", "\uE80F", Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
-        AddPlace("Desktop", "\uE8FC", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
-        AddPlace("Documents", "\uE8A5", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
-        AddPlace("Downloads", "\uE896", Native.KnownFolder("374DE290-123F-4565-9164-39C4925E467B"));
-        AddPlace("Pictures", "\uEB9F", Environment.GetFolderPath(Environment.SpecialFolder.MyPictures));
-        AddPlace("Music", "\uE8D6", Environment.GetFolderPath(Environment.SpecialFolder.MyMusic));
-        AddPlace("Videos", "\uE714", Environment.GetFolderPath(Environment.SpecialFolder.MyVideos));
         var navigationLifetime = new System.Threading.CancellationTokenSource();
-        places.Children.Add(BuildPickerFolderTree(true, destination => _ = Browse(destination), navigationLifetime.Token));
-        var favouriteFolders = prefs.Favorites.Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase).Take(6).ToArray();
-        if (favouriteFolders.Length > 0)
-        {
-            places.Children.Add(Text("FAVOURITES", 10, Faint, FontWeights.SemiBold));
-            foreach (var favourite in favouriteFolders) AddPlace(Path.GetFileName(favourite.TrimEnd(Path.DirectorySeparatorChar)) is { Length: > 0 } name ? name : favourite, "\uE734", favourite);
-        }
-        var recentFolders = prefs.PathHistory.Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase).Take(6).ToArray();
-        if (recentFolders.Length > 0)
-        {
-            places.Children.Add(Text("RECENT", 10, Faint, FontWeights.SemiBold));
-            foreach (var recent in recentFolders) AddPlace(recent, "\uE823", recent);
-        }
-        places.Children.Add(Text("PARTITIONS", 10, Faint, FontWeights.SemiBold));
-        places.Children.Add(BuildPickerFolderTree(false, destination => _ = Browse(destination), navigationLifetime.Token));
-        var placesScroll = new ScrollViewer
-        {
-            Content = places, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden
-        };
-        WheelScrollsSideways(placesScroll, always: false);
-        AutomationProperties.SetName(placesScroll, "Quick access, favourites, recent folders, and partitions");
-        At(pickerBody, placesScroll, 0, 0);
-        At(pickerBody, new Border { Background = Edge }, 0, 1);
-        At(pickerBody, list, 0, 2);
-        Put(content, pickerBody);
+        Put(content, BuildPickerNavigationPanel(dialog, list, destination => _ = Browse(destination), navigationLifetime.Token));
         rescanSearch.Click += (_, _) =>
         {
             var host = IndexHost;
@@ -553,25 +509,53 @@ sealed partial class FylrWindow
         {
             if (args.Key != Key.Enter) return;
             args.Handled = true;
-            OpenPath(navigateOnly: true);
+            if (!pickerHistory.TryCommitSelection()) OpenPath(navigateOnly: true);
         };
         dialog.PreviewKeyDown += (_, args) =>
         {
-            if (args.Key is Key.F or Key.K && Keyboard.Modifiers == ModifierKeys.Control)
+            var key = args.Key == Key.System ? args.SystemKey : args.Key;
+            var modifiers = Keyboard.Modifiers;
+            if (key is Key.F or Key.K && modifiers == ModifierKeys.Control)
             { searchField.Focus(); searchField.SelectAll(); args.Handled = true; return; }
-            if (args.Key != Key.L || Keyboard.Modifiers != ModifierKeys.Control) return;
-            BeginPickerPathEdit(selectAll: true);
+            if ((key == Key.L && modifiers == ModifierKeys.Control) || (key == Key.D && modifiers == ModifierKeys.Alt) ||
+                (key == Key.F4 && modifiers == ModifierKeys.None))
+            {
+                BeginPickerPathEdit(selectAll: true);
+                args.Handled = true;
+                return;
+            }
+            if (modifiers != ModifierKeys.None) return;
+            if (pickerHistory.Navigate(key)) { args.Handled = true; return; }
+            if (key != Key.Escape) return;
             args.Handled = true;
+            if (path.IsKeyboardFocusWithin)
+            {
+                path.Text = folder ?? "";
+                RefreshPickerBreadcrumbs();
+                items.Focus();
+            }
+            else if (searchField.IsKeyboardFocusWithin && searchField.Text.Length > 0) searchField.Clear();
+            else dialog.Close();
         };
+        string? previousSelectedName = null;
         if (externalOwner.HasValue && filename != null)
             items.SelectionChanged += (_, _) =>
             {
                 var selectedFiles = items.SelectedItems.OfType<FileEntry>().Where(entry => !entry.Folder).ToArray();
-                if (selectedFiles.Length == 1) filename.Text = selectedFiles[0].Name;
-                else if (selectedFiles.Length > 1) filename.Text = "";
+                var selectedName = selectedFiles is [var selected] ? selected.Name : null;
+                if (selectedFiles.Length > 0 || !saving && string.Equals(filename.Text, previousSelectedName, StringComparison.OrdinalIgnoreCase))
+                    filename.Text = selectedName ?? "";
+                previousSelectedName = selectedName;
             };
         items.PreviewKeyDown += (_, args) =>
         {
+            if (args.Key == Key.System && args.SystemKey == Key.Enter && Keyboard.Modifiers == ModifierKeys.Alt &&
+                items.SelectedItem is FileEntry propertyEntry)
+            {
+                args.Handled = true;
+                ShowItemProperties(propertyEntry.Path, dialog, () => _ = Browse(folder));
+                return;
+            }
             var letter = LetterForKey(args.Key, Keyboard.Modifiers);
             if (letter != null)
             {
@@ -582,7 +566,7 @@ sealed partial class FylrWindow
                     var candidate = entries[index];
                     if (!candidate.Name.StartsWith(letter, StringComparison.CurrentCultureIgnoreCase)) continue;
                     while (displayed.Count <= index) displayed.Add(entries[displayed.Count]);
-                    items.SelectedItems.Clear();
+                    if (allowMultiple) items.SelectedItems.Clear();
                     items.SelectedItem = candidate;
                     items.ScrollIntoView(candidate);
                     break;
@@ -618,6 +602,7 @@ sealed partial class FylrWindow
         string? FindInitialFolder() => Directory.Exists(initialDirectory) ? initialDirectory :
             !chooseFolder && Directory.Exists(previousDirectory) ? previousDirectory :
             Directory.Exists(currentLocation) ? currentLocation : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        browseRecentPath = destination => _ = Browse(destination);
         dialog.Loaded += async (_, _) =>
         {
             if (filename != null)
@@ -680,16 +665,18 @@ sealed partial class FylrWindow
             if (hiddenOwner == null)
             {
                 CloseFocusHolder();
-                dialog.Dispatcher.UnhandledException -= PickerActionFailed;
-                navigationLifetime.Cancel();
+                dialog.Close();
                 // The Windows dialog stays; hand focus straight back to it.
                 if (externalOwner.HasValue) WindowsOpenDialog.ReturnFocusToOwner(externalOwner.Value);
-                return null;
+                return new PickerOutcome(null);
             }
         }
-        if (dialog.ShowDialog() != true || result == null)
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        dialog.Closed += (_, _) => closed.TrySetResult();
+        dialog.Show();
+        await closed.Task;
+        if (result == null)
         {
-            wantedWindowsPicker = useWindowsPicker;
             if (!useWindowsPicker)
             {
                 var returnOwner = !externalOwner.HasValue ? IntPtr.Zero :
@@ -697,11 +684,10 @@ sealed partial class FylrWindow
                 hiddenOwner?.CancelOriginal();
                 WindowsOpenDialog.ReturnFocusToOwner(returnOwner);
             }
-            return null;
+            return new PickerOutcome(null, UseWindows: useWindowsPicker);
         }
         if (!chooseFolder && !saving) filePickerDirectory = Path.GetDirectoryName(result[0]);
-        lastPickerFilter = filter + 1;
-        return result;
+        return new PickerOutcome(result, filter + 1);
 
         async Task Browse(string? destination)
         {
@@ -720,6 +706,7 @@ sealed partial class FylrWindow
                 if (!string.Equals(folder, destination, StringComparison.OrdinalIgnoreCase)) PlayFeedback(FeedbackCue.Navigation);
                 if (!string.Equals(folder, destination, StringComparison.OrdinalIgnoreCase)) searchField.Clear();
                 folder = destination;
+                pickerHistory.Close();
                 path.Text = folder ?? "";
                 RefreshPickerBreadcrumbs();
                 RememberPath(folder);
@@ -792,17 +779,6 @@ sealed partial class FylrWindow
             finally { if (pickerMatching == cancel) pickerMatching = null; cancel.Dispose(); }
         }
 
-        void AddPlace(string label, string glyph, string? destination)
-        {
-            var button = PickerAction(glyph, label, () => _ = Browse(destination));
-            button.HorizontalContentAlignment = HorizontalAlignment.Left;
-            button.Padding = new Thickness(9, 6, 5, 6);
-            button.Margin = new Thickness(0, 2, 0, 0);
-            button.ToolTip = destination ?? "Browse all drives";
-            AutomationProperties.SetName(button, label);
-            places.Children.Add(button);
-        }
-
         IEnumerable<MenuItem> PickerLocationMenuItems()
         {
             var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -827,61 +803,57 @@ sealed partial class FylrWindow
 
         void BeginPickerPathEdit(bool selectAll)
         {
+            var alreadyFocused = path.IsKeyboardFocusWithin;
+            if (path.Visibility != Visibility.Visible) path.Text = folder ?? "";
             pathView.Visibility = Visibility.Collapsed;
             path.Visibility = Visibility.Visible;
             UpdatePickerPathAction(editing: true);
-            path.Text = folder ?? "";
             path.Focus();
             if (selectAll) path.SelectAll();
             else path.CaretIndex = path.Text.Length;
+            if (alreadyFocused) pickerHistory.Show();
         }
 
         void RefreshPickerBreadcrumbs()
         {
-            pathCrumbs.Children.Clear();
+            pickerHistory.Close();
             path.Visibility = Visibility.Collapsed;
             pathView.Visibility = Visibility.Visible;
             UpdatePickerPathAction(editing: false);
-            if (folder == null)
+            FillAddressBreadcrumbs(pathCrumbs, folder ?? ThisPc, destination => _ = Browse(destination == ThisPc ? null : destination),
+                item => _ = OpenPickerBreadcrumbItem(item), allowBrowserGestures: false, canOpenItem: CanOpenPickerBreadcrumbItem);
+        }
+
+        bool CanOpenPickerBreadcrumbItem(BreadcrumbBranchEntry item) =>
+            !item.IsArchive || CanSelectPickerArchive(item.Path, chooseFolder, saving, filters.Length == 0 ? [] : filters[filter].Extensions);
+
+        async Task OpenPickerBreadcrumbItem(BreadcrumbBranchEntry item)
+        {
+            if (!item.IsArchive)
             {
-                AddPickerCrumb("This PC", null);
+                await Browse(item.Path);
                 return;
             }
-            try
-            {
-                var fullPath = Path.GetFullPath(folder);
-                var root = Path.GetPathRoot(fullPath);
-                AddPickerCrumb("This PC", null);
-                if (string.IsNullOrEmpty(root)) return;
-                AddPickerSeparator();
-                AddPickerCrumb(LabelFor(root), root);
-                var current = root;
-                foreach (var part in fullPath[root.Length..].Split(
-                    [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
-                {
-                    current = Path.Combine(current, part);
-                    AddPickerSeparator();
-                    AddPickerCrumb(part, current);
-                }
-            }
-            catch (Exception error) when (error is ArgumentException or IOException or NotSupportedException or UnauthorizedAccessException)
-            {
-                pathCrumbs.Children.Clear();
-                AddPickerCrumb(folder, folder);
-            }
+            // A picker returns filesystem paths. Select the matching archive in the file list for explicit confirmation.
+            if (CanOpenPickerBreadcrumbItem(item) && File.Exists(item.Path)) await SelectPickerFile(item.Path);
+        }
 
-            void AddPickerSeparator() => pathCrumbs.Children.Add(Text("›", 13, Muted));
-            void AddPickerCrumb(string label, string? destination)
-            {
-                var button = ButtonFor(Text(label, 12, Ink, FontWeights.SemiBold), () => _ = Browse(destination), "Go to " + label);
-                button.Padding = new Thickness(5, 2, 5, 2);
-                button.Margin = new Thickness(0);
-                button.MinHeight = 27;
-                button.MinWidth = 0;
-                button.Background = Brushes.Transparent;
-                button.BorderBrush = Brushes.Transparent;
-                pathCrumbs.Children.Add(button);
-            }
+        async Task SelectPickerFile(string target)
+        {
+            if (Path.GetDirectoryName(target) is not { } parent) return;
+            searchField.Clear();
+            var expectedRequest = request + 1;
+            await Browse(parent);
+            if (request != expectedRequest || loading || !string.Equals(folder, parent, StringComparison.OrdinalIgnoreCase)) return;
+            if (filename != null) filename.Text = Path.GetFileName(target);
+            var index = Array.FindIndex(entries, entry => !entry.Folder && string.Equals(entry.Path, target, StringComparison.OrdinalIgnoreCase));
+            if (index < 0) return;
+            while (displayed.Count <= index) displayed.Add(entries[displayed.Count]);
+            items.UnselectAll();
+            items.SelectedItem = entries[index];
+            items.ScrollIntoView(entries[index]);
+            items.Focus();
+            UpdateMoreItemsVisibility();
         }
 
         void UpdatePickerPathAction(bool editing)
@@ -895,8 +867,11 @@ sealed partial class FylrWindow
         Border PickerFileTileVisual(FileEntry entry, string layout, bool isDrive)
         {
             var tile = FileTileVisual(entry, layout, isDrive);
-            tile.ToolTip = entry.Path;
-            AutomationProperties.SetName(tile, DisplayFileName(entry));
+            if (!UsesWindowsIconGrid(layout, isDrive))
+            {
+                tile.ToolTip = entry.Path;
+                AutomationProperties.SetName(tile, DisplayFileName(entry));
+            }
             return tile;
         }
 
@@ -954,7 +929,8 @@ sealed partial class FylrWindow
             {
                 try
                 {
-                    var target = Path.IsPathFullyQualified(value) || folder == null ? Path.GetFullPath(value) : Path.GetFullPath(value, folder);
+                    var target = ResolvePickerEnteredPath(value, folder);
+                    if (target == null) { message.Text = "Choose a folder or enter a full path."; return; }
                     if (Directory.Exists(target))
                     {
                         if (saving && !navigateOnly) SaveInFolder(target);
@@ -962,20 +938,21 @@ sealed partial class FylrWindow
                         else _ = Browse(target);
                         return;
                     }
-                    if (externalOwner.HasValue && filename != null && Directory.Exists(Path.GetDirectoryName(target)) &&
-                        ValidDownloadFileName(Path.GetFileName(target)))
+                    if (saving && Directory.Exists(Path.GetDirectoryName(target)) && ValidDownloadFileName(Path.GetFileName(target)))
                     {
+                        var name = Path.GetFileName(target);
                         if (navigateOnly)
                         {
-                            filename.Text = Path.GetFileName(target);
+                            filename!.Text = name;
                             _ = Browse(Path.GetDirectoryName(target));
                         }
-                        else Accept(target);
+                        else SaveInFolder(Path.GetDirectoryName(target), name);
                         return;
                     }
-                    if (!chooseFolder && !saving && File.Exists(target) && PickerMatches(target, filters[filter].Extensions))
+                    if (!chooseFolder && !saving && PickerOpenFileMatches(target, filters[filter].Extensions))
                     {
-                        Accept(target);
+                        if (navigateOnly && filename != null) _ = SelectPickerFile(target);
+                        else Accept(target);
                         return;
                     }
                 }
@@ -984,12 +961,6 @@ sealed partial class FylrWindow
                 return;
             }
             if (navigateOnly) return;
-            if (externalOwner.HasValue && allowMultiple && filename != null && filename.Text.Length == 0 &&
-                items.SelectedItems.OfType<FileEntry>().Count(entry => !entry.Folder) > 1)
-            {
-                ConfirmSelection();
-                return;
-            }
             if (saving)
             {
                 SaveInFolder(searchField.Text.Trim().Length > 0 && items.SelectedItem is FileEntry { Folder:false } selected ? Path.GetDirectoryName(selected.Path) : folder);
@@ -1001,17 +972,28 @@ sealed partial class FylrWindow
         void ConfirmSelection()
         {
             if (loading) return;
-            if (allowMultiple)
+            var files = items.SelectedItems.OfType<FileEntry>().Where(entry => !entry.Folder).ToArray();
+            if (!chooseFolder && filename is { Text: var entered } && !string.IsNullOrWhiteSpace(entered))
             {
-                var files = items.SelectedItems.OfType<FileEntry>().Where(entry => !entry.Folder)
-                    .Select(entry => entry.Path).ToArray();
-                if (files.Length > 0)
+                try
                 {
-                    if (files.Any(file => !File.Exists(file)))
-                        message.Text = "A selected file is no longer available.";
-                    else CompleteSelection(files);
-                    return;
+                    // An indexed result can share a name with a different file in the current folder.
+                    var target = files is [var selected] && string.Equals(selected.Name, entered, StringComparison.OrdinalIgnoreCase)
+                        ? selected.Path : ResolvePickerEnteredPath(entered, folder);
+                    if (Directory.Exists(target)) _ = Browse(target);
+                    else if (target != null && PickerOpenFileMatches(target, filters[filter].Extensions)) Accept(target);
+                    else message.Text = "Enter an existing file that matches the selected file type.";
                 }
+                catch (Exception error) when (error is IOException or ArgumentException or NotSupportedException or UnauthorizedAccessException)
+                { message.Text = "Enter an existing file that matches the selected file type."; }
+                return;
+            }
+            if (allowMultiple && !chooseFolder && files.Length > 0)
+            {
+                if (files.Any(file => !PickerOpenFileMatches(file.Path, filters[filter].Extensions)))
+                    message.Text = "A selected file is unavailable or does not match the selected file type.";
+                else CompleteSelection(files.Select(file => file.Path).ToArray());
+                return;
             }
             if (items.SelectedItem is FileEntry entry)
             {
@@ -1026,7 +1008,7 @@ sealed partial class FylrWindow
         {
             if (loading) return;
             if (entry.Folder) _ = Browse(entry.Path);
-            else if (filename != null)
+            else if (saving && filename != null)
             {
                 filename.Text = entry.Name;
                 if (externalOwner.HasValue) SaveInFolder(Path.GetDirectoryName(entry.Path));
@@ -1037,18 +1019,19 @@ sealed partial class FylrWindow
                     filename.SelectAll();
                 }
             }
-            else if (File.Exists(entry.Path)) Accept(entry.Path);
-            else message.Text = "This file is no longer available.";
+            else if (!chooseFolder && PickerOpenFileMatches(entry.Path, filters[filter].Extensions)) Accept(entry.Path);
+            else message.Text = "This file is unavailable or does not match the selected file type.";
         }
 
-        void SaveInFolder(string? destination)
+        void SaveInFolder(string? destination, string? enteredName = null)
         {
+            if (filename == null) return;
             if (destination == null || !Directory.Exists(destination))
             {
                 message.Text = externalOwner.HasValue ? "Choose a destination folder." : "Choose a folder for this download.";
                 return;
             }
-            var name = filename!.Text;
+            var name = enteredName ?? filename.Text;
             if (!ValidDownloadFileName(name))
             {
                 message.Text = "Enter a valid file name.";
@@ -1056,7 +1039,7 @@ sealed partial class FylrWindow
                 return;
             }
             var target = Path.Combine(destination, name);
-            if (Directory.Exists(target) || (!externalOwner.HasValue && File.Exists(target)))
+            if (Directory.Exists(target) || (!externalOwner.HasValue && !allowExistingFile && File.Exists(target)))
             {
                 message.Text = "That name already exists. Enter a different file name.";
                 filename.Focus();
@@ -1070,7 +1053,7 @@ sealed partial class FylrWindow
         void CompleteSelection(string[] selection)
         {
             result = selection;
-            dialog.DialogResult = true;
+            dialog.Close();
         }
     }
 
@@ -1085,6 +1068,19 @@ sealed partial class FylrWindow
 
     static bool PickerMatches(string path, string[] extensions) =>
         extensions.Length == 0 || extensions.Any(extension => extension is "*" or "*.*" or ".*") || extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
+
+    static bool CanSelectPickerArchive(string path, bool chooseFolder, bool saving, string[] extensions) =>
+        !chooseFolder && !saving && PickerMatches(path, extensions);
+
+    static bool PickerOpenFileMatches(string path, string[] extensions) => File.Exists(path) && PickerMatches(path, extensions);
+
+    static string? ResolvePickerEnteredPath(string value, string? currentFolder)
+    {
+        var path = Environment.ExpandEnvironmentVariables(value.Trim().Trim('"'));
+        if (path.Length == 0) return null;
+        if (Path.IsPathFullyQualified(path)) return Path.GetFullPath(path);
+        return currentFolder == null ? null : Path.GetFullPath(path, currentFolder);
+    }
 
     FileEntry[] PickerEntries(string? folder, bool chooseFolder, string[] extensions, ExplorerFileVisibility visibility, string sort, bool? sortDescending)
     {

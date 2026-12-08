@@ -249,9 +249,9 @@ sealed partial class FylrWindow
         }
         var add = Capsule("", "Install a profile…", () =>
         {
-            var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Color profiles (*.icc;*.icm)|*.icc;*.icm", Title = "Choose a color profile to install" };
-            if (dialog.ShowDialog(BrowserOwner) != true) return;
-            Notify(InstallColorProfileW(null, dialog.FileName) ? "Profile installed." : "Windows could not install that profile.");
+            var path = ChoosePath("Choose a color profile to install", null, ("Color profiles", [".icc", ".icm"]));
+            if (path == null) return;
+            Notify(InstallColorProfileW(null, path) ? "Profile installed." : "Windows could not install that profile.");
             Reload();
         });
         add.Margin = new Thickness(0, 0, 8, 0);

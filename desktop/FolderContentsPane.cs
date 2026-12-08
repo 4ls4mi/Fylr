@@ -257,6 +257,8 @@ sealed partial class FylrWindow
 
         internal bool HandleKey(Key key, ModifierKeys modifiers)
         {
+            if (modifiers == ModifierKeys.Alt && key == Key.Enter && list.IsKeyboardFocusWithin &&
+                list.SelectedItem is FileEntry selected) return window.ShowItemProperties(selected.Path);
             if (modifiers.HasFlag(ModifierKeys.Alt)) return false;
             var ctrl = modifiers.HasFlag(ModifierKeys.Control);
             var shift = modifiers.HasFlag(ModifierKeys.Shift);

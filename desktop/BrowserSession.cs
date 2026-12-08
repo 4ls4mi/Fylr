@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
 
@@ -146,10 +147,10 @@ sealed partial class FylrWindow
             };
         }
 
-        string AnswerDialog(FileDialogRequest request)
+        async Task<string> AnswerDialog(FileDialogRequest request)
         {
             var picker = new FylrWindow(null, pickerOnly: true, this, restoreTabs: false);
-            try { return picker.AnswerDialogRequest(request); }
+            try { return await picker.AnswerDialogRequestAsync(request); }
             finally { picker.Close(); }
         }
 

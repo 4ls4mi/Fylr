@@ -1,9 +1,14 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
+using System.Windows.Threading;
 
 namespace Fylr;
 
@@ -194,6 +199,10 @@ sealed partial class FylrWindow
             resources[$"FylrCategory{id}Icon"] = ControlPanelCategoryArtwork.Create(id);
         }
         if (FollowsWindowsAppearance) WindowsAppearance.ApplyResources(resources);
+        resources["FylrPickerToolFill"] = resources["FylrToolbarSurface"];
+        resources["FylrPickerFooterFill"] = resources["FylrChromeSurface"];
+        resources["FylrPickerActionFill"] = resources["FylrToolbarSurface"];
+        resources["FylrPickerPrimaryFill"] = resources["FylrItemSelected"];
     }
 
     Button SidebarButton(FrameworkElement content, Action action, string label)
@@ -216,6 +225,59 @@ sealed partial class FylrWindow
         var glyph = Glyph(value, size);
         glyph.SetResourceReference(TextBlock.ForegroundProperty, "FylrNavigationGlyph");
         return glyph;
+    }
+
+    static void EnableSidebarWheelScrolling(ScrollViewer viewer)
+    {
+        double? target = null;
+        DispatcherOperation? reset = null;
+        viewer.PreviewMouseWheel += (_, e) =>
+        {
+            if (viewer.ScrollableHeight <= 0) return;
+            target = SidebarWheelTarget(target ?? viewer.VerticalOffset, viewer.ScrollableHeight,
+                viewer.ViewportHeight, SystemParameters.WheelScrollLines, e.Delta);
+            viewer.ScrollToVerticalOffset(target.Value);
+            e.Handled = true;
+            reset?.Abort();
+            reset = viewer.Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+            {
+                target = null;
+                reset = null;
+            });
+        };
+    }
+
+    internal static double SidebarWheelTarget(double offset, double maximum, double viewport, int lines, int delta) =>
+        Math.Clamp(offset - delta / 120d * (lines < 0 ? viewport : lines * 16d), 0, maximum);
+
+    internal static string SidebarIdentity(string label, HashSet<string> used)
+    {
+        var words = label.Split([' ', '-', '_'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(word => word.EnumerateRunes().Where(Rune.IsLetterOrDigit).Select(Rune.ToUpperInvariant).ToArray())
+            .Where(word => word.Length > 0).ToArray();
+        var characters = words.Length > 1 ? words.Select(word => word[0]) : words.SelectMany(word => word);
+        var prefix = string.Concat(characters.Take(3));
+        if (prefix.Length == 0) prefix = "DIR";
+        if (used.Add(prefix)) return prefix;
+        var shortPrefix = string.Concat(characters.Take(2));
+        for (int suffix = 2; ; suffix++)
+        {
+            var candidate = shortPrefix + suffix;
+            if (used.Add(candidate)) return candidate;
+        }
+    }
+
+    static string SidebarDriveGlyph(DriveInfo drive)
+    {
+        if (string.Equals(drive.Name, Path.GetPathRoot(Environment.SystemDirectory), StringComparison.OrdinalIgnoreCase))
+            return "\uE782";
+        return drive.DriveType switch
+        {
+            DriveType.Network => "\uE968",
+            DriveType.Removable => "\uE88E",
+            DriveType.CDRom => "\uE958",
+            _ => "\uEDA2"
+        };
     }
 
     void AppendWindowsSidebar()
@@ -272,7 +334,7 @@ sealed partial class FylrWindow
 
     FrameworkElement SidebarSymbol(string glyph, string destination, double size = 16)
     {
-        if (FollowsWindowsAppearance && System.IO.Path.IsPathFullyQualified(destination) && System.IO.Directory.Exists(destination))
+        if (FollowsWindowsAppearance && Path.IsPathFullyQualified(destination))
             return WindowsItemGraphic(destination, size + 2, folder: true, defer: false);
         return SidebarGlyph(glyph, size);
     }

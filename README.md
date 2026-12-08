@@ -174,6 +174,8 @@ The address area also offers location and recent-path menus. In the main browser
 
 Folders remember their view, sort direction, and grouping by name, date modified, size, or type. Use the View menu to reset a folder or make its current view the default. Split panes keep their own view selections.
 
+Drive icon views use capacity cards with horizontal bars. Choose a larger size to give each card more room and wrap drives onto additional rows. Details and List use compact rows.
+
 Show ordinary hidden items from View. Protected operating system files have a separate control in Settings. File names respect Windows association rules for suffixes that are always shown or hidden, including `.lnk` shortcuts. Folder sizes are calculated in the background, and `≥` marks a partial total when scanning is limited or some files cannot be read.
 
 Use **View → Show** to manage file name extensions, hidden items, and selection check boxes. When extensions are hidden, renaming a file keeps its extension.
@@ -198,11 +200,11 @@ Use **View → Show** to manage file name extensions, hidden items, and selectio
 
 The selected-item menu provides a compact action strip for **Rename, Copy, Move, and Create link**, with **Copy path** in the top strip for files. Move an item to the Recycle Bin or delete it permanently; folders can open in new tabs or windows. Available Windows shell actions are included where Windows supplies them.
 
-**Properties** opens the Windows properties sheet for the selected file or folder. **More options** includes Quick View, extraction, printing, LAN sharing, favourites, tags, ZIP creation, and Terminal commands where applicable. Folder **Copy path** is available here too.
+Choose **Hide** or **Unhide** to change an item's Windows Hidden attribute. Use **View → Show → Hidden items** to show ordinary hidden files and folders. **Properties** or **Alt+Enter** opens Fylr's item details, including Hidden and Read-only controls. Open Windows Properties from there for Windows-specific settings. **More options** includes Quick View, extraction, printing, LAN sharing, favourites, tags, ZIP creation, and Terminal commands where applicable. Folder **Copy path** is available here too.
 
-Right-click a file or folder and select **Protect copy with password** to create an encrypted `.fylrlock` file. The original stays in place. Open the protected file to enter its password and restore a copy in a folder you choose.
+Right-click a file or folder and select **Lock with password** to encrypt it at its current path. Opening it in Fylr asks for the password. Lock it again when you finish using the restored item. **Protect copy with password** creates a separate encrypted `.fylrlock` file that you can unlock into a folder you choose. To require a password each time you launch an executable through Fylr, choose **Require password to launch in Fylr**. Windows can still launch the app directly.
 
-Right-click blank space for **New folder**, **New text document**, **Paste**, **Select all**, **Sort by**, **View**, **Copy folder path**, **Open in Terminal**, **Open Windows Properties**, and **Refresh**. Similar file and background actions are available in Fylr’s picker; commands depend on the current item and location.
+Right-click blank space for **New folder**, **New text document**, **Paste**, **Select all**, **Sort by**, **View**, **Copy folder path**, **Open in Terminal**, **Properties**, and **Refresh**. Similar file and background actions are available in Fylr’s picker. Commands depend on the current item and location.
 
 ### Previews, archives and local sharing
 
@@ -221,9 +223,11 @@ Enable **Settings → Integrations → Windows replacement → Use Fylr for Wind
 
 The picker remembers view choices separately for Open, Save and folder requests. Resizing or maximizing the picker is saved and restored the next time that request type opens.
 
+You can keep using the file manager while a picker is open. Choose **Full**, **Icons only**, or **Hidden** from the control next to the navigation panel. Drag the divider to resize the panel in Full mode. The picker remembers its panel width separately from the file manager.
+
 The picker's **Search this PC** field uses Fylr's index across its indexed drives, so results can come from folders beyond the one you are viewing. It supports the main search query syntax and respects the calling app's file-type restrictions. Select a result to see its full path; accepting it returns that file's actual location. Use **Ctrl+F** or **Ctrl+K** to focus search, clear it to restore the current folder, or use **Refresh PC search index** to rescan. Progress appears while indexing, and results update as the index changes. Expand or collapse **This PC**, drives and nested folders in the navigation tree; subfolders load when expanded.
 
-It also includes quick-access locations, view choices, clickable/editable paths, location and history dropdowns, context menus, Ctrl/Shift selection, repeated-letter cycling, and visible drag selection for multi-file requests. A single-file caller remains a single-file request.
+Click the address field for scrollable recent paths. Each breadcrumb chevron shows its direct folders and archives. The picker also includes quick-access locations, view choices, context menus, Ctrl/Shift selection, repeated-letter cycling, and visible drag selection for multi-file requests. A single-file caller remains a single-file request.
 
 For Open, select files and confirm. For Save, choose a folder and enter a filename. For a folder request, such as an app's **Select Folder** dialog, choose one folder and confirm. The originating application remains responsible for validation and overwrite confirmation. **Cancel**, Esc or closing the picker cancels the request and returns control to the caller. **Use Windows picker** returns to the native chooser when its additional options are needed.
 
@@ -268,6 +272,8 @@ Windows items that Fylr opens keep their native icon with a small Fylr badge in 
 Open **Task Manager** from the Fylr sidebar, or use **Ctrl+Shift+Esc** while Windows replacement is enabled. Task Manager opens in its own window. It has top tabs, live CPU, memory, disk, network and GPU cards, and a side inspector for the PC or selected processes.
 
 The built-in manager offers **Apps**, **Process tree**, and **List** views, multiple process selection, priority and efficiency controls, and a **Find window** tool. **Resource history** records resource use while Task Manager is open and lets you select a time to inspect the busiest apps. **Connections** lists local TCP and UDP endpoints. Drop a file or folder into Task Manager to check **File locks**. **Startup apps** includes scheduled tasks triggered at boot or sign-in. The process views and tools follow the workflows in [Argus](https://github.com/Ray-lea/Argus).
+
+Drag a column divider in **Processes** or **Details** to resize a column. **Processes** shows separate **Download**, **Upload**, and **TCP** columns. Live rates require access to Windows performance tracing. Task Manager indicates when that access is unavailable.
 
 Use **App limits** for Fylr’s CPU and memory caps, download limiter, and per-app network controls. You can also open Task Manager directly with `Fylr.exe --fylr-taskmgr`.
 

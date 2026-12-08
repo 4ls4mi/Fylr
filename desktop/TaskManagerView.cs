@@ -57,6 +57,8 @@ sealed partial class FylrWindow
         List<TaskGpu> gpus = [];
         List<NetConnection> conns = [];
         Dictionary<int, int> connectionCount = new();
+        TaskManagerProcessNetwork? processNetworkCapture;
+        ProcessNetworkStatus processNetworkStatus;
         readonly Dictionary<string, List<double>> history = new();
         readonly HashSet<string> expandedApps = new();
         readonly HashSet<string> collapsedGroups = new();
@@ -142,7 +144,15 @@ sealed partial class FylrWindow
                 timer.Start();
                 if (w.visualTest) SampleNow(); else Tick();
             };
-            Root.Unloaded += (_, _) => { loaded = false; timer.Stop(); monitor?.Close(); fileLockScan?.Cancel(); SaveHistory(); };
+            Root.Unloaded += (_, _) =>
+            {
+                loaded = false;
+                timer.Stop();
+                UpdateProcessNetworkCapture();
+                monitor?.Close();
+                fileLockScan?.Cancel();
+                SaveHistory();
+            };
         }
 
         Button NavigationButton(string id, string label, string glyph)
@@ -161,6 +171,7 @@ sealed partial class FylrWindow
         void Select(string id, bool remember = true)
         {
             tab = id;
+            UpdateProcessNetworkCapture();
             if (remember) { w.prefs.TaskManagerTab = id; w.Save(); }
             foreach (var (key, button) in navigationButtons)
             {
@@ -206,6 +217,7 @@ sealed partial class FylrWindow
             var pause = HeaderButton(paused ? "" : "", paused ? "Resume updates" : "Pause updates", () =>
             {
                 paused = !paused;
+                UpdateProcessNetworkCapture();
                 BuildActions();
                 if (!paused) Tick();
             });
@@ -247,9 +259,28 @@ sealed partial class FylrWindow
             var speed = w.prefs.TaskManagerSpeed;
             timer.Interval = TimeSpan.FromMilliseconds(speed switch { "High" => 500, "Low" => 4000, _ => 1000 });
             paused = speed == "Paused";
+            UpdateProcessNetworkCapture();
         }
 
         // ---- Sampling ----
+
+        void UpdateProcessNetworkCapture()
+        {
+            if (loaded && !paused && !w.visualTest && tab == "Processes")
+            {
+                if (processNetworkCapture == null)
+                {
+                    foreach (var process in procs) (process.DownloadBytesPerSecond, process.UploadBytesPerSecond) = (null, null);
+                    processNetworkCapture = new TaskManagerProcessNetwork();
+                }
+                return;
+            }
+            if (processNetworkCapture == null) return;
+            var previousCapture = processNetworkCapture;
+            processNetworkCapture = null;
+            processNetworkStatus = ProcessNetworkStatus.Waiting;
+            _ = Task.Run(previousCapture.Dispose);
+        }
 
         // Screenshots are taken before the first background sample arrives, so capture mode samples twice right away.
         void SampleNow()
@@ -274,23 +305,26 @@ sealed partial class FylrWindow
             sampling = true;
             // The first sample only lists the processes so the table appears at once; a full sample follows right away.
             var quick = sys == null;
+            var processNetwork = processNetworkCapture;
             _ = Task.Run(() =>
             {
                 try
                 {
                     if (quick) return (TaskManagerData.ReadProcesses(null, quick: true), TaskManagerData.ReadSystem(), new List<TaskDisk>(),
-                        new List<TaskNetwork>(), new List<TaskGpu>(), new List<NetConnection>());
+                        new List<TaskNetwork>(), new List<TaskGpu>(), new List<NetConnection>(), ProcessNetworkStatus.Waiting);
                     var (adapters, byProcess) = TaskManagerData.ReadGpu();
                     var list = TaskManagerData.ReadProcesses(byProcess);
-                    return (list, TaskManagerData.ReadSystem(), TaskManagerData.ReadDisks(), TaskManagerData.ReadNetwork(w.prefs.TaskManagerVirtualAdapters), adapters, TaskManagerLimits.ReadConnections());
+                    return (list, TaskManagerData.ReadSystem(), TaskManagerData.ReadDisks(), TaskManagerData.ReadNetwork(w.prefs.TaskManagerVirtualAdapters), adapters,
+                        TaskManagerLimits.ReadConnections(), processNetwork?.Read(list) ?? ProcessNetworkStatus.Waiting);
                 }
                 catch (Exception error) when (error is Win32Exception or InvalidOperationException or IOException) { return default; }
-            }).ContinueWith(task =>
+            }).ContinueWith(task => Root.Dispatcher.BeginInvoke(() =>
             {
                 sampling = false;
                 if (!loaded || task.IsFaulted || task.Result.Item1 == null) return;
-                var (list, system, diskList, netList, gpuList, connectionList) = task.Result;
+                var (list, system, diskList, netList, gpuList, connectionList, networkStatus) = task.Result;
                 procs = list; sys = system; disks = diskList; nets = netList; gpus = gpuList; conns = connectionList;
+                if (ReferenceEquals(processNetwork, processNetworkCapture)) processNetworkStatus = networkStatus;
                 connectionCount = connectionList.Where(item => item.Protocol.StartsWith("TCP") && item.State is "Established" or "SYN sent" or "Close wait").GroupBy(item => item.Pid).ToDictionary(group => group.Key, group => group.Count());
                 tick++;
                 if (DownloadLimits.All.Count > 0) _ = DownloadLimits.Sync(procs);
@@ -299,7 +333,7 @@ sealed partial class FylrWindow
                 if (!quick) RecordResourceHistory();
                 Refresh();
                 if (quick) Tick();
-            }, TaskScheduler.FromCurrentSynchronizationContext());
+            }, DispatcherPriority.Background), TaskScheduler.Default);
         }
 
         void Push(string key, double value, int capacity = 60)
@@ -376,17 +410,20 @@ sealed partial class FylrWindow
             processTable = new(w, ink, muted, faint, accent, hover, selected, edge) { AllowMultipleSelection = true, ProcessLayout = true };
             processTable.Columns.AddRange(
             [
-                new TmColumn { Header = "Process", Width = 0, Sort = row => row.Sorts[0] },
-                new TmColumn { Header = "PID", Width = 58, Right = true, Sort = row => row.Sorts[1] },
-                new TmColumn { Header = "CPU", Width = 58, Right = true, Heat = true, Sort = row => row.Sorts[2] },
-                new TmColumn { Header = "Memory", Width = 88, Right = true, Heat = true, Sort = row => row.Sorts[3] },
-                new TmColumn { Header = "I/O read", Width = 80, Right = true, Heat = true, Sort = row => row.Sorts[4] },
-                new TmColumn { Header = "I/O write", Width = 80, Right = true, Heat = true, Sort = row => row.Sorts[5] },
-                new TmColumn { Header = "GPU", Width = 55, Right = true, Heat = true, Sort = row => row.Sorts[6] },
-                new TmColumn { Header = "TCP", Width = 52, Right = true, Sort = row => row.Sorts[7] }
+                new TmColumn { Id = "process", Header = "Process", Width = 0, Sort = row => row.Sorts[0] },
+                new TmColumn { Id = "pid", Header = "PID", Width = 58, Right = true, Sort = row => row.Sorts[1] },
+                new TmColumn { Id = "cpu", Header = "CPU", Width = 58, Right = true, Heat = true, Sort = row => row.Sorts[2] },
+                new TmColumn { Id = "memory", Header = "Memory", Width = 88, Right = true, Heat = true, Sort = row => row.Sorts[3] },
+                new TmColumn { Id = "io-read", Header = "I/O read", Width = 80, Right = true, Heat = true, Sort = row => row.Sorts[4] },
+                new TmColumn { Id = "io-write", Header = "I/O write", Width = 80, Right = true, Heat = true, Sort = row => row.Sorts[5] },
+                new TmColumn { Id = "gpu", Header = "GPU", Width = 55, Right = true, Heat = true, Sort = row => row.Sorts[6] },
+                new TmColumn { Id = "tcp", Header = "TCP", Width = 52, Right = true, Sort = row => row.Sorts[7] },
+                new TmColumn { Id = "download", Header = "Download", Width = 94, Right = true, Heat = true, Sort = row => row.Sorts[8] },
+                new TmColumn { Id = "upload", Header = "Upload", Width = 94, Right = true, Heat = true, Sort = row => row.Sorts[9] }
             ]);
             processTable.SortColumn = 2;
             processTable.SortDescending = true;
+            EnableTableColumnResize(processTable, "Processes");
             processTable.BuildHeader();
             processTable.SortChanged = Refresh;
             processTable.ToggleRequested += ToggleProcessRow;
@@ -423,6 +460,25 @@ sealed partial class FylrWindow
 
         TmTable NewTable(bool multiple = false) => new(w, ink, muted, faint, accent, hover, selected, edge) { AllowMultipleSelection = multiple };
 
+        void EnableTableColumnResize(TmTable table, string scope)
+        {
+            table.EnableColumnResize(w.prefs.TaskManagerColumnWidths?.GetValueOrDefault(scope), (id, width) =>
+            {
+                var settings = w.prefs.TaskManagerColumnWidths ??= new(StringComparer.Ordinal);
+                if (width is { } value)
+                {
+                    if (!settings.TryGetValue(scope, out var columns)) settings[scope] = columns = new(StringComparer.Ordinal);
+                    columns[id] = value;
+                }
+                else if (settings.TryGetValue(scope, out var columns))
+                {
+                    columns.Remove(id);
+                    if (columns.Count == 0) settings.Remove(scope);
+                }
+                w.Save();
+            });
+        }
+
         void ToggleProcessRow(TmRow row)
         {
             var state = row.IsHeader ? collapsedGroups : row.Key.StartsWith("g:", StringComparison.Ordinal) ? expandedApps : collapsedProcesses;
@@ -450,8 +506,10 @@ sealed partial class FylrWindow
             IEnumerable<TmRow> Sort(IEnumerable<TmRow> source)
             {
                 var comparer = Comparer<IComparable>.Create(Compare);
-                return (descending ? source.OrderByDescending(row => row.Sorts[column]!, comparer) :
-                    source.OrderBy(row => row.Sorts[column]!, comparer)).ThenBy(row => row.Sorts[0], comparer).ThenBy(row => row.Key);
+                var availableFirst = source.OrderBy(row => row.Sorts[column] == null);
+                IComparable Value(TmRow row) => row.Sorts[column] ?? 0d;
+                return (descending ? availableFirst.ThenByDescending(Value, comparer) : availableFirst.ThenBy(Value, comparer))
+                    .ThenBy(row => row.Sorts[0]!, comparer).ThenBy(row => row.Key);
             }
             if (w.prefs.TaskManagerProcessView == "List") rows.AddRange(Sort(visible.Select(item => ChildRow(item, 0))));
             else if (w.prefs.TaskManagerProcessView == "Process tree")
@@ -499,8 +557,11 @@ sealed partial class FylrWindow
                     {
                         rows.Add(row);
                         if (row.Expandable && row.Expanded && row.Tag is TaskProcess[] members)
-                            foreach (var child in members.OrderByDescending(item => item.Cpu).ThenByDescending(item => item.PrivateBytes))
-                                rows.Add(ChildRow(child, 1));
+                        {
+                            var children = column is 8 or 9 ? Sort(members.Select(child => ChildRow(child, 1))) :
+                                members.OrderByDescending(item => item.Cpu).ThenByDescending(item => item.PrivateBytes).Select(child => ChildRow(child, 1));
+                            rows.AddRange(children);
+                        }
                     }
                 }
             }
@@ -552,32 +613,30 @@ sealed partial class FylrWindow
             detailsTable = NewTable(multiple: true);
             detailsTable.Columns.AddRange(
             [
-                new TmColumn { Header = "Name", Width = 230, Sort = row => row.Sorts[0] },
-                new TmColumn { Header = "PID", Width = 70, Right = true, Sort = row => row.Sorts[1] },
-                new TmColumn { Header = "Status", Width = 110, Sort = row => row.Sorts[2] },
-                new TmColumn { Header = "User name", Width = 150, Sort = row => row.Sorts[3] },
-                new TmColumn { Header = "CPU", Width = 70, Right = true, Heat = true, Sort = row => row.Sorts[4] },
-                new TmColumn { Header = "Memory", Width = 100, Right = true, Heat = true, Sort = row => row.Sorts[5] },
-                new TmColumn { Header = "I/O", Width = 100, Right = true, Heat = true, Sort = row => row.Sorts[6] },
-                new TmColumn { Header = "GPU", Width = 70, Right = true, Heat = true, Sort = row => row.Sorts[7] },
-                new TmColumn { Header = "Priority", Width = 110, Sort = row => row.Sorts[8] },
-                new TmColumn { Header = "Threads", Width = 80, Right = true, Sort = row => row.Sorts[9] },
-                new TmColumn { Header = "Handles", Width = 80, Right = true, Sort = row => row.Sorts[10] },
-                new TmColumn { Header = "Started", Width = 150, Sort = row => row.Sorts[11] },
-                new TmColumn { Header = "Description", Width = 260, Sort = row => row.Sorts[12] },
-                new TmColumn { Header = "Path", Width = 520, Sort = row => row.Sorts[13] },
-                new TmColumn { Header = "Connections", Width = 120, Right = true, Sort = row => row.Sorts[14] },
-                new TmColumn { Header = "Memory priority", Width = 130, Sort = row => row.Sorts[15] }
+                new TmColumn { Id = "name", Header = "Name", Width = 230, Sort = row => row.Sorts[0] },
+                new TmColumn { Id = "pid", Header = "PID", Width = 70, Right = true, Sort = row => row.Sorts[1] },
+                new TmColumn { Id = "status", Header = "Status", Width = 110, Sort = row => row.Sorts[2] },
+                new TmColumn { Id = "user", Header = "User name", Width = 150, Sort = row => row.Sorts[3] },
+                new TmColumn { Id = "cpu", Header = "CPU", Width = 70, Right = true, Heat = true, Sort = row => row.Sorts[4] },
+                new TmColumn { Id = "memory", Header = "Memory", Width = 100, Right = true, Heat = true, Sort = row => row.Sorts[5] },
+                new TmColumn { Id = "io", Header = "I/O", Width = 100, Right = true, Heat = true, Sort = row => row.Sorts[6] },
+                new TmColumn { Id = "gpu", Header = "GPU", Width = 70, Right = true, Heat = true, Sort = row => row.Sorts[7] },
+                new TmColumn { Id = "priority", Header = "Priority", Width = 110, Sort = row => row.Sorts[8] },
+                new TmColumn { Id = "threads", Header = "Threads", Width = 80, Right = true, Sort = row => row.Sorts[9] },
+                new TmColumn { Id = "handles", Header = "Handles", Width = 80, Right = true, Sort = row => row.Sorts[10] },
+                new TmColumn { Id = "started", Header = "Started", Width = 150, Sort = row => row.Sorts[11] },
+                new TmColumn { Id = "description", Header = "Description", Width = 260, Sort = row => row.Sorts[12] },
+                new TmColumn { Id = "path", Header = "Path", Width = 520, Sort = row => row.Sorts[13] },
+                new TmColumn { Id = "connections", Header = "Connections", Width = 120, Right = true, Sort = row => row.Sorts[14] },
+                new TmColumn { Id = "memory-priority", Header = "Memory priority", Width = 130, Sort = row => row.Sorts[15] }
             ]);
             detailsTable.SortColumn = 0;
+            EnableTableColumnResize(detailsTable, "Details");
             detailsTable.BuildHeader();
             detailsTable.SortChanged = Refresh;
             detailsTable.MenuFor = row => row.Tag is TaskProcess ? ProcessMenu(row) : null;
             detailsTable.Activated += row => { if (row.Tag is TaskProcess item) OpenFileLocation(item); };
-            var scroller = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = detailsTable.Root };
-            detailsTable.Root.Width = detailsTable.Columns.Sum(column => column.Width) + 20;
-            scroller.PreviewMouseWheel += (_, e) => { };
-            return scroller;
+            return detailsTable.BuildHorizontalScroller();
         }
 
         void RefreshDetails()
@@ -600,7 +659,7 @@ sealed partial class FylrWindow
                 IconPath = item.Path, Tip = item.Path ?? ""
             }).ToList();
             var ordered = descending ? rows.OrderByDescending(row => row.Sorts[column] ?? "", Comparer<IComparable>.Create(Compare)) : rows.OrderBy(row => row.Sorts[column] ?? "", Comparer<IComparable>.Create(Compare));
-            detailsTable.SetRows(ordered.ToList());
+            detailsTable.SetRows(ordered.ThenBy(row => row.Key, StringComparer.Ordinal).ToList());
         }
 
         // ---- Process actions ----
@@ -650,7 +709,7 @@ sealed partial class FylrWindow
             menu.Items.Add(MenuAction("Create memory dump file…", () => CreateDump(lead), null, ""));
             if (lead.Path != null)
                 menu.Items.Add(CheckedMenu("Enable efficiency mode on future launches", w.prefs.TaskManagerEfficiencyRules.Contains(lead.Path), () => SetEfficiencyRule(lead)));
-            AddPowerEntries(menu, row, items, lead);
+            AddPowerEntries(menu, items, lead);
             menu.Items.Add(new Separator());
             if (!details) menu.Items.Add(MenuAction("Go to details", () => GoTo("Details", ProcessKey("d", lead)), null, ""));
             menu.Items.Add(MenuAction("Go to service(s)", () => GoToServices(lead), null, ""));
@@ -673,11 +732,17 @@ sealed partial class FylrWindow
             detailsTable?.ShowSelection();
         }
 
-        void GoToServices(TaskProcess item)
+        async void GoToServices(TaskProcess item)
         {
             Select("Services");
+            if (serviceRead != null) await serviceRead;
+            if (tab != "Services") return;
             var match = services.FirstOrDefault(service => service.Pid == item.Pid);
-            if (match != null) servicesTable?.Select("s:" + match.Name);
+            if (match != null)
+            {
+                servicesTable?.Select("s:" + match.Name);
+                servicesTable?.ShowSelection();
+            }
             else w.Notify("This process does not host a Windows service.");
         }
 
@@ -792,9 +857,13 @@ sealed partial class FylrWindow
 
         void CreateDump(TaskProcess item)
         {
-            var dialog = new Microsoft.Win32.SaveFileDialog { FileName = Path.GetFileNameWithoutExtension(item.Name) + ".DMP", Filter = "Dump files (*.DMP)|*.DMP", Title = "Save the memory dump" };
-            if (dialog.ShowDialog(w.BrowserOwner) != true) return;
-            w.Notify(TaskManagerData.WriteDump(item.Pid, dialog.FileName) ? "Dump file saved." : "Windows could not create the dump file.");
+            var path = w.ChoosePickerPath("Save the memory dump", null, [("Dump files", [".dmp"])],
+                Path.GetFileNameWithoutExtension(item.Name) + ".DMP", allowExistingFile: true);
+            if (path == null) return;
+            if (!Path.HasExtension(path)) path += ".DMP";
+            if (File.Exists(path) && !w.ConfirmAction("Replace memory dump", "Replace " + Path.GetFileName(path) + "?",
+                    "The existing dump file will be overwritten.", "Replace", "\uE74E", destructive: true)) return;
+            w.Notify(TaskManagerData.WriteDump(item.Pid, path) ? "Dump file saved." : "Windows could not create the dump file.");
         }
 
         void SetAffinity(TaskProcess item)
@@ -841,10 +910,17 @@ sealed partial class FylrWindow
         {
             var text = w.Prompt("Run new task", "Type the name of a program, folder, document or Internet resource.", "", "Run");
             if (string.IsNullOrWhiteSpace(text)) return;
+            var command = Environment.ExpandEnvironmentVariables(text.Trim());
+            var path = command.Trim('"');
+            if (Path.IsPathFullyQualified(path))
+            {
+                if (ProtectedFiles.IsLocked(path)) { w.OpenPath(path); return; }
+                if (!w.AuthorizeAppLaunch(path)) return;
+            }
             var admin = w.ConfirmAction("Run new task", "Run with administrator rights?", "Choose Yes to run it elevated. Windows asks you to approve it.", "Run elevated", "");
             try
             {
-                var info = new ProcessStartInfo(Environment.ExpandEnvironmentVariables(text.Trim())) { UseShellExecute = true };
+                var info = new ProcessStartInfo(command) { UseShellExecute = true };
                 if (admin) info.Verb = "runas";
                 Process.Start(info)?.Dispose();
             }

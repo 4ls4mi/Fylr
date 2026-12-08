@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -8,16 +9,58 @@ namespace Fylr;
 
 sealed partial class FylrWindow
 {
-    static bool IsPasswordProtectedFile(string path) =>
+    static bool IsProtectedCopy(string path) =>
         string.Equals(Path.GetExtension(path), ProtectedFiles.Extension, StringComparison.OrdinalIgnoreCase) && File.Exists(path);
 
-    void AddPasswordFileAction(ContextMenu menu, string path, bool isFile, bool rootDrive, Action? refresh)
+    void AddPasswordFileAction(ContextMenu menu, string path, bool isFile, bool rootDrive, bool locked, Action? refresh)
     {
         if (rootDrive || (!isFile && !Directory.Exists(path))) return;
-        if (isFile && IsPasswordProtectedFile(path))
+        if (locked)
+            menu.Items.Add(MenuAction("Unlock with password…", () => UnlockItemInPlace(path, refresh), null, "\uE785"));
+        else if (isFile && IsProtectedCopy(path))
             menu.Items.Add(MenuAction("Unlock with password…", () => UnlockProtectedCopy(path, refresh), null, "\uE785"));
         else
+        {
+            menu.Items.Add(MenuAction("Lock with password…", () => LockItemInPlace(path, refresh), null, "\uE72E"));
             menu.Items.Add(MenuAction("Protect copy with password…", () => CreateProtectedCopy(path, refresh), null, "\uE72E"));
+        }
+    }
+
+    void LockItemInPlace(string path, Action? refresh)
+    {
+        var secret = AskPassword("Lock " + Path.GetFileName(Path.TrimEndingDirectorySeparator(path)),
+            "Fylr will encrypt this item at its current path. Keep the password somewhere safe. The item can only be restored with that password.",
+            "Lock item", confirmPassword: true);
+        if (secret == null) return;
+        string? locked = null;
+        RunFileActionAsync("Item locked.", async () =>
+        {
+            locked = await Task.Run(() => ProtectedFiles.LockInPlace(path, secret));
+            ApplyToBrowsers(pane =>
+            {
+                pane.glimpses.Clear();
+                pane.thumbnails.Clear();
+                pane.folderIcons.Clear();
+                pane.systemIcons.Clear();
+            });
+        },
+            completed: () => RevealProtectedFileResult(locked, refresh));
+    }
+
+    void UnlockItemInPlace(string path, Action? refresh = null, bool openAfter = false)
+    {
+        var secret = AskPassword("Unlock " + Path.GetFileName(path),
+            "Enter the password to restore this item. It stays unlocked until you lock it again.",
+            openAfter ? "Unlock and open" : "Unlock item");
+        if (secret == null) return;
+        string? restored = null;
+        RunFileAction("Item unlocked.", () => restored = ProtectedFiles.UnlockInPlace(path, secret),
+            completed: () =>
+            {
+                if (restored == null) return;
+                if (openAfter) OpenPath(restored);
+                else RevealProtectedFileResult(restored, refresh);
+            });
     }
 
     void CreateProtectedCopy(string path, Action? refresh = null)
@@ -26,7 +69,9 @@ sealed partial class FylrWindow
         var folder = PickFolder("Choose where to save the protected copy", Path.GetDirectoryName(source));
         if (folder == null) return;
         var destination = UniqueTarget(folder, Path.GetFileName(source) + ProtectedFiles.Extension, folder: false);
-        var secret = AskProtectedFilePassword(creating: true);
+        var secret = AskPassword("Protect a copy with a password",
+            "Fylr creates an encrypted copy. The original stays in its current location. Keep the password somewhere safe.",
+            "Create protected copy", confirmPassword: true);
         if (secret == null) return;
 
         string? created = null;
@@ -39,7 +84,8 @@ sealed partial class FylrWindow
     {
         var folder = PickFolder("Choose where to save the unlocked item", Path.GetDirectoryName(path));
         if (folder == null) return;
-        var secret = AskProtectedFilePassword(creating: false);
+        var secret = AskPassword("Unlock a protected copy",
+            "Enter the password to save an unlocked copy in the destination you chose.", "Unlock copy");
         if (secret == null) return;
 
         string? restored = null;
@@ -54,17 +100,43 @@ sealed partial class FylrWindow
         else RevealResult(path);
     }
 
-    string? AskProtectedFilePassword(bool creating)
+    async void AddInterruptedFileActions(ContextMenu menu, string folder)
+    {
+        try
+        {
+            var interrupted = await Task.Run(() => ProtectedFiles.GetInterruptedTransactions(folder));
+            if (!menu.IsOpen || interrupted.Count == 0 || !string.Equals(Location, folder, StringComparison.OrdinalIgnoreCase)) return;
+            var recover = MenuEntry("Recover interrupted password lock");
+            foreach (var item in interrupted)
+                recover.Items.Add(MenuAction(Path.GetFileName(item.Path), () => RecoverFileLock(item.Path), null, "\uE7A7"));
+            menu.Items.Add(recover);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { }
+    }
+
+    void RecoverFileLock(string path)
+    {
+        var locked = ProtectedFiles.IsLocked(path);
+        var password = locked
+            ? AskPassword("Finish interrupted password lock",
+                "Enter the password so Fylr can verify the encrypted item before it removes the recovery data.", "Recover item")
+            : null;
+        if (locked && password == null) return;
+        string? recovered = null;
+        RunFileAction("Password lock recovery completed.", () => recovered = ProtectedFiles.RecoverInterrupted(path, password),
+            completed: () => RevealProtectedFileResult(recovered, null));
+    }
+
+    string? AskPassword(string title, string message, string action, bool confirmPassword = false, Func<string, bool>? verify = null)
     {
         var content = new StackPanel();
-        var explanation = Text(creating ? "Fylr creates an encrypted copy. The original stays in its current location. Keep the password somewhere safe."
-            : "Enter the password to save an unlocked copy in the destination you chose.", 13, Ink);
+        var explanation = Text(message, 13, Ink);
         explanation.TextWrapping = TextWrapping.Wrap;
         explanation.TextTrimming = TextTrimming.None;
         explanation.Margin = new Thickness(0, 0, 0, 10);
         content.Children.Add(explanation);
         var password = Field("Password");
-        var confirm = creating ? Field("Confirm password") : null;
+        var confirm = confirmPassword ? Field("Confirm password") : null;
         var error = Text("", 12, ThemeBrush("#FF8294"));
         error.TextWrapping = TextWrapping.Wrap;
         AutomationProperties.SetLiveSetting(error, AutomationLiveSetting.Polite);
@@ -86,12 +158,18 @@ sealed partial class FylrWindow
                 confirm.Focus();
                 return false;
             }
+            if (verify != null && !verify(value))
+            {
+                error.Text = "That password is incorrect.";
+                password.SelectAll();
+                password.Focus();
+                return false;
+            }
             selected = value;
             return true;
         }
 
-        var dialog = ActionDialog(creating ? "Protect a copy with a password" : "Unlock a protected copy", content,
-            creating ? "Create protected copy" : "Unlock copy", creating ? "\uE72E" : "\uE785", primaryIsDefault: true, canAccept: Validate);
+        var dialog = ActionDialog(title, content, action, confirmPassword ? "\uE72E" : "\uE785", primaryIsDefault: true, canAccept: Validate);
         dialog.Loaded += (_, _) => password.Focus();
         try { return dialog.ShowDialog() == true ? selected : null; }
         finally { password.Clear(); confirm?.Clear(); }

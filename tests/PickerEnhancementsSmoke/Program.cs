@@ -7,6 +7,8 @@ using System.Threading;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 
@@ -26,12 +28,222 @@ static class Program
     static void Check(bool value,string message) { if(!value)throw new InvalidOperationException(message); }
     static void Pump(int ms) { var frame=new DispatcherFrame();var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(ms)};timer.Tick+=(_,_)=>{timer.Stop();frame.Continue=false;};timer.Start();Dispatcher.PushFrame(frame); }
     static System.Collections.Generic.IEnumerable<DependencyObject> Children(DependencyObject p) { yield return p; for(int i=0;i<VisualTreeHelper.GetChildrenCount(p);i++) foreach(var child in Children(VisualTreeHelper.GetChild(p,i)))yield return child; }
-    [STAThread] static int Main()
+    sealed class NavigationTestPresentation : PresentationSource
     {
+        public override Visual RootVisual { get; set; } = new DrawingVisual();
+        public override bool IsDisposed => false;
+        protected override CompositionTarget GetCompositionTargetCore() => null!;
+    }
+    static void VerifyNavigationPanel(Window window)
+    {
+        var preferences = Field(window, "prefs");
+        var mode = preferences.GetType().GetProperty("NavigationPanelMode")!;
+        var browserWidth = preferences.GetType().GetProperty("SidebarWidth")!;
+        var pickerWidth = preferences.GetType().GetProperty("PickerSidebarWidth")!;
+        var pins = preferences.GetType().GetProperty("QuickAccessFolders")!;
+        browserWidth.SetValue(preferences, 214d);
+        var fixture = Directory.CreateTempSubdirectory("Fylr-picker-nav-");
+        var first = fixture.CreateSubdirectory(Path.Combine("One", "Duplicate folder")).FullName;
+        var second = fixture.CreateSubdirectory(Path.Combine("Two", "Duplicate folder")).FullName;
+        pins.SetValue(preferences, new System.Collections.Generic.List<string> { first, second });
+        using var cancellation = new CancellationTokenSource();
+        var host = new Window { Width = 1024 };
+        try
+        {
+            string? browsed = null;
+            var body = (Grid)Call(window, "BuildPickerNavigationPanel", host, new Border(),
+                new Action<string?>(path => browsed = path), cancellation.Token)!;
+            var navigation = body.Children.OfType<DockPanel>().Single();
+            var scroll = navigation.Children.OfType<ScrollViewer>().Single();
+            var display = navigation.Children.OfType<Button>().Single();
+            var restore = body.Children.OfType<Button>().Single();
+            var divider = body.Children.OfType<GridSplitter>().Single();
+            var panels = ((Grid)scroll.Content).Children.OfType<StackPanel>().ToArray();
+            var full = panels.Single(panel => AutomationProperties.GetAutomationId(panel) == "FylrPickerFullPlaces");
+            var compact = panels.Single(panel => AutomationProperties.GetAutomationId(panel) == "FylrPickerCompactPlaces");
+            Layout(body, 1016);
+            Check(body.ColumnDefinitions[0].Width.Value == 214 && scroll.VerticalScrollBarVisibility == ScrollBarVisibility.Auto &&
+                divider.Focusable && divider.KeyboardIncrement == 16 && AutomationProperties.GetName(divider) == "Resize navigation panel",
+                "Full did not inherit the browser width or expose an accessible automatically scrollable panel.");
+            var trees = full.Children.OfType<TreeView>().ToArray();
+            Check(trees.Length == 2 && trees.Any(tree => AutomationProperties.GetAutomationId(tree) == "FylrPickerThisPcTree"),
+                "Full navigation lost a picker folder tree.");
+            var treeRoot = (TreeViewItem)trees.First().Items[0];
+            treeRoot.IsExpanded = true;
+
+            Resize(320);
+            Check(pickerWidth.GetValue(preferences) is double wide && wide > 500 && (double)browserWidth.GetValue(preferences)! == 214,
+                "The divider did not save a wider picker-only width independently of the browser sidebar.");
+            var draggedWidth = body.ColumnDefinitions[0].Width.Value;
+            var presentation = new NavigationTestPresentation();
+            divider.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, presentation, 0, Key.Right) { RoutedEvent = Keyboard.KeyDownEvent });
+            divider.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, presentation, 0, Key.Right) { RoutedEvent = Keyboard.KeyUpEvent });
+            Layout(body, 1016);
+            Check(body.ColumnDefinitions[0].Width.Value == draggedWidth + 16 &&
+                Equals(pickerWidth.GetValue(preferences), draggedWidth + 16), "The divider did not resize and persist using the arrow keys.");
+            var saved = (double)pickerWidth.GetValue(preferences)!;
+            Layout(body, 500);
+            Check(body.ColumnDefinitions[0].Width.Value <= 252 && body.ColumnDefinitions[2].ActualWidth >= 239 &&
+                (double)pickerWidth.GetValue(preferences)! == saved, "A narrower picker did not protect its file area or remembered width.");
+            Layout(body, 1016);
+            Check(body.ColumnDefinitions[0].Width.Value == saved, "Expanding the picker did not restore its remembered navigation width.");
+
+            ChooseMode("Icons only");
+            Check((string)mode.GetValue(preferences)! == "Icons only" && body.ColumnDefinitions[0].Width.Value == 82 &&
+                compact.Visibility == Visibility.Visible && full.Visibility == Visibility.Collapsed && divider.Visibility == Visibility.Collapsed,
+                "Icons only did not use the shared preference or compact width.");
+            var shortcuts = compact.Children.OfType<Button>().Where(button => Equals(button.Tag, first) || Equals(button.Tag, second)).ToArray();
+            Check(shortcuts.Length == 2 && shortcuts.Select(button => ((StackPanel)button.Content).Children.OfType<TextBlock>().Last().Text)
+                .Distinct(StringComparer.OrdinalIgnoreCase).Count() == 2 &&
+                shortcuts.All(button => AutomationProperties.GetName(button) == "Duplicate folder"),
+                "Custom folders do not have distinct compact identifiers and complete accessible labels.");
+            var systemRoot = Path.GetPathRoot(Environment.SystemDirectory);
+            var drive = compact.Children.OfType<Button>().Single(button => Equals(button.Tag, systemRoot));
+            Check(((StackPanel)drive.Content).Children.OfType<TextBlock>().Last().Text == systemRoot!.TrimEnd(Path.DirectorySeparatorChar),
+                "The compact drive identity lost its drive letter.");
+            shortcuts[1].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(Equals(browsed, shortcuts[1].Tag), "A compact shortcut did not browse its exact path.");
+
+            ChooseMode("Hidden");
+            Check((string)mode.GetValue(preferences)! == "Hidden" && body.ColumnDefinitions[0].Width.Value == 0 &&
+                restore.Visibility == Visibility.Visible && navigation.Visibility == Visibility.Collapsed &&
+                divider.Visibility == Visibility.Collapsed, "Hidden did not give the list the whole width and keep a restore button.");
+            restore.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check((string)mode.GetValue(preferences)! == "Full" && body.ColumnDefinitions[0].Width.Value == saved &&
+                full.Visibility == Visibility.Visible && treeRoot.IsExpanded,
+                "Restoring navigation lost its prior width or expanded tree.");
+
+            var next = (Grid)Call(window, "BuildPickerNavigationPanel", host, new Border(),
+                new Action<string?>(_ => { }), cancellation.Token)!;
+            Layout(next, 1016);
+            Check(next.ColumnDefinitions[0].Width.Value == saved, "Another picker did not use the remembered navigation width.");
+            Console.WriteLine("PASS: picker navigation shares modes, keeps its trees and shortcuts, resizes with a file minimum, and remembers its width.");
+
+            void ChooseMode(string choice) => display.ContextMenu!.Items.OfType<MenuItem>().Single(item => Equals(item.Header, choice))
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+
+            void Resize(double delta)
+            {
+                divider.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
+                divider.RaiseEvent(new DragDeltaEventArgs(delta, 0) { RoutedEvent = Thumb.DragDeltaEvent });
+                divider.RaiseEvent(new DragCompletedEventArgs(delta, 0, false) { RoutedEvent = Thumb.DragCompletedEvent });
+                Layout(body, 1016);
+            }
+        }
+        finally
+        {
+            host.Close();
+            Directory.Delete(first);
+            Directory.Delete(second);
+            Directory.Delete(Path.GetDirectoryName(first)!);
+            Directory.Delete(Path.GetDirectoryName(second)!);
+            fixture.Delete();
+        }
+
+        static void Layout(Grid grid, double width)
+        {
+            grid.Measure(new Size(width, 420));
+            grid.Arrange(new Rect(0, 0, width, 420));
+            grid.UpdateLayout();
+        }
+    }
+
+    static void VerifyAddress(Window window)
+    {
+        const BindingFlags Static = BindingFlags.Static | BindingFlags.NonPublic;
+        var fixture = Directory.CreateTempSubdirectory("Fylr-picker-address-");
+        var child = fixture.CreateSubdirectory("Child");
+        var grandchild = child.CreateSubdirectory("Grandchild");
+        var archive = Path.Combine(fixture.FullName, "Package.ZIP");
+        var text = Path.Combine(fixture.FullName, "Example.txt");
+        File.WriteAllText(archive, "archive suffix fixture");
+        File.WriteAllText(text, "ordinary file");
+        try
+        {
+            var read = B.GetMethod("ReadBreadcrumbBranch", Static)!;
+            var entryType = read.ReturnType.GetElementType()!;
+            var filter = Activator.CreateInstance(B.Assembly.GetType("Fylr.ExplorerFileVisibility", true)!, false, false)!;
+            var entries = ((Array)read.Invoke(null, [fixture.FullName, filter, CancellationToken.None])!).Cast<object>().ToArray();
+            var names = entries.Select(entry => (string)entryType.GetProperty("Name")!.GetValue(entry)!).ToArray();
+            Check(names.SequenceEqual(["Child", "Package.ZIP"]), "Picker breadcrumbs must enumerate direct folders and archives only.");
+
+            var pickerCrumbs = new StackPanel();
+            var childActionType = typeof(Action<>).MakeGenericType(entryType);
+            var childParameter = System.Linq.Expressions.Expression.Parameter(entryType);
+            var ignoreChild = System.Linq.Expressions.Expression.Lambda(childActionType, System.Linq.Expressions.Expression.Empty(), childParameter).Compile();
+            string? navigated = null;
+            Call(window, "FillAddressBreadcrumbs", pickerCrumbs, fixture.FullName, new Action<string>(path => navigated = path), ignoreChild, false);
+            var label = pickerCrumbs.Children.OfType<Button>().Single(button => AutomationProperties.GetName(button) == "Go to " + fixture.Name);
+            label.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(navigated == fixture.FullName && !label.AllowDrop, "Picker breadcrumb label did not navigate its own picker path.");
+            var driveBranch = pickerCrumbs.Children.OfType<Button>().Single(button => AutomationProperties.GetName(button) == "Browse This PC");
+            var chevron = (TextBlock)driveBranch.Content;
+            Check(chevron.Text == "\uE76C", "Picker chevron did not point right when closed.");
+            var menu = driveBranch.ContextMenu!;
+            menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+            Check(chevron.Text == "\uE70D" && menu.Items.OfType<MenuItem>().Any(item => item.IsEnabled),
+                "Opening the picker This PC chevron did not display its drives.");
+            menu.RaiseEvent(new RoutedEventArgs(ContextMenu.ClosedEvent));
+            Check(chevron.Text == "\uE76C", "Closing the picker menu did not restore its right chevron.");
+
+            var pathHistory = B.GetNestedType("AddressHistory", BindingFlags.NonPublic)!;
+            var editor = new TextBox();
+            var history = Activator.CreateInstance(pathHistory, F, null, [window, editor, new Grid(), new Action<string>(_ => { })], null)!;
+            var recent = (ListBox)Field(history, "recent");
+            Check(ScrollViewer.GetVerticalScrollBarVisibility(recent) == ScrollBarVisibility.Auto && recent.MaxHeight == 250 && !recent.Focusable,
+                "The shared picker history needs bounded scrolling and should preserve editor focus.");
+            var historyPaths = B.GetMethod("AddressHistoryPaths", Static)!;
+            var saved = Enumerable.Range(0, 30).Select(index => Path.Combine(fixture.FullName, "History-" + index)).ToArray();
+            var display = (string[])historyPaths.Invoke(null, [saved.Concat([saved[0].ToUpperInvariant()]), null])!;
+            Check(display.SequenceEqual(saved), "The shared path history should keep and deduplicate all 30 fixture paths.");
+
+            var canSelect = B.GetMethod("CanSelectPickerArchive", Static)!;
+            Check(canSelect.Invoke(null, [archive, false, false, new[] { ".zip" }]) is true &&
+                canSelect.Invoke(null, [archive, false, false, new[] { ".txt" }]) is false &&
+                canSelect.Invoke(null, [archive, true, false, Array.Empty<string>()]) is false &&
+                canSelect.Invoke(null, [archive, false, true, Array.Empty<string>()]) is false,
+                "Only Open mode should allow choosing an archive that matches the caller's filter.");
+            var matches = B.GetMethod("PickerOpenFileMatches", Static)!;
+            Check(matches.Invoke(null, [text, new[] { ".txt" }]) is true && matches.Invoke(null, [archive, new[] { ".txt" }]) is false &&
+                matches.Invoke(null, [Path.Combine(fixture.FullName, "Missing.txt"), new[] { ".txt" }]) is false,
+                "Open must reject missing files and respect the selected file type.");
+            var resolve = B.GetMethod("ResolvePickerEnteredPath", Static)!;
+            Check(Equals(resolve.Invoke(null, ["\"Example.txt\"", fixture.FullName]), text) &&
+                resolve.Invoke(null, ["Example.txt", null]) == null && Equals(resolve.Invoke(null, [text, null]), text),
+                "The picker should resolve quoted relative paths against its folder and accept absolute paths from This PC.");
+            Console.WriteLine("PASS: shared picker breadcrumbs, chevron state, scrollable history, archive scope, and typed Open validation.");
+        }
+        finally
+        {
+            File.Delete(archive);
+            File.Delete(text);
+            grandchild.Delete();
+            child.Delete();
+            fixture.Delete();
+        }
+    }
+
+    [STAThread] static int Main(string[] args)
+    {
+        if (args.Length != 0 && args is not (["--navigation-panel"] or ["--address"]))
+        {
+            Console.Error.WriteLine("Use --navigation-panel or --address for headless checks.");
+            return 2;
+        }
         var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
         app.Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("pack://application:,,,/Fylr.Desktop;component/Theme.xaml")});
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
         var window=(Window)B.GetConstructors(F).Single(c=>c.GetParameters().Length==4).Invoke(new object?[]{"picker-smoke",true,null,false});
+        if (args is ["--navigation-panel"] or ["--address"])
+        {
+            try
+            {
+                if (args[0] == "--navigation-panel") VerifyNavigationPanel(window);
+                else VerifyAddress(window);
+                return 0;
+            }
+            finally { window.Close(); app.Shutdown(); }
+        }
         var host=new Window{Left=-20000,Top=0,Width=450,Height=300,ShowActivated=false,ShowInTaskbar=false};
         var folder=Path.Combine(Path.GetTempPath(),"Fylr-picker-enhancements-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(folder,"Child","Grandchild"));
@@ -144,12 +356,12 @@ static class Program
                     {
                         if(list.Items.Count!=2)return;
                         Check(list.Items.Cast<object>().Select(item=>item.GetType().GetProperty("Path")!.GetValue(item)).Distinct().Count()==2,"Duplicate filenames lost their separate full paths.");
-                        timer.Stop();dialog.DialogResult=false;
+                        timer.Stop();dialog.Close();
                     }
                 }
-                catch(Exception error) {pickerFailure=error;timer.Stop();dialog.DialogResult=false;}
+                catch(Exception error) {pickerFailure=error;timer.Stop();dialog.Close();}
             };
-            timer.Start();Call(window,"ChoosePickerPaths","Search smoke",folder,new (string Label,string[] Extensions)[]{("Text",new[]{".txt"})},null,window,true,null,null,null);timer.Stop();
+            timer.Start();WaitForPicker("Search smoke",folder,new (string Label,string[] Extensions)[]{("Text",new[]{".txt"})},null,window,true,null,null,null);timer.Stop();
             if(pickerFailure!=null)throw pickerFailure;
             Check(step==5,"Picker interaction did not finish.");
             Console.WriteLine("PASS: PC-wide indexed picker search finds another folder, applies caller filters before result limits, preserves duplicate full paths and clears back to browsing.");
@@ -168,14 +380,25 @@ static class Program
                     list.SelectedIndex=0;acceptTimer.Stop();
                     Children(dialog).OfType<Button>().Single(button=>AutomationProperties.GetAutomationId(button)=="FylrPickerAccept").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 }
-                catch(Exception error) {pickerFailure=error;acceptTimer.Stop();dialog.DialogResult=false;}
+                catch(Exception error) {pickerFailure=error;acceptTimer.Stop();dialog.Close();}
             };
             acceptTimer.Start();
-            var accepted=(string[]?)Call(window,"ChoosePickerPaths","External file request",folder,new (string Label,string[] Extensions)[]{("Text",new[]{".txt"})},"",window,false,IntPtr.Zero,null,"Open");acceptTimer.Stop();
+            var accepted=WaitForPicker("External file request",folder,new (string Label,string[] Extensions)[]{("Text",new[]{".txt"})},"",window,false,IntPtr.Zero,null,"Open",false,0,null,null,false,false);acceptTimer.Stop();
             if(pickerFailure!=null)throw pickerFailure;
             Check(accepted is [var acceptedPath]&&acceptedPath==outside,"The caller received the current-folder path instead of the selected indexed file's full path.");
             Console.WriteLine("PASS: a caller-style picker returns the exact full path of a file found outside its starting folder.");
             return 0;
+
+            string[]? WaitForPicker(params object?[] input)
+            {
+                var task = (System.Threading.Tasks.Task)Call(window, "ChoosePickerPathsAsync", input)!;
+                var timeout = DateTime.UtcNow.AddSeconds(25);
+                while (!task.IsCompleted && DateTime.UtcNow < timeout) Pump(20);
+                Check(task.IsCompleted, "The modeless picker did not finish.");
+                task.GetAwaiter().GetResult();
+                var outcome = task.GetType().GetProperty("Result")!.GetValue(task)!;
+                return (string[]?)outcome.GetType().GetProperty("Paths")!.GetValue(outcome);
+            }
         }
         catch(Exception error) {Console.Error.WriteLine(error);return 1;}
         finally

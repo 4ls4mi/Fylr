@@ -81,7 +81,7 @@ sealed partial class FylrWindow
                 {
                     token.ThrowIfCancellationRequested();
                     var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
-                    if (ReadFileEntry(path, name.Length == 0 ? path : name, request.Location == Search ? request.Visibility : null) is { } item)
+                    if (ReadFileEntry(path, name.Length == 0 ? path : name, request.Visibility) is { } item)
                         items.Add(item);
                 }
             }

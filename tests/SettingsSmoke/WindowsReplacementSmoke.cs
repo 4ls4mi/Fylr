@@ -138,25 +138,43 @@ internal static class WindowsReplacementSmoke
         try
         {
             var dispatcher = Dispatcher.CurrentDispatcher;
-            bool reachedDirectly = false, wasBusy = false;
+            bool reachedDirectly = false, wasBusy = false, dispatcherReady = false;
+            var firstEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var finishFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             FileDialogServer? active = null;
-            using var server = new FileDialogServer(dispatcher, request =>
+            using var server = new FileDialogServer(dispatcher, async request =>
             {
+                if (request.Title == "Second picker fixture") return "cancel";
                 reachedDirectly = request is { Kind: "open", Title: "Direct picker fixture" };
                 wasBusy = active?.IsBusy == true;
+                firstEntered.TrySetResult();
+                await finishFirst.Task;
                 return "windows";
             });
             active = server;
             server.Start();
             var pipeName = FileDialogServer.PipeName();
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            var reply = Task.Run(async () =>
+            async Task<string?> SendRequest(string title)
             {
                 using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
                 await client.ConnectAsync(timeout.Token);
-                await client.WriteAsync(Encoding.UTF8.GetBytes("kind\topen\ntitle\tDirect picker fixture\n\n"), timeout.Token);
+                await client.WriteAsync(Encoding.UTF8.GetBytes($"kind\topen\ntitle\t{title}\n\n"), timeout.Token);
                 using var reader = new StreamReader(client, Encoding.UTF8);
                 return await reader.ReadLineAsync(timeout.Token);
+            }
+            var reply = Task.Run(async () =>
+            {
+                var first = SendRequest("Direct picker fixture");
+                try
+                {
+                    await firstEntered.Task.WaitAsync(timeout.Token);
+                    await dispatcher.InvokeAsync(() => dispatcherReady = active.IsBusy, DispatcherPriority.Normal, timeout.Token).Task;
+                    Require(await SendRequest("Second picker fixture") == "cancel" && !first.IsCompleted,
+                        "A pending picker request blocked or received the result of a second picker.");
+                }
+                finally { finishFirst.TrySetResult(); }
+                return await first;
             });
             var frame = new DispatcherFrame();
             var timer = new DispatcherTimer(DispatcherPriority.Send, dispatcher) { Interval = TimeSpan.FromSeconds(6) };
@@ -165,9 +183,9 @@ internal static class WindowsReplacementSmoke
             timer.Start();
             Dispatcher.PushFrame(frame);
             timer.Stop();
-            Require(reply.IsCompleted && reply.GetAwaiter().GetResult() == "windows" && reachedDirectly && wasBusy,
+            Require(reply.IsCompleted && reply.GetAwaiter().GetResult() == "windows" && reachedDirectly && wasBusy && dispatcherReady,
                 "The picker listener did not answer its first request directly or preserve the explicit Windows handoff.");
-            Console.WriteLine("The first direct picker connection reached the handler immediately and returned the explicit Windows handoff.");
+            Console.WriteLine("A pending direct picker request kept the dispatcher and a second picker request responsive.");
         }
         finally { Environment.SetEnvironmentVariable(variable, previous); }
     }

@@ -25,6 +25,7 @@ internal sealed class TaskProcess
     public long CommitBytes;
     public double IoBytesPerSecond;
     public double? ReadBytesPerSecond, WriteBytesPerSecond;
+    public double? DownloadBytesPerSecond, UploadBytesPerSecond;
     public double Gpu;          // percent
     public DateTime Started;
     public string Priority = "Normal";

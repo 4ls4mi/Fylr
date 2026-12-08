@@ -10,6 +10,41 @@ sealed partial class FylrWindow
 {
     sealed class DriveCapacityCard : Border { }
 
+    sealed record DriveCardLayout(double Width, double Height, double Icon, double Title, double Rail);
+
+    static DriveCardLayout? LargerDriveCardLayout(string layout) => layout switch
+    {
+        "Small icons" => new(264, 86, 34, 13, 6),
+        "Medium icons" => new(288, 100, 42, 14, 6),
+        "Large icons" => new(332, 124, 56, 15, 7),
+        "Extra large icons" => new(410, 156, 76, 17, 7),
+        "Content" => new(double.NaN, 98, 42, 14, 6),
+        _ => null
+    };
+
+    // Fixed preferred card widths are what lets the panel drop a column rather
+    // than shrink every card. Only a pane narrower than one card caps its width.
+    sealed class DriveCardWrapPanel : WrapPanel
+    {
+        public DriveCardWrapPanel() { }
+
+        protected override Size MeasureOverride(Size constraint)
+        {
+            foreach (UIElement child in InternalChildren)
+            {
+                if (child is DriveCapacityCard card) CapDriveCardWidth(card, constraint.Width);
+                else if (child is PickerListItem picker) picker.CapDriveTileWidth(constraint.Width);
+            }
+            return base.MeasureOverride(constraint);
+        }
+    }
+
+    static void CapDriveCardWidth(DriveCapacityCard card, double width)
+    {
+        var cap = Math.Max(0, width - card.Margin.Left - card.Margin.Right);
+        if (!card.MaxWidth.Equals(cap)) card.MaxWidth = cap;
+    }
+
     static Color DriveCapacityColor(double ratio) => ratio switch
     {
         >= .95 => Color.FromRgb(226, 101, 99),
@@ -19,11 +54,18 @@ sealed partial class FylrWindow
 
     static double DriveUsedRatio(long total, long free) => total > 0 ? Math.Clamp((double)(total - free) / total, 0, 1) : 0;
 
+    string? ActivePartitionStyle => FollowsWindowsAppearance ? prefs.WindowsPartitionStyle : prefs.PartitionStyle;
+
     FrameworkElement DriveCapacityBar(long total, long free, double height = 5, bool bottomEdge = false)
+        => CreateDriveCapacityRail(total, free, height, bottomEdge, bottomEdge ? ActivePartitionStyle : null,
+            SurfaceBrush("#384050", "#AD2C3545"), SystemParameters.HighContrast);
+
+    internal static Grid CreateDriveCapacityRail(long total, long free, double height, bool bottomEdge,
+        string? style, Brush housing, bool highContrast)
     {
         var ratio = DriveUsedRatio(total, free);
-        var contrast = SystemParameters.HighContrast;
-        var reflection = bottomEdge && !contrast && !FollowsWindowsAppearance && prefs.VividHighlights && ratio > 0 ? 7d : 0;
+        var finish = highContrast || ratio <= 0 || style == null ? null : DriveRailFinish.For(style);
+        var reflection = finish?.ReflectionHeight ?? 0;
         var track = new Grid
         {
             Height = height + reflection,
@@ -38,9 +80,9 @@ sealed partial class FylrWindow
         var curve = new CornerRadius(bottomEdge ? 0 : height / 2);
         var baseCoat = new Border
         {
-            Background = contrast ? SystemColors.WindowBrush : SurfaceBrush("#384050", "#AD2C3545"),
-            BorderBrush = contrast ? SystemColors.WindowTextBrush : Clear,
-            BorderThickness = new Thickness(contrast ? 1 : 0), CornerRadius = curve
+            Background = highContrast ? SystemColors.WindowBrush : housing,
+            BorderBrush = highContrast ? SystemColors.WindowTextBrush : Clear,
+            BorderThickness = new Thickness(highContrast ? 1 : 0), CornerRadius = curve
         };
         Grid.SetColumnSpan(baseCoat, 2);
         At(track, baseCoat, 1, 0);
@@ -49,72 +91,35 @@ sealed partial class FylrWindow
             var tone = DriveCapacityColor(ratio);
             var fill = new Border
             {
-                Background = contrast ? SystemColors.HighlightBrush : reflection > 0 ? DriveRailFinish(tone) : new SolidColorBrush(tone),
+                Background = highContrast ? SystemColors.HighlightBrush : finish?.Coat(tone) ?? new SolidColorBrush(tone),
                 CornerRadius = bottomEdge && ratio < 1 ? new CornerRadius(0, 2, 2, 0) : curve
             };
             At(track, fill, 1, 0);
-            if (reflection > 0) At(track, DriveRailReflection(tone), 0, 0);
+            if (finish != null)
+            {
+                At(track, finish.Reflection(tone), 0, 0);
+                if (finish.CreateDetail(tone) is { } detail) At(track, detail, 1, 0);
+            }
         }
         AutomationProperties.SetName(track, total > 0 ? $"{ratio:P0} used" : "Storage information unavailable");
         return track;
     }
 
-    static Brush DriveRailFinish(Color tone)
-    {
-        var finish = new LinearGradientBrush
-        {
-            StartPoint = new Point(0, 0), EndPoint = new Point(0, 1),
-            GradientStops =
-            [
-                new(Blend(tone, Colors.White, .18, 255), 0),
-                new(Blend(tone, Colors.White, .58, 255), .18),
-                new(tone, .48),
-                new(tone, .70),
-                new(Blend(tone, Colors.Black, .35, 255), 1)
-            ]
-        };
-        finish.Freeze();
-        return finish;
-    }
-
-    static Grid DriveRailReflection(Color tone)
-    {
-        Color Light(byte alpha) => Blend(tone, Colors.White, .18, alpha);
-        var bounce = new LinearGradientBrush
-        {
-            StartPoint = new Point(0, 0), EndPoint = new Point(0, 1),
-            GradientStops = [new(Light(0), 0), new(Light(9), .48), new(Light(26), .77), new(Light(76), 1)]
-        };
-        var endReflection = new RadialGradientBrush
-        {
-            Center = new Point(.82, 1), GradientOrigin = new Point(.82, 1), RadiusX = .67, RadiusY = .92,
-            GradientStops = [new(Light(75), 0), new(Light(22), .52), new(Light(0), 1)]
-        };
-        bounce.Freeze();
-        endReflection.Freeze();
-
-        // Clip the specular reflection to the used column even when the rail is only a few pixels wide.
-        var strip = new Grid { Background = bounce, ClipToBounds = true, IsHitTestVisible = false };
-        strip.Children.Add(new Border { Background = endReflection, Width = 21, HorizontalAlignment = HorizontalAlignment.Right });
-        return strip;
-    }
-
-    DriveCapacityCard BuildDriveCapacityCard(FileEntry entry, bool selectable = false)
+    DriveCapacityCard BuildDriveCapacityCard(FileEntry entry, bool selectable = false, DriveCardLayout? layout = null)
     {
         var drive = drives.Find(item => string.Equals(item.Name, entry.Path, StringComparison.OrdinalIgnoreCase));
         var (total, free) = Space(drive);
         var ratio = DriveUsedRatio(total, free);
         var content = new DockPanel { VerticalAlignment = VerticalAlignment.Stretch };
-        Put(content, DriveCapacityBar(total, free, height: 5, bottomEdge: true), Dock.Bottom);
+        var rail = DriveCapacityBar(total, free, height: layout?.Rail ?? 5, bottomEdge: true);
+        AutomationProperties.SetAutomationId(rail, "FylrDriveCapacityRail");
+        Put(content, rail, Dock.Bottom);
 
-        var row = Horizontal();
-        row.VerticalAlignment = VerticalAlignment.Center;
-        row.Margin = new Thickness(selectable && prefs.ShowItemCheckBoxes ? 21 : 9, 4, 9, 3);
-        FrameworkElement icon = FollowsWindowsAppearance ? WindowsItemGraphic(entry.Path, 30, folder: true)
-            : FindPresetIcon(entry.Path, false, 48) is { } custom ? new Image { Source = custom, Width = 30, Height = 30, Stretch = Stretch.Uniform }
-            : Glyph("\uEDA2", 27, Muted);
-        icon.Margin = new Thickness(0, 0, 8, 0);
-        Put(row, icon);
+        var iconSize = layout?.Icon ?? 30;
+        FrameworkElement icon = FollowsWindowsAppearance ? WindowsItemGraphic(entry.Path, iconSize, folder: true)
+            : FindPresetIcon(entry.Path, false, Math.Max(48, (int)iconSize)) is { } custom
+                ? new Image { Source = custom, Width = iconSize, Height = iconSize, Stretch = Stretch.Uniform }
+                : Glyph("\uEDA2", iconSize * .9, Muted);
         var titleRow = Horizontal();
         if (total > 0)
         {
@@ -124,16 +129,44 @@ sealed partial class FylrWindow
             Put(titleRow, used, Dock.Right);
         }
         var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        var name = Text(entry.Name, 12, Ink, FontWeights.SemiBold);
+        var name = Text(entry.Name, layout?.Title ?? 12, Ink, FontWeights.SemiBold);
         name.TextTrimming = TextTrimming.CharacterEllipsis;
         Put(titleRow, name);
         labels.Children.Add(titleRow);
-        var size = Text(total > 0 ? $"{SizeText(free)} free of {SizeText(total)}" : "Storage information unavailable", 10.5, Muted);
+        var size = Text(total > 0 ? $"{SizeText(free)} free of {SizeText(total)}" : "Storage information unavailable",
+            layout == null ? 10.5 : 11.5, Muted);
         size.TextTrimming = TextTrimming.CharacterEllipsis;
         size.ToolTip = size.Text;
         labels.Children.Add(size);
-        Put(row, labels);
-        Put(content, row);
+        var checks = selectable && prefs.ShowItemCheckBoxes;
+        if (layout == null)
+        {
+            var row = Horizontal();
+            row.VerticalAlignment = VerticalAlignment.Center;
+            row.Margin = new Thickness(checks ? 21 : 9, 4, 9, 3);
+            icon.Margin = new Thickness(0, 0, 8, 0);
+            Put(row, icon);
+            Put(row, labels);
+            Put(content, row);
+        }
+        else
+        {
+            var row = new Grid { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(checks ? 23 : 12, 6, 12, 5) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(.25, GridUnitType.Star), MaxWidth = iconSize + 10 });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(.75, GridUnitType.Star) });
+            var scaledArtwork = new Viewbox
+            {
+                Child = icon, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
+                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
+                MaxHeight = iconSize, Margin = new Thickness(0, 0, 8, 0)
+            };
+            At(row, scaledArtwork, 0, 0);
+            At(row, labels, 0, 1);
+            name.ToolTip = entry.Name;
+            WrapDriveCaption(name, layout.Title);
+            WrapDriveCaption(size, 11.5);
+            Put(content, row);
+        }
         const double radius = 8;
         var card = new DriveCapacityCard
         {
@@ -143,6 +176,14 @@ sealed partial class FylrWindow
         card.SizeChanged += (_, args) => card.Clip = new RectangleGeometry(new Rect(args.NewSize), radius, radius);
         PaintDriveCapacityCard(card, selected: false, hovered: false);
         return card;
+
+        void WrapDriveCaption(TextBlock label, double fontSize)
+        {
+            label.TextWrapping = TextWrapping.Wrap;
+            label.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+            label.LineHeight = Math.Ceiling(fontSize * 1.3 * AppTypography.NormalizeScale(prefs.FontScale) / 100d);
+            label.MaxHeight = label.LineHeight * 2;
+        }
     }
 
     static void PaintDriveCapacityCard(DriveCapacityCard card, bool selected, bool hovered)

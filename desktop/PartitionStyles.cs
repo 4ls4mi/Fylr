@@ -35,8 +35,8 @@ static class PartitionStyles
         new(Offset, "K · Offset")
     ]);
 
-    static Preset Find(string? id) => Choices.FirstOrDefault(choice => choice.Id == id) ?? Choices[0];
-    internal static string Normalize(string? id) => Find(id).Id;
+    internal static string? NormalizeOptional(string? id) => Choices.FirstOrDefault(choice => choice.Id == id)?.Id;
+    internal static string Normalize(string? id) => NormalizeOptional(id) ?? Lightpipe;
 
     internal sealed class PreferenceConverter : JsonConverter<string>
     {

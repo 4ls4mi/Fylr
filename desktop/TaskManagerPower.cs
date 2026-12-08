@@ -25,16 +25,16 @@ sealed partial class FylrWindow
         List<UploadRule> uploadRules = [];
         Dictionary<string, string> permanentPriorities = new(StringComparer.OrdinalIgnoreCase);
         List<LimitRecord> limitRecords = [];
-        bool rulesLoading;
+        Task? rulesRead;
         DateTime rulesAt = DateTime.MinValue;
 
         bool IsBlocked(string? path) => path != null && blockRules.Any(rule => string.Equals(rule.Program, path, StringComparison.OrdinalIgnoreCase));
         UploadRule? UploadFor(string? path) => path == null ? null : uploadRules.FirstOrDefault(rule => string.Equals(rule.App, Path.GetFileName(path), StringComparison.OrdinalIgnoreCase) || string.Equals(rule.App, path, StringComparison.OrdinalIgnoreCase));
 
-        async Task LoadRules()
+        Task LoadRules() => rulesRead is { IsCompleted: false } pending ? pending : rulesRead = ReadRules();
+
+        async Task ReadRules()
         {
-            if (rulesLoading) return;
-            rulesLoading = true;
             try
             {
                 var blocks = JsonRows(await ReadPowerShell($"Get-NetFirewallRule -Group '{RuleGroup}' -ErrorAction SilentlyContinue | ForEach-Object {{ $f = $_ | Get-NetFirewallApplicationFilter; [pscustomobject]@{{ Name=$_.DisplayName; Program=[string]$f.Program }} }} | ConvertTo-Json -Compress"));
@@ -43,10 +43,9 @@ sealed partial class FylrWindow
                 uploadRules = uploads.Select(row => new UploadRule(Field(row, "Name"), Field(row, "App"), long.TryParse(Field(row, "Rate"), out var bits) ? bits : 0)).ToList();
             }
             catch (Exception error) when (error is IOException or Win32Exception or JsonException) { }
-            permanentPriorities = TaskManagerLimits.ReadPermanentPriorities();
-            limitRecords = TaskManagerLimits.ReadRecords().Where(record => ProcessAlive(record.Pid) && StartedMatches(record)).ToList();
+            (permanentPriorities, limitRecords) = await Task.Run(() => (TaskManagerLimits.ReadPermanentPriorities(),
+                TaskManagerLimits.ReadRecords().Where(record => ProcessAlive(record.Pid) && StartedMatches(record)).ToList()));
             rulesAt = DateTime.UtcNow;
-            rulesLoading = false;
             if (tab == "Limits") RefreshLimits();
         }
 
@@ -58,17 +57,39 @@ sealed partial class FylrWindow
 
         // ---- Menu entries ----
 
-        void AddPowerEntries(ContextMenu menu, TmRow row, TaskProcess[] items, TaskProcess lead)
+        void AddPowerEntries(ContextMenu menu, TaskProcess[] items, TaskProcess lead)
         {
-            if (rulesAt == DateTime.MinValue) _ = LoadRules();
             var limits = MenuEntry("Limits", "");
+            limits.Items.Add(new MenuItem { Header = "Loading limits…", IsEnabled = false });
+            limits.SubmenuOpened += async (_, e) =>
+            {
+                if (!ReferenceEquals(e.OriginalSource, limits)) return;
+                var refreshChecks = BuildLimitEntries(limits, lead);
+                if (rulesAt != DateTime.MinValue) return;
+                await LoadRules();
+                if (limits.IsSubmenuOpen) refreshChecks();
+            };
+            menu.Items.Add(limits);
+            menu.Items.Add(MenuAction("Show network connections…", () => ShowConnections(items), null, ""));
+            menu.Items.Add(MenuAction("Show loaded modules…", () => ShowModules(lead), null, ""));
+            menu.Items.Add(MenuAction("Copy command line", () => CopyCommandLine(lead), null, ""));
+            menu.Items.Add(MenuAction("End all with this name", () => EndAllNamed(lead), null, ""));
+        }
+
+        Action BuildLimitEntries(MenuItem limits, TaskProcess lead)
+        {
+            limits.Items.Clear();
             var path = lead.Path;
-            var blocked = IsBlocked(path);
-            limits.Items.Add(CheckedMenu("Block internet access", blocked, () => BlockInternet(lead, !blocked)));
-            var upload = UploadFor(path);
+            var block = CheckedMenu("Block internet access", false, () => BlockInternet(lead, !IsBlocked(path)));
+            limits.Items.Add(block);
             var uploadMenu = MenuEntry("Limit upload speed", "");
+            var uploadChoices = new Dictionary<long, MenuItem>();
             foreach (var (label, bits) in new[] { ("256 Kbps", 256_000L), ("1 Mbps", 1_000_000L), ("5 Mbps", 5_000_000L), ("20 Mbps", 20_000_000L) })
-                uploadMenu.Items.Add(CheckedMenu(label, upload?.Bits == bits, () => LimitUpload(lead, bits)));
+            {
+                var choice = CheckedMenu(label, false, () => LimitUpload(lead, bits));
+                uploadChoices.Add(bits, choice);
+                uploadMenu.Items.Add(choice);
+            }
             uploadMenu.Items.Add(MenuAction("Custom…", () => CustomUpload(lead), null, ""));
             uploadMenu.Items.Add(MenuAction("Remove the limit", () => LimitUpload(lead, 0), null, ""));
             limits.Items.Add(uploadMenu);
@@ -90,16 +111,26 @@ sealed partial class FylrWindow
             memory.Items.Add(MenuAction("Remove the limit", () => CapMemory(lead, 0), null, ""));
             limits.Items.Add(memory);
             var always = MenuEntry("Always run with this priority", "");
-            permanentPriorities.TryGetValue(Path.GetFileName(path ?? ""), out var saved);
+            var priorities = new Dictionary<string, MenuItem>(StringComparer.Ordinal);
             foreach (var level in new[] { "Low", "Below normal", "Normal", "Above normal", "High" })
-                always.Items.Add(CheckedMenu(level, saved == level, () => PermanentPriority(lead, level)));
+            {
+                var choice = CheckedMenu(level, false, () => PermanentPriority(lead, level));
+                priorities.Add(level, choice);
+                always.Items.Add(choice);
+            }
             always.Items.Add(MenuAction("Stop remembering", () => PermanentPriority(lead, null), null, ""));
             limits.Items.Add(always);
-            menu.Items.Add(limits);
-            menu.Items.Add(MenuAction("Show network connections…", () => ShowConnections(items), null, ""));
-            menu.Items.Add(MenuAction("Show loaded modules…", () => ShowModules(lead), null, ""));
-            menu.Items.Add(MenuAction("Copy command line", () => CopyCommandLine(lead), null, ""));
-            menu.Items.Add(MenuAction("End all with this name", () => EndAllNamed(lead), null, ""));
+            RefreshChecks();
+            return RefreshChecks;
+
+            void RefreshChecks()
+            {
+                block.IsChecked = IsBlocked(path);
+                var upload = UploadFor(path);
+                foreach (var (bits, choice) in uploadChoices) choice.IsChecked = upload?.Bits == bits;
+                permanentPriorities.TryGetValue(Path.GetFileName(path ?? ""), out var saved);
+                foreach (var (level, choice) in priorities) choice.IsChecked = saved == level;
+            }
         }
 
         async Task<bool> RunElevated(string script, string title, string subject, string explanation, string action)

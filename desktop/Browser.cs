@@ -358,7 +358,7 @@ sealed partial class FylrWindow
                 () => { prefs.HomeRecentActivityExpanded = !prefs.HomeRecentActivityExpanded; Save(); }));
         if (prefs.ShowHomeRecentFiles && prefs.HomeRecentActivityExpanded)
         {
-            var recents = prefs.Recent.Take(8).Select(ReadItem).OfType<FileEntry>().ToList();
+            var recents = prefs.Recent.Select(ReadVisibleItem).OfType<FileEntry>().Take(8).ToList();
             var items = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
             if (recents.Count == 0) items.Children.Add(HomeEmpty("\uE823", "No recent files", "Open a file or folder to see it here."));
             else if (prefs.Group)
@@ -376,7 +376,7 @@ sealed partial class FylrWindow
             () => { prefs.Directories = !prefs.Directories; Save(); }, "Desktop, Documents, Downloads and more"));
         if (prefs.Directories)
         {
-            var folders = SpecialDirectories().Select(ReadItem).OfType<FileEntry>().ToList();
+            var folders = SpecialDirectories().Select(ReadVisibleItem).OfType<FileEntry>().ToList();
             var items = FileLayout(folders, CurrentView);
             items.Margin = new Thickness(0, 10, 0, 0);
             body.Children.Add(items);
@@ -417,13 +417,21 @@ sealed partial class FylrWindow
         return button;
     }
 
-    static IEnumerable<string> SpecialDirectories()
+    static IEnumerable<string> SpecialDirectories() =>
+        SpecialDirectoryIcons().Select(folder => folder.Path).Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase);
+
+    static (string Path, string Glyph)[] SpecialDirectoryIcons()
     {
         var user = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        return new[] { Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
-            Native.KnownFolder("374DE290-123F-4565-9164-39C4925E467B") ?? Path.Combine(user, "Downloads"),
-            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), Environment.GetFolderPath(Environment.SpecialFolder.MyMusic),
-            Environment.GetFolderPath(Environment.SpecialFolder.MyVideos) }.Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase);
+        return
+        [
+            (Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "\uE7F4"),
+            (Native.KnownFolder("374DE290-123F-4565-9164-39C4925E467B") ?? Path.Combine(user, "Downloads"), "\uE896"),
+            (Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "\uE8A5"),
+            (Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "\uEB9F"),
+            (Environment.GetFolderPath(Environment.SpecialFolder.MyMusic), "\uEC4F"),
+            (Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "\uE714")
+        ];
     }
 
     Border DriveCard(DriveInfo drive)
@@ -479,12 +487,10 @@ sealed partial class FylrWindow
         if (total > 0)
         {
             var ratio = DriveUsedRatio(total, free);
-            var accent = SystemParameters.HighContrast ? SystemColors.HighlightColor : DriveCapacityColor(ratio);
-            var led = new PartitionLighting(prefs.PartitionStyle, ratio, accent, compact: true)
-            {
-                Width = 13, Height = 24
-            };
-            At(readout, led, 0, 0);
+            var meter = DriveCapacityBar(total, free, height: 4, bottomEdge: true);
+            meter.Width = 39;
+            meter.VerticalAlignment = VerticalAlignment.Center;
+            At(readout, meter, 0, 0);
             percentage = $"{ratio:P0}";
             folderCapacityDetail.Text = "· " + SizeText(free) + " free";
             details = $"{title} · {SizeText(total - free)} used · {SizeText(free)} free of {SizeText(total)}";
@@ -617,8 +623,9 @@ sealed partial class FylrWindow
             Prepare(stack);
             return stack;
         }
-        if (layout == "Small icons") smallIconWidth = NameWidth(entries, 12);
-        var grid = new WrapPanel { Orientation = Orientation.Horizontal, Tag = fileItemsPanel };
+        if (layout == "Small icons" && !driveCards) smallIconWidth = NameWidth(entries, 12);
+        var grid = driveCards && LargerDriveCardLayout(layout) != null ? new DriveCardWrapPanel() : new WrapPanel();
+        grid.Tag = fileItemsPanel;
         FillFileTiles(grid, entries, layout, driveCards);
         Prepare(grid);
         return grid;
@@ -684,7 +691,7 @@ sealed partial class FylrWindow
             menu.Items.Add(new Separator());
             menu.Items.Add(MenuAction("Copy folder path", () => CopyText(folder), null, "\uE8C8"));
             menu.Items.Add(MenuAction("Open in Terminal", () => OpenTerminal(folder), null, "\uE756"));
-            menu.Items.Add(MenuAction("Open Windows Properties", () => ShellExecute(folder, "properties"), null, "\uE946"));
+            menu.Items.Add(MenuAction("Properties", () => ShowItemProperties(folder), null, "\uE946"));
             menu.Items.Add(new Separator());
             menu.Items.Add(MenuAction("Refresh", () =>
             {
@@ -692,6 +699,7 @@ sealed partial class FylrWindow
                 RefreshDrives();
                 RenderContent(keepCount: true);
             }, "F5", "\uE72C"));
+            AddInterruptedFileActions(menu, folder);
         };
         return menu;
     }
@@ -744,9 +752,7 @@ sealed partial class FylrWindow
         return button;
     }
 
-    // Item sizes copied from File Explorer in device-independent pixels (measured on Windows 11 at 150% display
-    // scale), so every view matches Windows one to one. NaN means the item sizes itself: icon views grow with
-    // their caption, and List, Small icons and Details rows are as wide as their column.
+    // Base view dimensions are in device-independent pixels. Width or height can be left to the layout.
     static (double width, double height, double iconSize) FileTileDimensions(string layout, bool folder)
     {
         // Explorer's Extra large icons are 256 physical pixels at any display scale.
@@ -787,19 +793,28 @@ sealed partial class FylrWindow
         if (layout == "List") return BrowserListRow(entry, isDrive);
         var accent = isDrive ? Muted : FileAccent(entry);
         var (width, height, iconSize) = FileTileDimensions(layout, entry.Folder);
+        var windowsIconGrid = UsesWindowsIconGrid(layout, isDrive);
+        if (windowsIconGrid) width = WindowsIconTileWidth(layout, iconSize);
         if (layout == "Small icons") width = smallIconWidth;
         var glyph = isDrive ? "" : entry.Folder ? "" : entry.Kind == "ZIP file" ? "" : "";
         var useBackdrop = !FollowsWindowsAppearance && UsesArtworkTiles(layout, isDrive);
-        var panel = isDrive && layout is "Tiles" or "Content" ? BuildDriveCapacityCard(entry, selectable: true) :
+        var driveLayout = isDrive ? LargerDriveCardLayout(layout) : null;
+        if (driveLayout != null) (width, height) = (driveLayout.Width, driveLayout.Height);
+        var panel = isDrive && (layout == "Tiles" || driveLayout != null) ? BuildDriveCapacityCard(entry, selectable: true, layout: driveLayout) :
             useBackdrop ? FileBackdrop(entry, width, iconSize) :
             Pill(FileTileContent(entry, layout, isDrive, glyph, iconSize, accent), Clear, layout == "Details" ? 6 : 9,
-                Box(layout == "Details" ? 10 : 7, 3), Clear);
+                windowsIconGrid ? Box(4, 4) : Box(layout == "Details" ? 10 : 7, 3), Clear);
         panel.Width = width;
         panel.Height = double.NaN;
         if (!useBackdrop && !double.IsNaN(height)) panel.MinHeight = height;
         // Explorer leaves about 4 DIP between items.
         var spacing = prefs.WiderItems ? 5 : 2;
         panel.Margin = new Thickness(0, spacing, double.IsNaN(width) ? 0 : spacing * 2, spacing);
+        if (windowsIconGrid)
+        {
+            AutomationProperties.SetName(panel, entry.Name);
+            panel.ToolTip = entry.Name + Environment.NewLine + entry.Path;
+        }
         if (layout == "Tiles" && !isDrive && !FollowsWindowsAppearance) MakeCard(panel, entry);
         return panel;
     }
@@ -815,9 +830,11 @@ sealed partial class FylrWindow
         panel.Focusable = true;
         panel.Tag = entry.Path;
         panel.DataContext = entry;
-        // One tooltip per item: the full name (icon views shorten long names) above the path.
-        panel.ToolTip = layout is "Extra large icons" or "Large icons" or "Medium icons" ? entry.Name + Environment.NewLine + entry.Path : entry.Path;
-        AutomationProperties.SetName(panel, DisplayFileName(entry));
+        if (!UsesWindowsIconGrid(layout, isDrive))
+        {
+            panel.ToolTip = layout is "Extra large icons" or "Large icons" or "Medium icons" ? entry.Name + Environment.NewLine + entry.Path : entry.Path;
+            AutomationProperties.SetName(panel, DisplayFileName(entry));
+        }
         if (entry.Hidden) AutomationProperties.SetItemStatus(panel, "Hidden");
         panel.ContextMenu = fileItemMenu ??= ItemMenu();
         panel.ContextMenuOpening += (_, _) => { if (!selection.Contains(entry.Path)) SelectItem(entry.Path, ModifierKeys.None); };
@@ -900,7 +917,7 @@ sealed partial class FylrWindow
     {
         var graphic = isDrive ? (FollowsWindowsAppearance ? WindowsItemGraphic(entry.Path, iconSize, folder: true) : Glyph(glyph, iconSize, accent)) :
             CompactEntryGraphic(entry, iconSize, themeConsistentSmallView: layout == "Small icons", thumbnails: true);
-        // File Explorer draws names in 9 pt (12 DIP) Segoe UI.
+        if (UsesWindowsIconGrid(layout, isDrive)) return WindowsIconTileContent(entry, graphic, iconSize);
         var name = Text(Breakable(DisplayFileName(entry)), 12, entry.Hidden ? HiddenItemForeground : Ink,
             FollowsWindowsAppearance ? FontWeights.Normal : FontWeights.SemiBold);
         name.Tag = NameTag;
@@ -916,13 +933,6 @@ sealed partial class FylrWindow
             name.Margin = new Thickness(5, 5, 5, 3);
             column.Children.Add(name);
             if (isDrive) column.Children.Add(DriveMeter(entry, true));
-            else if (FollowsWindowsAppearance)
-            {
-                var info = Text(entry.Folder ? "…" : SizeText(entry.Bytes), 11, Muted);
-                info.HorizontalAlignment = HorizontalAlignment.Center;
-                column.Children.Add(info);
-                if (entry.Folder) BindFolderMetrics(column, entry, info);
-            }
             content = column;
         }
         else

@@ -23,7 +23,8 @@ sealed partial class FylrWindow
             layout = view;
             drives = showDrives;
             var rows = view is "List" or "Details" or "Content";
-            var panel = new FrameworkElementFactory(rows ? typeof(VirtualizingStackPanel) : typeof(WrapPanel));
+            var panel = new FrameworkElementFactory(rows ? typeof(VirtualizingStackPanel) :
+                showDrives && LargerDriveCardLayout(view) != null ? typeof(DriveCardWrapPanel) : typeof(WrapPanel));
             ItemsPanel = new ItemsPanelTemplate(panel);
             SetValue(ScrollViewer.CanContentScrollProperty, rows);
             SetValue(ScrollViewer.HorizontalScrollBarVisibilityProperty, ScrollBarVisibility.Disabled);
@@ -63,6 +64,11 @@ sealed partial class FylrWindow
             tile = value;
             Content = value;
             Paint();
+        }
+
+        internal void CapDriveTileWidth(double width)
+        {
+            if (tile is DriveCapacityCard card) CapDriveCardWidth(card, width - Margin.Left - Margin.Right);
         }
 
         void Paint()

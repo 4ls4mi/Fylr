@@ -8,8 +8,7 @@ using System.Threading;
 
 namespace Fylr;
 
-/// <summary>Writes a password-protected copy of one file or directory without changing the original.</summary>
-internal static class ProtectedFiles
+internal static partial class ProtectedFiles
 {
     internal const string Extension = ".fylrlock";
     const int TransferSize = 128 * 1024;
@@ -80,11 +79,10 @@ internal static class ProtectedFiles
         var stageIsDirectory = false;
         try
         {
-            var rootType = (Entry)reader.ReadByte();
-            if (rootType is not (Entry.File or Entry.Directory)) throw new InvalidDataException(InvalidContent);
-            var output = Path.Combine(destination, ReadName(reader));
+            var item = ReadRoot(reader, encrypted.InPlaceFormat);
+            var output = Path.Combine(destination, item.Name);
             CheckAvailable(output);
-            if (rootType == Entry.File)
+            if (item.Type == Entry.File)
             {
                 var candidate = NewStagePath(destination);
                 using (var restored = new FileStream(candidate, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -93,15 +91,15 @@ internal static class ProtectedFiles
                     ReadFile(reader, restored, cancellationToken);
                     restored.Flush(flushToDisk: true);
                 }
+                item.Metadata?.Restore(candidate);
             }
             else
             {
                 stage = CreateStageDirectory(destination);
                 stageIsDirectory = true;
-                ReadDirectory(reader, stage, cancellationToken);
+                ReadDirectory(reader, stage, cancellationToken, item.Metadata, encrypted.InPlaceFormat);
             }
-            if ((Entry)reader.ReadByte() != Entry.EndArchive || encrypted.ReadByte() != -1)
-                throw new InvalidDataException(InvalidContent);
+            FinishReading(reader);
             cancellationToken.ThrowIfCancellationRequested();
             if (stageIsDirectory) Directory.Move(stage, output);
             else File.Move(stage, output, overwrite: false);
@@ -118,13 +116,27 @@ internal static class ProtectedFiles
         }
     }
 
-    static void WriteEntries(string source, BinaryWriter writer, CancellationToken cancellationToken)
+    static (Entry Type, string Name, EntryMetadata? Metadata) ReadRoot(BinaryReader reader, bool inPlace)
+    {
+        var type = (Entry)reader.ReadByte();
+        if (type is not (Entry.File or Entry.Directory)) throw new InvalidDataException(InvalidContent);
+        var name = ReadName(reader);
+        return (type, name, inPlace ? EntryMetadata.Read(reader) : null);
+    }
+
+    static void FinishReading(BinaryReader reader)
+    {
+        if ((Entry)reader.ReadByte() != Entry.EndArchive || reader.BaseStream.ReadByte() != -1)
+            throw new InvalidDataException(InvalidContent);
+    }
+
+    static void WriteEntries(string source, BinaryWriter writer, CancellationToken cancellationToken, string? originalName = null)
     {
         var directories = new Stack<IEnumerator<string>>();
         var buffer = new byte[TransferSize];
         try
         {
-            WriteEntry(source);
+            WriteEntry(source, originalName);
             while (directories.TryPeek(out var children))
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -143,32 +155,36 @@ internal static class ProtectedFiles
             CryptographicOperations.ZeroMemory(buffer);
         }
 
-        void WriteEntry(string path)
+        void WriteEntry(string path, string? rootName = null)
         {
             var attributes = CheckEntry(path);
-            var name = Path.GetFileName(path);
+            var name = rootName ?? Path.GetFileName(path);
             ValidateName(name);
             var isDirectory = attributes.HasFlag(FileAttributes.Directory);
             writer.Write((byte)(isDirectory ? Entry.Directory : Entry.File));
             var nameBytes = NameEncoding.GetBytes(name);
             writer.Write((ushort)nameBytes.Length);
             writer.Write(nameBytes);
+            if (originalName != null) EntryMetadata.Capture(path, attributes).Write(writer);
             if (isDirectory)
             {
                 directories.Push(Directory.EnumerateFileSystemEntries(path, "*", ListAllEntries).GetEnumerator());
                 return;
             }
-            using var file = OpenSource(path);
+            using var file = originalName == null ? OpenSource(path) :
+                new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None, bufferSize: 4096, FileOptions.SequentialScan);
+            if (originalName != null) CheckSingleLink(file);
             var length = file.Length;
             writer.Write(length);
             CopyExactly(file, writer.BaseStream, length, buffer, cancellationToken);
         }
     }
 
-    static void ReadDirectory(BinaryReader reader, string stage, CancellationToken cancellationToken)
+    static void ReadDirectory(BinaryReader reader, string stage, CancellationToken cancellationToken,
+        EntryMetadata? metadata = null, bool inPlace = false)
     {
-        var directories = new Stack<string>();
-        directories.Push(stage);
+        var directories = new Stack<(string Directory, EntryMetadata? Metadata)>();
+        directories.Push((stage, metadata));
         var buffer = new byte[TransferSize];
         try
         {
@@ -178,21 +194,23 @@ internal static class ProtectedFiles
                 var type = (Entry)reader.ReadByte();
                 if (type == Entry.EndDirectory)
                 {
-                    directories.Pop();
+                    directories.Pop().Metadata?.Restore(parent.Directory, directory: true);
                     continue;
                 }
                 if (type is not (Entry.File or Entry.Directory)) throw new InvalidDataException(InvalidContent);
-                var child = Path.Combine(parent, ReadName(reader));
+                var child = Path.Combine(parent.Directory, ReadName(reader));
+                EntryMetadata? childMetadata = inPlace ? EntryMetadata.Read(reader) : null;
                 CheckAvailable(child);
                 if (type == Entry.Directory)
                 {
                     Directory.CreateDirectory(child);
-                    directories.Push(child);
+                    directories.Push((child, childMetadata));
                 }
                 else
                 {
-                    using var restored = new FileStream(child, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-                    ReadFile(reader, restored, cancellationToken, buffer);
+                    using (var restored = new FileStream(child, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                        ReadFile(reader, restored, cancellationToken, buffer);
+                    childMetadata?.Restore(child);
                 }
             }
         }
@@ -301,13 +319,14 @@ internal static class ProtectedFiles
     }
 
     /// <summary>
-    /// Version 1 uses PBKDF2-HMAC-SHA256 (600,000 iterations, random 128-bit salt) and AES-256-GCM.
+    /// Both versions use PBKDF2-HMAC-SHA256 (600,000 iterations, random 128-bit salt) and AES-256-GCM.
     /// Every frame authenticates the exact header, its index and length. A final authenticated empty frame marks EOF.
     /// </summary>
     sealed class AuthenticatedStream : Stream
     {
         static ReadOnlySpan<byte> Magic => "FYLRLOCK"u8;
         const byte Version = 1;
+        const byte InPlaceVersion = 2;
         const int SaltSize = 16;
         const int NoncePrefixSize = 8;
         const int HeaderSize = 8 + 1 + SaltSize + NoncePrefixSize;
@@ -330,7 +349,16 @@ internal static class ProtectedFiles
         int offset, count;
         bool finished;
 
-        public AuthenticatedStream(Stream file, string password, bool writing, CancellationToken cancellationToken)
+        public bool InPlaceFormat => associatedData[Magic.Length] == InPlaceVersion;
+
+        public static bool IsInPlaceArchive(Stream file)
+        {
+            Span<byte> header = stackalloc byte[HeaderSize];
+            return file.ReadAtLeast(header, header.Length, false) == header.Length &&
+                header[..Magic.Length].SequenceEqual(Magic) && header[Magic.Length] == InPlaceVersion;
+        }
+
+        public AuthenticatedStream(Stream file, string password, bool writing, CancellationToken cancellationToken, bool inPlace = false)
         {
             this.file = file;
             this.writing = writing;
@@ -339,7 +367,7 @@ internal static class ProtectedFiles
             if (writing)
             {
                 Magic.CopyTo(header);
-                header[Magic.Length] = Version;
+                header[Magic.Length] = inPlace ? InPlaceVersion : Version;
                 RandomNumberGenerator.Fill(header[(Magic.Length + 1)..]);
                 file.Write(header);
             }
@@ -347,7 +375,7 @@ internal static class ProtectedFiles
             {
                 try { file.ReadExactly(header); }
                 catch (EndOfStreamException error) { throw new InvalidDataException("This file is not a valid Fylr protected copy.", error); }
-                if (!header[..Magic.Length].SequenceEqual(Magic) || header[Magic.Length] != Version)
+                if (!header[..Magic.Length].SequenceEqual(Magic) || header[Magic.Length] is not (Version or InPlaceVersion))
                     throw new InvalidDataException("This file uses an unrecognized Fylr protection format.");
             }
             header[^NoncePrefixSize..].CopyTo(nonce);

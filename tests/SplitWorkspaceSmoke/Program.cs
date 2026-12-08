@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Text.Json;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -67,17 +68,20 @@ static class Program
    Call(window,"CloseSplit",Field(Leaves(window).Last(),"Browser"));Check(Leaves(window).Count==9,"Closing a pane failed.");
    Call(window,"ClearSplits");Check(B.GetField("splitTree",F)!.GetValue(window)==null,"Return to one pane failed.");
    Console.WriteLine("PASS: independent split navigation, pane views, JSON restore, ten-pane limit and cleanup.");
-   int pass=0;Exception? pickerError=null;
-   void Choose()
+   void Choose(bool reopening)
    {
+    const string title = "Persistence smoke";
+    Window? dialog = null;
+    Exception? pickerError = null;
     var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(700)};
     timer.Tick+=(_,_)=>
     {
-     var dialog=app.Windows.Cast<Window>().FirstOrDefault(w=>w!=window&&w.IsVisible);if(dialog==null)return;
+     dialog=app.Windows.Cast<Window>().FirstOrDefault(w=>w!=window&&w.IsVisible&&w.Title==title);
+     if(dialog==null)return;
      try
      {
       var view=Children(dialog).OfType<Button>().First(b=>AutomationProperties.GetName(b)=="View"&&b.ContextMenu!=null);
-      if(pass==0)
+      if(!reopening)
       {
        var small=view.ContextMenu!.Items.OfType<MenuItem>().First(item=>item.Header?.ToString()=="Small icons");
        small.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));dialog.Width=900;dialog.Height=640;
@@ -90,11 +94,27 @@ static class Program
       }
      }
      catch(Exception ex){pickerError=ex;}
-     finally{timer.Stop();dialog.DialogResult=false;}
+     finally{timer.Stop();dialog.Close();}
     };
-    timer.Start();Call(window,"ChoosePickerPaths","Persistence smoke",folder,new (string Label,string[] Extensions)[]{("Text",new[]{".txt"})},null,window,true,null,null,null);timer.Stop();if(pickerError!=null)throw pickerError;
+    timer.Start();
+    try
+    {
+     var picker = (Task)Call(window,"ChoosePickerPathsAsync",title,folder,new (string Label,string[] Extensions)[]{("Text",new[]{".txt"})},null,window,true)!;
+     var deadline = DateTime.UtcNow.AddSeconds(20);
+     while (!picker.IsCompleted && DateTime.UtcNow < deadline) Pump(25);
+     Check(picker.IsCompleted, "The modeless picker did not close in time.");
+     picker.GetAwaiter().GetResult();
+     if (pickerError != null) throw pickerError;
+     Check(dialog != null, "The picker closed before its view and dimensions could be checked.");
+    }
+    finally
+    {
+     timer.Stop();
+     foreach (var open in app.Windows.Cast<Window>().Where(w=>w!=window&&w.IsVisible&&w.Title==title).ToArray()) open.Close();
+    }
    }
-   Choose();pass++;Choose();
+   Choose(reopening: false);
+   Choose(reopening: true);
    Console.WriteLine("PASS: picker view and dimensions persist across close/reopen.");
    var cue=B.Assembly.GetType("Fylr.FeedbackCue")!;var wave=B.GetMethod("FeedbackWave",BindingFlags.NonPublic|BindingFlags.Static)!;
    foreach(var set in new[]{"Soft","Glass","Digital","Warm","Wood","Arcade"})

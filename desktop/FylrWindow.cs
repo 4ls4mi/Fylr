@@ -80,6 +80,13 @@ sealed class Preferences
         get => partitionStyle;
         set => partitionStyle = PartitionStyles.Normalize(value);
     }
+    string? windowsPartitionStyle;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? WindowsPartitionStyle
+    {
+        get => windowsPartitionStyle;
+        set => windowsPartitionStyle = PartitionStyles.NormalizeOptional(value);
+    }
     public string Material { get; set; } = "Graphite";
     public string AccentColor { get; set; } = "#70D1C1";
     public int AppearanceDesignVersion { get; set; } = 1;
@@ -134,6 +141,8 @@ sealed class Preferences
     public string TaskManagerTab { get; set; } = "Processes";
     public string TaskManagerSpeed { get; set; } = "Normal";
     public string TaskManagerProcessView { get; set; } = "Apps";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, Dictionary<string, double>>? TaskManagerColumnWidths { get; set; }
     public HashSet<string> TaskManagerEfficiencyRules { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public bool TaskManagerTopmost { get; set; }
     public bool TaskManagerVirtualAdapters { get; set; }
@@ -144,6 +153,7 @@ sealed class Preferences
     public string LastUpdateAttempt { get; set; } = "";
     public bool WiderItems { get; set; }
     public double SidebarWidth { get; set; } = 192;
+    public double? PickerSidebarWidth { get; set; }
     public WindowLayoutSnapshot? LastWindowLayout { get; set; }
     public List<WindowLayoutSnapshot> WindowLayouts { get; set; } = [];
     public List<string> PreviousTabs { get; set; } = new();
@@ -737,8 +747,12 @@ sealed partial class FylrWindow : Window
         Grid.SetColumnSpan(toolbar, 2);
         At(workspace, toolbar, 1, 0);
 
-        var navScroll = new ScrollViewer { Content = sidebar, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden };
-        WheelScrollsSideways(navScroll, always: false);
+        var navScroll = new ScrollViewer
+        {
+            Content = sidebar, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, PanningMode = PanningMode.VerticalOnly
+        };
+        EnableSidebarWheelScrolling(navScroll);
         var navigationPanel = new DockPanel();
         Put(navigationPanel, BuildNavigationPanelDisplayButton(), Dock.Top);
         Put(navigationPanel, navScroll);
@@ -1163,11 +1177,12 @@ sealed partial class FylrWindow : Window
         SideLabel("STORAGE", 22);
         SideLink(ThisPc, "This PC", "\uEDA2");
         foreach (var drive in drives)
-            SideLink(drive.Name, DriveTitle(drive) + "  (" + drive.Name[..2] + ")", "\uEDA2");
+            SideLink(drive.Name, DriveTitle(drive) + "  (" + drive.Name[..2] + ")", SidebarDriveGlyph(drive), compactTag: drive.Name[..2]);
         AppendExplorerFolderTree();
         SideLabel("WORKSPACES", 23);
+        var workspaceTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (name, _) in prefs.Workspaces)
-            SideLink("@work:" + name, name, "\uE838");
+            SideLink("@work:" + name, name, "\uE838", compactTag: SidebarIdentity(name, workspaceTags));
         if (prefs.NavigationPanelMode != "Icons only")
         {
             var workspaceLabel = SidebarLabel("Save workspace");
@@ -1196,7 +1211,7 @@ sealed partial class FylrWindow : Window
         sidebar.Children.Add(label);
     }
 
-    void SideLink(string destination, string label, string icon, bool quickAccess = false)
+    void SideLink(string destination, string label, string icon, bool quickAccess = false, string? compactTag = null)
     {
         var content = Horizontal();
         var text = SidebarLabel(label);
@@ -1204,7 +1219,11 @@ sealed partial class FylrWindow : Window
         var button = SidebarButton(content, () =>
         {
             if (destination.StartsWith("@work:", StringComparison.Ordinal)) OpenWorkspace(destination[6..]);
-            else if (quickAccess && !Directory.Exists(destination)) Notify("This pinned folder is unavailable.");
+            else if (quickAccess && !Directory.Exists(destination))
+            {
+                if (ProtectedFiles.IsLocked(destination)) ActiveSplitBrowser.OpenPath(destination);
+                else Notify("This pinned folder is unavailable.");
+            }
             else if (quickAccess) ActiveSplitBrowser.Navigate(destination);
             else if (destination == AppletLocation(FylrTaskManager)) OpenTaskManager();
             else Navigate(destination);
@@ -1217,16 +1236,19 @@ sealed partial class FylrWindow : Window
             ? IconVisual(destination, icon, 18, (Brush)FindResource("FylrNavigationGlyph"))
             : SidebarSymbol(icon, destination);
         mark.Effect = null;
-        TextBlock? driveBadge = null;
+        TextBlock? identity = null;
         if (prefs.NavigationPanelMode == "Icons only")
         {
             var column = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
             column.Children.Add(mark);
-            if (Path.IsPathFullyQualified(destination) && Path.GetPathRoot(destination) is { Length: 3 } driveRoot &&
-                string.Equals(driveRoot, destination, StringComparison.OrdinalIgnoreCase))
+            if (compactTag != null)
             {
-                driveBadge = SidebarLabel(driveRoot[..2], 10.5);
-                column.Children.Add(driveBadge);
+                identity = SidebarLabel(compactTag, 11);
+                identity.FontWeight = FontWeights.SemiBold;
+                identity.HorizontalAlignment = HorizontalAlignment.Center;
+                identity.Margin = new Thickness(0, 1, 0, 0);
+                column.Children.Add(identity);
+                button.MinHeight = 42;
             }
             Put(content, column);
         }
@@ -1240,7 +1262,7 @@ sealed partial class FylrWindow : Window
         {
             text.SetResourceReference(TextBlock.ForegroundProperty, active ? "FylrSidebarTextHighlight" : "FylrSidebarLabel");
             text.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
-            driveBadge?.SetResourceReference(TextBlock.ForegroundProperty, active ? "FylrSidebarTextHighlight" : "FylrSidebarLabel");
+            identity?.SetResourceReference(TextBlock.ForegroundProperty, active ? "FylrSidebarTextHighlight" : "FylrSidebarLabel");
             if (mark is TextBlock glyph)
                 glyph.SetResourceReference(TextBlock.ForegroundProperty, active ? "FylrSidebarTextHighlight" : "FylrNavigationGlyph");
             NeonChrome.SetSelected(button, active);
@@ -1410,7 +1432,8 @@ sealed partial class FylrWindow : Window
         else if (Directory.Exists(path)) Navigate(Path.GetFullPath(path));
         else if (File.Exists(path))
         {
-            if (!path.EndsWith(".library-ms", StringComparison.OrdinalIgnoreCase) || !NavigateWindowsLocation(path))
+            path = Path.GetFullPath(path);
+            if (!path.EndsWith(".library-ms", StringComparison.OrdinalIgnoreCase) || ProtectedFiles.IsLocked(path) || !NavigateWindowsLocation(path))
                 OpenPath(path);
         }
         else if (!TryOpenAddressCommand(path) && path.Length != 0)

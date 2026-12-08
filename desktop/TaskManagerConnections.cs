@@ -85,7 +85,7 @@ sealed partial class FylrWindow
                 menu.Items.Add(close);
                 return menu;
             };
-            return connectionsTable.Root;
+            return connectionsTable.BuildHorizontalScroller();
         }
 
         void RefreshConnections()
@@ -108,7 +108,7 @@ sealed partial class FylrWindow
             var comparer = System.Collections.Generic.Comparer<IComparable>.Create(Compare);
             var ordered = connectionsTable.SortDescending ? rows.OrderByDescending(row => row.Sorts[column] ?? "", comparer)
                 : rows.OrderBy(row => row.Sorts[column] ?? "", comparer);
-            connectionsTable.SetRows(ordered.ToList());
+            connectionsTable.SetRows(ordered.ThenBy(row => row.Key, StringComparer.Ordinal).ToList());
         }
 
         async Task CloseConnection(NetConnection connection)

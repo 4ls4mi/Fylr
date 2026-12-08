@@ -5,13 +5,14 @@ using System.Linq;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 
 namespace Fylr;
 
 sealed partial class FylrWindow
 {
     const string WindowsQuickAccessLocation = "shell:::{679F85CB-0220-4080-B29B-5540CC05AAB6}";
-    string[]? defaultQuickAccessFolders;
+    (string Path, string Glyph)[]? quickAccessKnownFolders;
     WindowsNamespaceItem[] windowsQuickAccessFolders = [];
     bool windowsQuickAccessRequested;
     readonly bool captureLiveExplorerHome;
@@ -21,9 +22,9 @@ sealed partial class FylrWindow
         get
         {
             var host = splitOwner ?? this;
-            var defaults = host.defaultQuickAccessFolders ??= SpecialDirectories().ToArray();
+            var defaults = host.quickAccessKnownFolders ??= SpecialDirectoryIcons().Where(folder => Directory.Exists(folder.Path)).ToArray();
             var hidden = (prefs.HiddenQuickAccessFolders ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            return defaults.Concat(host.windowsQuickAccessFolders.Select(folder => folder.FileSystemPath!))
+            return defaults.Select(folder => folder.Path).Concat(host.windowsQuickAccessFolders.Select(folder => folder.FileSystemPath!))
                 .Where(path => !hidden.Contains(path)).Concat(prefs.QuickAccessFolders ?? [])
                 .Where(path => !string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path)).Distinct(StringComparer.OrdinalIgnoreCase);
         }
@@ -77,7 +78,14 @@ sealed partial class FylrWindow
         var folders = QuickAccessFolders.ToArray();
         if (folders.Length == 0) return;
         SideLabel("QUICK ACCESS", 22);
-        foreach (var path in folders) SideLink(path, QuickAccessLabel(path), "\uE8B7", quickAccess: true);
+        var tags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in folders)
+        {
+            var label = QuickAccessLabel(path);
+            var known = (splitOwner ?? this).quickAccessKnownFolders?
+                .FirstOrDefault(folder => string.Equals(folder.Path, path, StringComparison.OrdinalIgnoreCase));
+            SideLink(path, label, known?.Glyph ?? "\uE8B7", quickAccess: true, compactTag: SidebarIdentity(label, tags));
+        }
     }
 
     void AppendQuickAccessHome(Panel body)
@@ -86,7 +94,17 @@ sealed partial class FylrWindow
         body.Children.Add(HomeDisclosure("HomeQuickAccess", "Quick access", prefs.HomeQuickAccessExpanded,
             () => { prefs.HomeQuickAccessExpanded = !prefs.HomeQuickAccessExpanded; Save(); }));
         if (!prefs.HomeQuickAccessExpanded) return;
-        var folders = QuickAccessFolders.Select(path => new FileEntry(path, QuickAccessLabel(path), true, 0, DateTime.MinValue, "Folder")).ToList();
+        var visibility = CurrentFileVisibility;
+        var folders = new List<FileEntry>();
+        foreach (var path in QuickAccessFolders)
+        {
+            var attributes = ReadItemAttributes(path);
+            if (attributes is { } known && !visibility.Includes(known)) continue;
+            folders.Add(new FileEntry(path, QuickAccessLabel(path), true, 0, DateTime.MinValue, "Folder")
+            {
+                Hidden = attributes?.HasFlag(FileAttributes.Hidden) == true
+            });
+        }
         var panel = folders.Count > 0 ? FileLayout(folders, CurrentView) :
             HomeEmpty("\uE718", "No pinned folders", "Right-click a folder to pin it to Quick access.");
         panel.Margin = new Thickness(0, 8, 0, 0);
@@ -106,7 +124,7 @@ sealed partial class FylrWindow
             var folders = requested.Items.Where(item => item.IsFolder && item.FileSystemPath is { } path && Path.IsPathFullyQualified(path))
                 .DistinctBy(item => item.FileSystemPath, StringComparer.OrdinalIgnoreCase).Take(64).ToArray();
             if (Dispatcher.HasShutdownStarted) return;
-            Dispatcher.BeginInvoke(() =>
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
             {
                 if (shuttingDown) return;
                 windowsQuickAccessFolders = folders;

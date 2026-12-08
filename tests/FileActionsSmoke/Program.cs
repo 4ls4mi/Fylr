@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -12,7 +13,7 @@ using System.Windows.Threading;
 // move and undo, and delete to the Recycle Bin and restore. Run on an interactive Windows desktop:
 //   dotnet run --project tests/FileActionsSmoke
 // Replace / Skip prompts are shown by Windows itself and are not part of this test.
-static class Program
+static partial class Program
 {
     const BindingFlags F = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     static readonly Type Browser = Assembly.Load("Fylr.Desktop").GetType("Fylr.FylrWindow", true)!;
@@ -49,6 +50,92 @@ static class Program
     {
         if (!condition) throw new InvalidOperationException(message);
         Console.WriteLine("PASS: " + message);
+    }
+
+    static void VerifyQuickVisibility(Window window)
+    {
+        using var fixture = new VisibilityFixture();
+        var path = fixture.Folder.FullName;
+        var file = Path.Combine(path, "document.txt");
+        var executable = Path.Combine(path, "example.exe");
+        var link = Path.Combine(path, "example.lnk");
+        var directory = fixture.Folder.CreateSubdirectory("Test folder").FullName;
+        var child = Path.Combine(directory, "child.txt");
+        File.WriteAllText(file, "fixture");
+        File.WriteAllBytes(executable, []);
+        File.WriteAllText(child, "child");
+        File.SetAttributes(file, FileAttributes.ReadOnly);
+        var shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
+        var shortcut = ((dynamic)shell).CreateShortcut(link);
+        shortcut.TargetPath = executable;
+        shortcut.Save();
+
+        var prefs = Browser.GetField("prefs", F)!.GetValue(window)!;
+        prefs.GetType().GetProperty("Hidden")!.SetValue(prefs, false);
+        var tabs = (System.Collections.IList)Browser.GetField("tabs", F)!.GetValue(window)!;
+        var active = tabs[0]!;
+        active.GetType().GetField("Location", F)!.SetValue(active, path);
+        Call(window, "BuildFrame");
+        Call(window, "RenderAll");
+
+        var selection = (HashSet<string>)Browser.GetField("selection", F)!.GetValue(window)!;
+        var refresher = 0;
+        ContextMenu OpenMenu(string item, string[]? targets = null)
+        {
+            Func<string, string[]>? list = targets == null ? null : _ => targets;
+            var menu = (ContextMenu)Call(window, "ItemMenu", item, list, null, null, (Action)(() => refresher++))!;
+            menu.ApplyTemplate();
+            menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+            return menu;
+        }
+        void Choose(string item, string label, string[]? targets = null)
+        {
+            int before = refresher;
+            OpenMenu(item, targets).Items.OfType<MenuItem>().Single(action => Equals(action.Header, label))
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Until(() => refresher > before, "visibility action completes");
+        }
+        static bool Hidden(string item) => File.GetAttributes(item).HasFlag(FileAttributes.Hidden);
+
+        Choose(link, "Hide");
+        Check(Hidden(link) && !Hidden(executable), "Hide changes the shortcut itself and leaves its app visible.");
+        Choose(link, "Unhide");
+        Check(!Hidden(link), "The same context menu offers Unhide for a hidden shortcut.");
+
+        string[] items = [file, directory, executable];
+        selection.UnionWith(items);
+        Choose(file, "Hide", items);
+        Check(items.All(Hidden) && !Hidden(child) && File.GetAttributes(file).HasFlag(FileAttributes.ReadOnly),
+            "One Hide command handles a file, folder, and app while preserving other attributes and folder contents.");
+        Check(!items.Any(selection.Contains), "Hidden items are cleared from the active selection.");
+        var listing = (System.Collections.IEnumerable)Browser.GetField("visible", F)!.GetValue(window)!;
+        var listed = listing.Cast<object>().Select(item => (string)item.GetType().GetProperty("Path")!.GetValue(item)!).ToArray();
+        Check(items.All(item => !listed.Contains(item)), "Hidden items disappear while Show hidden items is disabled.");
+        prefs.GetType().GetProperty("Hidden")!.SetValue(prefs, true);
+        Call(window, "RenderContent");
+        listing = (System.Collections.IEnumerable)Browser.GetField("visible", F)!.GetValue(window)!;
+        Check(items.All(item => listing.Cast<object>().Any(entry =>
+                Equals(entry.GetType().GetProperty("Path")!.GetValue(entry), item) &&
+                (bool)entry.GetType().GetProperty("Hidden")!.GetValue(entry)!)),
+            "Show hidden items reveals the items with their hidden appearance state.");
+        Choose(file, "Unhide", items);
+        Check(items.All(item => !Hidden(item)) && File.GetAttributes(file).HasFlag(FileAttributes.ReadOnly),
+            "Unhide clears only the Hidden attribute across the selection.");
+        Choose(file, "Hide", [Path.Combine(path, "gone.txt"), file]);
+        Check(Hidden(file), "A vanished selection member does not block Hide for the remaining items.");
+        var rootMenu = OpenMenu(Path.GetPathRoot(path)!);
+        Check(!rootMenu.Items.OfType<MenuItem>().Any(item => item.Header is "Hide" or "Unhide"), "Volume roots have no Hide or Unhide action.");
+    }
+
+    sealed class VisibilityFixture : IDisposable
+    {
+        internal DirectoryInfo Folder { get; } = Directory.CreateTempSubdirectory("Fylr-hide-");
+        public void Dispose()
+        {
+            foreach (var item in Folder.EnumerateFiles("*", SearchOption.AllDirectories))
+                item.Attributes &= ~FileAttributes.ReadOnly;
+            Folder.Delete(recursive: true);
+        }
     }
 
     static void VerifyItemAppearance(Window window)
@@ -117,7 +204,9 @@ static class Program
                           .All(item => !((string)item.Header).Contains("Properties", StringComparison.OrdinalIgnoreCase)),
                     $"Properties is a direct context command for {(Directory.Exists(path) ? "folders" : "files")}");
                 Check(commands.Count(item => Equals(item.Header, "Protect copy with password…")) == 1,
-                    $"Password protection is a direct context command for {(Directory.Exists(path) ? "folders" : "files")}");
+                    $"Copy protection stays available for {(Directory.Exists(path) ? "folders" : "files")}");
+                Check(commands.Count(item => Equals(item.Header, "Lock with password…")) == 1,
+                    $"In-place locking is a direct context command for {(Directory.Exists(path) ? "folders" : "files")}");
             }
 
             var protectedPath = Path.Combine(folder.FullName, "sample.fylrlock");
@@ -127,6 +216,34 @@ static class Program
             protectedMenu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
             Check(protectedMenu.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "Unlock with password…")),
                 "Protected copies show an Unlock command.");
+            var fileLock = Browser.Assembly.GetType("Fylr.ProtectedFiles", true)!.GetMethod("LockInPlace", Static)!;
+            fileLock.Invoke(null, [regularFile, "test file password", default(System.Threading.CancellationToken)]);
+            var lockedMenu = (ContextMenu)Call(window, "ItemMenu", regularFile)!;
+            lockedMenu.ApplyTemplate();
+            lockedMenu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+            Check(lockedMenu.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "Unlock with password…")) &&
+                !lockedMenu.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "Lock with password…")),
+                "An in-place lock keeps its original extension and offers Unlock.");
+
+            var app = Path.Combine(folder.FullName, "test.exe");
+            File.WriteAllBytes(app, []);
+            var appMenu = (ContextMenu)Call(window, "ItemMenu", app)!;
+            appMenu.ApplyTemplate();
+            appMenu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+            Check(appMenu.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "Require password to launch in Fylr…")),
+                "Executables show the Fylr launch password command.");
+            var storePath = Path.Combine(folder.FullName, "app-locks.json");
+            var storeType = Browser.Assembly.GetType("Fylr.AppLaunchLocks", true)!;
+            object MakeStore() => Activator.CreateInstance(storeType, storePath)!;
+            const string secret = "test app password";
+            Call(MakeStore(), "Enable", app, secret);
+            var digest = Call(MakeStore(), "Get", app.ToUpperInvariant())!;
+            Check(!File.ReadAllText(storePath).Contains(secret, StringComparison.Ordinal) &&
+                (bool)Call(digest, "Matches", secret)! && !(bool)Call(digest, "Matches", "incorrect")!,
+                "The app lock persists a salted hash and verifies passwords across instances.");
+            Check(!(bool)Call(MakeStore(), "Remove", app, "incorrect")! && Call(MakeStore(), "Get", app) != null &&
+                (bool)Call(MakeStore(), "Remove", app, secret)! && Call(MakeStore(), "Get", app) == null,
+                "Removing an app lock requires the existing password.");
         }
         finally
         {
@@ -143,6 +260,79 @@ static class Program
         }
     }
 
+    static void VerifyWindowsIconGrid(Window window, Application app)
+    {
+        const BindingFlags Static = BindingFlags.Static | BindingFlags.NonPublic;
+        var preferences = Browser.GetField("prefs", F)!.GetValue(window)!;
+        preferences.GetType().GetProperty("UseWindowsAppearance")!.SetValue(preferences, true);
+        preferences.GetType().GetProperty("ShowFileNameExtensions")!.SetValue(preferences, true);
+        var typography = Browser.Assembly.GetType("Fylr.AppTypography", true)!.GetMethod("Apply", Static)!;
+        var entry = Browser.Assembly.GetType("Fylr.FileEntry", true)!;
+        var shortName = "Photos.jpg";
+        var longName = "Screenshot captured before the very last version of a long filename was saved.png";
+        var continuousName = new string('W', 95);
+        object Entry(string name, bool folder)
+        {
+            var path = Path.Combine(Path.GetTempPath(), name);
+            var item = Activator.CreateInstance(entry, [path, name, folder, 16971L, DateTime.UnixEpoch, folder ? "File folder" : "Image"])!;
+            if (folder) entry.GetProperty("Hidden")!.SetValue(item, true);
+            return item;
+        }
+        var fixtureArtwork = new DrawingImage(new GeometryDrawing(Brushes.Gray, null,
+            new RectangleGeometry(new Rect(0, 0, 16, 16))));
+
+        foreach (var textScale in new[] { 100, 125 })
+        {
+            preferences.GetType().GetProperty("FontScale")!.SetValue(preferences, textScale);
+            typography.Invoke(null, [textScale, app.Resources]);
+            foreach (var layout in new[] { "Medium icons", "Large icons", "Extra large icons" })
+            {
+                var first = (Border)Call(window, "FileTileVisual", Entry(shortName, false), layout, false)!;
+                var second = (Border)Call(window, "FileTileVisual", Entry(longName, false), layout, false)!;
+                var third = (Border)Call(window, "FileTileVisual", Entry(continuousName, true), layout, false)!;
+                foreach (var tile in new[] { first, second, third })
+                    ((Image)((Grid)tile.Child).Children[0]).Source = fixtureArtwork;
+                var width = 2 * (first.Width + first.Margin.Left + first.Margin.Right) + 1;
+                var wrap = new WrapPanel();
+                wrap.Children.Add(first);
+                wrap.Children.Add(second);
+                wrap.Children.Add(third);
+                wrap.Measure(new Size(width, double.PositiveInfinity));
+                wrap.Arrange(new Rect(0, 0, width, wrap.DesiredSize.Height));
+                var a = Measure(first);
+                var b = Measure(second);
+                var c = Measure(third);
+                if (first.Width < 118 || first.ActualHeight != second.ActualHeight || second.ActualHeight != third.ActualHeight ||
+                    a.IconY != b.IconY || a.CaptionY != b.CaptionY || a.MetadataY != b.MetadataY ||
+                    Math.Abs(c.IconY - a.IconY - first.DesiredSize.Height) > 1 ||
+                    first.ActualHeight > a.IconSize + 81 ||
+                    b.Caption.ActualWidth < second.Width - 14 || b.Caption.ActualHeight > b.Caption.LineHeight * 2 ||
+                    c.Caption.ActualHeight > c.Caption.LineHeight * 2 || b.Caption.TextTrimming != TextTrimming.CharacterEllipsis ||
+                    b.Caption.Text != longName || c.Caption.Text != continuousName ||
+                    (!SystemParameters.HighContrast && ((Image)((Grid)third.Child).Children[0]).Opacity != .66) ||
+                    AutomationProperties.GetName(second) != longName || (second.ToolTip as string)?.StartsWith(longName + Environment.NewLine) != true)
+                    throw new InvalidOperationException($"The {layout} grid lost fixed row geometry, two-line names or accessibility at {textScale}% text. " +
+                        $"Tile width {first.Width}; heights {first.ActualHeight}, {second.ActualHeight}, {third.ActualHeight}; " +
+                        $"icon tops {a.IconY}, {b.IconY}, {c.IconY}; icon height {a.IconSize}; row height {first.DesiredSize.Height}; " +
+                        $"caption tops {a.CaptionY}, {b.CaptionY}; metadata tops {a.MetadataY}, {b.MetadataY}; " +
+                        $"caption widths and heights {b.Caption.ActualWidth}x{b.Caption.ActualHeight}, {c.Caption.ActualWidth}x{c.Caption.ActualHeight}; " +
+                        $"filename and accessibility matches {b.Caption.Text == longName}, {c.Caption.Text == continuousName}, {AutomationProperties.GetName(second) == longName}.");
+            }
+        }
+        Check(true, "Windows icon grids align artwork, names and size rows at 100% and 125% text and expose full filenames");
+
+        (double IconY, double IconSize, double CaptionY, double MetadataY, TextBlock Caption) Measure(Border tile)
+        {
+            var grid = (Grid)tile.Child;
+            var icon = (FrameworkElement)grid.Children[0];
+            var name = (TextBlock)grid.Children[1];
+            var metadata = (TextBlock)grid.Children[2];
+            var wrap = (WrapPanel)VisualTreeHelper.GetParent(tile);
+            double Top(FrameworkElement element) => element.TranslatePoint(new Point(0, 0), wrap).Y;
+            return (Top(icon), icon.ActualHeight, Top(name), Top(metadata), name);
+        }
+    }
+
     [STAThread]
     static int Main(string[] args)
     {
@@ -153,6 +343,26 @@ static class Program
         if (args is ["--item-appearance"])
         {
             VerifyItemAppearance(window);
+            return 0;
+        }
+        if (args is ["--icon-grid"])
+        {
+            VerifyWindowsIconGrid(window, application);
+            return 0;
+        }
+        if (args is ["--visibility"])
+        {
+            VerifyQuickVisibility(window);
+            return 0;
+        }
+        if (args is ["--item-properties"])
+        {
+            VerifyItemProperties(window);
+            return 0;
+        }
+        if (args is ["--drive-cards"])
+        {
+            VerifyDriveCards(window, application);
             return 0;
         }
         Call(window, "BuildFrame");

@@ -3,7 +3,10 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Reflection;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using Fylr;
@@ -106,6 +109,7 @@ try
     Directory.Delete(junction);
     Console.WriteLine("Reparse-point protections passed for inputs, ancestors, descendants and the extraction destination.");
 
+    CheckInPlace(fixture);
     Console.WriteLine("ProtectedFiles passed single-file and directory round trips, authentication, unsafe entries, collisions, cancellation and staging cleanup.");
     return 0;
 
@@ -160,7 +164,156 @@ static void WriteLargeFile(string path)
     }
 }
 
+static void CheckInPlace(string fixture)
+{
+    var area = Directory.CreateDirectory(Path.Combine(fixture, "in-place")).FullName;
+    var unchangedPath = Path.Combine(area, "same name.txt");
+    var payload = "This item returns to its original name."u8.ToArray();
+    File.WriteAllBytes(unchangedPath, payload);
+    var modified = new DateTime(2024, 3, 5, 10, 11, 12, DateTimeKind.Utc);
+    File.SetLastWriteTimeUtc(unchangedPath, modified);
+    File.SetAttributes(unchangedPath, FileAttributes.Hidden | FileAttributes.ReadOnly);
+    Require(ProtectedFiles.LockInPlace(unchangedPath, password) == unchangedPath &&
+        ProtectedFiles.IsLocked(unchangedPath) && File.GetAttributes(unchangedPath).HasFlag(FileAttributes.Hidden) &&
+        Directory.EnumerateFileSystemEntries(area).Count() == 1,
+        "Locking a file did not leave only the container at the original path.");
+    var encrypted = File.ReadAllBytes(unchangedPath);
+    Require(encrypted.AsSpan().IndexOf(payload) < 0, "The original file still contains plaintext.");
+    Fails<InvalidDataException>(() => ProtectedFiles.UnlockInPlace(unchangedPath, "incorrect"));
+    Require(File.ReadAllBytes(unchangedPath).SequenceEqual(encrypted) &&
+        File.GetAttributes(unchangedPath).HasFlag(FileAttributes.Hidden) && Directory.EnumerateFileSystemEntries(area).Count() == 1,
+        "A wrong password changed or moved the locked file.");
+    File.SetAttributes(unchangedPath, File.GetAttributes(unchangedPath) & ~FileAttributes.Hidden);
+    var damaged = (byte[])encrypted.Clone();
+    damaged[^1] ^= 1;
+    File.WriteAllBytes(unchangedPath, damaged);
+    Fails<InvalidDataException>(() => ProtectedFiles.UnlockInPlace(unchangedPath, password));
+    Require(File.ReadAllBytes(unchangedPath).SequenceEqual(damaged), "Tampering changed the locked file's state.");
+    File.WriteAllBytes(unchangedPath, encrypted);
+    Require(ProtectedFiles.UnlockInPlace(unchangedPath, password) == unchangedPath && !ProtectedFiles.IsLocked(unchangedPath) &&
+        File.ReadAllBytes(unchangedPath).SequenceEqual(payload) && File.GetLastWriteTimeUtc(unchangedPath) == modified &&
+        (File.GetAttributes(unchangedPath) & (FileAttributes.Hidden | FileAttributes.ReadOnly)) == FileAttributes.ReadOnly,
+        "Unlocking did not keep the Unhide change or restore the original name, bytes, timestamps and read-only attribute.");
+    File.SetAttributes(unchangedPath, FileAttributes.Normal);
+
+    var folder = Directory.CreateDirectory(Path.Combine(area, "same folder")).FullName;
+    var nested = Directory.CreateDirectory(Path.Combine(folder, "nested")).FullName;
+    var nestedFile = Path.Combine(nested, "secret.txt");
+    File.WriteAllText(nestedFile, "nested data");
+    Directory.CreateDirectory(Path.Combine(folder, "empty"));
+    ProtectedFiles.LockInPlace(folder, password);
+    Require(File.Exists(folder) && !Directory.Exists(folder) && !File.Exists(nestedFile) && ProtectedFiles.IsLocked(folder) &&
+        !File.GetAttributes(folder).HasFlag(FileAttributes.Hidden) &&
+        Directory.EnumerateFileSystemEntries(area).Count() == 2, "A locked folder left a plaintext copy.");
+    File.SetAttributes(folder, (File.GetAttributes(folder) & ~FileAttributes.Normal) | FileAttributes.Hidden);
+    ProtectedFiles.UnlockInPlace(folder, password);
+    Require(Directory.Exists(folder) && File.ReadAllText(nestedFile) == "nested data" &&
+        File.GetAttributes(folder).HasFlag(FileAttributes.Hidden) && !File.GetAttributes(nestedFile).HasFlag(FileAttributes.Hidden) &&
+        Directory.Exists(Path.Combine(folder, "empty")), "A folder did not retain the Hide change or restore its original path and type.");
+    File.SetAttributes(folder, File.GetAttributes(folder) & ~FileAttributes.Hidden);
+
+    var opened = Path.Combine(area, "open elsewhere.txt");
+    File.WriteAllText(opened, "content");
+    using (var holder = new FileStream(opened, FileMode.Open, FileAccess.Read, FileShare.None))
+        Fails<IOException>(() => ProtectedFiles.LockInPlace(opened, password));
+    Require(File.ReadAllText(opened) == "content" && !ProtectedFiles.GetInterruptedTransactions(area).Any(),
+        "A failed in-place lock changed the open file or left an active recovery transaction.");
+
+    var alternateStream = opened + ":fylr-fixture";
+    File.WriteAllText(alternateStream, "alternate data");
+    Fails<IOException>(() => ProtectedFiles.LockInPlace(opened, password));
+    Require(File.ReadAllText(opened) == "content" && File.ReadAllText(alternateStream) == "alternate data",
+        "The unsupported alternate stream was lost during rollback.");
+    File.Delete(alternateStream);
+
+    var alias = Path.Combine(area, "hard-link.txt");
+    CreateLink("HardLink", alias, opened);
+    Fails<IOException>(() => ProtectedFiles.LockInPlace(opened, password));
+    Require(File.ReadAllText(opened) == "content" && File.ReadAllText(alias) == "content",
+        "The hard-link refusal lost the original file.");
+    File.Delete(alias);
+
+    var crashPath = Path.Combine(area, "interrupted.txt");
+    var stage = SimulateInterruptedLock(area, crashPath, "recover me");
+    var pending = ProtectedFiles.GetInterruptedTransactions(area).Single();
+    Require(pending.Path == crashPath && !pending.OriginalPathOccupied && pending.RecoveryFolder == stage,
+        "Interrupted work could not be found in the parent directory.");
+    File.WriteAllText(crashPath, "collision");
+    Fails<IOException>(() => ProtectedFiles.RecoverInterrupted(crashPath));
+    Require(File.ReadAllText(crashPath) == "collision" && File.ReadAllText(Path.Combine(stage, "original")) == "recover me",
+        "Recovery overwrote a collision or discarded the recovery copy.");
+    File.Delete(crashPath);
+    Require(ProtectedFiles.RecoverInterrupted(crashPath) == crashPath && File.ReadAllText(crashPath) == "recover me" &&
+        !Directory.Exists(stage), "Recovery did not restore the absent original and clean the staging folder.");
+    TestConcurrentCleanup(area);
+    Console.WriteLine("In-place locks passed unchanged paths, folder type restoration, wrong-password and damage handling, rollback, metadata, hard link and stream checks, and crash recovery.");
+}
+
+static void TestConcurrentCleanup(string parent)
+{
+    var container = Directory.CreateDirectory(Path.Combine(parent, "verified members")).FullName;
+    var sample = Path.Combine(container, "example.txt");
+    File.WriteAllText(sample, "expected");
+    var stamp = File.GetLastWriteTimeUtc(sample);
+    var attributes = File.GetAttributes(sample);
+    ProtectedFiles.LockInPlace(container, password);
+    var remove = typeof(ProtectedFiles).GetMethod("RemoveArchivedOriginal", BindingFlags.Static | BindingFlags.NonPublic)!;
+    var staged = Directory.CreateDirectory(Path.Combine(parent, "simulated original")).FullName;
+    var archivedMember = Path.Combine(staged, "example.txt");
+    var extra = Path.Combine(staged, "added.txt");
+
+    Prepare("changed!");
+    MustKeepUnverified();
+    Require(File.ReadAllText(archivedMember) == "changed!", "An edited recovery file was deleted.");
+
+    Prepare("expected");
+    using (var handle = new FileStream(archivedMember, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+        MustKeepUnverified();
+    Require(File.ReadAllText(archivedMember) == "expected", "A recovery file still open elsewhere was deleted.");
+
+    File.WriteAllText(extra, "new content");
+    MustKeepUnverified();
+    Require(!File.Exists(archivedMember) && File.ReadAllText(extra) == "new content",
+        "Cleanup removed a child that was added after locking.");
+    Console.WriteLine("Committed lock cleanup preserved changed files, open handles and new children.");
+
+    void Prepare(string value)
+    {
+        File.WriteAllText(archivedMember, value);
+        File.SetLastWriteTimeUtc(archivedMember, stamp);
+        File.SetAttributes(archivedMember, attributes);
+    }
+
+    void MustKeepUnverified()
+    {
+        Fails<TargetInvocationException>(() => remove.Invoke(null, [staged, container, password, CancellationToken.None]));
+    }
+}
+
+static string SimulateInterruptedLock(string parent, string original, string contents)
+{
+    using var identity = WindowsIdentity.GetCurrent();
+    var user = identity.User!;
+    var mode = new DirectorySecurity();
+    mode.SetOwner(user);
+    mode.SetAccessRuleProtection(true, false);
+    mode.AddAccessRule(new FileSystemAccessRule(user, FileSystemRights.FullControl,
+        InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+    var path = Path.Combine(parent, ".fylr-lock-transaction-" + Guid.NewGuid().ToString("N"));
+    FileSystemAclExtensions.CreateDirectory(mode, path);
+    File.WriteAllText(Path.Combine(path, "recover.txt"), "FYLR-LOCK-RECOVERY-1\nlock\n" + Path.GetFileName(original));
+    File.WriteAllText(original, contents);
+    File.Move(original, Path.Combine(path, "original"));
+    return path;
+}
+
 static void CreateJunction(string path, string target)
+{
+    CreateLink("Junction", path, target);
+    Require(File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint), "The fixture could not create a reparse point.");
+}
+
+static void CreateLink(string type, string path, string target)
 {
     var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"))
     {
@@ -170,12 +323,12 @@ static void CreateJunction(string path, string target)
     start.ArgumentList.Add("-NoProfile");
     start.ArgumentList.Add("-NonInteractive");
     start.ArgumentList.Add("-Command");
-    start.ArgumentList.Add("$ErrorActionPreference = 'Stop'; New-Item -ItemType Junction -Path $env:FYLR_TEST_JUNCTION -Target $env:FYLR_TEST_JUNCTION_TARGET | Out-Null");
+    start.ArgumentList.Add("$ErrorActionPreference = 'Stop'; New-Item -ItemType $env:FYLR_TEST_LINK_TYPE -Path $env:FYLR_TEST_JUNCTION -Target $env:FYLR_TEST_JUNCTION_TARGET | Out-Null");
+    start.Environment["FYLR_TEST_LINK_TYPE"] = type;
     start.Environment["FYLR_TEST_JUNCTION"] = path;
     start.Environment["FYLR_TEST_JUNCTION_TARGET"] = target;
     using var process = Process.Start(start) ?? throw new InvalidOperationException("The junction fixture could not start.");
-    Require(process.WaitForExit(15_000) && process.ExitCode == 0 &&
-        File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint), "The fixture could not create a reparse point.");
+    Require(process.WaitForExit(15_000) && process.ExitCode == 0 && Path.Exists(path), "The fixture could not create the link.");
 }
 
 static void WriteItem(BinaryWriter writer, byte type, string name)

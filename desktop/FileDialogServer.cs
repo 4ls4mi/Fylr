@@ -25,14 +25,14 @@ sealed record FileDialogRequest(string Kind, bool Multiple, IntPtr Owner, string
 sealed class FileDialogServer : IDisposable
 {
     readonly Dispatcher dispatcher;
-    readonly Func<FileDialogRequest, string> answer;
+    readonly Func<FileDialogRequest, Task<string>> answer;
     readonly CancellationTokenSource stop = new();
     Task? loop;
     int activeRequests;
 
     public bool IsBusy => Volatile.Read(ref activeRequests) > 0;
 
-    public FileDialogServer(Dispatcher dispatcher, Func<FileDialogRequest, string> answer)
+    public FileDialogServer(Dispatcher dispatcher, Func<FileDialogRequest, Task<string>> answer)
     {
         this.dispatcher = dispatcher;
         this.answer = answer;
@@ -119,7 +119,7 @@ sealed class FileDialogServer : IDisposable
                         try { pipe.ReadAsync(new byte[2]).AsTask().Wait(TimeSpan.FromMilliseconds(500)); }
                         catch (Exception error) when (error is AggregateException or IOException or ObjectDisposedException) { }
                     };
-                    try { reply = await dispatcher.InvokeAsync(() => answer(request)).Task; }
+                    try { reply = await dispatcher.InvokeAsync(() => answer(request)).Task.Unwrap().ConfigureAwait(false); }
                     catch (Exception error) when (error is InvalidOperationException or IOException) { reply = "windows"; }
                 }
                 var bytes = new UTF8Encoding(false).GetBytes(reply + "\n");

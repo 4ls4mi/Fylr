@@ -29,6 +29,11 @@ internal static class Program
     static int Main(string[] args)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Settings smoke tests require Windows WPF.");
+        if (args is ["--partition-lighting"])
+        {
+            PartitionLightingSmoke.Run();
+            return 0;
+        }
         CheckStartupTabs();
         WindowsReplacementSmoke.Run();
         if (args is ["--windows-replacement"]) return 0;
@@ -45,6 +50,16 @@ internal static class Program
             var constructor = Browser.GetConstructors(Instance).Single(candidate => candidate.GetParameters().Length == 4);
             window = (Window)constructor.Invoke(["settings-smoke", true, null, false]);
             var preferences = Field(window, "prefs");
+            if (args is ["--sidebar"])
+            {
+                CheckCompactSidebar(window, preferences);
+                return 0;
+            }
+            if (args is ["--picker-chrome"])
+            {
+                CheckPickerChrome(window);
+                return 0;
+            }
             var before = JsonSerializer.Serialize(preferences, preferences.GetType());
             var tabs = (IList)Field(window, "tabs");
             tabs[0]!.GetType().GetField("Location", Instance)!.SetValue(tabs[0], "@settings");
@@ -488,6 +503,61 @@ internal static class Program
         Check(surface.IsVisible && !restore.IsVisible && Find<Button>(surface, "Navigation panel display").IsVisible &&
             Descendants<TextBlock>(Find<Button>(sidebar, "Home")).Any(label => label.Text == "Home"),
             "The nearby control did not restore full navigation.");
+    }
+
+    static void CheckPickerChrome(Window browser)
+    {
+        var controls = new StackPanel();
+        var factory = Browser.GetMethod("PickerWindow", Instance)!;
+        var picker = (Window)factory.Invoke(browser, ["Picker theme fixture", controls, 780d, 550d, browser, true, IntPtr.Zero, false, true])!;
+        try
+        {
+            var layout = ((Grid)picker.Content).Children.OfType<DockPanel>().Single();
+            var header = layout.Children.OfType<Border>().Single();
+            var resources = Application.Current.Resources;
+            Check(ReferenceEquals(header.Background, resources["FylrChromeSurface"]) &&
+                  ReferenceEquals(resources["FylrPickerToolFill"], resources["FylrToolbarSurface"]) &&
+                  ReferenceEquals(resources["FylrPickerFooterFill"], resources["FylrChromeSurface"]) &&
+                  ReferenceEquals(resources["FylrPickerPrimaryFill"], resources["FylrItemSelected"]),
+                "Picker title, toolbar, footer, and confirmation use the active browser theme resources.");
+            Check(picker.Owner == null && picker.ShowInTaskbar,
+                "A Fylr file picker can be switched independently of the browser.");
+            var title = (DockPanel)header.Child;
+            Check(title.Children.OfType<Image>().Count() == 0, "The file picker title has no app branding icon.");
+        }
+        finally { picker.Close(); }
+    }
+
+    static void CheckCompactSidebar(Window window, object preferences)
+    {
+        const BindingFlags methods = BindingFlags.Static | BindingFlags.NonPublic;
+        preferences.GetType().GetProperty("NavigationPanelMode")!.SetValue(preferences, "Icons only");
+        preferences.GetType().GetProperty("QuickAccessFolders")!.SetValue(preferences, new List<string>
+        {
+            @"C:\Fixtures\Project Alpha", @"C:\Fixtures\Project Beta"
+        });
+        Invoke(window, "BuildFrame");
+        Invoke(window, "RenderSidebar");
+        var sidebar = (StackPanel)Field(window, "sidebar");
+        var surface = (FrameworkElement)Field(window, "toolSidebar");
+        surface.Measure(new Size(82, 300));
+        surface.Arrange(new Rect(0, 0, 82, 300));
+        surface.UpdateLayout();
+        var viewport = Descendants<ScrollViewer>(surface).First();
+        Check(viewport.VerticalScrollBarVisibility == ScrollBarVisibility.Auto && viewport.PanningMode == PanningMode.VerticalOnly,
+            "The navigation panel enables its own wheel and vertical scrollbar.");
+        Check(viewport.ScrollableHeight > 0 && viewport.ComputedVerticalScrollBarVisibility == Visibility.Visible,
+            "The compact navigation panel shows a scrollbar when folders and drives overflow.");
+        var tags = new[] { "Project Alpha", "Project Beta" }.Select(name =>
+            Descendants<TextBlock>(Find<Button>(sidebar, name)).Single(label => label.FontWeight == FontWeights.SemiBold).Text).ToArray();
+        Check(tags.SequenceEqual(new[] { "PA", "PB" }), "Similar pinned folders have distinct short identities.");
+        var driveLetters = DriveInfo.GetDrives().Select(drive => drive.Name[..2]).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        Check(driveLetters.IsSubsetOf(Descendants<TextBlock>(sidebar).Select(label => label.Text)),
+            "Compact drive buttons expose all mounted drive letters.");
+        var target = Browser.GetMethod("SidebarWheelTarget", methods)!;
+        double Move(double offset, int lines, int delta) => (double)target.Invoke(null, [offset, 600d, 150d, lines, delta])!;
+        Check(Move(Move(0, 3, -30), 3, -30) == 24 && Move(550, -1, -120) == 600 && Move(0, 3, 120) == 0,
+            "Sidebar scrolling accumulates fine wheel steps, supports page scrolling, and clamps at the ends.");
     }
 
     static void Invoke(object target, string name)

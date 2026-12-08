@@ -49,45 +49,57 @@ sealed partial class FylrWindow
     Border PartitionStyleOptions()
     {
         var options = new WrapPanel();
+        if (FollowsWindowsAppearance) AddOption(null, "Windows default");
         foreach (var preset in PartitionStyles.Choices)
+            AddOption(preset.Id, preset.Label);
+        var description = FollowsWindowsAppearance
+            ? "Choose a finish for drive tiles and the address bar. Windows default uses a plain meter."
+            : "Choose the finish for drive tiles and the address bar.";
+        return SettingCard("Partition lighting", description, options);
+
+        void AddOption(string? id, string title)
         {
-            var preview = new PartitionLighting(preset.Id, .88, DriveCapacityColor(.88), compact: true)
+            var preview = new DockPanel { Width = 82, Height = 20 };
+            var rail = CreateDriveCapacityRail(100, 26, 5, bottomEdge: true, id,
+                SurfaceBrush("#384050", "#AD2C3545"), SystemParameters.HighContrast);
+            Put(preview, rail, Dock.Bottom);
+            var mount = new Border
             {
-                Width = 62, Height = 30
+                Child = preview, Padding = new Thickness(3), CornerRadius = new CornerRadius(5), BorderThickness = new Thickness(1),
+                SnapsToDevicePixels = true
             };
-            var sample = new StackPanel { Orientation = Orientation.Horizontal };
-            var mount = Pill(preview, Clear, 5);
             mount.SetResourceReference(Border.BackgroundProperty, "HomeDriveFill");
+            mount.SetResourceReference(Border.BorderBrushProperty, "FylrChromeEdge");
+            var sample = new StackPanel { Orientation = Orientation.Horizontal };
             sample.Children.Add(mount);
-            var label = Text(preset.Label, 13, Ink, FontWeights.SemiBold);
+            var label = Text(title, 13, Ink, FontWeights.SemiBold);
             label.Margin = new Thickness(8, 0, 0, 0);
             label.VerticalAlignment = VerticalAlignment.Center;
             sample.Children.Add(label);
             var option = new RadioButton
             {
-                GroupName = "PartitionLighting", Content = sample, IsChecked = prefs.PartitionStyle == preset.Id,
+                GroupName = "PartitionLighting", Content = sample, IsChecked = ActivePartitionStyle == id,
                 VerticalContentAlignment = VerticalAlignment.Center, Padding = Box(6, 3), Margin = new Thickness(0, 0, 10, 6)
             };
-            AutomationProperties.SetName(option, preset.Label);
-            void UpdatePreview() => preview.Highlighted = option.IsMouseOver || option.IsKeyboardFocusWithin;
-            option.MouseEnter += (_, _) => UpdatePreview();
-            option.MouseLeave += (_, _) => UpdatePreview();
-            option.IsKeyboardFocusWithinChanged += (_, _) => UpdatePreview();
-            option.Checked += (_, _) => SetPartitionStyle(preset.Id);
+            AutomationProperties.SetName(option, title);
+            option.Checked += (_, _) => SetPartitionStyle(id);
             options.Children.Add(option);
         }
-        return SettingCard("Partition lighting", "Choose the storage indicator shown beside the address bar.", options);
     }
 
-    void SetPartitionStyle(string style)
+    void SetPartitionStyle(string? style)
     {
-        if (prefs.PartitionStyle == style) return;
-        prefs.PartitionStyle = style;
-        MarkWholeAppCustom();
+        if (ActivePartitionStyle == style) return;
+        if (FollowsWindowsAppearance) prefs.WindowsPartitionStyle = style;
+        else if (style != null)
+        {
+            prefs.PartitionStyle = style;
+            MarkWholeAppCustom();
+        }
         Save();
         ApplyToBrowsers(window =>
         {
-            if (window.Location == Settings)
+            if (window.Location is Settings or Home or ThisPc)
                 window.RenderContent(keepCount: true, refreshCommands: false);
             else if (!window.Location.StartsWith('@'))
                 window.RenderFolderCapacity();

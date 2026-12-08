@@ -830,6 +830,12 @@ namespace Fylr
             });
         }
 
+        internal static string ReadShortcutTarget(string filename)
+        {
+            // SLGP_RAWPATH returns the stored target without resolving or starting it.
+            return ReadShellLink(filename, link => ReadText((path, length) => link.GetPath(path, length, IntPtr.Zero, 4)));
+        }
+
         static T ReadShellLink<T>(string filename, Func<IShellLink, T> read)
         {
             var link = NewShellLink();
