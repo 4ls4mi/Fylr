@@ -246,10 +246,10 @@ sealed partial class FylrWindow
         return gradient;
     }
 
-    void ChangeIcon(string path, bool forExtension = false)
+    void ChangeIcon(string path, bool forExtension = false, Window? owner = null)
     {
-        var file = ChoosePath(forExtension ? "Choose an icon for this file type" : "Choose a custom icon", null,
-            ("Icons and images", [".ico", ".png", ".jpg", ".jpeg", ".bmp", ".webp"]));
+        var file = ChoosePickerPath(forExtension ? "Choose an icon for this file type" : "Choose a custom icon", null,
+            [("Icons and images", [".ico", ".png", ".jpg", ".jpeg", ".bmp", ".webp"])], owner: owner);
         if (file == null) return;
         if (Bitmap(file, 128) == null) { Notify("Fylr could not read that icon."); return; }
         try

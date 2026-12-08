@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -7,6 +8,9 @@ using System.Threading;
 namespace Fylr;
 
 internal enum ProcessNetworkStatus { Waiting, Ready, Denied, Unavailable, LostSamples }
+
+internal readonly record struct ProcessNetworkRate(int Pid, long Started, double Download, double Upload);
+internal sealed record ProcessNetworkSnapshot(ProcessNetworkStatus Status, ProcessNetworkRate[] Rates);
 
 // A real-time Windows trace. No capture files, endpoint logging, privilege changes or drivers.
 internal sealed class TaskManagerProcessNetwork : IDisposable
@@ -106,6 +110,46 @@ internal sealed class TaskManagerProcessNetwork : IDisposable
             }
             finally { Marshal.FreeHGlobal(properties); }
         }
+    }
+
+    internal ProcessNetworkSnapshot Capture()
+    {
+        lock (native)
+        {
+            if (status != ProcessNetworkStatus.Ready) return new ProcessNetworkSnapshot(status, []);
+        }
+
+        Process[] running;
+        try { running = Process.GetProcesses(); }
+        catch (Win32Exception) { return new ProcessNetworkSnapshot(ProcessNetworkStatus.Unavailable, []); }
+
+        var processes = new List<TaskProcess>(running.Length);
+        foreach (var process in running)
+        {
+            using (process)
+            {
+                try
+                {
+                    if (process.Id > 0)
+                        processes.Add(new TaskProcess { Pid = process.Id, Started = process.StartTime });
+                }
+                catch (Exception error) when (error is Win32Exception or InvalidOperationException)
+                {
+                    // Processes can exit during enumeration, or forbid querying their creation time.
+                }
+            }
+        }
+
+        var sampleStatus = Read(processes);
+        if (sampleStatus != ProcessNetworkStatus.Ready) return new ProcessNetworkSnapshot(sampleStatus, []);
+
+        var rates = new List<ProcessNetworkRate>(processes.Count);
+        foreach (var process in processes)
+        {
+            if (process.DownloadBytesPerSecond is double download && process.UploadBytesPerSecond is double upload)
+                rates.Add(new ProcessNetworkRate(process.Pid, TaskManagerData.StartIdentity(process), download, upload));
+        }
+        return new ProcessNetworkSnapshot(sampleStatus, rates.ToArray());
     }
 
     void OnRecord(in EventRecord record)

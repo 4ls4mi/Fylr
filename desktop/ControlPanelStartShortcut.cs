@@ -830,10 +830,21 @@ namespace Fylr
             });
         }
 
-        internal static string ReadShortcutTarget(string filename)
+        internal sealed class ShortcutProperties
         {
-            // SLGP_RAWPATH returns the stored target without resolving or starting it.
-            return ReadShellLink(filename, link => ReadText((path, length) => link.GetPath(path, length, IntPtr.Zero, 4)));
+            internal string Target, Arguments, WorkingDirectory, Description;
+        }
+
+        internal static ShortcutProperties ReadShortcutProperties(string filename)
+        {
+            return ReadShellLink(filename, link => new ShortcutProperties
+            {
+                // SLGP_RAWPATH returns the stored target without resolving or starting it.
+                Target = BestEffort(() => ReadText((path, length) => link.GetPath(path, length, IntPtr.Zero, 4), 32768)),
+                Arguments = BestEffort(() => ReadText(link.GetArguments, 32768)),
+                WorkingDirectory = BestEffort(() => ReadText(link.GetWorkingDirectory, 32768)),
+                Description = BestEffort(() => ReadText(link.GetDescription))
+            });
         }
 
         static T ReadShellLink<T>(string filename, Func<IShellLink, T> read)
@@ -1077,9 +1088,9 @@ namespace Fylr
             return link;
         }
 
-        static string ReadText(Func<StringBuilder, int, int> get)
+        static string ReadText(Func<StringBuilder, int, int> get, int capacity = 1024)
         {
-            var buffer = new StringBuilder(1024);
+            var buffer = new StringBuilder(capacity);
             Marshal.ThrowExceptionForHR(get(buffer, buffer.Capacity));
             return buffer.ToString();
         }
@@ -1092,7 +1103,7 @@ namespace Fylr
             void SetIdList();
             [PreserveSig] int GetDescription([MarshalAs(UnmanagedType.LPWStr)] StringBuilder value, int length);
             [PreserveSig] int SetDescription([MarshalAs(UnmanagedType.LPWStr)] string description);
-            void GetWorkingDirectory();
+            [PreserveSig] int GetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] StringBuilder value, int length);
             [PreserveSig] int SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string directory);
             [PreserveSig] int GetArguments([MarshalAs(UnmanagedType.LPWStr)] StringBuilder value, int length);
             [PreserveSig] int SetArguments([MarshalAs(UnmanagedType.LPWStr)] string arguments);

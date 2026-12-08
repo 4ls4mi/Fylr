@@ -8,7 +8,12 @@ namespace Fylr;
 
 sealed partial class FylrWindow
 {
-    sealed class DriveCapacityCard : Border { }
+    sealed class DriveCapacityCard : Border
+    {
+        internal Border? InteractionWash;
+        internal Brush? FinishEdge;
+        internal bool HighContrast;
+    }
 
     sealed record DriveCardLayout(double Width, double Height, double Icon, double Title, double Rail);
 
@@ -167,15 +172,7 @@ sealed partial class FylrWindow
             WrapDriveCaption(size, 11.5);
             Put(content, row);
         }
-        const double radius = 8;
-        var card = new DriveCapacityCard
-        {
-            Child = content, CornerRadius = new CornerRadius(radius), BorderThickness = new Thickness(1),
-            SnapsToDevicePixels = true, UseLayoutRounding = true
-        };
-        card.SizeChanged += (_, args) => card.Clip = new RectangleGeometry(new Rect(args.NewSize), radius, radius);
-        PaintDriveCapacityCard(card, selected: false, hovered: false);
-        return card;
+        return CreateDriveCardFrame(content, ActivePartitionStyle, SystemParameters.HighContrast);
 
         void WrapDriveCaption(TextBlock label, double fontSize)
         {
@@ -186,14 +183,55 @@ sealed partial class FylrWindow
         }
     }
 
+    DriveCapacityCard CreateDriveCardFrame(FrameworkElement content, string? style, bool highContrast)
+    {
+        var light = FollowsWindowsAppearance ? WindowsAppearance.Light : ModernDesign.Active && ModernDesign.Light;
+        var finish = !highContrast && style != null ? DriveRailFinish.For(style).Card(light) : null;
+        var radius = finish?.Radius ?? 8;
+        var card = new DriveCapacityCard
+        {
+            Child = content, CornerRadius = new CornerRadius(radius), BorderThickness = finish?.Border ?? new Thickness(1),
+            SnapsToDevicePixels = true, UseLayoutRounding = true, HighContrast = highContrast
+        };
+        if (finish != null)
+        {
+            var face = new Grid { Background = finish.Face };
+            var wash = new Border { IsHitTestVisible = false };
+            face.Children.Add(finish.Specular);
+            face.Children.Add(wash);
+            card.Child = face;
+            face.Children.Add(content);
+            card.InteractionWash = wash;
+            card.FinishEdge = finish.Edge;
+            card.SetResourceReference(Border.BackgroundProperty, "HomeDriveFill");
+        }
+        card.SizeChanged += (_, args) => card.Clip = new RectangleGeometry(new Rect(args.NewSize), radius, radius);
+        PaintDriveCapacityCard(card, selected: false, hovered: false);
+        return card;
+    }
+
     static void PaintDriveCapacityCard(DriveCapacityCard card, bool selected, bool hovered)
     {
-        if (selected || hovered)
+        if (card.InteractionWash is { } wash)
+        {
+            if (selected || hovered)
+            {
+                wash.SetResourceReference(Border.BackgroundProperty, selected ? "FylrItemSelected" : "FylrItemHover");
+                wash.Opacity = selected ? .60 : .38;
+                card.SetResourceReference(Border.BorderBrushProperty, selected ? "FylrItemSelectedEdge" : "FylrItemHoverEdge");
+            }
+            else
+            {
+                wash.ClearValue(Border.BackgroundProperty);
+                card.BorderBrush = card.FinishEdge;
+            }
+        }
+        else if (selected || hovered)
         {
             card.SetResourceReference(Border.BackgroundProperty, selected ? "FylrItemSelected" : "FylrItemHover");
             card.SetResourceReference(Border.BorderBrushProperty, selected ? "FylrItemSelectedEdge" : "FylrItemHoverEdge");
         }
-        else if (SystemParameters.HighContrast)
+        else if (card.HighContrast || SystemParameters.HighContrast)
         {
             card.Background = SystemColors.WindowBrush;
             card.BorderBrush = SystemColors.WindowTextBrush;

@@ -56,6 +56,7 @@ internal static class PartitionLightingSmoke
         var type = typeof(FylrWindow);
         var window = (FylrWindow)type.GetConstructors(Instance).Single(ctor => ctor.GetParameters().Length == 4)
             .Invoke(["partition-lighting-smoke", true, null, false]);
+        VerifyCards(application, window);
         // Use a synthetic page with no drive widgets. This exercises the real setting
         // and gallery without opening a window, changing preferences on disk, or reading a user file.
         var tab = ((IList)type.GetField("tabs", Instance)!.GetValue(window)!)[0]!;
@@ -96,13 +97,91 @@ internal static class PartitionLightingSmoke
 
     static Border Fill(Grid rail) => rail.Children.OfType<Border>().Single(border => Grid.GetColumnSpan(border) == 1);
 
-    static byte[] Render(Grid rail)
+    static void VerifyCards(Application app, FylrWindow window)
     {
-        var size = new Size(160, rail.Height);
-        rail.Measure(size);
-        rail.Arrange(new Rect(size));
+        var type = typeof(FylrWindow);
+        var frame = type.GetMethod("CreateDriveCardFrame", Instance)!;
+        var options = type.GetMethod("PartitionStyleOptions", Instance)!;
+        var paint = type.GetMethod("PaintDriveCapacityCard", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var prefs = (Preferences)type.GetField("prefs", Instance)!.GetValue(window)!;
+        prefs.UseWindowsAppearance = false;
+        app.Resources["HomeDriveFill"] = new SolidColorBrush(Color.FromRgb(35, 38, 45));
+        app.Resources["FylrItemHover"] = Brushes.SlateGray;
+        app.Resources["FylrItemHoverEdge"] = Brushes.LightSteelBlue;
+        app.Resources["FylrItemSelected"] = Brushes.SteelBlue;
+        app.Resources["FylrItemSelectedEdge"] = Brushes.LightSkyBlue;
+
+        Border Card(string? style, bool highContrast = false)
+        {
+            var content = new DockPanel();
+            var rail = FylrWindow.CreateDriveCapacityRail(100, 26, 5, true, style, Brushes.Gray, highContrast);
+            DockPanel.SetDock(rail, Dock.Bottom);
+            content.Children.Add(rail);
+            content.Children.Add(new TextBlock { Text = "Local Disk (C:)", Foreground = Brushes.White, Margin = new Thickness(17, 15, 20, 0) });
+            return (Border)frame.Invoke(window, [content, style, highContrast])!;
+        }
+
+        var cards = PartitionStyles.Choices.ToDictionary(preset => preset.Label, preset => Card(preset.Id));
+        const int width = 180, height = 65;
+        var samples = cards.Select(pair => (pair.Key, Pixels: Render(pair.Value, new Size(width, height)).Take(width * 46 * 4).ToArray())).ToArray();
+        for (var i = 0; i < samples.Length; i++)
+        for (var j = i + 1; j < samples.Length; j++)
+        {
+            var a = samples[i];
+            var b = samples[j];
+            var changed = 0;
+            for (var pixel = 0; pixel < a.Pixels.Length; pixel += 4)
+                if (Math.Abs(a.Pixels[pixel] - b.Pixels[pixel]) + Math.Abs(a.Pixels[pixel + 1] - b.Pixels[pixel + 1]) +
+                    Math.Abs(a.Pixels[pixel + 2] - b.Pixels[pixel + 2]) >= 12) changed++;
+            if (changed < width * 46 * .07)
+                throw new InvalidOperationException(a.Key + " appears too similar to " + b.Key + " above the capacity bar (" + changed + " pixels).");
+        }
+        Check(cards.Values.Select(card => card.CornerRadius).Distinct().Count() >= 7 &&
+            cards.Values.Select(card => card.BorderThickness).Distinct().Count() >= 3,
+            "all partition choices differ across the card surface, with distinct corner and border treatments");
+
+        var gallery = (DependencyObject)options.Invoke(window, null)!;
+        var previews = Descendants(gallery).OfType<RadioButton>().ToDictionary(
+            option => AutomationProperties.GetName(option),
+            option => Descendants((DependencyObject)option.Content).OfType<Border>().First());
+        Check(SystemParameters.HighContrast || cards.All(pair =>
+            previews[pair.Key].CornerRadius == pair.Value.CornerRadius && previews[pair.Key].BorderThickness == pair.Value.BorderThickness),
+            "settings previews use the live drive-card geometry");
+
+        var selected = cards["D · Twin Rail"];
+        var surface = (Grid)selected.Child;
+        var coat = surface.Background;
+        var idleEdge = selected.BorderBrush;
+        var wash = surface.Children.OfType<Border>().Single();
+        paint.Invoke(null, [selected, false, true]);
+        Check(ReferenceEquals(surface.Background, coat) && ReferenceEquals(wash.Background, Brushes.SlateGray) &&
+            wash.Opacity is > 0 and < 1 && ReferenceEquals(selected.BorderBrush, Brushes.LightSteelBlue),
+            "hover adds the menu colors without covering the partition finish");
+        var hoverOpacity = wash.Opacity;
+        paint.Invoke(null, [selected, true, true]);
+        Check(ReferenceEquals(surface.Background, coat) && ReferenceEquals(wash.Background, Brushes.SteelBlue) &&
+            wash.Opacity > hoverOpacity && wash.Opacity < 1 && ReferenceEquals(selected.BorderBrush, Brushes.LightSkyBlue),
+            "selection keeps the same card finish and takes priority over hover");
+        paint.Invoke(null, [selected, false, false]);
+        Check(wash.Background == null && ReferenceEquals(selected.BorderBrush, idleEdge), "leaving restores the preset's original border");
+
+        var native = Card(null);
+        var contrast = Card(PartitionStyles.Halo, highContrast: true);
+        Check(native.Child is DockPanel && native.CornerRadius == new CornerRadius(8) &&
+            contrast.Child is DockPanel && contrast.CornerRadius == native.CornerRadius &&
+            contrast.Background == SystemColors.WindowBrush && contrast.BorderBrush == SystemColors.WindowTextBrush,
+            "Windows default and high contrast keep a plain drive-card surface");
+    }
+
+    static byte[] Render(Grid rail) => Render(rail, new Size(160, rail.Height));
+
+    static byte[] Render(FrameworkElement element, Size size)
+    {
+        element.Measure(size);
+        element.Arrange(new Rect(size));
+        element.UpdateLayout();
         var image = new RenderTargetBitmap((int)size.Width, (int)size.Height, 96, 96, PixelFormats.Pbgra32);
-        image.Render(rail);
+        image.Render(element);
         var stride = image.PixelWidth * 4;
         var pixels = new byte[stride * image.PixelHeight];
         image.CopyPixels(pixels, stride, 0);

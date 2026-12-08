@@ -203,6 +203,11 @@ sealed partial class FylrWindow
             resources[$"FylrCategory{id}Icon"] = ControlPanelCategoryArtwork.Create(id);
         }
         if (FollowsWindowsAppearance) WindowsAppearance.ApplyResources(resources);
+        var lightUtilities = ModernDesign.Light || FollowsWindowsAppearance && WindowsAppearance.Light;
+        resources["FylrSettingsIcon"] = contrast ? SystemColors.WindowTextBrush :
+            Tone(ThemeColors.Parse(lightUtilities ? "#825211" : "#E6BB86"));
+        resources["FylrControlPanelIcon"] = contrast ? SystemColors.WindowTextBrush :
+            Tone(ThemeColors.Parse(lightUtilities ? "#1E687E" : "#84CAE2"));
         resources["FylrPickerToolFill"] = resources["FylrToolbarSurface"];
         resources["FylrPickerFooterFill"] = resources["FylrChromeSurface"];
         resources["FylrPickerActionFill"] = resources["FylrToolbarSurface"];
@@ -341,6 +346,16 @@ sealed partial class FylrWindow
         if (FollowsWindowsAppearance && Path.IsPathFullyQualified(destination))
             return WindowsItemGraphic(destination, size + 2, folder: true, defer: false);
         return SidebarGlyph(glyph, size);
+    }
+
+    static string? UtilityIconResource(string location) => location == Settings ? "FylrSettingsIcon" :
+        string.Equals(WindowsLocationPath(location), ControlPanelRoot, StringComparison.OrdinalIgnoreCase) ? "FylrControlPanelIcon" : null;
+
+    static TextBlock UtilityNavigationGlyph(string glyph, string resource)
+    {
+        var mark = Glyph(glyph, 15);
+        mark.SetResourceReference(TextBlock.ForegroundProperty, resource);
+        return mark;
     }
 }
 

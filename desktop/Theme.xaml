@@ -186,6 +186,7 @@
     </ControlTemplate>
     <Style TargetType="Button">
         <Setter Property="fylr:VividMotion.Enabled" Value="{DynamicResource FylrAnimateHighlights}"/>
+        <Setter Property="fylr:ActionHighlight.HighContrast" Value="{DynamicResource {x:Static SystemParameters.HighContrastKey}}"/>
         <Setter Property="Foreground" Value="{DynamicResource FylrPaletteLabel}"/>
         <Setter Property="Background" Value="{DynamicResource FylrButtonBase}"/>
         <Setter Property="BorderBrush" Value="Transparent"/>
@@ -220,6 +221,16 @@
                             <Setter TargetName="VividContent" Property="Effect" Value="{DynamicResource FylrButtonLight}"/>
                             <Setter TargetName="VividContent" Property="TextElement.Foreground" Value="{DynamicResource FylrThemeButtonTextHighlight}"/>
                         </Trigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsMouseOver" Value="True"/>
+                                <Condition Property="IsEnabled" Value="True"/>
+                                <Condition Property="fylr:ActionHighlight.HasAccent" Value="True"/>
+                                <Condition Property="fylr:ActionHighlight.HighContrast" Value="False"/>
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="Face" Property="Background" Value="{DynamicResource FylrActionHoverFill}"/>
+                            <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource FylrActionAccent}"/>
+                        </MultiTrigger>
                         <Trigger Property="fylr:NeonChrome.Selected" Value="True">
                             <Setter TargetName="Lamp" Property="State" Value="Rest"/>
                             <Setter TargetName="Face" Property="Background" Value="{DynamicResource FylrItemSelected}"/>
@@ -237,6 +248,16 @@
                             <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource FylrThemeButtonPressedEdge}"/>
                             <Setter TargetName="VividContent" Property="TextElement.Foreground" Value="{DynamicResource FylrPaletteActiveText}"/>
                         </Trigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsPressed" Value="True"/>
+                                <Condition Property="IsEnabled" Value="True"/>
+                                <Condition Property="fylr:ActionHighlight.HasAccent" Value="True"/>
+                                <Condition Property="fylr:ActionHighlight.HighContrast" Value="False"/>
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="Face" Property="Background" Value="{DynamicResource FylrActionPressedFill}"/>
+                            <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource FylrActionAccent}"/>
+                        </MultiTrigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="Surface" Property="Opacity" Value=".42"/>
                             <Setter TargetName="Lamp" Property="State" Value="Rest"/>
@@ -399,6 +420,7 @@
         </Setter>
     </Style>
     <Style TargetType="MenuItem">
+        <Setter Property="fylr:ActionHighlight.HighContrast" Value="{DynamicResource {x:Static SystemParameters.HighContrastKey}}"/>
         <Setter Property="Foreground" Value="{DynamicResource FylrThemeText}"/>
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="BorderBrush" Value="{DynamicResource FylrThemeMenuAccent}"/>
@@ -439,6 +461,16 @@
                             <Setter TargetName="MenuWash" Property="Background" Value="{DynamicResource FylrItemHover}"/>
                             <Setter TargetName="MenuHighlight" Property="BorderBrush" Value="{DynamicResource FylrItemHoverEdge}"/>
                         </Trigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsHighlighted" Value="True"/>
+                                <Condition Property="IsEnabled" Value="True"/>
+                                <Condition Property="fylr:ActionHighlight.HasAccent" Value="True"/>
+                                <Condition Property="fylr:ActionHighlight.HighContrast" Value="False"/>
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="MenuWash" Property="Background" Value="{DynamicResource FylrActionHoverFill}"/>
+                            <Setter TargetName="MenuHighlight" Property="BorderBrush" Value="{DynamicResource FylrActionAccent}"/>
+                        </MultiTrigger>
                         <Trigger Property="IsSubmenuOpen" Value="True">
                             <Setter TargetName="MenuWash" Property="Visibility" Value="Visible"/>
                             <Setter TargetName="MenuWash" Property="Background" Value="{DynamicResource FylrItemSelected}"/>

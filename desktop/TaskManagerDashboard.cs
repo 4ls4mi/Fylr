@@ -62,7 +62,7 @@ sealed partial class FylrWindow
             dashboardStatus.Text = tab == "Processes" && inspected.Length > 0 ? $"{inspected.Length:N0} selected   ·   {counts}" : counts;
             var network = tab == "Processes" && !paused ? processNetworkStatus switch
             {
-                ProcessNetworkStatus.Denied => "Restart Fylr as administrator for live app network rates",
+                ProcessNetworkStatus.Denied => "Windows approval is needed for live app network rates",
                 ProcessNetworkStatus.Unavailable => "App network rates unavailable",
                 ProcessNetworkStatus.LostSamples => "Windows dropped network samples",
                 ProcessNetworkStatus.Waiting => "Measuring app network rates…",
@@ -70,8 +70,9 @@ sealed partial class FylrWindow
             } : null;
             if (network != null) dashboardStatus.Text += "   ·   " + network;
             dashboardStatus.ToolTip = tab == "Processes" && !paused && processNetworkStatus == ProcessNetworkStatus.Denied
-                ? "Exit Fylr from its tray menu, then run Fylr as administrator and open Task Manager to enable live download and upload rates."
+                ? "Choose Enable network rates and approve the Windows prompt. Fylr's file manager can keep running normally."
                 : network;
+            UpdateNetworkRatePermissionButton();
             updateStatus.Text = paused ? "Updates paused" : $"Refresh interval {timer.Interval.TotalSeconds:0.##} s";
         }
 
@@ -85,21 +86,13 @@ sealed partial class FylrWindow
             var workspace = new Grid();
             workspace.ColumnDefinitions.Add(new ColumnDefinition());
             workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
-            workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(250), MinWidth = 188, MaxWidth = 450 });
+            workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(220) });
             var table = new DockPanel();
             DockPanel.SetDock(modes, Dock.Top);
             table.Children.Add(modes);
             table.Children.Add(processTable!.BuildHorizontalScroller());
             workspace.Children.Add(DashboardSurface(table));
 
-            var splitter = new GridSplitter
-            {
-                Background = Brushes.Transparent, HorizontalAlignment = HorizontalAlignment.Stretch,
-                ResizeDirection = GridResizeDirection.Columns, ResizeBehavior = GridResizeBehavior.PreviousAndNext
-            };
-            AutomationProperties.SetName(splitter, "Resize process inspector");
-            Grid.SetColumn(splitter, 1);
-            workspace.Children.Add(splitter);
             var inspector = BuildProcessInspector();
             Grid.SetColumn(inspector, 2);
             workspace.Children.Add(inspector);

@@ -58,7 +58,10 @@ sealed partial class FylrWindow
         List<NetConnection> conns = [];
         Dictionary<int, int> connectionCount = new();
         TaskManagerProcessNetwork? processNetworkCapture;
+        ElevatedProcessNetwork? elevatedProcessNetwork;
         ProcessNetworkStatus processNetworkStatus;
+        Button? enableNetworkRatesButton;
+        bool? hasNetworkAdministratorToken;
         readonly Dictionary<string, List<double>> history = new();
         readonly HashSet<string> expandedApps = new();
         readonly HashSet<string> collapsedGroups = new();
@@ -211,6 +214,15 @@ sealed partial class FylrWindow
         void BuildActions()
         {
             actions.Children.Clear();
+            enableNetworkRatesButton = null;
+            if (tab == "Processes")
+            {
+                enableNetworkRatesButton = HeaderButton("\uE72E", "Enable network rates", EnableNetworkRates);
+                enableNetworkRatesButton.ToolTip = "Approve the Windows prompt to collect live download and upload rates while Task Manager is open.";
+                AutomationProperties.SetAutomationId(enableNetworkRatesButton, "FylrTaskManagerEnableNetworkRates");
+                actions.Children.Add(enableNetworkRatesButton);
+                UpdateNetworkRatePermissionButton();
+            }
             var pause = HeaderButton(paused ? "" : "", paused ? "Resume updates" : "Pause updates", () =>
             {
                 paused = !paused;
@@ -263,9 +275,15 @@ sealed partial class FylrWindow
 
         void UpdateProcessNetworkCapture()
         {
+            if ((!loaded || paused) && elevatedProcessNetwork != null)
+            {
+                elevatedProcessNetwork.Dispose();
+                elevatedProcessNetwork = null;
+                processNetworkStatus = ProcessNetworkStatus.Waiting;
+            }
             if (loaded && !paused && !w.visualTest && tab == "Processes")
             {
-                if (processNetworkCapture == null)
+                if (processNetworkCapture == null && elevatedProcessNetwork == null)
                 {
                     foreach (var process in procs) (process.DownloadBytesPerSecond, process.UploadBytesPerSecond) = (null, null);
                     processNetworkCapture = new TaskManagerProcessNetwork();
@@ -277,6 +295,31 @@ sealed partial class FylrWindow
             processNetworkCapture = null;
             processNetworkStatus = ProcessNetworkStatus.Waiting;
             _ = Task.Run(previousCapture.Dispose);
+        }
+
+        void UpdateNetworkRatePermissionButton()
+        {
+            if (enableNetworkRatesButton == null) return;
+            var needsApproval = !paused && processNetworkStatus is ProcessNetworkStatus.Denied or ProcessNetworkStatus.Unavailable;
+            enableNetworkRatesButton.Visibility = needsApproval &&
+                !(hasNetworkAdministratorToken ??= ElevatedProcessNetwork.HasAdministratorToken())
+                ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        void EnableNetworkRates()
+        {
+            if (!loaded || paused || w.visualTest || tab != "Processes") return;
+            elevatedProcessNetwork?.Dispose();
+            elevatedProcessNetwork = new ElevatedProcessNetwork();
+            if (processNetworkCapture is { } direct)
+            {
+                processNetworkCapture = null;
+                _ = Task.Run(direct.Dispose);
+            }
+            processNetworkStatus = ProcessNetworkStatus.Waiting;
+            foreach (var process in procs) (process.DownloadBytesPerSecond, process.UploadBytesPerSecond) = (null, null);
+            Refresh();
+            Tick();
         }
 
         // Screenshots are taken before the first background sample arrives, so capture mode samples twice right away.
@@ -303,6 +346,7 @@ sealed partial class FylrWindow
             // The first sample only lists the processes so the table appears at once; a full sample follows right away.
             var quick = sys == null;
             var processNetwork = processNetworkCapture;
+            var elevatedNetwork = tab == "Processes" ? elevatedProcessNetwork : null;
             _ = Task.Run(() =>
             {
                 try
@@ -312,7 +356,7 @@ sealed partial class FylrWindow
                     var (adapters, byProcess) = TaskManagerData.ReadGpu();
                     var list = TaskManagerData.ReadProcesses(byProcess);
                     return (list, TaskManagerData.ReadSystem(), TaskManagerData.ReadDisks(), TaskManagerData.ReadNetwork(w.prefs.TaskManagerVirtualAdapters), adapters,
-                        TaskManagerLimits.ReadConnections(), processNetwork?.Read(list) ?? ProcessNetworkStatus.Waiting);
+                        TaskManagerLimits.ReadConnections(), elevatedNetwork?.Read(list) ?? processNetwork?.Read(list) ?? ProcessNetworkStatus.Waiting);
                 }
                 catch (Exception error) when (error is Win32Exception or InvalidOperationException or IOException) { return default; }
             }).ContinueWith(task => Root.Dispatcher.BeginInvoke(() =>
@@ -321,7 +365,10 @@ sealed partial class FylrWindow
                 if (!loaded || task.IsFaulted || task.Result.Item1 == null) return;
                 var (list, system, diskList, netList, gpuList, connectionList, networkStatus) = task.Result;
                 procs = list; sys = system; disks = diskList; nets = netList; gpus = gpuList; conns = connectionList;
-                if (ReferenceEquals(processNetwork, processNetworkCapture)) processNetworkStatus = networkStatus;
+                if (tab == "Processes" && ReferenceEquals(elevatedNetwork, elevatedProcessNetwork) && ReferenceEquals(processNetwork, processNetworkCapture))
+                    processNetworkStatus = networkStatus;
+                else
+                    foreach (var process in procs) (process.DownloadBytesPerSecond, process.UploadBytesPerSecond) = (null, null);
                 connectionCount = connectionList.Where(item => item.Protocol.StartsWith("TCP") && item.State is "Established" or "SYN sent" or "Close wait").GroupBy(item => item.Pid).ToDictionary(group => group.Key, group => group.Count());
                 tick++;
                 if (DownloadLimits.All.Count > 0) _ = DownloadLimits.Sync(procs);

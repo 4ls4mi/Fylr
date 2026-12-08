@@ -286,6 +286,8 @@ sealed partial class FylrWindow : Window
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == ElevatedProcessNetwork.Argument)
+            return ElevatedProcessNetwork.RunHelper(args).GetAwaiter().GetResult();
         // Never run from the install folder. A process's working directory keeps that folder in use, which stops
         // Windows from renaming it during an update, and every program Fylr starts would inherit it.
         try { Environment.CurrentDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile); }
@@ -617,7 +619,11 @@ sealed partial class FylrWindow : Window
     static Button ButtonFor(object child, Action action, string? tooltip = null)
     {
         var result = new Button { Content = child, ToolTip = tooltip };
-        if (tooltip != null) System.Windows.Automation.AutomationProperties.SetName(result, tooltip);
+        if (tooltip != null)
+        {
+            AutomationProperties.SetName(result, tooltip);
+            if (MenuActionAppearance(tooltip).Tone is { } tone) ActionHighlight.Apply(result, BrushOf(tone));
+        }
         var artwork = child is StackPanel { Children.Count: > 0 } row ? row.Children[0] : child;
         if (artwork is Image || artwork is TextBlock icon && icon.FontFamily == IconFont) NeonChrome.SetSigned(result, true);
         if (artwork is Image image) VividMotion.DecorateIcon(result, image);
@@ -737,7 +743,7 @@ sealed partial class FylrWindow : Window
         topRight.Children.Add(fileCommands);
         previewPaneButton = IconButton("\uE95F", "Show preview pane (Alt+P)", () => ActiveSplitBrowser.ToggleExplorerPane(details: false));
         topRight.Children.Add(previewPaneButton);
-        topRight.Children.Add(IconButton("\uE713", "Settings", OpenSettings));
+        topRight.Children.Add(ButtonFor(UtilityNavigationGlyph(SettingsGlyph, "FylrSettingsIcon"), OpenSettings, "Settings"));
         topRight.Children.Add(BuildMainMenuButton());
         toolCommands = topRight;
         toolsGrid = tools;
@@ -1068,7 +1074,16 @@ sealed partial class FylrWindow : Window
             row.Children.Add(Text(tabApplet.Label, color: brush));
             label = row;
         }
-        else label = Inline(IconFor(tab.Location), LabelFor(tab.Location), brush);
+        else
+        {
+            var glyph = IconFor(tab.Location);
+            label = Inline(glyph, LabelFor(tab.Location), brush);
+            if (label is StackPanel row && UtilityIconResource(tab.Location) is { } resource)
+            {
+                row.Children.RemoveAt(0);
+                row.Children.Insert(0, UtilityNavigationGlyph(glyph, resource));
+            }
+        }
         if (selected && prefs.BoldActiveTab && label is StackPanel stack && stack.Children[^1] is TextBlock text)
             text.FontWeight = FontWeights.SemiBold;
         button.Content = label;
@@ -1162,7 +1177,7 @@ sealed partial class FylrWindow : Window
             sidebar.Children.Add(saveWorkspace);
         }
         SideLabel("PREFERENCES", 22);
-        SideLink(Settings, "Settings", "\uE713");
+        SideLink(Settings, "Settings", SettingsGlyph);
         AppendWindowsSidebar();
     }
 
@@ -1229,7 +1244,8 @@ sealed partial class FylrWindow : Window
             text.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
             identity?.SetResourceReference(TextBlock.ForegroundProperty, active ? "FylrSidebarTextHighlight" : "FylrSidebarLabel");
             if (mark is TextBlock glyph)
-                glyph.SetResourceReference(TextBlock.ForegroundProperty, active ? "FylrSidebarTextHighlight" : "FylrNavigationGlyph");
+                glyph.SetResourceReference(TextBlock.ForegroundProperty, UtilityIconResource(destination) ??
+                    (active ? "FylrSidebarTextHighlight" : "FylrNavigationGlyph"));
             NeonChrome.SetSelected(button, active);
         }
         sidebarSelection[destination] = sidebarSelection.TryGetValue(destination, out var previous)
@@ -1258,7 +1274,7 @@ sealed partial class FylrWindow : Window
 
     static string IconFor(string location) => WindowsLocationGlyph(location) ?? (location switch
     {
-        Home => "\uE80F", ThisPc => "\uEDA2", Favorites => "\uE734", Recent => "\uE823", Tags => "\uE8EC", Network => "\uE968", Settings => "\uE713", Search => "\uE721",
+        Home => "\uE80F", ThisPc => "\uEDA2", Favorites => "\uE734", Recent => "\uE823", Tags => "\uE8EC", Network => "\uE968", Settings => SettingsGlyph, Search => "\uE721",
         _ => Path.GetPathRoot(location)?.Equals(location, StringComparison.OrdinalIgnoreCase) == true ? "\uEDA2" : "\uE838"
     });
 

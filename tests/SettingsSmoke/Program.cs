@@ -542,6 +542,7 @@ internal static class Program
     {
         const BindingFlags methods = BindingFlags.Static | BindingFlags.NonPublic;
         preferences.GetType().GetProperty("NavigationPanelMode")!.SetValue(preferences, "Icons only");
+        preferences.GetType().GetProperty("WindowsSidebarExpanded")!.SetValue(preferences, true);
         preferences.GetType().GetProperty("QuickAccessFolders")!.SetValue(preferences, new List<string>
         {
             @"C:\Fixtures\Project Alpha", @"C:\Fixtures\Project Beta"
@@ -564,6 +565,10 @@ internal static class Program
         var driveLetters = DriveInfo.GetDrives().Select(drive => drive.Name[..2]).ToHashSet(StringComparer.OrdinalIgnoreCase);
         Check(driveLetters.IsSubsetOf(Descendants<TextBlock>(sidebar).Select(label => label.Text)),
             "Compact drive buttons expose all mounted drive letters.");
+        var settings = Descendants<TextBlock>(Find<Button>(sidebar, "Settings")).Single(mark => mark.Text == "\uE713");
+        var controlPanel = Descendants<TextBlock>(Find<Button>(sidebar, "Control Panel")).Single(mark => mark.Text == "\uE9E9");
+        Check(SystemParameters.HighContrast || ((SolidColorBrush)settings.Foreground).Color !=
+            ((SolidColorBrush)controlPanel.Foreground).Color, "Settings and Control Panel have independent icons and colors.");
         var target = Browser.GetMethod("SidebarWheelTarget", methods)!;
         double Move(double offset, int lines, int delta) => (double)target.Invoke(null, [offset, 600d, 150d, lines, delta])!;
         Check(Move(Move(0, 3, -30), 3, -30) == 24 && Move(550, -1, -120) == 600 && Move(0, 3, 120) == 0,

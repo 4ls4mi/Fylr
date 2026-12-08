@@ -115,6 +115,10 @@ internal sealed class TmTable
     readonly Dictionary<string, RowView> views = new();
     Dictionary<string, TmRow> rowsByKey = new(StringComparer.Ordinal);
     readonly Dictionary<string, double> columnWidths = new(StringComparer.Ordinal);
+    readonly List<TextBlock> processHeaderLabels = new();
+    double[]? processWidths;
+    double processViewportWidth;
+    int? resizedProcessColumn;
     Action<string, double?>? saveColumnWidth;
     static readonly ControlTemplate resizeGripTemplate = CreateResizeGripTemplate();
     RowView? contextPress;
@@ -177,6 +181,7 @@ internal sealed class TmTable
             VirtualizingPanel.SetIsVirtualizing(this, true);
             VirtualizingPanel.SetVirtualizationMode(this, VirtualizationMode.Recycling);
             VirtualizingPanel.SetScrollUnit(this, ScrollUnit.Pixel);
+            ScrollViewer.SetVerticalScrollBarVisibility(this, ScrollBarVisibility.Auto);
             Focusable = false;
         }
 
@@ -211,12 +216,22 @@ internal sealed class TmTable
         static ControlTemplate CreateHostTemplate()
         {
             var scroll = new FrameworkElementFactory(typeof(ScrollViewer), "RowsScroll");
-            scroll.SetValue(ScrollViewer.VerticalScrollBarVisibilityProperty, ScrollBarVisibility.Auto);
+            scroll.SetValue(ScrollViewer.VerticalScrollBarVisibilityProperty,
+                new TemplateBindingExtension(ScrollViewer.VerticalScrollBarVisibilityProperty));
             scroll.SetValue(ScrollViewer.HorizontalScrollBarVisibilityProperty, ScrollBarVisibility.Disabled);
             scroll.SetValue(ScrollViewer.CanContentScrollProperty, true);
             scroll.SetValue(UIElement.FocusableProperty, false);
             scroll.AppendChild(new FrameworkElementFactory(typeof(ItemsPresenter)));
             return new ControlTemplate(typeof(ListBox)) { VisualTree = scroll };
+        }
+    }
+
+    sealed class ProcessViewport(TmTable table) : ScrollViewer
+    {
+        protected override Size MeasureOverride(Size constraint)
+        {
+            if (double.IsFinite(constraint.Width)) table.FitProcessesToViewport(constraint.Width);
+            return base.MeasureOverride(constraint);
         }
     }
 
@@ -233,7 +248,7 @@ internal sealed class TmTable
         Root.Children.Add(body);
         body.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, e) =>
         {
-            if (e.OriginalSource != body.Scroller || e.ViewportWidth <= 0) return;
+            if (ProcessLayout || e.OriginalSource != body.Scroller || e.ViewportWidth <= 0) return;
             var gutter = Math.Max(0, body.ActualWidth - e.ViewportWidth);
             if (Math.Abs(header.Margin.Right - gutter) > .1) header.Margin = new Thickness(0, 0, gutter, 2);
         }));
@@ -259,11 +274,33 @@ internal sealed class TmTable
 
     const double DefaultFlexibleWidth = 160;
     const double MaximumColumnWidth = 1600;
-    static double MinimumColumnWidth(int index) => index == 0 ? 96 : 44;
+    const double ProcessFrameInset = 1;
+    const double ProcessValueInset = 8;
+    const double ProcessHeatInset = 1;
+
+    double MinimumColumnWidth(int index)
+    {
+        if (!ProcessLayout) return index == 0 ? 96 : 44;
+        return Columns[index].Id switch
+        {
+            "process" => 104,
+            "pid" => 41,
+            "cpu" or "gpu" => 39,
+            "memory" => 56,
+            "io-read" or "io-write" => 53,
+            "tcp" => 33,
+            "download" or "upload" => 62,
+            _ => 44
+        };
+    }
+
+    double DefaultColumnWidth(int index) => Columns[index].Width > 0 ? Columns[index].Width : DefaultFlexibleWidth;
+    double ProcessMinimum => Enumerable.Range(0, Columns.Count).Sum(MinimumColumnWidth);
 
     GridLength ColumnLength(int index)
     {
         var column = Columns[index];
+        if (ProcessLayout) return new GridLength(processWidths?[index] ?? DefaultColumnWidth(index));
         if (columnWidths.TryGetValue(column.Id, out var width)) return new GridLength(width);
         return column.Width > 0 ? new GridLength(column.Width) : new GridLength(1, GridUnitType.Star);
     }
@@ -271,13 +308,15 @@ internal sealed class TmTable
     public void EnableColumnResize(IReadOnlyDictionary<string, double>? saved, Action<string, double?> persist)
     {
         saveColumnWidth = persist;
+        if (ProcessLayout) ScrollViewer.SetVerticalScrollBarVisibility(body, ScrollBarVisibility.Hidden);
         for (var index = 0; index < Columns.Count; index++)
             if (Columns[index].Id.Length > 0 && saved != null && saved.TryGetValue(Columns[index].Id, out var width) && double.IsFinite(width))
                 columnWidths[Columns[index].Id] = Math.Clamp(width, MinimumColumnWidth(index), MaximumColumnWidth);
         UpdateMinimumTableWidth();
     }
 
-    void UpdateMinimumTableWidth() => Root.MinWidth = SystemParameters.VerticalScrollBarWidth + Enumerable.Range(0, Columns.Count).Sum(index =>
+    void UpdateMinimumTableWidth() => Root.MinWidth = ProcessLayout ? ProcessMinimum + 2 * ProcessFrameInset :
+        SystemParameters.VerticalScrollBarWidth + Enumerable.Range(0, Columns.Count).Sum(index =>
     {
         var width = ColumnLength(index);
         return width.IsAbsolute ? width.Value : DefaultFlexibleWidth;
@@ -286,12 +325,12 @@ internal sealed class TmTable
     public ScrollViewer BuildHorizontalScroller()
     {
         UpdateMinimumTableWidth();
-        var scroller = new ScrollViewer
-        {
-            Content = Root, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Focusable = false
-        };
+        var scroller = ProcessLayout ? new ProcessViewport(this) : new ScrollViewer();
+        scroller.Content = Root;
+        scroller.HorizontalScrollBarVisibility = ProcessLayout ? ScrollBarVisibility.Hidden : ScrollBarVisibility.Auto;
+        scroller.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
+        scroller.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        scroller.Focusable = false;
         scroller.PreviewMouseWheel += (_, e) =>
         {
             if (Keyboard.Modifiers != ModifierKeys.Shift || scroller.ScrollableWidth <= 0) return;
@@ -301,12 +340,69 @@ internal sealed class TmTable
         return scroller;
     }
 
+    void FitProcessesToViewport(double width)
+    {
+        var contentWidth = Math.Max(ProcessMinimum, width - 2 * ProcessFrameInset);
+        if (processViewportWidth.Equals(contentWidth)) return;
+        processViewportWidth = contentWidth;
+        Root.Width = contentWidth + 2 * ProcessFrameInset;
+        ReflowProcessColumns();
+    }
+
+    void ReflowProcessColumns()
+    {
+        if (processViewportWidth <= 0 || Columns.Count == 0) return;
+        var indices = Enumerable.Range(0, Columns.Count).ToArray();
+        var widths = indices.Select(MinimumColumnWidth).ToArray();
+        var available = Math.Max(0, processViewportWidth - widths.Sum());
+        if (resizedProcessColumn is { } resized && columnWidths.TryGetValue(Columns[resized].Id, out var target))
+        {
+            var addition = Math.Min(Math.Max(0, target - widths[resized]), available);
+            widths[resized] += addition;
+            available -= addition;
+        }
+        Allocate(indices.Where(index => index != resizedProcessColumn && columnWidths.ContainsKey(Columns[index].Id)));
+        Allocate(indices.Where(index => !columnWidths.ContainsKey(Columns[index].Id)));
+        if (!columnWidths.ContainsKey(Columns[0].Id)) widths[0] += available;
+        processWidths = widths;
+        ApplyWidths(header);
+        foreach (var view in views.Values)
+        {
+            ApplyWidths(view.Grid);
+            ApplyTreeIndent(view);
+        }
+        for (var index = 0; index < processHeaderLabels.Count; index++)
+            processHeaderLabels[index].Text = HeaderText(index);
+
+        void Allocate(IEnumerable<int> group)
+        {
+            var requests = group.Select(index => (Index: index, Extra: Math.Max(0,
+                columnWidths.GetValueOrDefault(Columns[index].Id, DefaultColumnWidth(index)) - widths[index]))).ToArray();
+            var requested = requests.Sum(item => item.Extra);
+            if (requested <= 0 || available <= 0) return;
+            var granted = Math.Min(available, requested);
+            foreach (var (index, extra) in requests) widths[index] += extra * granted / requested;
+            available -= granted;
+        }
+
+        void ApplyWidths(Grid grid)
+        {
+            for (var index = 0; index < grid.ColumnDefinitions.Count; index++)
+                grid.ColumnDefinitions[index].Width = new GridLength(widths[index]);
+        }
+    }
+
     void SetColumnWidth(int index, double? width)
     {
         if (width != null)
             columnWidths[Columns[index].Id] = Math.Clamp(width.Value, MinimumColumnWidth(index), MaximumColumnWidth);
         else
             columnWidths.Remove(Columns[index].Id);
+        if (ProcessLayout)
+        {
+            ReflowProcessColumns();
+            return;
+        }
         var length = ColumnLength(index);
         UpdateDefinition(header);
         foreach (var view in views.Values) UpdateDefinition(view.Grid);
@@ -332,11 +428,20 @@ internal sealed class TmTable
         AutomationProperties.SetName(grip, "Resize " + column.Header + " column");
         AutomationProperties.SetAutomationId(grip, "FylrTaskColumnResize_" + column.Id);
         double? beforeDrag = null;
-        grip.DragStarted += (_, _) => beforeDrag = CustomWidth();
-        grip.DragDelta += (_, e) => SetColumnWidth(index, (CustomWidth() ?? DisplayWidth()) + e.HorizontalChange);
+        int? beforeDragPriority = null;
+        grip.DragStarted += (_, _) =>
+        {
+            beforeDrag = CustomWidth();
+            beforeDragPriority = resizedProcessColumn;
+        };
+        grip.DragDelta += (_, e) => UpdateWidth(e.HorizontalChange);
         grip.DragCompleted += (_, e) =>
         {
-            if (e.Canceled) SetColumnWidth(index, beforeDrag);
+            if (e.Canceled)
+            {
+                resizedProcessColumn = beforeDragPriority;
+                SetColumnWidth(index, beforeDrag);
+            }
             else if (CustomWidth() != beforeDrag) saveColumnWidth?.Invoke(column.Id, CustomWidth());
         };
         grip.MouseDoubleClick += (_, e) =>
@@ -365,12 +470,28 @@ internal sealed class TmTable
             ? width : column.Width > 0 ? column.Width : DefaultFlexibleWidth;
         void Resize(double delta)
         {
-            SetColumnWidth(index, (CustomWidth() ?? DisplayWidth()) + delta);
+            UpdateWidth(delta);
             saveColumnWidth?.Invoke(column.Id, CustomWidth());
+        }
+        void UpdateWidth(double delta)
+        {
+            if (delta == 0) return;
+            if (!ProcessLayout)
+            {
+                SetColumnWidth(index, (CustomWidth() ?? DisplayWidth()) + delta);
+                return;
+            }
+            var effective = processWidths?[index] ?? DisplayWidth();
+            var max = Math.Max(MinimumColumnWidth(index), processViewportWidth - ProcessMinimum + MinimumColumnWidth(index));
+            var adjusted = Math.Clamp(effective + delta, MinimumColumnWidth(index), max);
+            if (adjusted.Equals(effective)) return;
+            resizedProcessColumn = index;
+            SetColumnWidth(index, adjusted);
         }
         void Restore()
         {
             if (CustomWidth() == null) return;
+            if (resizedProcessColumn == index) resizedProcessColumn = null;
             SetColumnWidth(index, null);
             saveColumnWidth?.Invoke(column.Id, null);
         }
@@ -400,26 +521,43 @@ internal sealed class TmTable
     public void BuildHeader()
     {
         header.Children.Clear();
+        processHeaderLabels.Clear();
         ApplyColumns(header);
-        if (ProcessLayout) header.SetResourceReference(Panel.BackgroundProperty, "FylrThemeMenuFill");
+        if (ProcessLayout)
+        {
+            header.Margin = new Thickness(ProcessFrameInset, 0, ProcessFrameInset, 2);
+            header.SetResourceReference(Panel.BackgroundProperty, "FylrThemeMenuFill");
+        }
         for (var index = 0; index < Columns.Count; index++)
         {
             var column = Columns[index];
             var at = index;
-            var stack = new StackPanel { HorizontalAlignment = column.Right ? HorizontalAlignment.Right : HorizontalAlignment.Left, Margin = new Thickness(column.Right ? 0 : 12, ProcessLayout ? 7 : 4, ProcessLayout ? 9 : 12, ProcessLayout ? 7 : 4) };
-            var label = new TextBlock { Text = column.Header + (SortColumn == index ? (SortDescending ? "  ↓" : "  ↑") : ""), Foreground = SortColumn == index ? ink : muted, FontSize = 12, FontWeight = FontWeights.SemiBold, TextAlignment = column.Right ? TextAlignment.Right : TextAlignment.Left, TextTrimming = TextTrimming.CharacterEllipsis };
+            var stack = new StackPanel
+            {
+                HorizontalAlignment = column.Right ? HorizontalAlignment.Right : HorizontalAlignment.Left,
+                Margin = new Thickness(column.Right ? 0 : 12, ProcessLayout ? 7 : 4, ProcessLayout ? ProcessValueInset : 12, ProcessLayout ? 7 : 4)
+            };
+            var label = new TextBlock
+            {
+                Text = HeaderText(index), Foreground = SortColumn == index ? ink : muted, FontSize = 12,
+                FontWeight = FontWeights.SemiBold, TextAlignment = column.Right ? TextAlignment.Right : TextAlignment.Left,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
             stack.Children.Add(label);
             if (column.Sub.Length > 0) stack.Children.Add(new TextBlock { Text = column.Sub, Foreground = ink, FontSize = 15, FontWeight = FontWeights.SemiBold, TextAlignment = column.Right ? TextAlignment.Right : TextAlignment.Left });
             var cell = new Border { Background = Brushes.Transparent, Child = stack, Cursor = column.Sort != null ? Cursors.Hand : Cursors.Arrow };
             if (ProcessLayout)
             {
+                AppTypography.SetBaseSize(label, 11);
+                AutomationProperties.SetName(label, column.Header);
+                processHeaderLabels.Add(label);
                 cell.ToolTip = column.Header switch
                 {
                     "PID" => "Process ID. App groups show the lead process ID.",
-                    "I/O read" or "I/O write" => "Process I/O rate from Windows counters, which include file and device I/O.",
+                    "I/O read" or "I/O write" => column.Header + " rate from Windows counters, including file and device I/O.",
                     "TCP" => "Number of active TCP connections.",
-                    "Download" or "Upload" => "Measured TCP and UDP traffic for this process. A dash means no measurement.",
-                    _ => null
+                    "Download" or "Upload" => column.Header + " rate for measured TCP and UDP traffic. A dash means no measurement.",
+                    _ => column.Header
                 };
             }
             cell.MouseLeftButtonUp += (_, _) =>
@@ -441,6 +579,26 @@ internal sealed class TmTable
         var line = new Border { Height = 1, Background = edge, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false };
         Grid.SetColumnSpan(line, Math.Max(1, Columns.Count));
         header.Children.Add(line);
+    }
+
+    string HeaderText(int index)
+    {
+        var column = Columns[index];
+        var name = column.Header;
+        if (ProcessLayout && processWidths is { } widths && widths[index] < column.Width - 4)
+        {
+            name = column.Id switch
+            {
+                "memory" => "Mem",
+                "io-read" => "Read",
+                "io-write" => "Write",
+                "download" => "Down",
+                "upload" => "Up",
+                _ => name
+            };
+        }
+        if (SortColumn != index) return name;
+        return name + (ProcessLayout ? " " : "  ") + (SortDescending ? "↓" : "↑");
     }
 
     public void SetRows(IReadOnlyList<TmRow> rows)
@@ -564,7 +722,8 @@ internal sealed class TmTable
             {
                 Foreground = ink, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis,
                 TextAlignment = column.Right ? TextAlignment.Right : TextAlignment.Left,
-                Margin = new Thickness(column.Right ? 6 : 12, ProcessLayout ? 4 : 7, ProcessLayout ? 9 : 12, ProcessLayout ? 4 : 7)
+                Margin = new Thickness(column.Right ? (ProcessLayout ? 3 : 6) : 12, ProcessLayout ? 4 : 7,
+                    ProcessLayout ? ProcessValueInset - ProcessHeatInset : 12, ProcessLayout ? 4 : 7)
             };
             if (index == 0)
             {
@@ -587,6 +746,7 @@ internal sealed class TmTable
                 {
                     var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 3, 6, 3) };
                     view.Subtitle = new TextBlock { Foreground = muted, FontSize = 10.5, TextTrimming = TextTrimming.CharacterEllipsis };
+                    AppTypography.SetBaseSize(view.Subtitle, 10);
                     labels.Children.Add(text);
                     labels.Children.Add(view.Subtitle);
                     panel.Children.Add(labels);
@@ -697,11 +857,12 @@ internal sealed class TmTable
             {
                 view.Cells[index].Text = index == 0 ? row.Title : ProcessLayout && index < row.Cells.Length ? row.Cells[index] : "";
                 view.Cells[index].Foreground = muted;
-                view.Cells[index].FontSize = 11;
+                if (ProcessLayout) AppTypography.SetBaseSize(view.Cells[index], index == 0 ? 12 : 11);
+                else view.Cells[index].FontSize = 11;
                 view.Heats[index].Background = Brushes.Transparent;
             }
             view.Cells[0].FontWeight = FontWeights.SemiBold;
-            view.Cells[0].FontSize = 12;
+            if (!ProcessLayout) view.Cells[0].FontSize = 12;
             view.Frame.Margin = new Thickness(0, ProcessLayout ? 3 : 10, 0, 2);
         }
         else
@@ -710,10 +871,15 @@ internal sealed class TmTable
             for (var index = 0; index < view.Cells.Length; index++)
             {
                 var text = index < row.Cells.Length ? row.Cells[index] : "";
-                if (view.Cells[index].Text != text) view.Cells[index].Text = text;
+                if (view.Cells[index].Text != text)
+                {
+                    view.Cells[index].Text = text;
+                    if (ProcessLayout) view.Cells[index].ToolTip = text.Length != 0 ? text : null;
+                }
                 view.Cells[index].FontWeight = ProcessLayout && index == 0 ? FontWeights.Medium : FontWeights.Normal;
                 view.Cells[index].Foreground = row.IsContext ? muted : ink;
-                view.Cells[index].FontSize = ProcessLayout ? 12 : 12.5;
+                if (ProcessLayout) AppTypography.SetBaseSize(view.Cells[index], index == 0 ? 12 : 11);
+                else view.Cells[index].FontSize = 12.5;
                 var strength = index < row.Heat.Length ? row.Heat[index] : 0;
                 view.Heats[index].Background = HeatBrush(strength);
             }
@@ -726,7 +892,7 @@ internal sealed class TmTable
         if (view.Chevron != null)
         {
             view.Chevron.Text = row.Expandable || row.IsHeader ? (row.Expanded ? "" : "") : "";
-            view.Chevron.Margin = new Thickness(row.Indent * 18, 0, 0, 0);
+            ApplyTreeIndent(view);
             view.Chevron.Width = 16;
             view.Chevron.HorizontalAlignment = HorizontalAlignment.Right;
             if (view.Chevron.Parent is DockPanel dock && dock.Children.OfType<Border>().FirstOrDefault(border => border.Tag as string == "marker") is { } marker)
@@ -742,6 +908,14 @@ internal sealed class TmTable
             if (path != null) TaskIcons.Get(path, source => { if (string.Equals(view.IconPath, path, StringComparison.OrdinalIgnoreCase)) view.Icon.Source = source; });
         }
         Paint(view);
+    }
+
+    void ApplyTreeIndent(RowView view)
+    {
+        if (view.Chevron == null) return;
+        var offset = view.Row.Indent * 18d;
+        if (ProcessLayout) offset = Math.Min(offset, Math.Max(0, (processWidths?[0] ?? DefaultFlexibleWidth) - 90));
+        view.Chevron.Margin = new Thickness(offset, 0, 0, 0);
     }
 
     static readonly Dictionary<int, Brush> heatBrushes = new();

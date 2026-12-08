@@ -53,23 +53,26 @@ sealed partial class FylrWindow
         foreach (var preset in PartitionStyles.Choices)
             AddOption(preset.Id, preset.Label);
         var description = FollowsWindowsAppearance
-            ? "Choose a finish for drive tiles and the address bar. Windows default uses a plain meter."
-            : "Choose the finish for drive tiles and the address bar.";
+            ? "Choose a drive tile finish and capacity rail. Windows default uses a plain card and meter."
+            : "Choose the surface, border, and capacity rail for drive tiles. The matching rail also appears in the address bar.";
         return SettingCard("Partition lighting", description, options);
 
         void AddOption(string? id, string title)
         {
-            var preview = new DockPanel { Width = 82, Height = 20 };
-            var rail = CreateDriveCapacityRail(100, 26, 5, bottomEdge: true, id,
-                SurfaceBrush("#384050", "#AD2C3545"), SystemParameters.HighContrast);
+            var highContrast = SystemParameters.HighContrast;
+            var preview = new DockPanel();
+            var rail = CreateDriveCapacityRail(100, 26, 4, bottomEdge: true, id,
+                SurfaceBrush("#384050", "#AD2C3545"), highContrast);
             Put(preview, rail, Dock.Bottom);
-            var mount = new Border
-            {
-                Child = preview, Padding = new Thickness(3), CornerRadius = new CornerRadius(5), BorderThickness = new Thickness(1),
-                SnapsToDevicePixels = true
-            };
-            mount.SetResourceReference(Border.BackgroundProperty, "HomeDriveFill");
-            mount.SetResourceReference(Border.BorderBrushProperty, "FylrChromeEdge");
+            var readout = Horizontal();
+            readout.Margin = new Thickness(10, 1, 10, 0);
+            readout.VerticalAlignment = VerticalAlignment.Center;
+            Put(readout, Text("74%", 9, Muted, FontWeights.SemiBold), Dock.Right);
+            Put(readout, Glyph("\uEDA2", 13, Muted), Dock.Left);
+            Put(preview, readout);
+            var mount = CreateDriveCardFrame(preview, id, highContrast);
+            mount.Width = 96;
+            mount.Height = 36;
             var sample = new StackPanel { Orientation = Orientation.Horizontal };
             sample.Children.Add(mount);
             var label = Text(title, 13, Ink, FontWeights.SemiBold);

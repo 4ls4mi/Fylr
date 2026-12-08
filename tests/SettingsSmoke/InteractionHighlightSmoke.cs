@@ -3,6 +3,7 @@ using System.Linq;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using Fylr;
 
@@ -52,7 +53,8 @@ internal static class InteractionHighlightSmoke
             Uses(hoverTrigger, "MenuHighlight", Border.BorderBrushProperty, "FylrItemHoverEdge") &&
             Uses(openTrigger, "MenuWash", Border.BackgroundProperty, "FylrItemSelected") &&
             Uses(openTrigger, "MenuHighlight", Border.BorderBrushProperty, "FylrItemSelectedEdge"),
-            "the right-click menu uses the shared wash and outline for hover and open submenus");
+            "generic menu items and open submenus keep the shared hover and selection styles");
+        VerifySemanticActions(application, window, hover, hoverEdge, selected, selectedEdge);
 
         var button = new Button { Style = (Style)application.FindResource(typeof(Button)) };
         NeonChrome.SetSelected(button, true);
@@ -67,7 +69,7 @@ internal static class InteractionHighlightSmoke
         {
             paint.Invoke(null, [visual, false, true]);
             Check(ReferenceEquals(visual.Background, hover) && ReferenceEquals(visual.BorderBrush, hoverEdge),
-                "file and partition cards use the right-click hover colors");
+                "file and partition cards use the shared ordinary hover colors");
             paint.Invoke(null, [visual, true, true]);
             Check(ReferenceEquals(visual.Background, selected) && ReferenceEquals(visual.BorderBrush, selectedEdge),
                 "file and partition selections stay visible under the pointer");
@@ -84,7 +86,7 @@ internal static class InteractionHighlightSmoke
         var paintRow = typeof(TmTable).GetMethod("Paint", Instance)!;
         paintRow.Invoke(table, [rowView]);
         Check(ReferenceEquals(appRow.Background, hover) && ReferenceEquals(appRow.BorderBrush, hoverEdge),
-            "Task Manager applies the menu hover fill and edge to app rows");
+            "Task Manager applies the shared ordinary hover fill and edge to app rows");
         table.Select("app");
         paintRow.Invoke(table, [rowView]);
         Check(ReferenceEquals(appRow.Background, selected) && ReferenceEquals(appRow.BorderBrush, selectedEdge),
@@ -106,6 +108,89 @@ internal static class InteractionHighlightSmoke
             "Follow Windows appearance keeps Windows hover and selection colors");
         window.Close();
         application.Shutdown();
+    }
+
+    static void VerifySemanticActions(Application application, FylrWindow window, Brush genericHover, Brush genericEdge,
+        Brush selected, Brush selectedEdge)
+    {
+        var type = typeof(FylrWindow);
+        var menuEntry = type.GetMethod("MenuEntry", Static)!;
+        var iconButton = type.GetMethod("IconButton", Static)!;
+        var actionButton = type.GetMethod("ActionButton", Instance)!;
+        var buttonStyle = (Style)application.FindResource(typeof(Button));
+        var menuStyle = (Style)application.FindResource(typeof(MenuItem));
+        var context = new ContextMenu();
+        var actions = new[]
+        {
+            ("Rename", "#C6A5FF"), ("Copy", "#9BBCFF"), ("Move", "#84DCCE"), ("Create link", "#FFD089"),
+            ("Move to Trash", "#FFBC89"), ("Delete permanently", "#FFA8BE"), ("Paste", "#A9C6FF")
+        };
+        foreach (var (name, tone) in actions)
+        {
+            var expected = (Color)ColorConverter.ConvertFromString(tone)!;
+            var menu = (MenuItem)menuEntry.Invoke(null, [name, null, null])!;
+            menu.Style = menuStyle;
+            var button = (Button)iconButton.Invoke(null, ["\uE8C8", name, (Action)(() => { }), null])!;
+            button.Style = buttonStyle;
+            menu.SetValue(ActionHighlight.HighContrastProperty, false);
+            button.SetValue(ActionHighlight.HighContrastProperty, false);
+            menu.ApplyTemplate();
+            button.ApplyTemplate();
+            SetReadOnlyState(menu, typeof(MenuItem), "IsHighlighted", true);
+            SetReadOnlyState(button, typeof(UIElement), "IsMouseOver", true);
+            var wash = (Border)menu.Template.FindName("MenuWash", menu);
+            var outline = (Border)menu.Template.FindName("MenuHighlight", menu);
+            var face = (Border)button.Template.FindName("Face", button);
+            var expectedWash = Color.FromArgb(69, expected.R, expected.G, expected.B);
+            Require(
+                wash.Visibility == Visibility.Visible && ColorOf(wash.Background) == expectedWash &&
+                ColorOf(outline.BorderBrush) == expected && ColorOf(face.Background) == expectedWash &&
+                ColorOf(face.BorderBrush) == expected, name + " did not share the exact menu wash and outline.");
+
+            if (name is "Rename" or "Copy" or "Move" or "Create link")
+            {
+                var contextButton = (Button)actionButton.Invoke(window, [name, (Action)(() => { }), context])!;
+                contextButton.SetValue(ActionHighlight.HighContrastProperty, false);
+                contextButton.ApplyTemplate();
+                SetReadOnlyState(contextButton, typeof(UIElement), "IsMouseOver", true);
+                var contextFace = (Border)contextButton.Template.FindName("Face", contextButton);
+                Require(ColorOf(contextFace.Background) == expectedWash && ColorOf(contextFace.BorderBrush) == expected,
+                    name + " lost its highlight in the context action strip.");
+            }
+
+            SetReadOnlyState(button, typeof(ButtonBase), "IsPressed", true);
+            Require(ColorOf(face.Background) == Color.FromArgb(103, expected.R, expected.G, expected.B) &&
+                ColorOf(face.BorderBrush) == expected, name + " did not retain its accent while pressed.");
+            SetReadOnlyState(button, typeof(ButtonBase), "IsPressed", false);
+            NeonChrome.SetSelected(button, true);
+            Require(ReferenceEquals(face.Background, selected) && ReferenceEquals(face.BorderBrush, selectedEdge),
+                name + " hover overrode its selection.");
+            NeonChrome.SetSelected(button, false);
+            SetReadOnlyState(button, typeof(UIElement), "IsKeyboardFocused", true);
+            Require(ReferenceEquals(face.BorderBrush, application.Resources["FylrThemeWindowFocus"]),
+                name + " hover hid its keyboard focus outline.");
+            SetReadOnlyState(button, typeof(UIElement), "IsKeyboardFocused", false);
+
+            menu.SetValue(ActionHighlight.HighContrastProperty, true);
+            button.SetValue(ActionHighlight.HighContrastProperty, true);
+            Require(ReferenceEquals(wash.Background, genericHover) && ReferenceEquals(outline.BorderBrush, genericEdge) &&
+                ReferenceEquals(face.Background, genericHover) && ReferenceEquals(face.BorderBrush, genericEdge),
+                name + " overrode shared high contrast styling.");
+        }
+        Console.WriteLine("PASS: semantic context actions and buttons share distinct washes and outlines and retain keyboard focus, selection and high contrast.");
+    }
+
+    static void SetReadOnlyState(DependencyObject control, Type owner, string name, bool value)
+    {
+        var key = (DependencyPropertyKey)owner.GetField(name + "PropertyKey", Static)!.GetValue(null)!;
+        control.SetValue(key, value);
+    }
+
+    static Color? ColorOf(Brush brush) => (brush as SolidColorBrush)?.Color;
+
+    static void Require(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException(message);
     }
 
     static bool Uses(Trigger trigger, string target, DependencyProperty property, string key) =>

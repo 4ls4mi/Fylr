@@ -5,16 +5,16 @@ using System.Windows.Media;
 
 namespace Fylr;
 
-// The finishes change the shape and strength of reflected light without changing the capacity hue.
+// A drive finish styles both the housing and the light reflected by the capacity rail.
 internal sealed record DriveRailFinish(double ReflectionHeight, double ShinePosition, double ShineStrength,
     byte Scatter, double LensWidth, DriveRailFinish.Pattern Detail = DriveRailFinish.Pattern.None)
 {
-    internal enum Pattern { None, Pulse, Twin, Beacon, Helix, Facet, Tide, Notch, Halo, Offset }
+    internal enum Pattern { None, Pulse, Afterglow, Twin, Beacon, Helix, Facet, Tide, Notch, Halo, Offset }
 
     internal static DriveRailFinish For(string id) => id switch
     {
         PartitionStyles.Pulse => new(5, .20, .53, 53, 12, Pattern.Pulse),
-        PartitionStyles.Afterglow => new(7, .32, .36, 63, 31),
+        PartitionStyles.Afterglow => new(7, .32, .36, 63, 31, Pattern.Afterglow),
         PartitionStyles.TwinRail => new(5, .15, .49, 49, 14, Pattern.Twin),
         PartitionStyles.Beacon => new(6, .23, .48, 63, 29, Pattern.Beacon),
         PartitionStyles.Helix => new(6, .20, .42, 57, 19, Pattern.Helix),
@@ -46,7 +46,123 @@ internal sealed record DriveRailFinish(double ReflectionHeight, double ShinePosi
         return strip;
     }
 
-    internal FrameworkElement? CreateDetail(Color tone) => Detail == Pattern.None ? null : new FinishDetail(Detail, tone);
+    internal FrameworkElement? CreateDetail(Color tone) =>
+        Detail is Pattern.None or Pattern.Afterglow ? null : new FinishDetail(Detail, tone);
+
+    internal DriveCardFinish Card(bool light)
+    {
+        // Muted material tones remain independent of the blue / amber / red capacity signal.
+        var (tint, radius, thickness, angle, sheen) = Detail switch
+        {
+            Pattern.Pulse => ("#77B799", 7d, new Thickness(1, 2, 1, 1), 90d, .38),
+            Pattern.Afterglow => ("#CAA082", 11d, new Thickness(1), 270d, .26),
+            Pattern.Twin => ("#A4ADBF", 5d, new Thickness(1, 2, 1, 1), 90d, .46),
+            Pattern.Beacon => ("#A596D2", 8d, new Thickness(1, 1, 2, 1), 157d, .57),
+            Pattern.Helix => ("#9A85BD", 8d, new Thickness(1), 32d, .37),
+            Pattern.Facet => ("#A6BBCB", 3d, new Thickness(1, 2, 1, 1), 67d, .52),
+            Pattern.Tide => ("#65B1B6", 12d, new Thickness(1), 102d, .47),
+            Pattern.Notch => ("#ADB187", 4d, new Thickness(2, 1, 1, 1), 5d, .28),
+            Pattern.Halo => ("#B594B9", 14d, new Thickness(1), 118d, .42),
+            Pattern.Offset => ("#BF909E", 6d, new Thickness(1, 1, 2, 1), 159d, .43),
+            _ => ("#83AEC8", 9d, new Thickness(1), 58d, .44)
+        };
+        var tone = ThemeColors.Parse(tint);
+        var neutral = light ? Colors.White : Colors.Black;
+        var body = FylrWindow.Blend(tone, neutral, light ? .78 : .73, 216);
+        var shade = FylrWindow.Blend(tone, neutral, light ? .59 : .86, 223);
+        var sheenColor = FylrWindow.Blend(tone, neutral, light ? .91 : .47, light ? (byte)223 : (byte)180);
+        var face = new LinearGradientBrush(sheenColor, shade, angle);
+        face.GradientStops.Insert(1, new GradientStop(body, sheen));
+        face.Freeze();
+        var edgeColor = FylrWindow.Blend(tone, Colors.Black, light ? .36 : .16, light ? (byte)150 : (byte)176);
+        var edge = new SolidColorBrush(edgeColor);
+        edge.Freeze();
+        var specular = light ? FylrWindow.Blend(tone, Colors.Black, .42, 133) : Tint(tone, .32, 128);
+        return new DriveCardFinish(radius, thickness, face, edge, new CardDetail(Detail, specular, radius));
+    }
+
+    internal sealed record DriveCardFinish(double Radius, Thickness Border, Brush Face, Brush Edge, FrameworkElement Specular);
+
+    sealed class CardDetail : FrameworkElement
+    {
+        readonly Pattern pattern;
+        readonly Pen shine, seam;
+        readonly double radius;
+
+        internal CardDetail(Pattern pattern, Color tone, double radius)
+        {
+            this.pattern = pattern;
+            this.radius = radius;
+            shine = Stroke(tone, 1);
+            tone.A = (byte)(tone.A / 2);
+            seam = Stroke(tone, 1);
+            IsHitTestVisible = false;
+        }
+
+        protected override void OnRender(DrawingContext dc)
+        {
+            double w = ActualWidth, h = ActualHeight;
+            if (w < 36 || h < 19) return;
+            void Line(Pen pen, double x1, double y1, double x2, double y2) =>
+                dc.DrawLine(pen, new Point(x1, y1), new Point(x2, y2));
+
+            switch (pattern)
+            {
+                case Pattern.Pulse:
+                    Line(seam, 10, 5, w - 9, 5);
+                    for (int n = 0; n < 5; n++)
+                        Line(shine, w - 12 - n * 5, 7, w - 12 - n * 5, 10 - n * .5);
+                    break;
+                case Pattern.Afterglow:
+                    Line(shine, 11, h - 13, Math.Max(21, w * .47), h - 13);
+                    break;
+                case Pattern.Twin:
+                    Line(shine, 6, 3, w - 6, 3);
+                    Line(seam, 6, 6, w - 6, 6);
+                    break;
+                case Pattern.Beacon:
+                    Line(seam, w * .52, 4, w - 10, 4);
+                    dc.DrawEllipse(shine.Brush, null, new Point(w - 11, 8), 1.8, 1.8);
+                    break;
+                case Pattern.Helix:
+                    for (int n = 0; n < 4; n++)
+                        Line(n % 2 == 0 ? shine : seam, w - 47 + n * 8, 3, w - 40 + n * 8, 10);
+                    break;
+                case Pattern.Facet:
+                    Line(shine, 1, 12, 13, 1);
+                    Line(seam, 14, 4, w - 16, 4);
+                    Line(shine, w - 13, 1, w - 2, 12);
+                    break;
+                case Pattern.Tide:
+                    var wave = new StreamGeometry();
+                    using (var line = wave.Open())
+                    {
+                        line.BeginFigure(new Point(8, 9), false, false);
+                        line.BezierTo(new Point(w * .32, 1), new Point(w * .70, 1), new Point(w - 8, 9), true, false);
+                    }
+                    dc.DrawGeometry(null, shine, wave);
+                    break;
+                case Pattern.Notch:
+                    Line(shine, 4, 4, 4, h - 13);
+                    Line(seam, w - 33, 4, w - 10, 4);
+                    Line(shine, w - 10, 4, w - 7, 7);
+                    Line(shine, w - 7, 7, w - 7, 10);
+                    break;
+                case Pattern.Halo:
+                    dc.DrawRoundedRectangle(null, seam, new Rect(3, 3, w - 6, h - 7), radius - 3, radius - 3);
+                    dc.DrawRoundedRectangle(null, seam, new Rect(5, 5, w - 10, h - 11), radius - 5, radius - 5);
+                    break;
+                case Pattern.Offset:
+                    Line(shine, 8, 3, w * .59, 3);
+                    Line(shine, w * .59, 3, w * .59 + 5, 7);
+                    Line(seam, w * .59 + 5, 7, w - 7, 7);
+                    break;
+                default:
+                    Line(shine, 11, 3, w * .70, 3);
+                    break;
+            }
+        }
+    }
 
     static Color Tint(Color tone, double amount, byte alpha) => FylrWindow.Blend(tone, Colors.White, amount, alpha);
 
@@ -143,11 +259,12 @@ internal sealed record DriveRailFinish(double ReflectionHeight, double ShinePosi
             }
         }
 
-        static Pen Stroke(Color color, double thickness)
-        {
-            var pen = new Pen(new SolidColorBrush(color), thickness);
-            pen.Freeze();
-            return pen;
-        }
+    }
+
+    static Pen Stroke(Color color, double thickness)
+    {
+        var pen = new Pen(new SolidColorBrush(color), thickness);
+        pen.Freeze();
+        return pen;
     }
 }

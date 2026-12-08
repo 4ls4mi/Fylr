@@ -1,6 +1,6 @@
 [package]
 name = "fylr-shell-dialog"
-version = "0.3.75"
+version = "0.3.76"
 edition = "2021"
 publish = false
 

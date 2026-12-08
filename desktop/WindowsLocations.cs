@@ -18,10 +18,11 @@ sealed partial class FylrWindow
     const string WindowsLocationPrefix = "@windows:";
     const string ControlPanelAppletPrefix = "control:";
     const string ControlPanelRoot = "shell:::{21EC2020-3AEA-1069-A2DD-08002B30309D}";
+    const string SettingsGlyph = "\uE713", ControlPanelGlyph = "\uE9E9";
     static string AppletLocation(string canonical) => WindowsLocationPrefix + ControlPanelAppletPrefix + canonical;
     static readonly (string Path, string Label, string Glyph)[] WindowsLocations =
     [
-        (ControlPanelRoot, "Control Panel", "\uE713"),
+        (ControlPanelRoot, "Control Panel", ControlPanelGlyph),
         ("shell:RecycleBinFolder", "Recycle Bin", "\uE74D"),
         ("shell:PrintersFolder", "Printers", "\uE749"),
         ("shell:NetworkPlacesFolder", "Windows Network", "\uE968"),
@@ -87,7 +88,7 @@ sealed partial class FylrWindow
         if (path == null) return null;
         if (OpenedArchive(location) != null) return "\uF012";
         if (path == NetworkConnectionsFolder) return "\uE968";
-        if (ControlPanelView.Handles(path)) return "\uE713";
+        if (ControlPanelView.Handles(path)) return ControlPanelGlyph;
         return WindowsLocations.FirstOrDefault(item => item.Path.Equals(path, StringComparison.OrdinalIgnoreCase)).Glyph ?? "\uE838";
     }
 

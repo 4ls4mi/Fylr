@@ -27,10 +27,12 @@ static partial class Program
     {
         if (args is ["--process-network"] or ["--process-network", "--live"])
         {
+            CheckElevatedNetworkTransport();
             ProcessNetworkSmoke.Run(live: args.Length == 2);
             ProcessNetworkSmoke.VerifyProcessTable();
             return 0;
         }
+        CheckElevatedNetworkTransport();
         ProcessNetworkSmoke.Run(live: false);
         CheckBrowserTabRestore();
         CheckResourceTimeline();
@@ -161,6 +163,7 @@ static partial class Program
         CheckTaskManagerDashboard(pageType, page);
         CheckProcessSelection(pageType, page);
         CheckTaskManagerTableControls(pageType, page);
+        CheckFittedProcessTable(pageType, page, window, application);
         var processType = T("TaskProcess");
         var process = Activator.CreateInstance(processType)!;
         processType.GetField("Pid")!.SetValue(process, Environment.ProcessId);

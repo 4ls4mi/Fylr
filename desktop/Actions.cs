@@ -28,27 +28,37 @@ sealed partial class FylrWindow
 
     static MenuItem MenuEntry(string text, string? glyph = null, string? color = null)
     {
-        var label = text.ToLowerInvariant();
-        var (symbol, tone) = label switch
+        var (symbol, actionTone) = MenuActionAppearance(text);
+        var tone = color ?? actionTone;
+        var accent = tone == null ? ThemeBrush("#CEAEFF") : BrushOf(tone);
+        var item = new MenuItem { Header = text, Icon = Glyph(glyph ?? symbol, 15, accent), BorderBrush = accent };
+        if (tone != null) ActionHighlight.Apply(item, accent);
+        return item;
+    }
+
+    static (string Glyph, string? Tone) MenuActionAppearance(string label) => label.ToLowerInvariant() switch
         {
+            var s when s.StartsWith("move to trash", StringComparison.Ordinal) => ("\uE74D", "#FFBC89"),
+            var s when s.StartsWith("delete permanently", StringComparison.Ordinal) => ("\uEA39", "#FFA8BE"),
             var s when s.Contains("delete") || s.Contains("trash") || s.Contains("remove") => ("\uE74D", "#FFA5B8"),
+            var s when s.StartsWith("rename", StringComparison.Ordinal) => ("\uE8AC", "#C6A5FF"),
+            var s when s == "move" || s.StartsWith("move ", StringComparison.Ordinal) => ("\uE7C0", "#84DCCE"),
+            var s when s.StartsWith("create link", StringComparison.Ordinal) || s.StartsWith("create shortcut", StringComparison.Ordinal) => ("\uE71B", "#FFD089"),
             var s when s.Contains("archive") || s.Contains("compress") || s.Contains("extract") => ("\uE7B8", "#FFD282"),
             var s when s.Contains("playlist") || s.Contains("play ") || s.Contains("queue") => ("\uE768", "#FFBA81"),
             var s when s.Contains("git") || s.Contains("terminal") || s.Contains("wezterm") => ("\uE756", "#97E8B9"),
             var s when s.Contains("scan") || s.Contains("access to") => ("\uEA18", "#78DFED"),
             var s when s.Contains("pin") || s.Contains("favourite") => ("\uE718", "#FFE08D"),
-            var s when s.Contains("copy") || s.Contains("paste") => ("\uE8C8", "#A9C6FF"),
+            var s when s.Contains("copy") => ("\uE8C8", "#9BBCFF"),
+            var s when s.Contains("paste") => ("\uE8C8", "#A9C6FF"),
             var s when s.Contains("share") || s.Contains("send") => ("\uE72D", "#81E3D6"),
             var s when s.Contains("previous") || s.Contains("reset") => ("\uE777", "#A9C6FF"),
             var s when s.Contains("icon") || s.Contains("view") => ("\uE790", "#DDB1FF"),
             var s when s.Contains("open") => ("\uE8E5", "#9BBCFF"),
             var s when s.Contains("print") => ("\uE749", "#B7E5FF"),
             var s when s.Contains("folder") || s.Contains("library") => ("\uE8B7", "#FAC48D"),
-            _ => ("\uE712", "#CEAEFF")
+            _ => ("\uE712", null)
         };
-        var accent = color == null && tone == "#CEAEFF" ? ThemeBrush(tone) : BrushOf(color ?? tone);
-        return new MenuItem { Header = text, Icon = Glyph(glyph ?? symbol, 15, accent), BorderBrush = accent };
-    }
 
     ContextMenu ItemMenu(string? fixedPath = null, Func<string, string[]>? selectedPaths = null,
         Action<string>? openAction = null, Window? shellOwner = null, Action? refreshPicker = null)
@@ -75,14 +85,14 @@ sealed partial class FylrWindow
             if (!rootDrive)
             {
                 var actions = new UniformActionRow();
-                actions.Add(ActionButton("\uE8AC", "Rename", "#C6A5FF", () => Rename(path, refreshPicker), menu));
-                actions.Add(ActionButton("\uE8C8", "Copy", "#9BBCFF", () => Stage(paths, false), menu));
-                if (isFile) actions.Add(ActionButton("\uE8C8", "Copy path", "#9BBCFF", () => CopyText(path), menu));
-                actions.Add(ActionButton("\uE7C0", "Move", "#84DCCE", () => Stage(paths, true), menu));
-                actions.Add(ActionButton("\uE71B", "Create link", "#FFD089", () => CreateLink(path), menu));
+                actions.Add(ActionButton("Rename", () => Rename(path, refreshPicker), menu));
+                actions.Add(ActionButton("Copy", () => Stage(paths, false), menu));
+                if (isFile) actions.Add(ActionButton("Copy path", () => CopyText(path), menu));
+                actions.Add(ActionButton("Move", () => Stage(paths, true), menu));
+                actions.Add(ActionButton("Create link", () => CreateLink(path), menu));
                 menu.Items.Add(actions);
-                menu.Items.Add(DestructiveAction("Move to Trash", "\uE74D", "#FFBC89", () => Remove(paths, true, refreshPicker)));
-                menu.Items.Add(DestructiveAction("Delete permanently", "\uEA39", "#FFA8BE", () => Remove(paths, false, refreshPicker)));
+                menu.Items.Add(DestructiveAction("Move to Trash", () => Remove(paths, true, refreshPicker)));
+                menu.Items.Add(DestructiveAction("Delete permanently", () => Remove(paths, false, refreshPicker)));
                 menu.Items.Add(new Separator());
             }
             menu.Items.Add(MenuAction("Open", () => { if (openAction != null) openAction(path); else OpenPath(path); }, "Enter", "\uE8E5"));
@@ -176,9 +186,10 @@ sealed partial class FylrWindow
         public void Add(UIElement child) => Children.Add(child);
     }
 
-    Button ActionButton(string glyph, string label, string color, Action click, ContextMenu menu)
+    Button ActionButton(string label, Action click, ContextMenu menu)
     {
-        var accent = BrushOf(color);
+        var (glyph, tone) = MenuActionAppearance(label);
+        var accent = tone == null ? Ink : BrushOf(tone);
         var items = new StackPanel { Margin = new Thickness(0, 2, 0, 0), HorizontalAlignment = HorizontalAlignment.Center };
         items.Children.Add(Glyph(glyph, 22, accent));
         var title = Text(label, 10, accent, FontWeights.SemiBold);
@@ -195,9 +206,9 @@ sealed partial class FylrWindow
         return button;
     }
 
-    MenuItem DestructiveAction(string label, string glyph, string color, Action click)
+    MenuItem DestructiveAction(string label, Action click)
     {
-        var item = MenuEntry(label, glyph, color);
+        var item = MenuEntry(label);
         item.InputGestureText = label.StartsWith("Delete", StringComparison.Ordinal) ? "Shift+Del" : "Del";
         item.Foreground = item.BorderBrush;
         item.Click += (_, _) => click();

@@ -7,6 +7,7 @@ using System.Net.Sockets;
 using System.Reflection;
 using System.Threading;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 
 static class ProcessNetworkSmoke
@@ -56,12 +57,20 @@ static class ProcessNetworkSmoke
             "both rates sort by measured bytes per second with unavailable rows last in either direction");
 
         var status = pageType.GetField("processNetworkStatus", Instance)!;
+        pageType.GetField("hasNetworkAdministratorToken", Instance)!.SetValue(page, false);
         status.SetValue(page, Enum.Parse(status.FieldType, "Denied"));
         pageType.GetMethod("RefreshDashboardStatus", Instance)!.Invoke(page, null);
         var text = (TextBlock)pageType.GetField("dashboardStatus", Instance)!.GetValue(page)!;
-        Check(text.Text.Contains("Restart Fylr as administrator", StringComparison.Ordinal) &&
-            text.ToolTip is string tooltip && tooltip.Contains("Exit Fylr", StringComparison.Ordinal),
-            "tracing denial tells the user how to open Task Manager with permission");
+        Check(text.Text.Contains("Windows approval is needed", StringComparison.Ordinal) &&
+            text.ToolTip is string tooltip && tooltip.Contains("Enable network rates", StringComparison.Ordinal),
+            "tracing denial points to the explicit network-rate approval action");
+        var approval = (Button)pageType.GetField("enableNetworkRatesButton", Instance)!.GetValue(page)!;
+        Check(approval.Visibility == Visibility.Visible &&
+            AutomationProperties.GetAutomationId(approval) == "FylrTaskManagerEnableNetworkRates",
+            "the approval command appears when the normal token cannot read live network rates");
+        status.SetValue(page, Enum.Parse(status.FieldType, "Ready"));
+        pageType.GetMethod("RefreshDashboardStatus", Instance)!.Invoke(page, null);
+        Check(approval.Visibility == Visibility.Collapsed, "the approval command clears when rates are ready");
 
         void Add(int pid, string name, double? download, double? upload)
         {
@@ -125,26 +134,57 @@ static class ProcessNetworkSmoke
         Check(Sample(5, 1) == "LostSamples" && Download(reused) == null, "a window with dropped trace data has no misleading rate");
         Traffic(42, start.AddSeconds(18), 1234, true);
         Check(Sample(6, 1) == "Ready" && Download(reused) == 1234 && Upload(reused) == 0, "clean sampling resumes after lost ETW data");
+        using (var trace = (IDisposable)Activator.CreateInstance(Trace, nonPublic: true)!)
+        {
+            trace.Dispose();
+            var stopped = Capture(trace);
+            Check(stopped.Status == "Unavailable" && stopped.Rates.Length == 0, "a stopped sampler publishes no stale process rates");
+        }
         if (live) VerifyWindowsTrace();
+    }
+
+    static (string Status, (int Pid, long Started, double Download, double Upload)[] Rates) Capture(IDisposable trace)
+    {
+        var snapshot = Trace.GetMethod("Capture", Instance)!.Invoke(trace, null)!;
+        var type = snapshot.GetType();
+        var rates = (IEnumerable)type.GetProperty("Rates")!.GetValue(snapshot)!;
+        return (type.GetProperty("Status")!.GetValue(snapshot)!.ToString()!, rates.Cast<object>().Select(rate =>
+        {
+            var rateType = rate.GetType();
+            return ((int)rateType.GetProperty("Pid")!.GetValue(rate)!,
+                (long)rateType.GetProperty("Started")!.GetValue(rate)!,
+                (double)rateType.GetProperty("Download")!.GetValue(rate)!,
+                (double)rateType.GetProperty("Upload")!.GetValue(rate)!);
+        }).ToArray());
     }
 
     static void VerifyWindowsTrace()
     {
         using var trace = (IDisposable)Activator.CreateInstance(Trace, nonPublic: true)!;
         using var process = Process.GetCurrentProcess();
-        var row = Row(process.Id, process.StartTime);
-        var rows = Rows(row);
-        var read = Trace.GetMethod("Read", Instance)!;
-        string Sample() => read.Invoke(trace, [rows])!.ToString()!;
+        var started = process.StartTime.ToFileTimeUtc();
+        (int Pid, long Started, double Download, double Upload) ownRate = default;
+        int measured = 0;
+        string Sample()
+        {
+            var snapshot = Capture(trace);
+            measured = snapshot.Rates.Length;
+            ownRate = snapshot.Rates.SingleOrDefault(rate => rate.Pid == process.Id);
+            return snapshot.Status;
+        }
+
         var wait = Stopwatch.StartNew();
         string status;
         while ((status = Sample()) == "Waiting" && wait.Elapsed < TimeSpan.FromSeconds(8)) Thread.Sleep(150);
         if (status == "Denied")
         {
-            Check(Download(row) == null && Upload(row) == null, "Windows denied tracing and the rates remain unavailable");
+            var row = Row(process.Id, process.StartTime);
+            var read = Trace.GetMethod("Read", Instance)!;
+            Check(measured == 0 && read.Invoke(trace, [Rows(row)])!.ToString() == "Denied" &&
+                Download(row) == null && Upload(row) == null, "Windows denied tracing and neither source publishes rates");
             return;
         }
-        Check(status == "Ready", "starts a live Windows network trace with the current token (" + status + ")");
+        Check(status == "Ready" && ownRate.Started == started, "the live trace identifies the sample process by its creation FILETIME (" + status + ")");
         foreach (var address in Socket.OSSupportsIPv6 ? new[] { IPAddress.Loopback, IPAddress.IPv6Loopback } : [IPAddress.Loopback])
         {
             VerifyTraffic(address, ProtocolType.Tcp);
@@ -180,9 +220,10 @@ static class ProcessNetworkSmoke
             {
                 Thread.Sleep(250);
                 status = Sample();
-                if (status == "Ready" && Download(row) > 0 && Upload(row) > 0) break;
+                if (status == "Ready" && ownRate.Download > 0 && ownRate.Upload > 0) break;
             } while (traffic.Elapsed < TimeSpan.FromSeconds(5));
-            Check(status == "Ready" && Download(row) > 0 && Upload(row) > 0, $"captures live {protocol} {address.AddressFamily} download and upload");
+            Check(status == "Ready" && ownRate.Started == started && ownRate.Download > 0 && ownRate.Upload > 0,
+                $"captures live {protocol} {address.AddressFamily} download and upload");
             // Drain the previous case's rate before checking the next protocol/family.
             Thread.Sleep(1250);
             _ = Sample();
