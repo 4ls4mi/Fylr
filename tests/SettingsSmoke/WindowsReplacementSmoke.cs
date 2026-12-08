@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
+using System.IO.Pipes;
 using System.Linq;
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -17,6 +19,7 @@ internal static class WindowsReplacementSmoke
     internal static void Run()
     {
         CheckShortcutPress();
+        CheckDirectPicker();
         using var fixture = new Fixture();
         fixture.VerifyStartupValueRemoval();
         fixture.VerifyBackupKeepsReplacementState();
@@ -27,7 +30,7 @@ internal static class WindowsReplacementSmoke
         Require(!canceledOn.Applied && fixture.Inspect().IsChecked == false && fixture.AllPerUser(false),
             "Canceling enable did not restore all per-user registrations and switch state.");
         Require(fixture.Reload().WindowsReplacementEnabled == false, "Canceling enable saved a new setting.");
-        Require(fixture.Changes[fixture.IndexOfApproval + 1] == "picker:off", "Rollback did not run in reverse order.");
+        Require(fixture.Changes[fixture.IndexOfApproval + 1] == "native file dialogs:off", "Rollback did not run in reverse order.");
 
         fixture.CancelApproval = false;
         var on = fixture.Click();
@@ -54,7 +57,7 @@ internal static class WindowsReplacementSmoke
         fixture.CancelApproval = true;
         var canceledLegacy = fixture.Click();
         Require(!canceledLegacy.Applied && fixture.Inspect().IsChecked == null && fixture.HasLegacyFolderSelection &&
-            fixture.LegacyTask && fixture.PickerRunning && fixture.Reload().UseFylrForOpenDialogs == true,
+            fixture.LegacyTask && fixture.Reload().UseFylrForOpenDialogs == true,
             "Canceling legacy cleanup did not preserve the earlier folder, picker and Task Manager selections.");
         fixture.CancelApproval = false;
         var legacy = fixture.Click();
@@ -105,6 +108,48 @@ internal static class WindowsReplacementSmoke
         Console.WriteLine("Win+E press, repeat, release and pass-through checks passed.");
     }
 
+    static void CheckDirectPicker()
+    {
+        const string variable = "FYLR_DIALOG_PIPE";
+        var previous = Environment.GetEnvironmentVariable(variable);
+        Environment.SetEnvironmentVariable(variable, "Fylr-direct-smoke-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var dispatcher = Dispatcher.CurrentDispatcher;
+            bool reachedDirectly = false, wasBusy = false;
+            FileDialogServer? active = null;
+            using var server = new FileDialogServer(dispatcher, request =>
+            {
+                reachedDirectly = request is { Kind: "open", Title: "Direct picker fixture" };
+                wasBusy = active?.IsBusy == true;
+                return "windows";
+            });
+            active = server;
+            server.Start();
+            var pipeName = FileDialogServer.PipeName();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var reply = Task.Run(async () =>
+            {
+                using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+                await client.ConnectAsync(timeout.Token);
+                await client.WriteAsync(Encoding.UTF8.GetBytes("kind\topen\ntitle\tDirect picker fixture\n\n"), timeout.Token);
+                using var reader = new StreamReader(client, Encoding.UTF8);
+                return await reader.ReadLineAsync(timeout.Token);
+            });
+            var frame = new DispatcherFrame();
+            var timer = new DispatcherTimer(DispatcherPriority.Send, dispatcher) { Interval = TimeSpan.FromSeconds(6) };
+            timer.Tick += (_, _) => frame.Continue = false;
+            _ = reply.ContinueWith(_ => dispatcher.BeginInvoke(new Action(() => frame.Continue = false)), TaskScheduler.Default);
+            timer.Start();
+            Dispatcher.PushFrame(frame);
+            timer.Stop();
+            Require(reply.IsCompleted && reply.GetAwaiter().GetResult() == "windows" && reachedDirectly && wasBusy,
+                "The picker listener did not answer its first request directly or preserve the explicit Windows handoff.");
+            Console.WriteLine("The first direct picker connection reached the handler immediately and returned the explicit Windows handoff.");
+        }
+        finally { Environment.SetEnvironmentVariable(variable, previous); }
+    }
+
     static void Require(bool pass, string message)
     {
         if (!pass) throw new InvalidOperationException(message);
@@ -126,12 +171,11 @@ internal static class WindowsReplacementSmoke
         readonly CheckBox toggle;
         readonly Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
         TaskCompletionSource<WindowsReplacement.Result>? completion;
-        bool controlPanel, explorer, explorerShortcut, recycleBin, network, dialogs, picker;
+        bool controlPanel, explorer, explorerShortcut, recycleBin, network, dialogs;
         public bool TaskActive, LegacyTask, ForeignTask, CancelApproval, FailNetworkChange, FailPreferencesSave, ControlPanelAvailable = true;
         public List<string> Changes { get; } = [];
         public int IndexOfApproval => Changes.FindIndex(change => change.StartsWith("task manager:", StringComparison.Ordinal));
         public bool HasLegacyFolderSelection => FolderAssociation.WantsIntegration(user, launcher);
-        public bool PickerRunning => picker;
 
         public Fixture()
         {
@@ -159,8 +203,7 @@ internal static class WindowsReplacementSmoke
                     network = wanted;
                     if (wanted && FailNetworkChange) throw new IOException("Simulated error after changing Network Connections.");
                 }),
-                Simulated("native file dialogs", () => dialogs, wanted => dialogs = wanted),
-                Simulated("picker", () => picker, wanted => picker = wanted)
+                Simulated("native file dialogs", () => dialogs, wanted => dialogs = wanted)
             ];
             operation = new WindowsReplacement(perUser,
                 new(() => TaskActive, () => TaskActive || LegacyTask, () => ForeignTask, ChangeTaskManager));
@@ -244,7 +287,6 @@ internal static class WindowsReplacementSmoke
             prefs.OpenDesktopRecycleBinInFylr = false;
             prefs.OpenNetworkConnectionsInFylr = false;
             FylrWindow.WritePreferences(prefs, settingsPath);
-            picker = true;
             LegacyTask = true;
         }
 

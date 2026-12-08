@@ -1,5 +1,7 @@
 # Windows file-picker integration checks
 
+These interactive fixtures exercise the legacy visible-dialog bridge and recovery guard. The installed app now routes compatible Open and Save requests through its direct listener. Run `dotnet run --project tests/SettingsSmoke -- --windows-replacement` for the headless direct-listener and single-switch checks.
+
 Run these checks on an **interactive Windows desktop** with Microsoft Edge installed and the .NET 10 SDK / Windows Desktop runtime available. Exit other Fylr instances first so only the test watcher handles its own fixture dialogs. A headless browser or a Windows service session without an interactive desktop cannot exercise this integration.
 
 From the repository root, in PowerShell:
@@ -20,7 +22,7 @@ Before any dialog opens, the default mode checks `WindowsOpenDialog.LooksLikeFol
 
 ## Native caller checks
 
-The default mode starts separate native-dialog fixture processes and exercises the production detector and submission bridge. Every recognized file dialog must report `FolderOnly = false`, and the folder picker must report `true`:
+The default mode starts separate native-dialog fixture processes and exercises the legacy detector and submission bridge. Every recognized file dialog must report `FolderOnly = false`, and the folder picker must report `true`:
 
 1. A localized Open caption.
 2. A caller-defined Upload caption.
@@ -39,7 +41,7 @@ The native cases deliberately use the bridge directly to isolate caller validati
 
 `--edge` launches a separate Edge process with a new temporary profile and a local HTML page. It does not reuse an existing browser profile, install an extension, change browser security settings, or upload files to a website.
 
-The test clicks real HTML file inputs using browser input events. It then waits for the **production window watcher** to recognize Edge's native chooser and for the **real Fylr picker** to open. It operates Fylr's path, selection and confirmation controls through Windows UI Automation, and verifies the names in the original HTML input's `FileList` afterward. It never assigns files through the browser protocol or a JavaScript file-list shortcut.
+The test clicks real HTML file inputs using browser input events. It then waits for the fixture's legacy window watcher to recognize Edge's native chooser and for the Fylr picker to open. It operates Fylr's path, selection and confirmation controls through Windows UI Automation, and verifies the names in the original HTML input's `FileList` afterward. It never assigns files through the browser protocol or a JavaScript file-list shortcut.
 
 The four cases are unfiltered single-file selection, `.txt`-filtered selection, unfiltered multiple selection, and Cancel. The watcher records the originating native dialog's handle before hiding it. Both acceptance and cancellation must destroy that original dialog; merely hiding it cannot pass the check. Cancel must also leave the browser's file input empty.
 

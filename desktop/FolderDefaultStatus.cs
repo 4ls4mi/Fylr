@@ -102,7 +102,7 @@ sealed partial class FylrWindow
         status.Margin = new Thickness(5, 5, 0, 9);
         windowsReplacementStatus = status;
 
-        var help = Text("Covers folders, drives, This PC, supported File Explorer and Control Panel Start shortcuts, the Desktop Recycle Bin, Network Connections, Open and Save dialogs, Win+E, Ctrl+Alt+E, and Task Manager. Keep Fylr running for Win+E and file dialogs. Windows may ask for administrator approval to change Task Manager.", 12, Muted);
+        var help = Text("Covers folders, drives, This PC, supported File Explorer and Control Panel Start shortcuts, Desktop Recycle Bin, Network Connections, compatible Open and Save dialogs, Win+E, Ctrl+Alt+E, and Task Manager. Keep Fylr running for Win+E and file dialogs. Windows asks for administrator approval when changing the Task Manager replacement.", 12, Muted);
         help.TextWrapping = TextWrapping.Wrap;
         help.TextTrimming = TextTrimming.None;
         help.Margin = new Thickness(5, 0, 0, 10);
@@ -167,13 +167,7 @@ sealed partial class FylrWindow
             enabled =>
             {
                 if (session.SetReplaceDialogsEnabled(enabled) is { } problem) throw new IOException(problem);
-            }, CaptureRollback: session.CaptureDirectDialogsRollback),
-        new("file-picker detection",
-            enabled => session.KeepsRunningForFileDialogs == enabled,
-            enabled =>
-            {
-                if (!session.SetOpenDialogsEnabled(enabled)) throw new IOException(session.FileDialogStatus);
-            })
+            }, CaptureRollback: session.CaptureDirectDialogsRollback)
     ],
     new(
         () => TaskManagerReplacement.IsEnabled(FolderLauncher),

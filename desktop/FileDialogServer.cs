@@ -28,6 +28,9 @@ sealed class FileDialogServer : IDisposable
     readonly Func<FileDialogRequest, string> answer;
     readonly CancellationTokenSource stop = new();
     Task? loop;
+    int activeRequests;
+
+    public bool IsBusy => Volatile.Read(ref activeRequests) > 0;
 
     public FileDialogServer(Dispatcher dispatcher, Func<FileDialogRequest, string> answer)
     {
@@ -45,28 +48,55 @@ sealed class FileDialogServer : IDisposable
         return "fylr-file-dialog-" + clean;
     }
 
-    public void Start() => loop ??= Task.Run(Listen);
-
-    async Task Listen()
+    public void Start()
     {
+        if (loop != null) return;
         var security = new PipeSecurity();
-        if (WindowsIdentity.GetCurrent().User is { } me)
+        using var identity = WindowsIdentity.GetCurrent();
+        if (identity.User is { } me)
             security.AddAccessRule(new PipeAccessRule(me, PipeAccessRights.ReadWrite | PipeAccessRights.CreateNewInstance, AccessControlType.Allow));
-        while (!stop.IsCancellationRequested)
+        // Create the first listener before publishing or repairing the COM registration. Its first caller
+        // can connect immediately, even if the worker has yet to reach WaitForConnectionAsync.
+        var name = PipeName();
+        var initial = CreatePipe(name, security);
+        loop = Task.Run(() => Listen(initial, name, security));
+    }
+
+    static NamedPipeServerStream CreatePipe(string name, PipeSecurity security) => NamedPipeServerStreamAcl.Create(name,
+        PipeDirection.InOut, 8, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 8192, 8192, security);
+
+    async Task Listen(NamedPipeServerStream initial, string name, PipeSecurity security)
+    {
+        NamedPipeServerStream? pending = initial;
+        try
         {
-            NamedPipeServerStream pipe;
-            try
+            while (!stop.IsCancellationRequested)
             {
-                pipe = NamedPipeServerStreamAcl.Create(PipeName(), PipeDirection.InOut, 8, PipeTransmissionMode.Byte,
-                    PipeOptions.Asynchronous, 8192, 8192, security);
+                try { pending ??= CreatePipe(name, security); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    await Task.Delay(1000, stop.Token).ConfigureAwait(false);
+                    continue;
+                }
+                try { await pending.WaitForConnectionAsync(stop.Token).ConfigureAwait(false); }
+                catch (IOException)
+                {
+                    pending.Dispose();
+                    pending = null;
+                    continue;
+                }
+                var connected = pending;
+                pending = null;
+                Interlocked.Increment(ref activeRequests);
+                _ = Task.Run(async () =>
+                {
+                    try { await Serve(connected).ConfigureAwait(false); }
+                    finally { Interlocked.Decrement(ref activeRequests); }
+                });
             }
-            catch (IOException) { await Task.Delay(1000, stop.Token).ContinueWith(_ => { }); continue; }
-            catch (UnauthorizedAccessException) { await Task.Delay(1000, stop.Token).ContinueWith(_ => { }); continue; }
-            try { await pipe.WaitForConnectionAsync(stop.Token); }
-            catch (OperationCanceledException) { pipe.Dispose(); return; }
-            catch (IOException) { pipe.Dispose(); continue; }
-            _ = Task.Run(() => Serve(pipe));
         }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        finally { pending?.Dispose(); }
     }
 
     async Task Serve(NamedPipeServerStream pipe)

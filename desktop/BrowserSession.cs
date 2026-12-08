@@ -40,7 +40,6 @@ sealed partial class FylrWindow
         readonly Application application;
         readonly List<FylrWindow> windows = [];
         readonly DispatcherTimer preferencesSave;
-        readonly ExternalFileDialogs openDialogs;
         readonly Dictionary<string, long> targetLayoutEdits = new(StringComparer.OrdinalIgnoreCase);
         bool preferencesDirty;
         long currentLayoutEdit;
@@ -55,11 +54,10 @@ sealed partial class FylrWindow
         public FylrWindow? IndexHost { get; private set; }
         public FylrWindow? UpdateHost { get; private set; }
         public FylrWindow? TrayHost => windows.FirstOrDefault(window => window.trayIcon != null);
-        public bool KeepsRunningForFileDialogs => openDialogs.IsRunning;
+        public bool KeepsRunningForFileDialogs => DirectFileDialogsRunning;
         public bool DirectFileDialogsRunning => dialogServer != null;
-        public string FileDialogStatus => openDialogs.Status;
         public bool WindowsReplacementChangeInProgress { get; private set; }
-        public bool CanAutomaticallyRestart => !exiting && !HasFileActions && !openDialogs.IsBusy && !WindowsReplacementChangeInProgress;
+        public bool CanAutomaticallyRestart => !exiting && !HasFileActions && dialogServer?.IsBusy != true && !WindowsReplacementChangeInProgress;
         public string UpdateRestartMode => windows.Any(window => window.IsVisible) ? "show" : TrayHost != null ? "tray" : "hidden";
         public FylrWindow? VisibleWindow => windows.FirstOrDefault(window => window.CanShowUpdateInApp && window.IsActive) ??
             windows.LastOrDefault(window => window.CanShowUpdateInApp);
@@ -67,22 +65,20 @@ sealed partial class FylrWindow
         public BrowserSession(Application application)
         {
             this.application = application;
-            openDialogs = new ExternalFileDialogs(application.Dispatcher, dialog =>
-            {
-                var picker = new FylrWindow(null, pickerOnly: true, this, restoreTabs: false);
-                try { return picker.ChooseFilesForExternalDialog(dialog); }
-                finally { picker.Close(); }
-            });
-            if (Preferences.WindowsReplacementEnabled ?? Preferences.UseFylrForOpenDialogs ?? true) openDialogs.Start();
             try
             {
-                var startDirectDialogs = Preferences.WindowsReplacementEnabled is true
-                    ? ShellDialogReplacement.HasRegistration()
-                    : Preferences.WindowsReplacementEnabled == null && Preferences.ReplaceWindowsFileDialogs == true;
-                if (startDirectDialogs && InstalledForUpdates)
+                // Route compatible requests before Windows displays a chooser. Older watcher-only settings
+                // do not grant permission to register the direct component for the first time.
+                if ((Preferences.WindowsReplacementEnabled ?? Preferences.ReplaceWindowsFileDialogs) == true && InstalledForUpdates)
                 {
-                    StartDialogServer();
-                    SetReplaceDialogsEnabled(true, removeOldCopies: true);
+                    if (ShellDialogReplacement.HasRegistration()) StartDialogServer();
+                    var restore = CaptureDirectDialogsRollback();
+                    try
+                    {
+                        if (SetReplaceDialogsEnabled(true, removeOldCopies: true) is { } problem)
+                            throw new IOException(problem);
+                    }
+                    catch (Exception error) when (IsWindowsReplacementError(error)) { restore(); }
                 }
             }
             catch (Exception error) when (IsWindowsReplacementError(error)) { }
@@ -108,7 +104,7 @@ sealed partial class FylrWindow
             application.SessionEnding += (_, _) =>
             {
                 exiting = true;
-                openDialogs.Stop();
+                StopDialogServer();
                 SetWindowsExplorerShortcut(false);
                 foreach (var window in windows) window.FlushPendingWindowLayout();
                 FlushPreferences();
@@ -122,8 +118,11 @@ sealed partial class FylrWindow
 
         void StartDialogServer()
         {
-            dialogServer ??= new FileDialogServer(application.Dispatcher, AnswerDialog);
-            dialogServer.Start();
+            if (dialogServer != null) return;
+            var server = new FileDialogServer(application.Dispatcher, AnswerDialog);
+            try { server.Start(); }
+            catch { server.Dispose(); throw; }
+            dialogServer = server;
         }
 
         void StopDialogServer()
@@ -159,21 +158,13 @@ sealed partial class FylrWindow
         {
             if (enabled)
             {
-                if (!ShellDialogReplacement.Enable(InstallBin, DialogComponentVersion, out var problem, removeOldCopies))
-                    return problem ?? "Fylr could not register its file dialog.";
                 StartDialogServer();
-                return null;
+                return ShellDialogReplacement.Enable(InstallBin, DialogComponentVersion, out var problem, removeOldCopies)
+                    ? null : problem ?? "Fylr could not register its file dialog.";
             }
             ShellDialogReplacement.Disable();
             StopDialogServer();
             return null;
-        }
-
-        public bool SetOpenDialogsEnabled(bool enabled)
-        {
-            if (enabled) return openDialogs.Start();
-            openDialogs.Stop();
-            return true;
         }
 
         WindowsExplorerShortcut? explorerShortcut;
@@ -298,7 +289,7 @@ sealed partial class FylrWindow
                 IndexHost = null;
                 UpdateHost = null;
                 application.MainWindow = null;
-                if (!exiting && openDialogs.IsRunning && Preferences.AutomaticUpdates)
+                if (!exiting && KeepsRunningForFileDialogs && Preferences.AutomaticUpdates)
                     application.Dispatcher.BeginInvoke(() => Open(new BrowserActivation(null, null, true) { Hidden = true }),
                         DispatcherPriority.ContextIdle);
                 ShutdownWhenIdle();
@@ -395,9 +386,9 @@ sealed partial class FylrWindow
 
         void ShutdownWhenIdle()
         {
-            if (HasFileActions || WindowsReplacementChangeInProgress || (!exiting && (openDialogs.IsRunning || dialogServer != null || WindowsExplorerShortcutRunning))) return;
+            if (HasFileActions || WindowsReplacementChangeInProgress || (!exiting && (KeepsRunningForFileDialogs || WindowsExplorerShortcutRunning))) return;
             exiting = true;
-            openDialogs.Stop();
+            StopDialogServer();
             SetWindowsExplorerShortcut(false);
             application.Shutdown();
         }
@@ -405,9 +396,8 @@ sealed partial class FylrWindow
         public void Exit(FylrWindow window)
         {
             exiting = true;
-            openDialogs.Stop();
+            StopDialogServer();
             SetWindowsExplorerShortcut(false);
-            dialogServer?.Dispose();
             foreach (var item in windows) item.FlushPendingWindowLayout();
             FlushPreferences();
             (window.standaloneTaskManager ? windows.LastOrDefault(item => !item.standaloneTaskManager) : window)?.RememberTabs();

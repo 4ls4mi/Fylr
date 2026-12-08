@@ -215,7 +215,7 @@ Right-click blank space for **New folder**, **New text document**, **Paste**, **
 
 ![Fylr’s actual themed picker with two sample folders selected](docs/media/file-picker.png)
 
-Enable **Settings → Integrations → Windows replacement → Use Fylr for Windows replacements**. While Fylr is running, it provides its own interface for compatible native Windows **Open** and **Save** dialogs.
+Enable **Settings → Integrations → Windows replacement → Use Fylr for Windows replacements**. While Fylr is running, compatible Windows **Open**, **Save**, and **Select Folder** requests go straight to the Fylr picker. Reopen applications that already had a chooser loaded when you changed the switch.
 
 The picker remembers view choices separately for Open, Save and folder requests. Resizing or maximizing the picker is saved and restored the next time that request type opens.
 
@@ -225,7 +225,7 @@ It also includes quick-access locations, view choices, clickable/editable paths,
 
 For Open, select files and confirm. For Save, choose a folder and enter a filename. For a folder request, such as an app's **Select Folder** dialog, choose one folder and confirm. The originating application remains responsible for validation and overwrite confirmation. **Cancel**, Esc or closing the picker cancels the request and returns control to the caller. **Use Windows picker** returns to the native chooser when its additional options are needed.
 
-**Compatibility:** this works with supported native dialogs, including standard Windows folder pickers and translated and caller-customized action labels. Application-specific custom pickers, older tree-style folder browsers, and dialogs Windows prevents Fylr from accessing retain their original interface. Detection requires Fylr to remain running. **Exit Fylr** stops it.
+Custom pickers, older tree-style folder browsers, and other callers that bypass the registered dialog keep their own interfaces. **Exit Fylr** pauses the direct service until the next launch.
 
 ## Local indexed search
 
