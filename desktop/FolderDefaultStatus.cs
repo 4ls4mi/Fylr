@@ -107,7 +107,12 @@ sealed partial class FylrWindow
         help.TextTrimming = TextTrimming.None;
         help.Margin = new Thickness(5, 0, 0, 10);
 
-        var chooseFileTypes = Capsule("\uE713", "Windows defaults for ZIP and library files", () =>
+        var fileDefaults = Text("Windows Default apps lets you choose Fylr for ZIP archives (.zip) and Windows library files (.library-ms). Use the switch above for folders, drives, and This PC.", 12, Muted);
+        fileDefaults.TextWrapping = TextWrapping.Wrap;
+        fileDefaults.TextTrimming = TextTrimming.None;
+        fileDefaults.Margin = new Thickness(5, 2, 0, 6);
+
+        var chooseFileTypes = Capsule("\uE713", "Open Fylr in Windows Default apps", () =>
         {
             try
             {
@@ -119,12 +124,12 @@ sealed partial class FylrWindow
         });
         chooseFileTypes.IsEnabled = CanManageWindowsReplacement;
         chooseFileTypes.HorizontalAlignment = HorizontalAlignment.Left;
-        chooseFileTypes.ToolTip = "Windows manages default apps for individual file types.";
 
         var options = new StackPanel();
         options.Children.Add(toggle);
         options.Children.Add(status);
         options.Children.Add(help);
+        options.Children.Add(fileDefaults);
         options.Children.Add(chooseFileTypes);
         RefreshWindowsReplacement();
         return SettingCard("Windows replacement", "Switch supported Windows entry points to Fylr together.", options);

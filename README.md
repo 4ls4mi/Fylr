@@ -249,6 +249,8 @@ In **Settings → Navigation → Global search**, choose files and/or folders, e
 
 The **Windows replacement** switch in **Settings → Integrations** controls supported Windows folder launch points, This PC, the Control Panel and File Explorer Start shortcuts, **Ctrl+Alt+E**, Recycle Bin, Network Connections, file dialogs, and Task Manager together. Windows can request administrator approval for Task Manager.
 
+**Open Fylr in Windows Default apps** opens Fylr’s ZIP and Windows library file associations in Settings. The separate File Explorer entry in Windows Default apps lists its Burn, Erase and Zip command handlers. Use Fylr’s **Windows replacement** switch to route folder browsing.
+
 The menu at the top of the sidebar switches between **Full**, **Icons only**, and **Hidden**. When the sidebar is hidden, use **Show navigation panel** next to Back to restore it. The **Windows** group at the bottom expands to reveal Windows tools and network sharing.
 
 The desktop **Recycle Bin** can keep its native Windows icon and shell context menu—including **Empty Recycle Bin**—while its Open action launches Fylr’s Recycle Bin interface. The sidebar also provides Printers, Windows Network and Windows Libraries. ZIP and Windows library associations can be managed through the available Windows defaults settings.
