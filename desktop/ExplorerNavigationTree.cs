@@ -20,6 +20,8 @@ sealed partial class FylrWindow
     {
         public string Folder { get; } = path;
         public bool Requested { get; set; }
+        // Levels still to open after Num * (File Explorer's "expand all subfolders"); kept shallow so a drive root stays quick.
+        public int ExpandDepth { get; set; }
     }
 
     void AppendExplorerFolderTree()
@@ -37,6 +39,16 @@ sealed partial class FylrWindow
             Background = Clear, Foreground = Ink, BorderThickness = new Thickness(0), Padding = new Thickness(0)
         };
         AutomationProperties.SetName(tree, "Folders");
+        // Num + opens, Num - closes and Num * opens every subfolder of the selected folder, as in File Explorer.
+        tree.KeyDown += (_, args) =>
+        {
+            if (Keyboard.Modifiers != ModifierKeys.None || tree.SelectedItem is not ExplorerFolderNode selected) return;
+            if (args.Key == Key.Multiply) ExpandExplorerBranch(selected, 3);
+            else if (args.Key == Key.Add) selected.IsExpanded = true;
+            else if (args.Key == Key.Subtract) selected.IsExpanded = false;
+            else return;
+            args.Handled = true;
+        };
         ScrollViewer.SetVerticalScrollBarVisibility(tree, ScrollBarVisibility.Disabled);
         ScrollViewer.SetHorizontalScrollBarVisibility(tree, ScrollBarVisibility.Disabled);
         foreach (var drive in drives)
@@ -101,6 +113,8 @@ sealed partial class FylrWindow
                     node.Items.Add(more);
                 }
                 ShowMore();
+                if (node.ExpandDepth > 0)
+                    foreach (var child in node.Items.OfType<ExplorerFolderNode>()) ExpandExplorerBranch(child, node.ExpandDepth - 1);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
@@ -116,6 +130,14 @@ sealed partial class FylrWindow
         {
             if (node.Items.Count > 0 && node.Items[0] is TreeViewItem { IsEnabled: false }) node.Items.RemoveAt(0);
         }
+    }
+
+    static void ExpandExplorerBranch(ExplorerFolderNode node, int depth)
+    {
+        node.ExpandDepth = depth;
+        node.IsExpanded = true;
+        if (depth <= 0 || !node.Requested) return;
+        foreach (var child in node.Items.OfType<ExplorerFolderNode>()) ExpandExplorerBranch(child, depth - 1);
     }
 
     bool RevealExplorerLocation(string destination)

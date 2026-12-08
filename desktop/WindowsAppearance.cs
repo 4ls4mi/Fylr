@@ -25,11 +25,26 @@ static class WindowsAppearance
     internal static bool Update(bool enabled)
     {
         var light = enabled && Native.UsesLightBackdrop("Mica");
-        var accent = enabled ? SystemParameters.WindowGlassColor : Colors.Transparent;
+        var accent = enabled ? SystemAccent(light) ?? SystemParameters.WindowGlassColor : Colors.Transparent;
         if (enabled) accent.A = 255;
         bool changed = enabled != Active || light != Light || accent != Accent;
         (Active, Light, Accent) = (enabled, light, accent);
         return changed;
+    }
+
+    // Windows 11 apps draw the accent from the system accent palette: a lighter shade (Light 2) on dark surfaces and a
+    // deeper one (Dark 1) on light surfaces. WindowGlassColor is the title-bar colorization and can be blended or faded.
+    static Color? SystemAccent(bool light)
+    {
+        try
+        {
+            if (Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\Accent",
+                "AccentPalette", null) is not byte[] { Length: >= 32 } palette) return null;
+            var index = (light ? 4 : 1) * 4;
+            return Color.FromRgb(palette[index], palette[index + 1], palette[index + 2]);
+        }
+        catch (Exception error) when (error is System.Security.SecurityException or System.IO.IOException or UnauthorizedAccessException)
+        { return null; }
     }
 
     internal static Color Map(Color original, bool isText)
@@ -56,7 +71,8 @@ static class WindowsAppearance
         Put(SecondaryText, "FylrThemeMenuShortcut", "FylrSideHeading");
         Put(selectionText, "FylrPaletteActiveText", "FylrSidebarTextHighlight");
         Put(Background, "FylrTabSelected", "FylrFieldFill", "FylrScrollTrack");
-        Put(Surface, "FylrChromeSurface", "FylrToolbarSurface", "FylrTabSurface", "FylrSidebarSurface",
+        Put(Colors.Transparent, "FylrTabSurface");
+        Put(Surface, "FylrChromeSurface", "FylrToolbarSurface", "FylrSidebarSurface",
             "FylrThemeMenuFill", "FylrThemeTooltipFill", "FylrThemeToggleFill");
         Put(Edge, "FylrChromeEdge", "FylrPanelEdge", "FylrTabEdge", "FylrSidebarEdge", "FylrThemeMenuEdge", "FylrItemHoverEdge",
             "FylrThemeMenuSeparator", "FylrThemeTooltipEdge", "FylrFieldEdge", "FylrThemeSidebarDivider", "FylrThemeToggleEdge", "FylrThemeScrollThumbEdge");

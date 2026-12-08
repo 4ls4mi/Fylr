@@ -270,20 +270,24 @@ sealed partial class FylrWindow
         var image = new Image { Width = size, Height = size, Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
         int pixels = Math.Clamp((int)Math.Ceiling(size * Native.SystemDpiScale), 16, 256);
         if (defer) LoadItemInViewport(image, Load);
-        else image.Loaded += OnLoaded;
+        else _ = CompleteAuxiliaryArtwork(Load);
         return image;
-
-        void OnLoaded(object sender, RoutedEventArgs args)
-        {
-            image.Loaded -= OnLoaded;
-            _ = CompleteAuxiliaryArtwork(Load);
-        }
 
         async Task Load()
         {
-            var picture = await systemIcons.Get($"shell:{pixels}:{thumbnails}:{path}", () => PreviewWork<ImageSource?>(() =>
+            var key = $"shell:{pixels}:{thumbnails}:{path}";
+            Task<ImageSource?> Read() => systemIcons.Get(key, () => PreviewWork<ImageSource?>(() =>
                 (thumbnails && pixels >= 48 ? Native.Thumbnail(path, pixels) : null) ??
                 Native.SystemIcon(path, pixels) ?? (folder ? Native.StockFolderIcon() : null)));
+            var picture = await Read();
+            // The shell lookup fails now and then while many icons load at once (Quick access folders came up blank);
+            // forget the empty result and ask once more.
+            if (picture == null)
+            {
+                systemIcons.Remove(key);
+                await Task.Delay(250);
+                picture = await Read();
+            }
             image.Source = picture;
             if (picture != null && !SystemParameters.HighContrast)
                 IconAccent.Set(image, IconAccent.ForImage(picture, Color.FromRgb(137, 187, 232)));

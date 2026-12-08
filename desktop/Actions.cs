@@ -86,31 +86,28 @@ sealed partial class FylrWindow
             if (!rootDrive)
             {
                 var actions = new UniformActionRow();
-                actions.Add(ActionButton("Rename", () => Rename(path, refreshPicker), menu));
-                actions.Add(ActionButton("Copy", () => Stage(paths, false), menu));
-                if (isFile) actions.Add(ActionButton("Copy path", () => CopyText(path), menu));
+                // File Explorer's order: Cut (Move), Copy, Rename, then Fylr's extra quick actions.
                 actions.Add(ActionButton("Move", () => Stage(paths, true), menu));
+                actions.Add(ActionButton("Copy", () => Stage(paths, false), menu));
+                actions.Add(ActionButton("Rename", () => Rename(path, refreshPicker), menu));
+                if (isFile) actions.Add(ActionButton("Copy path", () => CopyText(path), menu));
                 actions.Add(ActionButton("Create link", () => CreateLink(path), menu));
                 menu.Items.Add(actions);
                 menu.Items.Add(DestructiveAction("Move to Trash", () => Remove(paths, true, refreshPicker)));
                 menu.Items.Add(DestructiveAction("Delete permanently", () => Remove(paths, false, refreshPicker)));
                 menu.Items.Add(new Separator());
             }
+            // Same order as File Explorer: Open, Open file location, Open in new tab / window, Pin, Compress to,
+            // Copy as path, Properties; Fylr's Hide sits just above Properties.
             menu.Items.Add(MenuAction("Open", () => { if (openAction != null) openAction(path); else OpenPath(path); }, "Enter", "\uE8E5"));
-            if (!rootDrive && CanEditItemAttributes(path) && ReadItemAttributes(path) is { } attributes)
-            {
-                var hide = !attributes.HasFlag(FileAttributes.Hidden);
-                menu.Items.Add(MenuAction(hide ? "Hide" : "Unhide", () => ChangeItemVisibility(paths, hide, refreshPicker),
-                    null, hide ? "\uED1A" : "\uE7B3"));
-            }
             // Search, Recent, Favourites and Tags list items from many folders; jump to the real folder with the item selected.
             if (openAction == null && !rootDrive && !string.Equals(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(path)),
                 Path.TrimEndingDirectorySeparator(Location), StringComparison.OrdinalIgnoreCase))
                 menu.Items.Add(MenuAction("Open file location", () => OpenFileLocation(path), null, "\uE838"));
             if (Directory.Exists(path))
             {
-                menu.Items.Add(MenuAction("Open in new window", () => OpenBrowserWindow(path), null, "\uE8A7"));
                 menu.Items.Add(MenuAction("Open in new tab", () => OpenFolderInBackgroundTab(path), null, "\uE8F6"));
+                menu.Items.Add(MenuAction("Open in new window", () => OpenBrowserWindow(path), null, "\uE8A7"));
                 var pasteInto = MenuAction("Paste into folder", () => Paste(path, refreshPicker), "Ctrl+V", "\uE77F");
                 pasteInto.IsEnabled = HasFileClipboard();
                 menu.Items.Add(pasteInto);
@@ -118,6 +115,15 @@ sealed partial class FylrWindow
             if (Directory.Exists(path) || IsQuickAccessFolder(path))
                 menu.Items.Add(MenuAction(IsQuickAccessFolder(path) ? "Unpin from Quick access" : "Pin to Quick access",
                     () => ToggleQuickAccessFolder(path), null, "\uE718"));
+            if (!rootDrive && shellOwner == null) menu.Items.Add(CompressToMenu(paths));
+            menu.Items.Add(MenuAction("Copy as path", () => CopyText(string.Join(Environment.NewLine, paths.Select(item => "\"" + item + "\""))),
+                shellOwner == null ? "Ctrl+Shift+C" : null, "\uE8C8"));
+            if (!rootDrive && CanEditItemAttributes(path) && ReadItemAttributes(path) is { } attributes)
+            {
+                var hide = !attributes.HasFlag(FileAttributes.Hidden);
+                menu.Items.Add(MenuAction(hide ? "Hide" : "Unhide", () => ChangeItemVisibility(paths, hide, refreshPicker),
+                    null, hide ? "\uED1A" : "\uE7B3"));
+            }
             menu.Items.Add(MenuAction("Properties", () => ShowItemProperties(path, shellOwner, refreshPicker), shellOwner == null ? "Alt+Enter" : null, "\uE946"));
             AddPasswordFileAction(menu, path, isFile, rootDrive, locked, refreshPicker);
             if (isFile && !locked) AddAppPasswordAction(menu, path);
@@ -179,7 +185,8 @@ sealed partial class FylrWindow
 
     static bool DuplicatesFylrAction(string label) => label.ToLowerInvariant() is
         "open" or "open in fylr" or "open in new tab" or "open in new window" or "rename" or "copy" or "cut" or
-        "delete" or "create shortcut" or "print" or "properties" or "hide" or "unhide" or "pin to quick access" or "unpin from quick access";
+        "delete" or "create shortcut" or "print" or "properties" or "hide" or "unhide" or "pin to quick access" or "unpin from quick access" or
+        "copy as path" or "compress to" or "compress to zip file";
 
     sealed class UniformActionRow : System.Windows.Controls.Primitives.UniformGrid
     {
@@ -956,6 +963,11 @@ sealed partial class FylrWindow
     static void CompressFolder(string path, string archive, string name)
     {
         using var zip = ZipFile.Open(archive, ZipArchiveMode.Create);
+        AddFolderToZip(zip, path, name);
+    }
+
+    static void AddFolderToZip(ZipArchive zip, string path, string name)
+    {
         var folders = new Stack<(string source, string entryName)>();
         folders.Push((path, name));
         while (folders.TryPop(out var folder))
@@ -1318,6 +1330,7 @@ sealed partial class FylrWindow
         else if ((ctrl && key is Key.C or Key.X) || (ctrl && key == Key.Insert)) Stage(selection.ToArray(), key == Key.X);
         else if ((ctrl && key == Key.V) || (shift && key == Key.Insert)) Paste(Location);
         else if (alt && key == Key.Enter && selection.Count > 0) ShowItemProperties(selection.First());
+        else if (alt && key == Key.Enter && Directory.Exists(Location)) ShowItemProperties(Location);
         else if (modifiers == ModifierKeys.Control && key == Key.D && selection.Count > 0) Remove(selection.ToArray(), true);
         else if (key == Key.Back && Keyboard.Modifiers == ModifierKeys.None) History(false);
         else if (ctrl && shift && key == Key.N && Directory.Exists(Location)) CreateItem(Location, true);
@@ -1326,6 +1339,7 @@ sealed partial class FylrWindow
         else if (key == Key.Delete && (modifiers is ModifierKeys.None or ModifierKeys.Shift) && selection.Count > 0) Remove(selection.ToArray(), !shift);
         else if (key == Key.Space && selection.Count == 1) QuickView(selection.First());
         else if (key == Key.Enter && selection.Count == 1) OpenPath(selection.First());
+        else if (key == Key.Enter && modifiers == ModifierKeys.None && selection.Count > 1) OpenSelectedItems();
         else return false;
         return true;
     }

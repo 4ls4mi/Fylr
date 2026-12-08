@@ -245,6 +245,7 @@ sealed partial class FylrWindow
     void RenderFolderCommands()
     {
         fileCommands.Children.Clear();
+        explorerSelectionCommands.Clear();
         var browser = ActiveSplitBrowser;
         UpdateSharedPreviewButton();
         var windowsPath = WindowsLocationPath(browser.Location);
@@ -273,7 +274,9 @@ sealed partial class FylrWindow
             var create = Capsule("\uE710", "New", () => { });
             create.Click += (_, _) => browser.NewMenu(create);
             fileCommands.Children.Add(create);
+            AddExplorerEditCommands(browser, afterPaste: false);
             fileCommands.Children.Add(Capsule("\uE77F", "Paste", () => browser.Paste(browser.Location)));
+            AddExplorerEditCommands(browser, afterPaste: true);
         }
 
         var sort = Capsule("\uE8CB", "Sort", () => { });
@@ -298,6 +301,7 @@ sealed partial class FylrWindow
             foreach (var item in browser.ExplorerFolderViewMenu()) menu.Items.Add(item);
         };
         fileCommands.Children.Add(view);
+        fileCommands.Children.Add(ExplorerSeeMoreButton(browser));
         fileCommands.Children.Add(browser.BuildSplitButton());
         ResizeFolderCommands();
     }
@@ -681,10 +685,28 @@ sealed partial class FylrWindow
             var folder = Location;
             selectionBeforeMenu = new HashSet<string>(selection, StringComparer.OrdinalIgnoreCase);
             ClearFileSelection();
-            var create = MenuEntry("New");
-            create.Items.Add(MenuAction("Folder", () => CreateItem(folder, true), "Ctrl+Shift+N", "\uE8F4"));
-            create.Items.Add(MenuAction("Text document", () => CreateItem(folder, false), null, "\uE7C3"));
-            menu.Items.Add(create);
+            // File Explorer's order: View, Sort by, Refresh | Paste, Undo | selection | Terminal, path | New | Properties.
+            var view = MenuEntry("View");
+            foreach (var value in Views)
+                view.Items.Add(CheckedMenu(value, CurrentView == value, () =>
+                {
+                    SetBrowserView(value);
+                }));
+            view.Items.Add(new Separator());
+            view.Items.Add(ExplorerDisplayMenu());
+            foreach (var item in ExplorerFolderViewMenu()) view.Items.Add(item);
+            menu.Items.Add(view);
+
+            var sort = MenuEntry("Sort by");
+            foreach (var item in ExplorerSortMenu(() => RenderContent(keepCount: true))) sort.Items.Add(item);
+            menu.Items.Add(sort);
+            menu.Items.Add(MenuAction("Refresh", () =>
+            {
+                InvalidateBrowserListing();
+                RefreshDrives();
+                RenderContent(keepCount: true);
+            }, "F5", "\uE72C"));
+            menu.Items.Add(new Separator());
 
             var paste = MenuAction("Paste", () => Paste(folder), "Ctrl+V", "\uE77F");
             paste.IsEnabled = HasFileClipboard();
@@ -698,32 +720,16 @@ sealed partial class FylrWindow
             var invert = MenuAction("Invert selection", InvertFileSelection, null, "\uE8B3");
             invert.IsEnabled = drawnItems.Count > 0;
             menu.Items.Add(invert);
-
-            var sort = MenuEntry("Sort by");
-            foreach (var item in ExplorerSortMenu(() => RenderContent(keepCount: true))) sort.Items.Add(item);
-            menu.Items.Add(sort);
-
-            var view = MenuEntry("View");
-            foreach (var value in Views)
-                view.Items.Add(CheckedMenu(value, CurrentView == value, () =>
-                {
-                    SetBrowserView(value);
-                }));
-            view.Items.Add(new Separator());
-            view.Items.Add(ExplorerDisplayMenu());
-            foreach (var item in ExplorerFolderViewMenu()) view.Items.Add(item);
-            menu.Items.Add(view);
             menu.Items.Add(new Separator());
-            menu.Items.Add(MenuAction("Copy folder path", () => CopyText(folder), null, "\uE8C8"));
             menu.Items.Add(MenuAction("Open in Terminal", () => OpenTerminal(folder), null, "\uE756"));
-            menu.Items.Add(MenuAction("Properties", () => ShowItemProperties(folder), null, "\uE946"));
+            menu.Items.Add(MenuAction("Copy folder path", () => CopyText(folder), null, "\uE8C8"));
             menu.Items.Add(new Separator());
-            menu.Items.Add(MenuAction("Refresh", () =>
-            {
-                InvalidateBrowserListing();
-                RefreshDrives();
-                RenderContent(keepCount: true);
-            }, "F5", "\uE72C"));
+            var create = MenuEntry("New");
+            create.Items.Add(MenuAction("Folder", () => CreateItem(folder, true), "Ctrl+Shift+N", "\uE8F4"));
+            create.Items.Add(MenuAction("Text document", () => CreateItem(folder, false), null, "\uE7C3"));
+            menu.Items.Add(create);
+            menu.Items.Add(new Separator());
+            menu.Items.Add(MenuAction("Properties", () => ShowItemProperties(folder), "Alt+Enter", "\uE946"));
             _ = AddInterruptedFileActions(menu, folder);
         };
         return menu;
@@ -1094,7 +1100,8 @@ sealed partial class FylrWindow
         }
         foreach (var tile in repeatedHomeTiles)
             if (tile.Tag is string path) PaintSelection(tile, path, tile.IsMouseOver);
-        if (selection.Count > 0) status.Text = $"{selection.Count:N0} selected";
+        (splitOwner ?? this).UpdateExplorerCommandStates();
+        if (selection.Count > 0) status.Text = SelectionStatusText();
         else if (!toastTimer.IsEnabled) status.Text = defaultStatus;
         UpdatePreview();
     }

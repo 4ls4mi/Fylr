@@ -677,7 +677,7 @@ sealed partial class FylrWindow : Window
         workspace.ColumnDefinitions.Add(new ColumnDefinition());
 
         var bar = FrameSurface(chrome, "#171526", "#2618152B");
-        bar.SetResourceReference(Border.BackgroundProperty, "FylrChromeSurface");
+        bar.SetResourceReference(Border.BackgroundProperty, "FylrTabStripSurface");
         chrome.SizeChanged += (_, _) => ResizeTabHost();
         bar.SetResourceReference(Border.BorderBrushProperty, "FylrChromeEdge");
         bar.BorderThickness = new Thickness(0, 0, 0, 1);

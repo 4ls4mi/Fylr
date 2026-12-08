@@ -211,6 +211,8 @@ sealed partial class FylrWindow
             Tone(ThemeColors.Parse(lightUtilities ? "#1E687E" : "#84CAE2"));
         resources["FylrPickerToolFill"] = resources["FylrToolbarSurface"];
         resources["FylrPickerFooterFill"] = resources["FylrChromeSurface"];
+        // In the Windows look the tab strip is clear so Mica shows there, as in File Explorer; elsewhere it is the chrome surface.
+        resources["FylrTabStripSurface"] = FollowsWindowsAppearance && !contrast ? Brushes.Transparent : resources["FylrChromeSurface"];
         resources["FylrPickerActionFill"] = resources["FylrToolbarSurface"];
         resources["FylrPickerPrimaryFill"] = resources["FylrItemSelected"];
     }
@@ -379,7 +381,9 @@ sealed partial class FylrWindow
         if (WindowsLocationArtKey(destination) is { } key && FindPresetIcon(key, false, 64) is { } custom)
             return new Image { Source = custom, Width = size, Height = size, Stretch = Stretch.Uniform, IsHitTestVisible = false };
         if (FollowsWindowsAppearance)
-            return fileSystemItem ? WindowsItemGraphic(destination, size, folder) : SidebarGlyph(glyph, size - 2);
+            // Load sidebar and tab icons as soon as they appear: they live outside the file list's viewport queue,
+            // which left Quick access and tab icons blank in the Windows look.
+            return fileSystemItem ? WindowsItemGraphic(destination, size, folder, defer: false) : SidebarGlyph(glyph, size - 2);
         if (!fileSystemItem || glyph == "\uE80F") return NavigationArtwork.Command(glyph, size);
 
         var isDrive = string.Equals(Path.GetPathRoot(destination), destination, StringComparison.OrdinalIgnoreCase);
