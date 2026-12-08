@@ -29,6 +29,11 @@ internal static class Program
     static int Main(string[] args)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Settings smoke tests require Windows WPF.");
+        if (args is ["--control-panel"])
+        {
+            ControlPanelAppearanceSmoke.Run();
+            return 0;
+        }
         if (args is ["--partition-lighting"])
         {
             PartitionLightingSmoke.Run();
@@ -42,6 +47,11 @@ internal static class Program
         if (args is ["--default-appearance"])
         {
             DefaultAppearanceSmoke.Run();
+            return 0;
+        }
+        if (args is ["--system-views"])
+        {
+            SystemViewsSmoke.Run();
             return 0;
         }
         CheckStartupTabs();

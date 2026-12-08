@@ -30,7 +30,8 @@ sealed partial class FylrWindow
             return;
         }
 
-        // The live browser always has a session. Keep standalone previews independent.
+        // A capture or detached smoke test must never open a window against the live profile.
+        if (visualTest) return;
         var window = new FylrWindow(null, pickerOnly: false, null, restoreTabs: false);
         window.ApplyBrowserActivation(new BrowserActivation(location, null, false));
         window.Show();

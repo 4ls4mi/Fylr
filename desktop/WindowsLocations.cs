@@ -23,9 +23,9 @@ sealed partial class FylrWindow
     static readonly (string Path, string Label, string Glyph)[] WindowsLocations =
     [
         (ControlPanelRoot, "Control Panel", ControlPanelGlyph),
-        ("shell:RecycleBinFolder", "Recycle Bin", "\uE74D"),
+        (RecycleBinFolder, "Recycle Bin", "\uE74D"),
         ("shell:PrintersFolder", "Printers", "\uE749"),
-        ("shell:NetworkPlacesFolder", "Windows Network", "\uE774"),
+        (NetworkPlacesFolder, "Windows Network", "\uE774"),
         ("shell:Libraries", "Windows Libraries", "\uE8F1")
     ];
     readonly ContentControl windowsLocationContent = new()
@@ -48,8 +48,7 @@ sealed partial class FylrWindow
     {
         if (!location.StartsWith(WindowsLocationPrefix, StringComparison.Ordinal)) return false;
         var path = location[WindowsLocationPrefix.Length..];
-        return path.Equals(ControlPanelAppletPrefix + "Fylr.NetworkConnections", StringComparison.OrdinalIgnoreCase) ||
-            path.Equals("shell:ConnectionsFolder", StringComparison.OrdinalIgnoreCase) ||
+        return path.Equals("shell:ConnectionsFolder", StringComparison.OrdinalIgnoreCase) ||
             path.EndsWith("::{7007ACC7-3202-11D1-AAD2-00805FC1270E}", StringComparison.OrdinalIgnoreCase) && path.StartsWith("shell:", StringComparison.OrdinalIgnoreCase);
     }
 
@@ -60,6 +59,7 @@ sealed partial class FylrWindow
         if (IsNetworkConnectionsLocation(location)) return NetworkConnectionsFolder;
         if (path.StartsWith(ControlPanelAppletPrefix, StringComparison.Ordinal))
             return ControlPanelAppletAt(location) == null ? null : path;
+        if (IsUncComputer(path)) return path.TrimEnd('\\');
         if (Path.IsPathFullyQualified(path) && ((IsWindowsLibrary(path) && File.Exists(path)) ||
             (IsZip(path) && File.Exists(path)))) return path;
         if (!path.StartsWith("shell:", StringComparison.OrdinalIgnoreCase)) return null;
@@ -69,11 +69,24 @@ sealed partial class FylrWindow
 
     static bool IsWindowsLibrary(string path) => path.EndsWith(".library-ms", StringComparison.OrdinalIgnoreCase);
 
+    static bool IsUncComputer(string path)
+    {
+        if (!path.StartsWith(@"\\", StringComparison.Ordinal)) return false;
+        var host = path.AsSpan(2).TrimEnd('\\');
+        if (host.IsEmpty || host.Length > 255) return false;
+        foreach (var character in host)
+            if (!char.IsLetterOrDigit(character) && character is not ('.' or '-' or '_')) return false;
+        return true;
+    }
+
     static string? WindowsLocationLabel(string location)
     {
         var path = WindowsLocationPath(location);
         if (path == null) return null;
         if (path == NetworkConnectionsFolder) return "Network Connections";
+        if (IsRecycleBinFolder(path)) return "Recycle Bin";
+        if (IsWindowsNetworkFolder(path)) return "Windows Network";
+        if (IsUncComputer(path)) return path[2..];
         if (ControlPanelAppletAt(location) is { } applet) return applet.Label;
         if (OpenedArchive(location) is { } archive) return Path.GetFileName(archive);
         if (ControlPanelView.Handles(path)) return ControlPanelView.CategoryLabel(path) ?? "Control Panel";
@@ -88,6 +101,8 @@ sealed partial class FylrWindow
         if (path == null) return null;
         if (OpenedArchive(location) != null) return "\uF012";
         if (path == NetworkConnectionsFolder) return "\uE968";
+        if (IsRecycleBinFolder(path)) return "\uE74D";
+        if (IsWindowsNetworkFolder(path) || IsUncComputer(path)) return "\uE774";
         if (ControlPanelView.Handles(path)) return ControlPanelGlyph;
         return WindowsLocations.FirstOrDefault(item => item.Path.Equals(path, StringComparison.OrdinalIgnoreCase)).Glyph ?? "\uE838";
     }
@@ -98,7 +113,7 @@ sealed partial class FylrWindow
         scroll.Visibility = Visibility.Collapsed;
         windowsLocationContent.Visibility = Visibility.Visible;
         var applet = ControlPanelAppletAt(Location);
-        if (applet == null) RenderHeading(LabelFor(Location), "");
+        if (applet == null && !ControlPanelView.Handles(path)) RenderHeading(LabelFor(Location), "");
         SetStatus(LabelFor(Location));
         RefreshSelection();
         var visit = tabs[currentTab].Scroll;
@@ -123,7 +138,9 @@ sealed partial class FylrWindow
             windowsLocationParent = ControlPanelView.ParentPath(path);
             windowsLocationContent.Content = new ControlPanelView((canonical, newWindow) => OpenControlPanelLocation(AppletLocation(canonical), newWindow),
                 path, prefs.ControlPanelView, mode => { prefs.ControlPanelView = mode; Save(); },
-                (category, newWindow) => OpenControlPanelLocation(WindowsLocationPrefix + category, newWindow));
+                (category, newWindow) => OpenControlPanelLocation(WindowsLocationPrefix + category, newWindow),
+                (key, isCategory, size) => FindPresetIcon(ControlPanelArtKey(key, isCategory), false, size),
+                (key, isCategory) => ChangeIcon(ControlPanelArtKey(key, isCategory)));
             return;
         }
         if (OpenedArchive(Location) is { } archive)
@@ -136,6 +153,10 @@ sealed partial class FylrWindow
         windowsLocationContent.Content = message;
         _ = LoadWindowsLocation(path, windowsLocationRequest);
     }
+
+    static string ControlPanelArtKey(string key, bool isCategory) =>
+        isCategory ? WindowsLocationPrefix + NamespaceLocationKey(key) :
+        key == "ControlPanel" ? WindowsLocationPrefix + NamespaceLocationKey(ControlPanelRoot) : AppletLocation(key);
 
     // Control Panel items drawn in Fylr's own interface. Items not listed here open the real Windows item until their
     // Fylr page is built.
@@ -320,88 +341,11 @@ sealed partial class FylrWindow
         return "";
     }
 
-    FrameworkElement WindowsItemList(string path, WindowsNamespaceResult? result, List<(string Name, string Status, string Device)>? details = null)
-    {
-        var view = new DockPanel { Margin = new Thickness(29, 0, 30, 18) };
-        var tools = Horizontal();
-        var open = Capsule("\uE8E5", "Open", () => { });
-        Put(tools, open);
-        var actions = Capsule("\uE712", "Actions", () => { });
-        actions.Margin = new Thickness(7, 0, 0, 0);
-        Put(tools, actions);
-        tools.Margin = new Thickness(0, 0, 0, 8);
-        Put(view, tools, Dock.Top);
-        if (result?.Success != true || result.Items.Count == 0)
-        {
-            open.IsEnabled = false;
-            if (result?.Success != true && IsWindowsLibrary(path)) actions.IsEnabled = false;
-            else actions.Click += (_, _) => ShowWindowsItemMenu(actions, path, null);
-            var message = result?.Success == true ? "This Windows location is empty." : "Windows could not load the items here.";
-            Put(view, Text(message, 13, Muted));
-            if (result?.Success != true && !IsWindowsLibrary(path))
-            {
-                open.IsEnabled = true;
-                open.Content = Inline("\uE8A7", "Open in Windows");
-                System.Windows.Automation.AutomationProperties.SetName(open, "Open in Windows");
-                open.Click += (_, _) => OpenWindowsItem(path, null);
-            }
-            return view;
-        }
-        static string Plain(string value) => value.Replace("\u200E", "").Replace("\u200F", "").Trim();
-        var rows = result.Items.Select((item, index) =>
-        {
-            if (details != null && index < details.Count && Plain(details[index].Name) == Plain(item.Name))
-            {
-                var info = details[index];
-                return new WindowsLocationRow(item, ConnectionGlyph(item.Name, info.Device),
-                    string.Join("  \u00B7  ", new[] { info.Status, info.Device }.Where(part => part.Length > 0)));
-            }
-            return new WindowsLocationRow(item, item.IsFolder ? "\uE8B7" : "\uE7C3");
-        }).ToArray();
-        var list = new ListBox
-        {
-            ItemsSource = rows,
-            ItemTemplate = (DataTemplate)FindResource("FylrWindowsLocationItem"),
-            ItemContainerStyle = (Style)FindResource("FylrWindowsLocationRow"),
-            Background = Clear, BorderThickness = new Thickness(0), Foreground = Ink
-        };
-        System.Windows.Automation.AutomationProperties.SetName(list, LabelFor(Location) + " items");
-        ScrollViewer.SetCanContentScroll(list, true);
-        VirtualizingPanel.SetVirtualizationMode(list, VirtualizationMode.Recycling);
-        open.IsEnabled = false;
-        list.SelectionChanged += (_, _) => open.IsEnabled = list.SelectedItem != null;
-        void SelectAndOpen()
-        {
-            if (list.SelectedItem is WindowsLocationRow selected) OpenWindowsItem(path, selected.Item);
-        }
-        open.Click += (_, _) => SelectAndOpen();
-        actions.Click += (_, _) => ShowWindowsItemMenu(actions, path, (list.SelectedItem as WindowsLocationRow)?.Item);
-        list.MouseDoubleClick += (_, e) =>
-        {
-            if (e.OriginalSource is DependencyObject target && ItemsControl.ContainerFromElement(list, target) is ListBoxItem)
-                SelectAndOpen();
-        };
-        list.KeyDown += (_, e) =>
-        {
-            if (e.Key == Key.Enter) { SelectAndOpen(); e.Handled = true; }
-            else if (e.Key == Key.Apps) ShowWindowsItemMenu(list, path, (list.SelectedItem as WindowsLocationRow)?.Item);
-        };
-        list.PreviewMouseRightButtonUp += (_, e) =>
-        {
-            if (e.OriginalSource is not DependencyObject target || ItemsControl.ContainerFromElement(list, target) is not ListBoxItem row)
-                return;
-            list.SelectedItem = row.Content;
-            ShowWindowsItemMenu(row, path, (row.Content as WindowsLocationRow)?.Item);
-            e.Handled = true;
-        };
-        Put(view, list);
-        return view;
-    }
-
     void OpenWindowsItem(string path, WindowsNamespaceItem? item)
     {
         if (item is { IsFolder: true })
         {
+            if (item.FileSystemPath is { } computer && IsUncComputer(computer) && NavigateWindowsLocation(computer)) return;
             if (item.FileSystemPath is { } folder && Directory.Exists(folder)) { Navigate(folder); return; }
             if (NavigateWindowsLocation(item.ParsingName)) return;
         }
@@ -413,6 +357,11 @@ sealed partial class FylrWindow
     bool NavigateWindowsLocation(string? path)
     {
         if (path == null) return false;
+        if (IsUncComputer(path))
+        {
+            Navigate(WindowsLocationPrefix + path.TrimEnd('\\'));
+            return true;
+        }
         if (Path.IsPathFullyQualified(path) && Directory.Exists(path))
         {
             Navigate(Path.GetFullPath(path));
@@ -431,6 +380,12 @@ sealed partial class FylrWindow
         var owner = new WindowInteropHelper(BrowserOwner).Handle;
         var native = item == null ? ShellMenu.Open(owner, path) : ShellMenu.Open(owner, item.IdList);
         menu.Items.Add(MenuAction("Open", () => OpenWindowsItem(path, item), null, "\uE8E5"));
+        if (item == null && SupportsWindowsItemViews(path))
+        {
+            var view = MenuEntry("View");
+            foreach (var choice in WindowsItemViewMenu(path)) view.Items.Add(choice);
+            menu.Items.Add(view);
+        }
         if (native?.Actions.Count > 0)
         {
             foreach (var action in native.Actions.Where(action => !action.Label.Equals("Open", StringComparison.OrdinalIgnoreCase)))
@@ -438,6 +393,11 @@ sealed partial class FylrWindow
                 {
                     if (shownWindowsLocation == path) Refresh();
                 }));
+        }
+        if (item != null && SupportsWindowsItemViews(path))
+        {
+            menu.Items.Add(new Separator());
+            foreach (var choice in NamespaceItemIconMenu(path, item)) menu.Items.Add(choice);
         }
         if (native != null)
             menu.Closed += (_, _) => Dispatcher.BeginInvoke(native.Dispose, System.Windows.Threading.DispatcherPriority.ContextIdle);
@@ -453,13 +413,10 @@ sealed partial class FylrWindow
         shownWindowsLocation = null;
         shownWindowsScroll = null;
         windowsLocationParent = null;
+        repaintWindowsItemList = null;
         windowsLocationRequest++;
         windowsLocationContent.Visibility = Visibility.Collapsed;
         windowsLocationContent.Content = null;
     }
 
-    sealed record WindowsLocationRow(WindowsNamespaceItem Item, string Glyph, string Detail = "")
-    {
-        public string Name => Item.Name;
-    }
 }

@@ -59,8 +59,8 @@ sealed partial class FylrWindow
         heading.TextWrapping = TextWrapping.Wrap;
         section.Children.Add(heading);
         section.Children.Add(body);
-        var card = Pill(section, CardSurface, 9, new Thickness(14), Edge);
-        card.Margin = new Thickness(0, 0, 0, 9);
+        var card = ControlPanelPresentation.Card(section, new Thickness(11));
+        card.Margin = new Thickness(0, 0, 0, 8);
         return card;
     }
 

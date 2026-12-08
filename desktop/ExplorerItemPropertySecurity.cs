@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -24,9 +23,9 @@ sealed partial class FylrWindow
     sealed record FilePermissionView(ItemPermissions.State State, string Owner, bool Protected, List<PropertyPermissionRow> Entries,
         bool HasAcl);
 
-    sealed record PermissionInput(string Account, AceQualifier Type, AceFlags Flags, int Mask, SecurityIdentifier? ExistingAccount)
+    sealed record PermissionInput(SecurityIdentifier Account, AceQualifier Type, AceFlags Flags, int Mask)
     {
-        internal ItemPermissions.Entry Resolve() => new(ExistingAccount ?? ItemPermissions.ResolveAccount(Account), Type, Flags, Mask);
+        internal ItemPermissions.Entry Entry => new(Account, Type, Flags, Mask);
     }
 
     static readonly (int Mask, string Name)[] FilePermissionRights =
@@ -76,9 +75,9 @@ sealed partial class FylrWindow
         var edit = ItemPropertiesButton(actions, "\uE70F", "Edit permission");
         var remove = ItemPropertiesButton(actions, "\uE74D", "Remove permission");
         var effective = ItemPropertiesCard(page, "Effective access");
-        ItemPropertiesNote(effective, "Checks the file permissions for the account running Fylr. Share permissions and system policies can also affect access.");
         var checkAccess = ItemPropertiesButton(effective, "\uE72E", "Check my access");
         checkAccess.HorizontalAlignment = HorizontalAlignment.Left;
+        checkAccess.ToolTip = "Checks file permissions for your account. Share permissions and system policies can also affect access.";
         var accessResult = ItemPropertiesNote(effective, "");
         AutomationProperties.SetLiveSetting(accessResult, AutomationLiveSetting.Polite);
         FilePermissionView? current = null;
@@ -150,7 +149,8 @@ sealed partial class FylrWindow
             changeInheritance.IsEnabled = add.IsEnabled = canEdit;
             var row = list.SelectedItem as PropertyPermissionRow;
             edit.IsEnabled = remove.IsEnabled = canEdit && row is { Entry: not null, Inherited: false };
-            selectedDetail.Text = row == null ? "" : row.Account + "\n" + row.Description;
+            selectedDetail.Text = row?.Description ?? "";
+            selectedDetail.Visibility = row == null ? Visibility.Collapsed : Visibility.Visible;
         }
 
         void CheckAccess()
@@ -179,13 +179,13 @@ sealed partial class FylrWindow
         {
             if (current == null) return;
             var body = new StackPanel();
-            ItemPropertiesNote(body, "Enter the user or group that should own this item.");
-            var owner = ItemPropertiesField(body, "Owner account or SID", current.Owner);
+            var owner = ItemPropertyAccountPicker(dialog, body, "Owner", current.State.Security.Owner, current.Owner);
+            var validation = ItemPropertiesNote(body, "");
             if (ShowItemPropertyEditor(dialog, "Change owner", body, "Change owner", "\uE77B",
-                () => !string.IsNullOrWhiteSpace(owner.Text), owner))
+                () => RequirePropertyAccount(owner, validation), owner) && SelectedPropertyAccount(owner) is { } account)
             {
-                var account = owner.Text;
-                Load(state => ItemPermissions.SetFileOwner(item.Path, state, ItemPermissions.ResolveAccount(account)));
+                if (account != current.State.Security.Owner)
+                    Load(state => ItemPermissions.SetFileOwner(item.Path, state, account));
             }
         }
 
@@ -218,7 +218,7 @@ sealed partial class FylrWindow
             if (existing && row is not { Entry: not null, Inherited: false }) return;
             if (EditItemPermission(dialog, row, item.Folder, sharing: false) is not { } input) return;
             Load(state => ItemPermissions.UpdateFileAcl(item.Path, state,
-                descriptor => ItemPermissions.EditAcl(descriptor, row?.Index, input.Resolve())));
+                descriptor => ItemPermissions.EditAcl(descriptor, row?.Index, input.Entry)));
         }
 
         void Remove()
@@ -271,7 +271,7 @@ sealed partial class FylrWindow
     {
         var original = row?.Entry;
         var body = new StackPanel();
-        var account = ItemPropertiesField(body, "User or group name or SID", row?.Account ?? "");
+        var account = ItemPropertyAccountPicker(dialog, body, "User or group", original?.Account, row?.Account);
         var type = ItemPropertiesChoice(body, "Type", ["Allow", "Deny"], original?.Type == AceQualifier.AccessDenied ? 1 : 0);
         var originalFlags = original?.Flags ?? (folder ? AceFlags.ContainerInherit | AceFlags.ObjectInherit : AceFlags.None);
         var scopeIndex = Array.FindIndex(PermissionScopes, entry => entry.Flags == (originalFlags & PermissionScopeFlags));
@@ -300,24 +300,20 @@ sealed partial class FylrWindow
             return (right.Mask, Option: option);
         }).ToArray();
         body.Children.Add(customPanel);
-        var customMask = ItemPropertiesField(body, "Additional rights (hexadecimal)", (mask & ~FilePermissionRights.Aggregate(0,
-            (total, right) => total | right.Mask)).ToString("X8", CultureInfo.InvariantCulture));
-        var customInput = (FrameworkElement)customMask.Parent;
+        var additionalRights = mask & ~FilePermissionRights.Aggregate(0, (total, right) => total | right.Mask);
+        var retainOther = new CheckBox { Content = "Keep other rights from this entry", IsChecked = true };
+        if (additionalRights != 0) customPanel.Children.Add(retainOther);
         var validation = ItemPropertiesNote(body, "");
         preset.SelectionChanged += (_, _) => ShowCustom();
-        if (scope != null) scope.SelectionChanged += (_, _) => immediate.IsEnabled = scope.SelectedIndex > 0;
-        immediate.IsEnabled = scope?.SelectedIndex > 0;
+        if (scope != null) scope.SelectionChanged += (_, _) => UpdateScope();
+        UpdateScope();
         ShowCustom();
         var finalMask = 0;
         if (!ShowItemPropertyEditor(dialog, row == null ? "Add permission" : "Edit permission", body, "Save permission", "\uE73E",
             () =>
             {
-                if (string.IsNullOrWhiteSpace(account.Text))
-                {
-                    validation.Text = "Enter a user or group name or SID.";
-                    return false;
-                }
-                if (preset.SelectedIndex < masks.Length)
+                if (!RequirePropertyAccount(account, validation)) return false;
+                if (preset.SelectedIndex >= 0 && preset.SelectedIndex < masks.Length)
                 {
                     finalMask = masks[preset.SelectedIndex];
                     if (!sharing && type.SelectedIndex == 1 && finalMask != ItemPermissions.FullControl)
@@ -325,17 +321,13 @@ sealed partial class FylrWindow
                 }
                 else
                 {
-                    if (!int.TryParse(customMask.Text.Trim(), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out finalMask))
-                    {
-                        validation.Text = "Use hexadecimal digits for the additional rights.";
-                        return false;
-                    }
+                    finalMask = retainOther.IsChecked == true ? additionalRights : 0;
                     foreach (var choice in choices) if (choice.Option.IsChecked == true) finalMask |= choice.Mask;
                 }
                 if (finalMask != 0) return true;
                 validation.Text = "Choose one or more access rights.";
                 return false;
-            }, account)) return null;
+            }, account) || SelectedPropertyAccount(account) is not { } selectedAccount) return null;
         var flags = originalFlags & ~AceFlags.Inherited;
         if (scope != null && scope.SelectedIndex < PermissionScopes.Length)
         {
@@ -343,20 +335,23 @@ sealed partial class FylrWindow
             flags |= PermissionScopes[scope.SelectedIndex].Flags;
             if (scope.SelectedIndex > 0 && immediate.IsChecked == true) flags |= AceFlags.NoPropagateInherit;
         }
-        return new(account.Text, type.SelectedIndex == 0 ? AceQualifier.AccessAllowed : AceQualifier.AccessDenied, flags, finalMask,
-            string.Equals(account.Text.Trim(), row?.Account, StringComparison.OrdinalIgnoreCase) ? original?.Account : null);
+        return new(selectedAccount, type.SelectedIndex == 0 ? AceQualifier.AccessAllowed : AceQualifier.AccessDenied, flags, finalMask);
 
-        void ShowCustom() => customPanel.Visibility = customInput.Visibility =
+        void ShowCustom() => customPanel.Visibility =
             preset.SelectedIndex == masks.Length ? Visibility.Visible : Visibility.Collapsed;
+        void UpdateScope() => immediate.IsEnabled = scope is { SelectedIndex: > 0 } && scope.SelectedIndex < PermissionScopes.Length;
     }
 
     static StackPanel ItemPropertiesCard(StackPanel parent, string title)
     {
         var content = new StackPanel();
-        content.Children.Add(Text(title, 14, Ink, FontWeights.SemiBold));
-        var card = PickerBand(content, "FylrPickerActionFill", new Thickness(1), new Thickness(12));
-        card.CornerRadius = new CornerRadius(9);
-        card.Margin = new Thickness(0, 0, 0, 10);
+        content.Children.Add(Text(title, 13, Ink, FontWeights.SemiBold));
+        var card = new Border
+        {
+            Child = content, Padding = new Thickness(0, 3, 0, 7),
+            BorderThickness = new Thickness(0, 0, 0, 1), Margin = new Thickness(0, 0, 0, 4)
+        };
+        card.SetResourceReference(Border.BorderBrushProperty, "FylrChromeEdge");
         parent.Children.Add(card);
         return content;
     }
@@ -365,22 +360,22 @@ sealed partial class FylrWindow
     {
         var note = Text(message, 12, Muted);
         note.TextWrapping = TextWrapping.Wrap;
-        note.Margin = new Thickness(0, 3, 0, 4);
+        note.Margin = new Thickness(0, 2, 0, 3);
         parent.Children.Add(note);
         return note;
     }
 
     Button ItemPropertiesButton(Panel parent, string glyph, string title)
     {
-        var button = PickerAction(glyph, title, () => { });
-        button.Margin = new Thickness(0, 5, 6, 3);
+        var button = ItemPropertyAction(glyph, title, () => { });
+        button.Margin = new Thickness(0, 3, 5, 2);
         parent.Children.Add(button);
         return button;
     }
 
     ListBox ItemPropertiesList(string name)
     {
-        var list = new ListBox { MinHeight = 58, MaxHeight = 172, Margin = new Thickness(0, 6, 0, 3),
+        var list = new ListBox { MinHeight = 45, MaxHeight = 140, Margin = new Thickness(0, 4, 0, 2),
             Background = Brushes.Transparent, Foreground = Ink, BorderBrush = Edge };
         list.SetResourceReference(ItemsControl.ItemContainerStyleProperty, "FylrWindowsLocationRow");
         ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
@@ -390,7 +385,7 @@ sealed partial class FylrWindow
 
     static T ItemPropertyInput<T>(Panel parent, string label, T field) where T : Control
     {
-        var group = new StackPanel { Margin = new Thickness(0, 3, 0, 5) };
+        var group = new StackPanel { Margin = new Thickness(0, 2, 0, 3) };
         var caption = ItemPropertiesNote(group, label);
         AutomationProperties.SetLabeledBy(field, caption);
         group.Children.Add(field);
@@ -399,11 +394,14 @@ sealed partial class FylrWindow
     }
 
     static TextBox ItemPropertiesField(Panel parent, string label, string value) =>
-        ItemPropertyInput(parent, label, new TextBox { Text = value, MinHeight = 31, MaxLength = 256 });
+        ItemPropertyInput(parent, label, new TextBox { Text = value, MinHeight = 26, MaxLength = 256 });
 
     static ComboBox ItemPropertiesChoice(Panel parent, string label, IEnumerable<string> choices, int index)
     {
-        var choice = new ComboBox { ItemsSource = choices.ToArray(), MinHeight = 34, SelectedIndex = index };
+        var choice = new ComboBox
+        {
+            ItemsSource = choices.ToArray(), MinHeight = 27, Padding = new Thickness(8, 3, 28, 3), SelectedIndex = index
+        };
         choice.SetResourceReference(StyleProperty, "FylrSettingsComboBox");
         return ItemPropertyInput(parent, label, choice);
     }
@@ -411,7 +409,8 @@ sealed partial class FylrWindow
     bool ShowItemPropertyEditor(Window owner, string title, FrameworkElement content, string action, string glyph,
         Func<bool>? validate = null, Control? focus = null, bool destructive = false)
     {
-        var editor = ActionDialog(title, content, action, glyph, destructive: destructive, primaryIsDefault: !destructive, canAccept: validate);
+        var editor = ActionDialog(title, content, action, glyph, destructive: destructive, primaryIsDefault: !destructive,
+            canAccept: validate, compact: true);
         if (owner.IsVisible) editor.Owner = owner;
         if (focus != null) editor.Loaded += (_, _) => focus.Focus();
         return editor.ShowDialog() == true;

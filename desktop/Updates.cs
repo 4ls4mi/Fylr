@@ -21,6 +21,7 @@ namespace Fylr;
 
 sealed partial class FylrWindow
 {
+    const string DonateUrl = "https://www.patreon.com/c/Alsamii";
     static readonly string InstallBin = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Fylr", "bin");
     static readonly string UpdateCache = Path.Combine(DataDirectory, "updates");
 
@@ -61,12 +62,28 @@ sealed partial class FylrWindow
         menu.Items.Add(MenuAction("New window", () => OpenBrowserWindow(Home), null, "\uE8A7"));
         menu.Items.Add(MenuAction("Settings", OpenSettings, null, "\uE713"));
         menu.Items.Add(MenuAction("Updates", OpenUpdateWindow, null, "\uE895"));
+        menu.Items.Add(MenuAction("Donate", OpenDonationPage, null, "\uEB51"));
         menu.Items.Add(MenuAction("Send to system tray", MoveToTray, null, "\uE73F"));
         var exit = MenuAction("Exit Fylr", ExitFylr, null, "\uE8BB");
         menu.Items.Add(exit);
         menu.Opened += (_, _) => exit.Visibility = browserSession?.KeepsRunningForFileDialogs == true ?
             Visibility.Visible : Visibility.Collapsed;
         return button;
+    }
+
+    FrameworkElement SupportSettingsOptions()
+    {
+        var button = Capsule("\uEB51", "Donate on Patreon", OpenDonationPage);
+        AutomationProperties.SetAutomationId(button, "FylrDonate");
+        button.HorizontalAlignment = HorizontalAlignment.Left;
+        return button;
+    }
+
+    void OpenDonationPage()
+    {
+        try { Process.Start(new ProcessStartInfo(DonateUrl) { UseShellExecute = true })?.Dispose(); }
+        catch (Exception error) when (error is Win32Exception or InvalidOperationException)
+        { Notify("Windows could not open the Patreon page."); }
     }
 
     StackPanel UpdateSettingsOptions()

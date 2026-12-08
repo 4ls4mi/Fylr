@@ -122,6 +122,7 @@ internal static class ItemMetadata
     internal sealed record Field(string Key, string Label, string Value, bool Multiple, bool Editable);
     internal sealed record Edit(Field Original, string Value);
     static readonly Guid StoreId = new("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
+    static readonly Guid RecycleProperties = new("9B174B33-40FF-11D2-A27E-00C04FC30871");
     // Only expose editing for schema types handled below. Further fields use the Windows display formatter.
     static readonly (string Key, string Label, bool Multiple, bool Editable)[] Fields =
     [
@@ -169,6 +170,31 @@ internal static class ItemMetadata
             finally { Marshal.ReleaseComObject(store); }
         }
         return Fields.Where(field => values.ContainsKey(field.Key)).Select(field => values[field.Key]).ToArray();
+    }
+
+    internal static NamespaceItemDetails? ReadRecycledItem(IntPtr item)
+    {
+        if (SHGetPropertyStoreFromIDList(item, 0, in StoreId, out var store) < 0 || store == null) return null;
+        try
+        {
+            var originKey = new PropertyKey { Format = RecycleProperties, Id = 2 };
+            var deletedKey = new PropertyKey { Format = RecycleProperties, Id = 3 };
+            var origin = ReadValue(store, in originKey, multiple: false, forDisplay: false);
+            var deleted = ReadNumber(in deletedKey, 64) is { } ticks && ticks > 0 && ticks < 2650467744000000000L
+                ? DateTime.FromFileTimeUtc(ticks).ToLocalTime() : (DateTime?)null;
+            var type = PSGetPropertyKeyFromName("System.ItemTypeText", out var typeKey) >= 0
+                ? ReadValue(store, in typeKey, multiple: false, forDisplay: false) : null;
+            var bytes = PSGetPropertyKeyFromName("System.Size", out var sizeKey) >= 0 ? ReadNumber(in sizeKey, 21) : null;
+            return new(origin.Length == 0 ? null : origin, deleted, type, bytes is >= 0 ? bytes : null);
+
+            long? ReadNumber(in PropertyKey key, ushort variant)
+            {
+                var result = store.GetValue(in key, out var value);
+                try { return result >= 0 && value.Type == variant ? value.Data.Number : null; }
+                finally { PropVariantClear(ref value); }
+            }
+        }
+        finally { Marshal.ReleaseComObject(store); }
     }
 
     internal static void Write(string path, Edit[] edits)
@@ -243,6 +269,7 @@ internal static class ItemMetadata
     struct Value
     {
         [FieldOffset(0)] public IntPtr Pointer;
+        [FieldOffset(0)] public long Number;
         [FieldOffset(0)] public StringVector Vector;
     }
     [StructLayout(LayoutKind.Sequential)]
@@ -262,6 +289,9 @@ internal static class ItemMetadata
 
     [DllImport("shell32.dll", EntryPoint = "SHGetPropertyStoreFromParsingName", CharSet = CharSet.Unicode, ExactSpelling = true)]
     static extern int Open(string path, IntPtr bindContext, uint flags, in Guid id, [MarshalAs(UnmanagedType.Interface)] out IPropertyStore store);
+    [DllImport("shell32.dll", ExactSpelling = true)]
+    static extern int SHGetPropertyStoreFromIDList(IntPtr path, uint flags, in Guid id,
+        [MarshalAs(UnmanagedType.Interface)] out IPropertyStore store);
     [DllImport("propsys.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     static extern int PSGetPropertyKeyFromName(string name, out PropertyKey key);
     [DllImport("propsys.dll", ExactSpelling = true)]

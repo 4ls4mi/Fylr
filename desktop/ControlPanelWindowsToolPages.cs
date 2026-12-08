@@ -38,15 +38,18 @@ sealed partial class FylrWindow
         detail.Margin = new Thickness(0, 2, 0, 0);
         if (description.Length > 0) text.Children.Add(detail);
         var row = new DockPanel { Margin = new Thickness(4, 5, 4, 5) };
-        var icon = Glyph(glyph, 19, ThemeBrush("#78E7E2"));
+        var icon = NavigationArtwork.ThemeCommand(glyph, 24, null);
         icon.Margin = new Thickness(0, 0, 13, 0);
         Put(row, icon);
         Put(row, text);
         var button = ButtonFor(row, launch, title);
+        ApplyArtworkAccent(button, icon);
+        button.SetResourceReference(Control.BackgroundProperty, "FylrChromeSurface");
+        button.SetResourceReference(Control.BorderBrushProperty, "FylrPanelEdge");
         button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         button.Margin = new Thickness(0, 0, 8, 8);
-        button.Width = 330;
-        button.MinHeight = 58;
+        button.MaxWidth = 330;
+        button.MinHeight = 42;
         button.HorizontalAlignment = HorizontalAlignment.Left;
         return button;
     }

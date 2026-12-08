@@ -4,16 +4,13 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
-using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
-using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Threading;
 
 namespace Fylr;
 
@@ -118,61 +115,72 @@ sealed partial class FylrWindow
         const FileAttributes mask = FileAttributes.Hidden | FileAttributes.ReadOnly | FileAttributes.Archive | FileAttributes.NotContentIndexed;
         var content = new DockPanel();
         var details = Horizontal();
-        details.Margin = new Thickness(17, 13, 17, 12);
+        details.Margin = new Thickness(11, 7, 11, 0);
         var footer = Horizontal();
         var commands = new StackPanel { Orientation = Orientation.Horizontal };
         Put(footer, commands, Dock.Right);
         var footerStatus = Text("", 12, Muted);
         footerStatus.TextWrapping = TextWrapping.Wrap;
+        footerStatus.Margin = new Thickness(0, 0, 7, 0);
         AutomationProperties.SetLiveSetting(footerStatus, AutomationLiveSetting.Polite);
         Put(footer, footerStatus);
-        Put(content, PickerBand(footer, "FylrPickerFooterFill", new Thickness(0, 1, 0, 0), Box(16, 10)), Dock.Bottom);
+        Put(content, PickerBand(footer, "FylrPickerFooterFill", new Thickness(0, 1, 0, 0), Box(11, 6)), Dock.Bottom);
         Put(content, details);
-        var dialog = PickerWindow("Properties", content, Math.Min(650, SystemParameters.WorkArea.Width * .95),
-            Math.Min(620, SystemParameters.WorkArea.Height * .91), owner ?? this, showTitleIcon: false);
-        dialog.MinWidth = Math.Min(445, dialog.Width);
-        dialog.MinHeight = Math.Min(320, dialog.Height);
+        var workArea = SystemParameters.WorkArea;
+        var dialog = BuildPickerWindow("Properties", content, Math.Min(500, workArea.Width * .94),
+            Math.Min(465, workArea.Height * .92), owner ?? this, resizable: true, nativeOwner: default,
+            showTitleIcon: false, independent: false, compactCaption: true);
+        dialog.MinWidth = Math.Min(350, dialog.Width);
+        dialog.MinHeight = Math.Min(330, dialog.Height);
         AutomationProperties.SetAutomationId(dialog, "FylrItemPropertiesWindow");
         KeyboardNavigation.SetTabNavigation(content, KeyboardNavigationMode.Cycle);
-        var close = PickerAction("\uE711", "Close", dialog.Close);
-        dialog.PreviewKeyDown += (_, e) =>
+        var close = ItemPropertyAction("\uE711", "Close", dialog.Close);
+        dialog.KeyDown += (_, e) =>
         {
             if (e.Key != Key.Escape) return;
             e.Handled = true;
             dialog.Close();
         };
-        var apply = PickerAction("\uE73E", "Apply changes", () => { });
+        var apply = ItemPropertyAction("\uE73E", "Apply", () => { });
+        AutomationProperties.SetName(apply, "Apply changes");
         apply.IsEnabled = false;
-        apply.Margin = new Thickness(8, 0, 0, 0);
+        apply.Visibility = Visibility.Collapsed;
+        apply.Margin = new Thickness(0, 0, 5, 0);
         apply.SetResourceReference(BackgroundProperty, "FylrPickerPrimaryFill");
-        commands.Children.Add(close);
         commands.Children.Add(apply);
+        commands.Children.Add(close);
 
         var initialName = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
-        var identityTitle = Text(initialName.Length == 0 ? path : initialName, 21, Ink, FontWeights.SemiBold);
-        identityTitle.TextWrapping = TextWrapping.Wrap;
-        var identityKind = Text("", 12, Muted);
+        var identityTitle = Text(initialName.Length == 0 ? path : initialName, 15, Ink, FontWeights.SemiBold);
+        identityTitle.TextTrimming = TextTrimming.CharacterEllipsis;
+        identityTitle.ToolTip = path;
+        var identityKind = Text("", 11.5, Muted);
+        identityKind.MaxWidth = 120;
+        identityKind.Margin = new Thickness(8, 0, 0, 0);
+        identityKind.TextTrimming = TextTrimming.CharacterEllipsis;
         var identity = Horizontal();
-        var picture = new ContentControl { Content = Glyph("\uE7C3", 26, Violet), VerticalAlignment = VerticalAlignment.Center };
-        var pictureBox = Pill(picture, CardSurface, 8, Box(10, 10), Edge);
-        pictureBox.Width = pictureBox.Height = 50;
-        pictureBox.Margin = new Thickness(0, 0, 12, 0);
-        Put(identity, pictureBox);
-        Put(identity, new StackPanel { Children = { identityTitle, identityKind } });
-        var hero = PickerBand(identity, "FylrPickerActionFill", new Thickness(1), new Thickness(12));
-        hero.CornerRadius = new CornerRadius(10);
-        hero.Margin = new Thickness(0, 0, 0, 10);
-        Put(details, hero, Dock.Top);
+        identity.Margin = new Thickness(2, 0, 2, 6);
+        var picture = new ContentControl
+        {
+            Content = Glyph("\uE7C3", 22, Violet), VerticalAlignment = VerticalAlignment.Center,
+            Width = 29, Height = 29, Margin = new Thickness(0, 0, 8, 0)
+        };
+        Put(identity, picture);
+        Put(identity, identityKind, Dock.Right);
+        Put(identity, identityTitle);
+        Put(details, identity, Dock.Top);
         var pages = new TabControl();
         pages.Resources.MergedDictionaries.Add(new ResourceDictionary
         {
-            Source = new Uri("pack://application:,,,/Fylr.Desktop;component/ControlPanelMouseTheme.xaml")
+            Source = new Uri("pack://application:,,,/Fylr.Desktop;component/ExplorerItemPropertiesTheme.xaml")
         });
-        pages.Style = (Style)pages.Resources["FylrMouseTabs"];
+        pages.Style = (Style)pages.Resources["FylrItemPropertyTabs"];
+        AppTypography.SetBaseSize(pages, 12);
+        KeyboardNavigation.SetTabIndex(pages, 0);
         AutomationProperties.SetName(pages, "Properties pages");
         AutomationProperties.SetAutomationId(pages, "FylrItemPropertiesTabs");
         Put(details, pages);
-        var (_, body) = AddPage("General", "General");
+        var (generalTab, body) = AddPage("General", "General");
         pages.SelectedIndex = 0;
         var reading = Text("Reading properties…", 12, Muted);
         body.Children.Add(reading);
@@ -188,45 +196,45 @@ sealed partial class FylrWindow
         TextBlock? attributesDetail = null;
         bool loadedAttributes = false, saving = false, closed = false, started = false;
         apply.Click += (_, _) => SaveAttributes();
+        pages.SelectionChanged += (_, args) =>
+        {
+            if (args.OriginalSource == pages) SyncApply();
+        };
         foreach (var toggle in attributesControls)
         {
             toggle.Checked += (_, _) => SyncApply();
             toggle.Unchecked += (_, _) => SyncApply();
         }
         dialog.Closed += (_, _) => { closed = true; lifetime.Cancel(); lifetime.Dispose(); };
-        dialog.Loaded += async (_, _) =>
+        dialog.Loaded += (_, _) =>
         {
             if (started) return;
             started = true;
-            close.Focus();
-            try
+            RunItemPropertyWork(dialog, token, () => ReadItemProperties(path), item =>
             {
-                var item = await Task.Run(() => ReadItemProperties(path), token);
-                if (closed) return;
                 var sizes = DisplayProperties(item);
-                if (sizes.Length > 0 && (item.Attributes & FileAttributes.ReparsePoint) == 0)
+                if (sizes.Length == 0) return;
+                if (item.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                    ShowSize("Unavailable for linked folders");
+                else
+                    RunItemPropertyWork(dialog, token, () => FolderMetrics.Read(item.Path, token),
+                        size => ShowSize(size.Readable ? (size.Complete ? "" : "At least ") + FormatPropertySize(size.Bytes) : "Unavailable"),
+                        _ => ShowSize("Unavailable"));
+
+                void ShowSize(string value)
                 {
-                    var size = await Task.Run(() => FolderMetrics.Read(item.Path, token), token);
-                    if (!closed)
-                        foreach (var field in sizes)
-                            field.Text = size.Readable ? (size.Complete ? "" : "At least ") + FormatPropertySize(size.Bytes) : "Unavailable";
+                    foreach (var field in sizes) field.Text = value;
                 }
-                else foreach (var field in sizes) field.Text = "Unavailable for linked folders";
-            }
-            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException)
+            }, error =>
             {
-                if (!closed)
-                {
-                    body.Children.Clear();
-                    var issue = Text("Fylr could not read this item’s properties.", 14, Ink, FontWeights.SemiBold);
-                    issue.TextWrapping = TextWrapping.Wrap;
-                    body.Children.Add(issue);
-                    var explanation = Text(error.Message, 12, Muted);
-                    explanation.TextWrapping = TextWrapping.Wrap;
-                    body.Children.Add(explanation);
-                }
-            }
+                body.Children.Clear();
+                var issue = Text("Fylr could not read this item’s properties.", 14, Ink, FontWeights.SemiBold);
+                issue.TextWrapping = TextWrapping.Wrap;
+                body.Children.Add(issue);
+                var explanation = Text(error.Message, 12, Muted);
+                explanation.TextWrapping = TextWrapping.Wrap;
+                body.Children.Add(explanation);
+            });
         };
         return dialog;
 
@@ -236,9 +244,13 @@ sealed partial class FylrWindow
             body.Children.Clear();
             identityTitle.Text = item.Name;
             identityKind.Text = item.Kind;
-            picture.Content = IconVisual(item.Path, item.Drive != null ? "\uEDA2" : item.Folder ? "\uE8B7" : "\uE7C3", 28, Violet);
+            identityKind.ToolTip = item.Kind;
+            picture.Content = IconVisual(item.Path, item.Drive != null ? "\uEDA2" : item.Folder ? "\uE8B7" : "\uE7C3", 23, Violet);
             var location = Path.GetDirectoryName(item.Path);
-            var tools = new WrapPanel { Margin = new Thickness(0, 1, 0, 8) };
+            var general = PropertySection(body);
+            AddPath(general, "Location", location ?? item.Path);
+            if (item.Target is { } target) AddPath(general, "Target", target);
+            var tools = new WrapPanel { Margin = new Thickness(0, 3, 0, 5) };
             AddAction(tools, "\uE8C8", "Copy path", () => CopyText(item.Path));
             if (location != null) AddAction(tools, "\uE838", "Open location", () =>
             {
@@ -252,10 +264,7 @@ sealed partial class FylrWindow
                 dialog.Close();
                 PromptToRename(item.Path, refreshPicker);
             });
-            body.Children.Add(tools);
-            var general = PropertySection(body, "General");
-            AddPath(general, "Location", location ?? item.Path);
-            if (item.Target is { } target) AddPath(general, "Target", target);
+            general.Children.Add(tools);
             if (item.Drive is { } drive)
             {
                 if (drive.Format != null) Fact(general, "File system", drive.Format);
@@ -280,21 +289,12 @@ sealed partial class FylrWindow
                 toggles.Children.Add(hidden);
                 toggles.Children.Add(readOnly);
                 attributes.Children.Add(toggles);
-                var advanced = new WrapPanel { Margin = new Thickness(0, 7, 0, 0), Children = { archive, indexed } };
+                var advanced = new WrapPanel { Margin = new Thickness(0, 4, 0, 0), Children = { archive, indexed } };
                 attributes.Children.Add(advanced);
                 original = item.Attributes & mask;
                 DisplayAttributes(original);
                 loadedAttributes = true;
                 SyncApply();
-            }
-            if (item.Version is { } version)
-            {
-                var executable = PropertySection(body, "Version information");
-                Fact(executable, "Description", version.Description);
-                Fact(executable, "File version", version.FileVersion);
-                Fact(executable, "Product", version.Product);
-                Fact(executable, "Product version", version.ProductVersion);
-                Fact(executable, "Company", version.Company);
             }
             if (item.Drive is { Type: not (DriveType.Network or DriveType.CDRom or DriveType.NoRootDirectory) } toolsDrive)
             {
@@ -324,7 +324,7 @@ sealed partial class FylrWindow
             var (securityTab, securityPage) = AddPage("Security", "Security");
             BuildItemSecurityPage(item, pages, securityTab, securityPage, dialog, token);
             var (infoTab, info) = AddPage("Details", "Details");
-            var metadata = PropertySection(info, "File information");
+            var metadata = PropertySection(info);
             Fact(metadata, "Name", item.Name);
             Fact(metadata, "Type", item.Kind);
             AddPath(metadata, "Full path", item.Path);
@@ -370,13 +370,13 @@ sealed partial class FylrWindow
                 AddAction(actions, "\uE790", "Change icon in Fylr", () =>
                 {
                     ChangeIcon(item.Path, owner: dialog);
-                    picture.Content = IconVisual(item.Path, "\uE8B7", 28, Violet);
+                    picture.Content = IconVisual(item.Path, "\uE8B7", 23, Violet);
                     refreshPicker?.Invoke();
                 });
                 appearance.Children.Add(actions);
                 PopulateFolderCustomization(appearance, item, () =>
                 {
-                    picture.Content = IconVisual(item.Path, "\uE8B7", 28, Violet);
+                    picture.Content = IconVisual(item.Path, "\uE8B7", 23, Violet);
                     refreshPicker?.Invoke();
                 });
             }
@@ -385,28 +385,34 @@ sealed partial class FylrWindow
 
         (TabItem Tab, StackPanel Body) AddPage(string title, string id)
         {
-            var page = new StackPanel { Margin = new Thickness(0, 0, 4, 0) };
+            var page = new StackPanel { Margin = new Thickness(2, 7, 4, 5) };
             var scroll = new ScrollViewer
             {
                 Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
             };
-            var tab = new TabItem { Header = title, Content = scroll, Style = (Style)pages.Resources["FylrMouseTab"] };
+            var tab = new TabItem { Header = title, Content = scroll, Style = (Style)pages.Resources["FylrItemPropertyTab"] };
             AutomationProperties.SetAutomationId(tab, "FylrItemProperties" + id);
             pages.Items.Add(tab);
             return (tab, page);
         }
 
-        StackPanel PropertySection(StackPanel panel, string label)
+        static StackPanel PropertySection(StackPanel panel, string? label = null)
         {
-            var section = new StackPanel();
-            var caption = Text(label, 14, Ink, FontWeights.SemiBold);
-            caption.Margin = new Thickness(0, 0, 0, 7);
-            section.Children.Add(caption);
-            var card = PickerBand(section, "FylrPickerActionFill", new Thickness(1), new Thickness(12));
-            card.CornerRadius = new CornerRadius(9);
-            card.Margin = new Thickness(0, 0, 0, 10);
-            panel.Children.Add(card);
+            var section = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
+            if (label != null)
+            {
+                if (panel.Children.Count != 0)
+                {
+                    var divider = new Border { Height = 1, Margin = new Thickness(0, 0, 0, 6) };
+                    divider.SetResourceReference(Border.BackgroundProperty, "FylrChromeEdge");
+                    section.Children.Add(divider);
+                }
+                var caption = Text(label, 12.5, Ink, FontWeights.SemiBold);
+                caption.Margin = new Thickness(0, 0, 0, 3);
+                section.Children.Add(caption);
+            }
+            panel.Children.Add(section);
             return section;
         }
 
@@ -432,11 +438,14 @@ sealed partial class FylrWindow
         static void AddRow(StackPanel card, string label, FrameworkElement value)
         {
             var row = Horizontal();
-            row.Margin = new Thickness(0, 3, 0, 3);
+            row.Margin = new Thickness(0, 2, 0, 2);
             var caption = Text(label, 12, Muted);
-            caption.Width = 118;
+            caption.Width = 108;
+            caption.Margin = new Thickness(0, 0, 5, 0);
             caption.ToolTip = label;
+            caption.TextWrapping = TextWrapping.Wrap;
             caption.VerticalAlignment = VerticalAlignment.Top;
+            AutomationProperties.SetLabeledBy(value, caption);
             Put(row, caption);
             Put(row, value);
             card.Children.Add(row);
@@ -444,8 +453,8 @@ sealed partial class FylrWindow
 
         Button AddAction(WrapPanel panel, string glyph, string label, Action action)
         {
-            var button = PickerAction(glyph, label, action);
-            button.Margin = new Thickness(0, 0, 6, 4);
+            var button = ItemPropertyAction(glyph, label, action);
+            button.Margin = new Thickness(0, 0, 5, 3);
             panel.Children.Add(button);
             return button;
         }
@@ -463,7 +472,14 @@ sealed partial class FylrWindow
             indexed.IsChecked = !flags.HasFlag(FileAttributes.NotContentIndexed);
         }
 
-        void SyncApply() => apply.IsEnabled = loadedAttributes && !saving && Chosen() != original;
+        void SyncApply()
+        {
+            var generalIsActive = pages.SelectedItem == generalTab;
+            var pending = loadedAttributes && Chosen() != original;
+            apply.IsEnabled = generalIsActive && pending && !saving;
+            apply.Visibility = loadedAttributes && generalIsActive ? Visibility.Visible : Visibility.Collapsed;
+            footerStatus.Visibility = generalIsActive || saving ? Visibility.Visible : Visibility.Collapsed;
+        }
 
         void SaveAttributes()
         {
@@ -502,6 +518,14 @@ sealed partial class FylrWindow
                 SyncApply();
             });
         }
+    }
+
+    Button ItemPropertyAction(string icon, string title, Action action)
+    {
+        var button = PickerAction(icon, title, action);
+        button.MinHeight = 28;
+        button.Padding = Box(7, 3);
+        return button;
     }
 
     static string FormatPropertySize(long bytes) => bytes switch

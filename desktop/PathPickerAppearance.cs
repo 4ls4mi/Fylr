@@ -39,12 +39,16 @@ sealed partial class FylrWindow
     }
 
     Window PickerWindow(string title, FrameworkElement content, double width, double height, Window? owner,
-        bool resizable = true, IntPtr nativeOwner = default, bool showTitleIcon = true, bool independent = false)
+        bool resizable = true, IntPtr nativeOwner = default, bool showTitleIcon = true, bool independent = false) =>
+        BuildPickerWindow(title, content, width, height, owner, resizable, nativeOwner, showTitleIcon, independent, compactCaption: false);
+
+    Window BuildPickerWindow(string title, FrameworkElement content, double width, double height, Window? owner,
+        bool resizable, IntPtr nativeOwner, bool showTitleIcon, bool independent, bool compactCaption)
     {
         if (owner is FylrWindow browser) owner = browser.BrowserOwner;
         // An independent file picker must be able to move behind the browser. Native requests keep their own HWND owner.
         owner = independent || nativeOwner != IntPtr.Zero ? null : ShownOwner(owner) ?? ShownOwner(openPicker is { IsActive: true } ? openPicker : null);
-        const double titleHeight = 53;
+        var titleHeight = compactCaption ? 35 : 53;
         var owned = owner != null || nativeOwner != IntPtr.Zero;
         var dialog = new Window
         {
@@ -67,6 +71,7 @@ sealed partial class FylrWindow
         var titleBar = Horizontal();
         titleBar.Height = titleHeight - 1;
         var close = FrameButton("\uE8BB", "Close window", () => SystemCommands.CloseWindow(dialog), "#FF6478", "#FFC0CA");
+        if (compactCaption) close.Height = titleBar.Height;
         close.VerticalAlignment = VerticalAlignment.Top;
         Put(titleBar, close, Dock.Right);
         if (resizable)
@@ -76,11 +81,13 @@ sealed partial class FylrWindow
                 if (dialog.WindowState == WindowState.Maximized) SystemCommands.RestoreWindow(dialog);
                 else SystemCommands.MaximizeWindow(dialog);
             }, "#42E6A0", "#C4FFE7");
+            if (compactCaption) maximize.Height = titleBar.Height;
             maximize.VerticalAlignment = VerticalAlignment.Top;
             Put(titleBar, maximize, Dock.Right);
             if (!owned || independent)
             {
                 var minimize = FrameButton("\uE921", "Minimize window", () => SystemCommands.MinimizeWindow(dialog), "#FFC34F", "#FFE6A4");
+                if (compactCaption) minimize.Height = titleBar.Height;
                 minimize.VerticalAlignment = VerticalAlignment.Top;
                 Put(titleBar, minimize, Dock.Right);
             }
@@ -92,13 +99,14 @@ sealed partial class FylrWindow
                 AutomationProperties.SetName(maximize, (string)maximize.ToolTip);
             };
         }
-        var titleLabel = Text(title, 17, Ink, FontWeights.SemiBold);
+        var titleLabel = Text(title, compactCaption ? 13 : 17, Ink, FontWeights.SemiBold);
+        if (compactCaption) titleLabel.TextTrimming = TextTrimming.CharacterEllipsis;
         if (showTitleIcon) Put(titleBar, new Image
         {
             Source = Icon, Width = 34, Height = 34, Margin = new Thickness(16, 0, 11, 0),
             VerticalAlignment = VerticalAlignment.Center
         });
-        else titleLabel.Margin = new Thickness(16, 0, 0, 0);
+        else titleLabel.Margin = new Thickness(compactCaption ? 11 : 16, 0, 0, 0);
         Put(titleBar, titleLabel);
         var header = Pill(titleBar, Clear, 0);
         header.BorderThickness = new Thickness(0, 0, 0, 1);

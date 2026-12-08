@@ -18,7 +18,7 @@ sealed partial class FylrWindow
     {
         var form = new StackPanel { IsEnabled = false };
         var browseControls = new List<(TextBox Field, Button Button)>();
-        var card = PickerBand(form, "FylrPickerActionFill", new Thickness(1), new Thickness(12));
+        var card = PickerBand(form, "FylrPickerActionFill", new Thickness(1), new Thickness(8));
         card.CornerRadius = new CornerRadius(9);
         page.Children.Add(card);
         var target = AddField("Target", "Target", item.Shortcut?.Target ?? "", "Choose target", [("All files", [])]);
@@ -29,24 +29,24 @@ sealed partial class FylrWindow
         var hotkey = AddField("Shortcut key", "Hotkey", "None");
         hotkey.IsReadOnly = true;
         hotkey.ToolTip = "Press a key combination. Backspace clears it.";
-        var run = new ComboBox
-        {
-            DisplayMemberPath = "Label", SelectedValuePath = "Command", MinHeight = 36
-        };
+        var run = new ComboBox { MinHeight = 30 };
         (string Label, int Command)[] runModes = [("Normal window", 1), ("Minimized", 7), ("Maximized", 3)];
-        run.ItemsSource = Array.ConvertAll(runModes, mode => new { mode.Label, mode.Command });
+        var runLabels = Array.ConvertAll(runModes, mode => mode.Label);
+        run.ItemsSource = runLabels;
         run.SetResourceReference(StyleProperty, "FylrSettingsComboBox");
         AutomationProperties.SetName(run, "Run");
         AutomationProperties.SetAutomationId(run, "FylrShortcutShowCommand");
         AddRow("Run", run);
-        var iconFile = AddField("Icon file", "IconPath", "", "Choose icon file",
-            [("Icon files", [".ico", ".exe", ".dll", ".icl"]), ("All files", [])]);
-        var iconIndex = AddField("Icon index", "IconIndex", "0");
-        AutomationProperties.SetHelpText(iconIndex, "Use the icon position or a negative resource ID.");
-        var resetIcon = PickerAction("\uE72C", "Use target icon", () => { iconFile.Clear(); iconIndex.Text = "0"; });
-        resetIcon.HorizontalAlignment = HorizontalAlignment.Left;
-        form.Children.Add(resetIcon);
-        var administrator = new CheckBox { Content = "Run this shortcut as administrator", Margin = new Thickness(0, 11, 0, 3) };
+        var selectedIcon = new ShortcutIconChoice("", 0);
+        var iconDetails = Text("Target icon", 12, Muted);
+        var iconRow = Horizontal();
+        var changeIcon = PickerAction("\uE790", "Choose icon…", () => { });
+        AutomationProperties.SetAutomationId(changeIcon, "FylrShortcutChooseIcon");
+        changeIcon.Margin = new Thickness(6, 0, 0, 0);
+        Put(iconRow, changeIcon, Dock.Right);
+        Put(iconRow, iconDetails);
+        AddRow("Icon", iconRow);
+        var administrator = new CheckBox { Content = "Run as administrator", Margin = new Thickness(0, 5, 0, 3) };
         AutomationProperties.SetAutomationId(administrator, "FylrShortcutRunAsAdministrator");
         form.Children.Add(administrator);
 
@@ -76,6 +76,13 @@ sealed partial class FylrWindow
         var busy = true;
         var closed = false;
         dialog.Closed += (_, _) => closed = true;
+        changeIcon.Click += (_, _) =>
+        {
+            if (PickShortcutIcon(dialog, target.Text, selectedIcon) is not { } choice) return;
+            selectedIcon = choice;
+            ShowIconChoice();
+            UpdateButtons();
+        };
         save.Click += (_, _) => _ = Save();
         hotkey.PreviewKeyDown += (_, e) =>
         {
@@ -96,7 +103,7 @@ sealed partial class FylrWindow
             hotkey.Text = FormatShortcutKey(selectedHotkey);
             UpdateButtons();
         };
-        foreach (var field in new[] { target, arguments, working, comment, iconFile, iconIndex })
+        foreach (var field in new[] { target, arguments, working, comment })
             field.TextChanged += (_, _) => UpdateButtons();
         run.SelectionChanged += (_, _) => UpdateButtons();
         administrator.Click += (_, _) => UpdateButtons();
@@ -145,27 +152,14 @@ sealed partial class FylrWindow
                 working.Focus();
                 return;
             }
-            var icon = original.IconPath ?? "";
-            if (!string.Equals(iconFile.Text, icon, StringComparison.Ordinal) && !TryShortcutPath(iconFile.Text, out icon, allowEmpty: true))
-            {
-                status.Text = "Enter an absolute icon path or use the target icon.";
-                iconFile.Focus();
-                return;
-            }
-            if (!int.TryParse(iconIndex.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var index))
-            {
-                status.Text = "Enter an integer icon index.";
-                iconIndex.Focus();
-                return;
-            }
             var values = new ControlPanelStartShortcut.ShortcutProperties
             {
                 Target = requestedTarget,
                 Arguments = arguments.IsReadOnly ? original.Arguments : arguments.Text,
                 WorkingDirectory = requestedWorking,
                 Description = comment.Text,
-                IconPath = icon, IconIndex = icon.Length == 0 && icon != original.IconPath ? 0 : index,
-                Hotkey = selectedHotkey, ShowCommand = run.SelectedValue is int command ? command : original.ShowCommand,
+                IconPath = selectedIcon.Path, IconIndex = selectedIcon.Index,
+                Hotkey = selectedHotkey, ShowCommand = SelectedRunMode(original.ShowCommand),
                 RunAsAdministrator = administrator.IsEnabled ? administrator.IsChecked : original.RunAsAdministrator
             };
             busy = true;
@@ -207,9 +201,11 @@ sealed partial class FylrWindow
             arguments.Text = loaded.Arguments ?? "";
             working.Text = loaded.WorkingDirectory ?? "";
             comment.Text = loaded.Description ?? "";
-            iconFile.Text = loaded.IconPath ?? "";
-            iconIndex.Text = loaded.IconIndex.ToString(CultureInfo.InvariantCulture);
-            run.SelectedValue = loaded.ShowCommand;
+            selectedIcon = new(loaded.IconPath ?? "", loaded.IconIndex);
+            ShowIconChoice();
+            var modeIndex = Array.FindIndex(runModes, value => value.Command == loaded.ShowCommand);
+            run.ItemsSource = modeIndex < 0 ? new[] { runLabels[0], runLabels[1], runLabels[2], "Current Windows mode" } : runLabels;
+            run.SelectedIndex = modeIndex < 0 ? runModes.Length : modeIndex;
             selectedHotkey = loaded.Hotkey;
             hotkey.Text = FormatShortcutKey(selectedHotkey);
             target.IsReadOnly = arguments.IsReadOnly = working.IsReadOnly =
@@ -227,15 +223,26 @@ sealed partial class FylrWindow
             save.IsEnabled = form.IsEnabled && current is { } original &&
                 (target.Text != (original.Target ?? "") || arguments.Text != (original.Arguments ?? "") ||
                 working.Text != (original.WorkingDirectory ?? "") || comment.Text != (original.Description ?? "") ||
-                iconFile.Text != (original.IconPath ?? "") || iconIndex.Text != original.IconIndex.ToString(CultureInfo.InvariantCulture) ||
-                selectedHotkey != original.Hotkey || run.SelectedValue is int selected && selected != original.ShowCommand ||
+                selectedIcon.Path != (original.IconPath ?? "") || selectedIcon.Index != original.IconIndex ||
+                selectedHotkey != original.Hotkey || SelectedRunMode(original.ShowCommand) != original.ShowCommand ||
                 administrator.IsEnabled && administrator.IsChecked != original.RunAsAdministrator);
+        }
+
+        int SelectedRunMode(int existing) => run.SelectedIndex >= 0 && run.SelectedIndex < runModes.Length
+            ? runModes[run.SelectedIndex].Command : existing;
+
+        void ShowIconChoice()
+        {
+            iconDetails.Text = selectedIcon.Path.Length == 0 ? "Target icon" : Path.GetFileName(selectedIcon.Path);
+            iconDetails.ToolTip = selectedIcon.Path.Length == 0 ? null : selectedIcon.Path;
         }
 
         TextBox AddField(string label, string id, string existing, string? browseTitle = null,
             (string Label, string[] Extensions)[]? filters = null)
         {
             var field = PickerField(label, existing);
+            field.MinHeight = 29;
+            field.Padding = Box(7, 2);
             AutomationProperties.SetAutomationId(field, "FylrShortcut" + id);
             if (browseTitle == null) AddRow(label, field);
             else

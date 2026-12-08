@@ -257,7 +257,12 @@ sealed partial class FylrWindow
             var key = forExtension ? "ext:" + Path.GetExtension(path).ToLowerInvariant() : path;
             prefs.Icons[key] = ImportAsset(file, "icons");
             Save();
-            ApplyToBrowsers(window => window.RenderAll());
+            ApplyToBrowsers(window =>
+            {
+                if (key.StartsWith(WindowsLocationPrefix, StringComparison.OrdinalIgnoreCase))
+                    window.ForEachExplorerPane(pane => pane.shownWindowsScroll = null);
+                window.RenderAll();
+            });
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Notify(error.Message); }
     }

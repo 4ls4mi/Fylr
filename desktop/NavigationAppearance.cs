@@ -376,6 +376,8 @@ sealed partial class FylrWindow
     {
         var fileSystemItem = Path.IsPathFullyQualified(destination);
         if (SystemParameters.HighContrast) return SidebarGlyph(glyph, size - 2);
+        if (WindowsLocationArtKey(destination) is { } key && FindPresetIcon(key, false, 64) is { } custom)
+            return new Image { Source = custom, Width = size, Height = size, Stretch = Stretch.Uniform, IsHitTestVisible = false };
         if (FollowsWindowsAppearance)
             return fileSystemItem ? WindowsItemGraphic(destination, size, folder) : SidebarGlyph(glyph, size - 2);
         if (!fileSystemItem || glyph == "\uE80F") return NavigationArtwork.Command(glyph, size);

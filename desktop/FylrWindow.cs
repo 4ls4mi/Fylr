@@ -24,6 +24,7 @@ namespace Fylr;
 sealed class Preferences
 {
     public Dictionary<string, string> Layouts { get; set; } = new();
+    public int DefaultViewVersion { get; set; }
     public List<RememberedExplorerView>? ExplorerFolderViews { get; set; }
     public ExplorerViewProfile? ExplorerFolderDefaults { get; set; }
     public Dictionary<string, string> Icons { get; set; } = new(StringComparer.OrdinalIgnoreCase);
@@ -527,12 +528,9 @@ sealed partial class FylrWindow : Window
         try
         {
             var json = File.ReadAllText(SettingsFile);
-            var settings = JsonSerializer.Deserialize<Preferences>(json) ?? new();
-            using var document = JsonDocument.Parse(json);
-            if (!document.RootElement.TryGetProperty(nameof(Preferences.AppearanceDesignVersion), out _))
+            var settings = PreferenceViewDefaults.Read(json, out var migrated);
+            if (migrated)
             {
-                WholeAppPresets.ApplyAuroraDefaults(settings);
-                settings.AppearanceDesignVersion = 1;
                 try { WritePreferences(settings); }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
             }
@@ -549,8 +547,7 @@ sealed partial class FylrWindow : Window
 
     internal static Preferences LoadDefaultPreferences()
     {
-        using var defaults = typeof(FylrWindow).Assembly.GetManifestResourceStream("Fylr.DefaultPreferences");
-        return defaults == null ? new() : JsonSerializer.Deserialize<Preferences>(defaults) ?? new();
+        return PreferenceViewDefaults.Create();
     }
 
     void Save()

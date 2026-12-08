@@ -10,7 +10,7 @@ sealed partial class FylrWindow
 {
     sealed partial class PickerListBox : ListBox
     {
-        static readonly ControlTemplate RowTemplate = CreateRowTemplate();
+        internal static readonly ControlTemplate RowTemplate = CreateRowTemplate();
         readonly Func<FileEntry, string, bool, Border> createTile;
         string layout = "";
         bool drives;

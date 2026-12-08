@@ -18,8 +18,14 @@ internal static class DefaultAppearanceSmoke
         var factory = FylrWindow.LoadDefaultPreferences();
         var current = FylrWindow.LoadDefaultPreferences();
         Check(factory.AppearanceDesignVersion == 2 && factory.WholeAppPreset == "custom" &&
-            factory.Material == "Acrylic dark" && factory.TileStyle == "violet_echo" && factory.Font == "system|Gill Sans MT",
+            factory.Material == "Acrylic dark" && factory.TileStyle == "violet_echo" && factory.Font == "system|Janna LT" && factory.FontScale == 105,
             "the default design uses the actual installer and runtime appearance");
+        Check(factory.Layouts["folders"] == "Medium icons" && factory.Layouts["@home"] == "Medium icons" &&
+            factory.Layouts["@this-pc"] == "Medium icons" && factory.PickerViews["save"] == "List" &&
+            factory.PickerViews["folder"] == "Medium icons" && factory.ControlPanelView == "Large icons" &&
+            factory.WindowsSidebarExpanded && !factory.Preview && factory.ShowProtectedSystemFiles == false && factory.WindowsReplacementEnabled == false,
+            "fresh installs use the current portable views and keep system file visibility and Windows integration opt-in");
+        VerifyViewMigration();
         Check(!WholeAppPresets.RestoreDefaultAppearance(current) && current.AppearanceBeforeDefault == null,
             "selecting Fylr default on a fresh profile makes no changes");
 
@@ -118,6 +124,51 @@ internal static class DefaultAppearanceSmoke
             source.Delete(recursive: true);
             destination.Delete(recursive: true);
         }
+    }
+
+    static void VerifyViewMigration()
+    {
+        var before = """
+            {
+              "AppearanceDesignVersion": 2,
+              "AppearanceBeforeDefault": null,
+              "Layouts": { "folders": "Large icons", "@home": "Tiles", "@this-pc": "Details", "namespace:shell:RecycleBinFolder": "List" },
+              "PickerViews": { "open": "Details", "save": "Tiles" },
+              "ExplorerFolderViews": [ { "Path": "C:\\Samples", "Profile": { "Layout": "List", "Sort": "Name", "Group": "None" } } ],
+              "Font": "system|Gill Sans MT",
+              "FontScale": 130,
+              "SidebarWidth": 277,
+              "Background": "C:\\Samples\\wallpaper.jpg",
+              "Icons": { "ext:.png": "C:\\Samples\\custom.png" },
+              "WindowsReplacementEnabled": true,
+              "ShowProtectedSystemFiles": true,
+              "Recent": [ "C:\\Samples\\picture.png" ],
+              "AutomaticUpdates": false,
+              "Group": true,
+              "ShowPreviewPane": true
+            }
+            """;
+        var updated = PreferenceViewDefaults.Read(before, out var changed);
+        Check(changed && updated.Layouts["folders"] == "Medium icons" && updated.Layouts["@home"] == "Medium icons" &&
+            updated.PickerViews["folder"] == "Medium icons" && updated.Font == "system|Janna LT" &&
+            !updated.Preview && !updated.Group, "older default-valued settings receive the new portable views once");
+        Check(updated.Layouts["@this-pc"] == "Details" && updated.Layouts["namespace:shell:RecycleBinFolder"] == "List" &&
+            updated.PickerViews["open"] == "Details" && updated.PickerViews["save"] == "Tiles" &&
+            updated.ExplorerFolderViews!.Single().Profile.Layout == "List" && updated.FontScale == 130 && updated.SidebarWidth == 277 &&
+            updated.Background == @"C:\Samples\wallpaper.jpg" && updated.Icons["ext:.png"] == @"C:\Samples\custom.png" &&
+            updated.WindowsReplacementEnabled == true && updated.ShowProtectedSystemFiles && !updated.AutomaticUpdates &&
+            updated.Recent.Single() == @"C:\Samples\picture.png",
+            "migration preserves per-folder and picker choices, custom font scale and icons, history, and integration settings");
+
+        updated.Layouts["folders"] = "Large icons";
+        var reopened = PreferenceViewDefaults.Read(JsonSerializer.Serialize(updated), out changed);
+        Check(!changed && reopened.Layouts["folders"] == "Large icons",
+            "later preference reads preserve an explicit return to an older default");
+
+        var sparse = PreferenceViewDefaults.Read("""{ "Material": "Mica", "OpenDesktopRecycleBinInFylr": true }""", out changed);
+        Check(changed && sparse.Material == "Mica" && sparse.OpenDesktopRecycleBinInFylr == true &&
+            sparse.WindowsReplacementEnabled == null && sparse.Layouts["folders"] == "Medium icons",
+            "very old profiles retain custom appearance and legacy Windows integration markers");
     }
 
     static void VerifyGallery(AppearanceDesignState previous)

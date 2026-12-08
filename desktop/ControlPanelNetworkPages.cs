@@ -8,6 +8,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace Fylr;
 
@@ -38,10 +39,8 @@ sealed partial class FylrWindow
         links.Children.Add(NetworkPageButton(ControlPanelView.FindApplet("Microsoft.PowerOptions")?.Canonical ?? "Fylr.PowerOptions",
             "Choose power options", "View and change the active Windows power plan."));
 
-        page.Children.Add(AppletSection("Additional network settings", links));
-
         var active = new StackPanel();
-        var refresh = ButtonFor("Refresh network status", RefreshActiveNetworks);
+        var refresh = Capsule("\uE72C", "Refresh network status", RefreshActiveNetworks);
         refresh.HorizontalAlignment = HorizontalAlignment.Left;
         refresh.Margin = new Thickness(0, 0, 0, 8);
         active.Children.Add(refresh);
@@ -83,6 +82,7 @@ sealed partial class FylrWindow
                 connections.Children.Add(Text("Windows could not read the network adapter status.", 13, Muted));
             }
         }
+        page.Children.Add(AppletSection("Network settings", links));
 
         var seeAlso = new StackPanel();
         seeAlso.Children.Add(NetworkPageButton(ControlPanelView.FindApplet("Microsoft.InternetOptions")?.Canonical ?? "Fylr.InternetOptions",
@@ -99,84 +99,87 @@ sealed partial class FylrWindow
 
     FrameworkElement BuildNetworkConnections()
     {
-        var page = new Grid { Height = 650, MinHeight = 500, Margin = new Thickness(0, 0, 0, 8) };
-        page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var page = new Grid();
+        AutomationProperties.SetAutomationId(page, "Fylr.ControlPanel.NetworkAdapters");
         page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         page.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        var heading = new DockPanel { Margin = new Thickness(0, 0, 0, 12), LastChildFill = true };
-        var headingIcon = Pill(Glyph("\uE968", 24, ThemeBrush("#78E7E2")), CardSurface, 10, new Thickness(12), Edge);
-        headingIcon.Margin = new Thickness(0, 0, 12, 0);
-        Put(heading, headingIcon);
-        var headingText = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        headingText.Children.Add(Text("Adapter Settings", 21, Ink, FontWeights.SemiBold));
-        headingText.Children.Add(Text("View and manage your network adapters and connection details.", 12, Muted));
-        heading.Children.Add(headingText);
-        Grid.SetRow(heading, 0);
-        page.Children.Add(heading);
-
-        var toolbar = new DockPanel { Margin = new Thickness(0, 0, 0, 10), LastChildFill = true };
-        var refresh = ButtonFor("Refresh adapters", () => { });
-        refresh.Margin = new Thickness(0, 0, 8, 0);
-        DockPanel.SetDock(refresh, Dock.Right);
-        toolbar.Children.Add(refresh);
+        var toolbar = new WrapPanel();
+        const string allConnections = "All connections";
+        string[] scopes = [allConnections, "Connected", "Disconnected", "Connected physical adapters"];
         var filter = new ComboBox
         {
-            ItemsSource = new[] { "All connections", "Connected", "Disconnected", "Connected physical adapters" },
-            SelectedItem = prefs.NetworkAdapterFilter, MinWidth = 142, Height = 34,
+            ItemsSource = scopes,
+            SelectedItem = scopes.Contains(prefs.NetworkAdapterFilter) ? prefs.NetworkAdapterFilter : allConnections,
+            MinWidth = 150,
             VerticalContentAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 8, 0)
+            Margin = new Thickness(0, 0, 6, 2)
         };
         AutomationProperties.SetName(filter, "Filter network adapters");
-        DockPanel.SetDock(filter, Dock.Left);
         toolbar.Children.Add(filter);
-        var searchBox = new TextBox
-        {
-            Height = 34, MinWidth = 180, Padding = new Thickness(10, 5, 10, 5),
-            VerticalContentAlignment = VerticalAlignment.Center,
-            ToolTip = "Search adapters by name or description"
-        };
-        searchBox.SetResourceReference(Control.BackgroundProperty, "FylrFieldFill");
-        searchBox.SetResourceReference(Control.BorderBrushProperty, "FylrFieldEdge");
-        searchBox.SetResourceReference(Control.ForegroundProperty, "FylrThemeText");
-        AutomationProperties.SetName(searchBox, "Search network adapters");
-        toolbar.Children.Add(searchBox);
-        Grid.SetRow(toolbar, 1);
-        page.Children.Add(toolbar);
+        var searchBox = PickerField("Search network adapters");
+        searchBox.Width = 180;
+        searchBox.MinHeight = 34;
+        var searchHost = new Grid { Margin = new Thickness(0, 0, 6, 2), Children = { searchBox } };
+        var searchHint = ControlPanelPresentation.Label("Search adapters", 12, secondary: true);
+        searchHint.IsHitTestVisible = false;
+        searchHint.Margin = new Thickness(11, 0, 0, 0);
+        searchHost.Children.Add(searchHint);
+        toolbar.Children.Add(searchHost);
+        var refresh = Capsule("\uE72C", "Refresh adapters", () => { });
+        toolbar.Children.Add(refresh);
+        var commandBar = ControlPanelPresentation.Card(toolbar, new Thickness(7));
+        commandBar.Margin = new Thickness(0, 0, 0, 8);
+        page.Children.Add(commandBar);
 
         var body = new Grid();
-        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 320 });
-        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(300) });
-        var cardPanel = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 8, 0) };
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0) });
+        body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(5, GridUnitType.Star) });
+        body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(4, GridUnitType.Star) });
+        var cardPanel = new StackPanel();
         var adapterScroll = new ScrollViewer
         {
             Content = cardPanel,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Visible,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             PanningMode = PanningMode.VerticalOnly,
-            CanContentScroll = false,
-            Background = Brushes.Transparent,
-            MinHeight = 360
+            Background = Brushes.Transparent
         };
-        Grid.SetColumn(adapterScroll, 0);
+        AutomationProperties.SetName(adapterScroll, "Network adapters");
         body.Children.Add(adapterScroll);
 
-        var detailsHost = new Border
+        var detailsHost = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        var detailScroller = new ScrollViewer
         {
-            Background = CardSurface, BorderBrush = Edge, BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(12), Padding = new Thickness(14),
-            Margin = new Thickness(8, 0, 0, 0), MinWidth = 270
+            Content = detailsHost, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
-        Grid.SetColumn(detailsHost, 1);
-        body.Children.Add(detailsHost);
-        Grid.SetRow(body, 2);
+        AutomationProperties.SetName(detailScroller, "Selected adapter details");
+        var details = ControlPanelPresentation.Card(detailScroller, new Thickness(10));
+        details.Margin = new Thickness(0, 8, 0, 0);
+        Grid.SetRow(details, 1);
+        body.Children.Add(details);
+        Grid.SetRow(body, 1);
         page.Children.Add(body);
+        var wide = false;
+        body.SizeChanged += (_, args) =>
+        {
+            var nextWide = args.NewSize.Width >= 630;
+            if (wide == nextWide) return;
+            wide = nextWide;
+            body.ColumnDefinitions[1].Width = new GridLength(wide ? 288 : 0);
+            body.RowDefinitions[1].Height = wide ? new GridLength(0) : new GridLength(4, GridUnitType.Star);
+            Grid.SetColumn(details, wide ? 1 : 0);
+            Grid.SetRow(details, wide ? 0 : 1);
+            details.Margin = wide ? new Thickness(8, 0, 0, 0) : new Thickness(0, 8, 0, 0);
+        };
 
         var footer = new DockPanel { Margin = new Thickness(2, 9, 2, 0) };
         var countText = Text("Loading adapters…", 11, Muted);
         footer.Children.Add(countText);
-        Grid.SetRow(footer, 3);
+        Grid.SetRow(footer, 2);
         page.Children.Add(footer);
 
         NetworkInterface[] all = [];
@@ -206,14 +209,19 @@ sealed partial class FylrWindow
             return (status, speed, addresses, gateway, dns);
         }
 
-        string AdapterGlyph(NetworkInterface adapter) => adapter.NetworkInterfaceType switch
+        FrameworkElement AdapterArtwork(NetworkInterface adapter, double size)
         {
-            NetworkInterfaceType.Wireless80211 => "\uE701",
-            NetworkInterfaceType.Ethernet or NetworkInterfaceType.GigabitEthernet => "\uE839",
-            NetworkInterfaceType.Tunnel => "\uE774",
-            NetworkInterfaceType.Ppp => "\uE968",
-            _ => "\uE968"
-        };
+            var (glyph, tone) = (adapter.Name + " " + adapter.Description).Contains("Bluetooth", StringComparison.OrdinalIgnoreCase)
+                ? ("\uE702", "#8AA6FA")
+                : IsVirtualAdapter(adapter) ? ("\uE968", "#B79AEE")
+                : adapter.NetworkInterfaceType switch
+                {
+                    NetworkInterfaceType.Wireless80211 => ("\uE701", "#77BCE6"),
+                    NetworkInterfaceType.Tunnel => ("\uE774", "#E7A98A"),
+                    _ => ("\uE839", "#75C7AE")
+                };
+            return NavigationArtwork.ThemeCommand(glyph, size, BrushOf(tone));
+        }
 
         string QuotePowerShell(string value) => value.Replace("'", "''", StringComparison.Ordinal);
 
@@ -320,29 +328,30 @@ sealed partial class FylrWindow
         ContextMenu AdapterContextMenu(NetworkInterface adapter)
         {
             var menu = new ContextMenu();
-            void Add(string label, Action action)
+            void Add(string label, string glyph, Action action, bool enabled = true)
             {
-                var item = new MenuItem { Header = label };
-                AutomationProperties.SetName(item, label);
-                item.Click += (_, _) => action();
+                var item = MenuAction(label, action, glyph: glyph);
+                item.IsEnabled = enabled;
                 menu.Items.Add(item);
             }
-            Add("Properties", () =>
+            bool? active = adapter is NetworkConnectionInventory.Connection connection ? connection.Enabled : null;
+            Add("Properties", "\uE946", () =>
             {
                 selectedId = adapter.Id;
                 RenderDetails();
                 UpdateCardVisuals();
+                detailScroller.Focus();
             });
             menu.Items.Add(new Separator());
-            Add("Enable adapter", () => SetAdapterEnabled(adapter, true));
-            Add("Disable adapter", () => SetAdapterEnabled(adapter, false));
-            Add("Restart adapter", () => RestartAdapter(adapter));
+            Add("Enable adapter", "\uE768", () => SetAdapterEnabled(adapter, true), active != true);
+            Add("Disable adapter", "\uE711", () => SetAdapterEnabled(adapter, false), active != false);
+            Add("Restart adapter", "\uE72C", () => RestartAdapter(adapter), active != false);
             menu.Items.Add(new Separator());
-            Add("Rename adapter…", () => RenameAdapter(adapter));
-            Add("Diagnose connection", () => DiagnoseAdapter(adapter));
-            Add("Copy adapter details", () => CopyAdapterDetails(adapter));
+            Add("Rename adapter…", "\uE8AC", () => RenameAdapter(adapter));
+            Add("Diagnose connection", "\uE9D9", () => DiagnoseAdapter(adapter), active != false);
+            Add("Copy adapter details", "\uE8C8", () => CopyAdapterDetails(adapter));
             menu.Items.Add(new Separator());
-            Add("Refresh adapters", RefreshAdapters);
+            Add("Refresh adapters", "\uE72C", RefreshAdapters);
             return menu;
         }
 
@@ -351,53 +360,61 @@ sealed partial class FylrWindow
             foreach (var (id, card) in cards)
             {
                 bool selected = string.Equals(id, selectedId, StringComparison.OrdinalIgnoreCase);
-                card.BorderBrush = selected ? ThemeBrush("#51E4D1") : card.IsMouseOver ? ThemeBrush("#6BCFEA") : Edge;
-                card.Background = selected ? ThemeBrush("#203A3D") : card.IsMouseOver ? ThemeBrush("#202D38") : CardSurface;
-                card.BorderThickness = new Thickness(selected ? 1.6 : 1);
+                if (selected || card.IsMouseOver) PaintSelectionState(card, selected, card.IsMouseOver);
+                else
+                {
+                    PaintSelectionState(card, false, false);
+                    card.SetResourceReference(Border.BackgroundProperty, "FylrChromeSurface");
+                    card.SetResourceReference(Border.BorderBrushProperty, "FylrPanelEdge");
+                }
             }
         }
 
         void RenderDetails()
         {
-            detailsHost.Child = null;
             var adapter = all.FirstOrDefault(item => string.Equals(item.Id, selectedId, StringComparison.OrdinalIgnoreCase));
             if (adapter == null)
             {
-                detailsHost.Child = Text("Select a network adapter to see its details.", 12, Muted);
+                detailsHost.Content = ControlPanelPresentation.Label("Select a network adapter to see its details.", 12, secondary: true);
                 return;
             }
 
             var snapshot = Snapshot(adapter);
-            var details = new StackPanel();
-            var icon = Pill(Glyph(AdapterGlyph(adapter), 29, ThemeBrush("#79E7E5")), Surface, 11, new Thickness(15), Edge);
-            icon.HorizontalAlignment = HorizontalAlignment.Left;
-            icon.Margin = new Thickness(0, 0, 0, 12);
-            details.Children.Add(icon);
-            details.Children.Add(Text(adapter.Name, 18, Ink, FontWeights.SemiBold));
-            var description = Text(adapter.Description, 11, Muted);
-            description.TextWrapping = TextWrapping.Wrap;
-            description.Margin = new Thickness(0, 3, 0, 8);
-            details.Children.Add(description);
-            var statusColor = adapter.OperationalStatus == OperationalStatus.Up ? "#35D6A0" : "#A3A7B3";
-            var status = Pill(Text(snapshot.Status, 11, ThemeBrush(statusColor), FontWeights.SemiBold), Surface, 7, new Thickness(9, 5, 9, 5), ThemeBrush(statusColor));
-            status.HorizontalAlignment = HorizontalAlignment.Left;
-            status.Margin = new Thickness(0, 0, 0, 12);
-            details.Children.Add(status);
-            details.Children.Add(AppletFacts(
+            bool? active = adapter is NetworkConnectionInventory.Connection connection ? connection.Enabled : null;
+            var controls = new StackPanel();
+            var summary = Horizontal();
+            summary.Margin = new Thickness(0, 0, 0, 8);
+            var icon = AdapterArtwork(adapter, 28);
+            icon.Margin = new Thickness(0, 0, 8, 0);
+            Put(summary, icon);
+            var labels = new StackPanel();
+            labels.Children.Add(ControlPanelPresentation.Label(adapter.Name, 14, emphasis: true));
+            labels.Children.Add(ControlPanelPresentation.Label(snapshot.Status, 11, secondary: true));
+            Put(summary, labels);
+            controls.Children.Add(summary);
+            var description = ControlPanelPresentation.Label(adapter.Description, 11, secondary: true);
+            description.Margin = new Thickness(0, 0, 0, 6);
+            controls.Children.Add(description);
+            controls.Children.Add(AppletFacts(
                 ("Network type", adapter.NetworkInterfaceType.ToString()),
-                ("Operational status", adapter.OperationalStatus.ToString()),
                 ("Link speed", snapshot.Speed),
                 ("IP addresses", snapshot.Addresses),
                 ("Default gateway", snapshot.Gateway),
                 ("DNS servers", snapshot.Dns)));
-            var actions = new WrapPanel { Margin = new Thickness(0, 14, 0, 0) };
-            actions.Children.Add(Capsule("\uE774", "Enable adapter", () => SetAdapterEnabled(adapter, true)));
-            actions.Children.Add(Capsule("\uE711", "Disable adapter", () => SetAdapterEnabled(adapter, false)));
-            actions.Children.Add(Capsule("\uE72C", "Restart", () => RestartAdapter(adapter)));
-            actions.Children.Add(Capsule("\uE8A7", "Diagnose", () => DiagnoseAdapter(adapter)));
-            actions.Children.Add(Capsule("\uE8CB", "Copy details", () => CopyAdapterDetails(adapter)));
-            details.Children.Add(actions);
-            detailsHost.Child = details;
+            var actions = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+            var enable = Capsule("\uE768", "Enable", () => SetAdapterEnabled(adapter, true));
+            enable.IsEnabled = active != true;
+            actions.Children.Add(enable);
+            var disable = Capsule("\uE711", "Disable", () => SetAdapterEnabled(adapter, false));
+            disable.IsEnabled = active != false;
+            actions.Children.Add(disable);
+            var restart = Capsule("\uE72C", "Restart", () => RestartAdapter(adapter));
+            restart.IsEnabled = active != false;
+            actions.Children.Add(restart);
+            actions.Children.Add(Capsule("\uE9D9", "Diagnose", () => DiagnoseAdapter(adapter)));
+            actions.Children.Add(Capsule("\uE8C8", "Copy details", () => CopyAdapterDetails(adapter)));
+            controls.Children.Add(actions);
+            detailsHost.Content = controls;
         }
 
         void RenderCards()
@@ -405,9 +422,9 @@ sealed partial class FylrWindow
             cardPanel.Children.Clear();
             cards.Clear();
             var query = searchBox.Text.Trim();
-            var mode = filter.SelectedItem as string ?? "All connections";
+            var mode = filter.SelectedItem as string ?? allConnections;
             var visible = all.Where(adapter =>
-                (mode == "All connections" || mode == "Connected" && adapter.OperationalStatus == OperationalStatus.Up ||
+                (mode == allConnections || mode == "Connected" && adapter.OperationalStatus == OperationalStatus.Up ||
                  mode == "Disconnected" && adapter.OperationalStatus != OperationalStatus.Up ||
                  mode == "Connected physical adapters" && IsConnectedPhysicalAdapter(adapter)) &&
                 (query.Length == 0 || adapter.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
@@ -419,35 +436,21 @@ sealed partial class FylrWindow
             foreach (var adapter in visible)
             {
                 var snapshot = Snapshot(adapter);
-                var content = new StackPanel();
-                var top = new DockPanel { LastChildFill = true };
-                var icon = Pill(Glyph(AdapterGlyph(adapter), 24, ThemeBrush("#7DE8E5")), Surface, 10, new Thickness(11), Edge);
+                var content = Horizontal();
+                var icon = AdapterArtwork(adapter, 28);
                 icon.Margin = new Thickness(0, 0, 10, 0);
-                Put(top, icon);
-                var statusColor = adapter.OperationalStatus == OperationalStatus.Up ? "#35D6A0" : "#A3A7B3";
-                var statusText = Text(snapshot.Status, 10, ThemeBrush(statusColor), FontWeights.SemiBold);
-                DockPanel.SetDock(statusText, Dock.Right);
-                top.Children.Add(statusText);
-                content.Children.Add(top);
-                var name = Text(adapter.Name, 15, Ink, FontWeights.SemiBold);
-                name.Margin = new Thickness(0, 9, 0, 2);
-                content.Children.Add(name);
-                var description = Text(adapter.Description, 10, Muted);
-                description.TextWrapping = TextWrapping.Wrap;
-                description.MaxHeight = 34;
-                content.Children.Add(description);
-                var separator = new Border { Height = 1, Background = Edge, Margin = new Thickness(0, 10, 0, 8) };
-                content.Children.Add(separator);
-                content.Children.Add(Text("Link speed  ·  " + snapshot.Speed, 10, Muted));
-                content.Children.Add(Text("IP  ·  " + snapshot.Addresses, 10, Muted));
-                var card = new Border
-                {
-                    Child = content, Width = 276, MinHeight = 154, Padding = new Thickness(13),
-                    Margin = new Thickness(6), CornerRadius = new CornerRadius(11),
-                    Background = CardSurface, BorderBrush = Edge, BorderThickness = new Thickness(1),
-                    Focusable = true, Cursor = System.Windows.Input.Cursors.Hand,
-                    ToolTip = adapter.Name + " · " + snapshot.Status
-                };
+                Put(content, icon);
+                var labels = new StackPanel();
+                labels.Children.Add(ControlPanelPresentation.Label(adapter.Name, 13, emphasis: true));
+                labels.Children.Add(ControlPanelPresentation.Label(adapter.Description, 11, secondary: true));
+                labels.Children.Add(ControlPanelPresentation.Label(snapshot.Status + " · " + snapshot.Speed, 11, secondary: true));
+                Put(content, labels);
+                var card = ControlPanelPresentation.Card(content, new Thickness(9, 6, 9, 6));
+                card.Margin = new Thickness(0, 0, 3, 5);
+                card.Focusable = true;
+                card.Cursor = System.Windows.Input.Cursors.Hand;
+                card.ToolTip = adapter.Name + " · " + snapshot.Status;
+                UseItemAccent(card, icon, Brushes.SteelBlue);
                 AutomationProperties.SetName(card, adapter.Name + ", " + snapshot.Status);
                 card.ContextMenu = AdapterContextMenu(adapter);
                 card.PreviewMouseRightButtonDown += (_, _) =>
@@ -477,35 +480,52 @@ sealed partial class FylrWindow
         {
             var generation = ++inventoryRequest;
             refresh.IsEnabled = false;
+            NetworkInterface[]? inventory;
             try
             {
-                var inventory = await Task.Run(NetworkConnectionInventory.Read);
-                if (generation != inventoryRequest) return;
-                all = inventory
-                    .OrderByDescending(item => item.OperationalStatus == OperationalStatus.Up)
-                    .ThenBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase)
-                    .ToArray();
-                if (!all.Any(item => string.Equals(item.Id, selectedId, StringComparison.OrdinalIgnoreCase)))
-                    selectedId = all.FirstOrDefault()?.Id ?? "";
-                RenderCards();
+                inventory = await Task.Run(NetworkConnectionInventory.Read).ConfigureAwait(false);
             }
             catch (NetworkInformationException)
             {
-                if (generation != inventoryRequest) return;
-                all = [];
-                selectedId = "";
-                cardPanel.Children.Clear();
-                detailsHost.Child = Text("Windows could not enumerate network adapters.", 13, Muted);
-                countText.Text = "Adapter information unavailable";
+                inventory = null;
             }
-            finally { if (generation == inventoryRequest) refresh.IsEnabled = true; }
+            if (page.Dispatcher.HasShutdownStarted) return;
+            try
+            {
+                await page.Dispatcher.InvokeAsync(() =>
+                {
+                    if (generation != inventoryRequest) return;
+                    refresh.IsEnabled = true;
+                    if (inventory == null)
+                    {
+                        all = [];
+                        selectedId = "";
+                        cardPanel.Children.Clear();
+                        detailsHost.Content = ControlPanelPresentation.Label("Windows could not enumerate network adapters.", 13, secondary: true);
+                        countText.Text = "Adapter information unavailable";
+                        return;
+                    }
+                    all = inventory
+                        .OrderByDescending(item => item.OperationalStatus == OperationalStatus.Up)
+                        .ThenBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase)
+                        .ToArray();
+                    if (!all.Any(item => string.Equals(item.Id, selectedId, StringComparison.OrdinalIgnoreCase)))
+                        selectedId = all.FirstOrDefault()?.Id ?? "";
+                    RenderCards();
+                }, DispatcherPriority.Background).Task.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (page.Dispatcher.HasShutdownStarted) { }
         }
 
-        searchBox.TextChanged += (_, _) => RenderCards();
-        filter.SelectionChanged += (_, _) => { prefs.NetworkAdapterFilter = filter.SelectedItem as string ?? "All connections"; Save(); RenderCards(); };
+        searchBox.TextChanged += (_, _) =>
+        {
+            searchHint.Visibility = searchBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+            RenderCards();
+        };
+        filter.SelectionChanged += (_, _) => { prefs.NetworkAdapterFilter = filter.SelectedItem as string ?? allConnections; Save(); RenderCards(); };
+        page.Loaded += (_, _) => RefreshAdapters();
         page.Unloaded += (_, _) => inventoryRequest++;
         refresh.Click += (_, _) => RefreshAdapters();
-        RefreshAdapters();
         return page;
     }
 
@@ -524,50 +544,74 @@ sealed partial class FylrWindow
         var controls = new StackPanel();
         controls.Children.Add(Text("Network profile", 13, Ink, FontWeights.SemiBold));
         controls.Children.Add(profile);
-        AddSharingRule(controls, "Network discovery", discovery);
-        AddSharingRule(controls, "File and printer sharing", fileSharing);
-        var note = Text("Choose “Leave unchanged” for settings you do not want to modify. Windows asks for administrator approval when you apply changes.", 12, Muted);
-        note.TextWrapping = TextWrapping.Wrap;
-        note.Margin = new Thickness(0, 3, 0, 10);
-        controls.Children.Add(note);
-        var apply = Capsule("\uE73E", "Apply sharing settings", async () =>
+        var discoveryStatus = AddSharingRule(controls, "Network discovery", discovery);
+        var sharingStatus = AddSharingRule(controls, "File and printer sharing", fileSharing);
+        var busy = false;
+        var statusRequest = 0;
+        var apply = Capsule("\uE73E", "Apply sharing settings", () => { });
+        var refresh = Capsule("\uE72C", "Refresh status", () => { });
+        var actions = new WrapPanel();
+        actions.Children.Add(apply);
+        actions.Children.Add(refresh);
+        controls.Children.Add(actions);
+        var started = false;
+        controls.Loaded += (_, _) =>
+        {
+            if (started) return;
+            started = true;
+            _ = ReadSharingStatus();
+        };
+        profile.SelectionChanged += (_, _) =>
+        {
+            discovery.SelectedIndex = 0;
+            fileSharing.SelectedIndex = 0;
+            _ = ReadSharingStatus();
+        };
+        discovery.SelectionChanged += (_, _) => UpdateApply();
+        fileSharing.SelectionChanged += (_, _) => UpdateApply();
+        refresh.Click += (_, _) => _ = ReadSharingStatus();
+        UpdateApply();
+
+        apply.Click += async (_, _) =>
         {
             var selectedProfile = profile.SelectedItem as string;
+            if (busy || selectedProfile is not ("Private" or "Public" or "Domain")) return;
             var changes = new[]
             {
                 (Rule: "NETDIS-*", State: discovery.SelectedItem as string, Name: "Network discovery"),
                 (Rule: "FPS-*", State: fileSharing.SelectedItem as string, Name: "File and printer sharing")
             }.Where(item => item.State is "Turn on" or "Turn off").ToArray();
-            if (selectedProfile == null || changes.Length == 0)
-            {
-                Notify("Choose at least one sharing setting to change.");
-                return;
-            }
+            if (changes.Length == 0) return;
             var description = string.Join(" and ", changes.Select(item => item.Name));
             if (!ConfirmWindowsChange("Fylr.AdvancedSharingSettings", "Apply sharing settings", selectedProfile + " profile",
-                "This updates the matching Windows Firewall sharing rules for the selected network profile.", "Apply")) return;
+                "This updates local Windows Firewall rules dedicated to the selected network profile.", "Apply")) return;
+            busy = true;
+            controls.IsEnabled = false;
+            UpdateApply();
             try
             {
-                var script = new StringBuilder("$ErrorActionPreference='Stop';\n");
-                foreach (var change in changes)
+                var script = new StringBuilder("$rules = @(Get-NetFirewallRule -PolicyStore PersistentStore | Where-Object { ([string]$_.Profile) -eq '")
+                    .Append(selectedProfile).Append("' });\n");
+                for (int index = 0; index < changes.Length; index++)
                 {
-                    var enabled = change.State == "Turn on" ? "$true" : "$false";
-                    script.Append("$rules = @(Get-NetFirewallRule -PolicyStore ActiveStore -ErrorAction Stop | Where-Object { $_.Name -like '")
-                        .Append(change.Rule).Append("' -and (([string]$_.Profile -eq 'Any') -or (([string]$_.Profile -split ',\\s*') -contains '")
-                        .Append(selectedProfile).Append("')) }); if ($rules.Count -eq 0) { throw 'Windows did not find the ")
-                        .Append(change.Name).Append(" firewall rules for this profile.' }; $rules | Set-NetFirewallRule -Enabled ")
-                        .Append(enabled).Append(" -ErrorAction Stop;\n");
+                    script.Append("$group").Append(index).Append(" = @($rules | Where-Object { $_.Name -like '")
+                        .Append(changes[index].Rule).Append("' }); if ($group").Append(index)
+                        .Append(".Count -eq 0) { throw 'Windows did not find local rules dedicated to this profile.' };\n");
                 }
+                for (int index = 0; index < changes.Length; index++)
+                    script.Append("$group").Append(index).Append(" | Set-NetFirewallRule -Enabled ")
+                        .Append(changes[index].State == "Turn on" ? "True" : "False").Append(" -ErrorAction Stop;\n");
                 var exit = await RunNetworkPowerShell(script.ToString());
-                Notify(exit == 0 ? description + " updated for the " + selectedProfile + " profile." : "Windows could not update all selected sharing rules.");
+                Notify(exit == 0 ? description + " updated for the " + selectedProfile + " profile." :
+                    "Windows could not update the profile-specific local rules.");
                 if (exit == 0) { discovery.SelectedIndex = 0; fileSharing.SelectedIndex = 0; }
+                await ReadSharingStatus();
             }
             catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error))
             { Notify(ManagementOperationFailure(error)); }
-        });
-        apply.HorizontalAlignment = HorizontalAlignment.Left;
-        controls.Children.Add(apply);
-        page.Children.Add(AppletSection("Network discovery", controls));
+            finally { busy = false; controls.IsEnabled = true; UpdateApply(); }
+        };
+        page.Children.Add(AppletSection("Sharing by network profile", controls));
         var links = new StackPanel();
         links.Children.Add(NetworkPageButton("Fylr.NetworkConnections", "Change adapter settings", "View connection state and adapter details."));
         links.Children.Add(NetworkPageButton("Fylr.MediaStreamingOptions", "Media streaming options", "Manage Windows media sharing from Fylr."));
@@ -584,6 +628,42 @@ sealed partial class FylrWindow
         page.Children.Add(AppletSection("See also", seeAlso));
         return page;
 
+        void UpdateApply() => apply.IsEnabled = !busy && (discovery.SelectedIndex > 0 || fileSharing.SelectedIndex > 0);
+
+        async Task ReadSharingStatus()
+        {
+            if (profile.SelectedItem is not string selectedProfile) return;
+            var request = ++statusRequest;
+            discoveryStatus.Text = sharingStatus.Text = "Checking effective rules…";
+            try
+            {
+                var rows = JsonRows(await ReadPowerShell(
+                    "Get-NetFirewallRule -PolicyStore ActiveStore | Where-Object { $_.Name -like 'NETDIS-*' -or $_.Name -like 'FPS-*' } | ForEach-Object { " +
+                    "[pscustomobject]@{ Name=$_.Name; Profile=[string]$_.Profile; Enabled=([string]$_.Enabled -eq 'True') } } | ConvertTo-Json -Compress"));
+                if (request != statusRequest) return;
+                var rules = rows.Where(row =>
+                {
+                    var applies = Field(row, "Profile");
+                    return applies == "Any" || applies.Split(',', StringSplitOptions.TrimEntries).Contains(selectedProfile, StringComparer.OrdinalIgnoreCase);
+                }).ToArray();
+                discoveryStatus.Text = Status("NETDIS-");
+                sharingStatus.Text = Status("FPS-");
+
+                string Status(string prefix)
+                {
+                    var group = rules.Where(row => Field(row, "Name").StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToArray();
+                    var active = group.Count(row => bool.TryParse(Field(row, "Enabled"), out var enabled) && enabled);
+                    return group.Length == 0 ? "Windows reports no matching rules." : active == 0 ? "Off" :
+                        active == group.Length ? "On" : $"{active} of {group.Length} rules enabled";
+                }
+            }
+            catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error))
+            {
+                if (request == statusRequest)
+                    discoveryStatus.Text = sharingStatus.Text = "Windows did not report the current rules.";
+            }
+        }
+
         static ComboBox SharingStatePicker(string label)
         {
             var picker = new ComboBox
@@ -595,10 +675,14 @@ sealed partial class FylrWindow
             return picker;
         }
 
-        static void AddSharingRule(Panel panel, string label, ComboBox picker)
+        static TextBlock AddSharingRule(Panel panel, string label, ComboBox picker)
         {
             panel.Children.Add(Text(label, 13, Ink, FontWeights.SemiBold));
+            var state = ControlPanelPresentation.Label("Checking effective rules…", 12, secondary: true);
+            AutomationProperties.SetLiveSetting(state, AutomationLiveSetting.Polite);
+            panel.Children.Add(state);
             panel.Children.Add(picker);
+            return state;
         }
     }
 
@@ -694,31 +778,25 @@ sealed partial class FylrWindow
     FrameworkElement NetworkPageButton(string canonical, string title, string description)
     {
         var content = new DockPanel();
-        var icon = new Image
-        {
-            Source = ControlPanelIcons.Create(canonical), Width = 37, Height = 37,
-            Margin = new Thickness(0, 0, 12, 0), IsHitTestVisible = false
-        };
+        var icon = ControlPanelPresentation.Icon(AppletArtwork(canonical, 48), 27);
+        icon.Margin = new Thickness(0, 0, 9, 0);
         DockPanel.SetDock(icon, Dock.Left);
         content.Children.Add(icon);
         var label = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        label.Children.Add(Text(title, 13, Ink, FontWeights.SemiBold));
-        var note = Text(description, 11.5, Muted);
-        note.TextWrapping = TextWrapping.Wrap;
-        label.Children.Add(note);
+        label.Children.Add(ControlPanelPresentation.Label(title, 13, emphasis: true));
+        label.Children.Add(ControlPanelPresentation.Label(description, 11.5, secondary: true));
         content.Children.Add(label);
         var button = new Button
         {
-            Content = content, HorizontalContentAlignment = HorizontalAlignment.Left,
-            Padding = new Thickness(11, 8, 12, 8), Margin = new Thickness(0, 0, 0, 6),
-            Background = SurfaceBrush("#25233A", "#54312A48"), BorderBrush = ThemeBrush("#568391A8"),
-            BorderThickness = new Thickness(1), Foreground = Ink
+            Content = content, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(8, 6, 8, 6), Margin = new Thickness(0, 0, 0, 5),
+            BorderThickness = new Thickness(1)
         };
+        button.SetResourceReference(Control.BackgroundProperty, "FylrChromeSurface");
+        button.SetResourceReference(Control.BorderBrushProperty, "FylrPanelEdge");
         AutomationProperties.SetName(button, title);
-        button.Click += (_, _) => Navigate(AppletLocation(canonical));
-        button.MouseEnter += (_, _) => { button.Background = SurfaceBrush("#332B4A", "#74564B7D"); button.BorderBrush = ThemeBrush("#8D93BDFF"); };
-        button.MouseLeave += (_, _) => { button.Background = SurfaceBrush("#25233A", "#54312A48"); button.BorderBrush = ThemeBrush("#568391A8"); };
-        VividMotion.DecorateIcon(button, icon);
+        button.Click += (_, _) => OpenControlPanelLocation(AppletLocation(canonical), false);
+        ControlPanelPresentation.Accent(button, icon);
         return button;
     }
 

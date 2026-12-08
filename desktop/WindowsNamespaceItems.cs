@@ -5,7 +5,12 @@ using System.Runtime.InteropServices;
 
 namespace Fylr;
 
-sealed record WindowsNamespaceItem(string Name, string ParsingName, bool IsFolder, string? FileSystemPath, byte[] IdList);
+sealed record WindowsNamespaceItem(string Name, string ParsingName, bool IsFolder, string? FileSystemPath, byte[] IdList)
+{
+    internal NamespaceItemDetails? Details { get; init; }
+}
+
+sealed record NamespaceItemDetails(string? OriginalLocation, DateTime? DeletedAt, string? Type, long? Bytes);
 
 sealed record WindowsNamespaceResult(IReadOnlyList<WindowsNamespaceItem> Items, string? ParentParsingName, int ErrorCode)
 {
@@ -61,13 +66,15 @@ static partial class WindowsNamespaceItems
             result = folder.EnumObjects(IntPtr.Zero, EnumerateFoldersAndFiles, out children);
             if (result < 0 || children == null) return new(items, parent, result);
 
+            var recycle = parsingName.Equals("shell:RecycleBinFolder", StringComparison.OrdinalIgnoreCase) ||
+                parsingName.EndsWith("::{645FF040-5081-101B-9F08-00AA002F954E}", StringComparison.OrdinalIgnoreCase);
             while (true)
             {
                 result = children.Next(1, out var child, out var count);
                 try
                 {
                     if (result != 0 || count == 0 || child == IntPtr.Zero) return new(items, parent, result);
-                    var item = ReadChild(path, child);
+                    var item = ReadChild(path, child, recycle);
                     if (item != null) items.Add(item);
                 }
                 finally { Marshal.FreeCoTaskMem(child); }
@@ -81,7 +88,7 @@ static partial class WindowsNamespaceItems
         }
     }
 
-    static WindowsNamespaceItem? ReadChild(IntPtr parent, IntPtr child)
+    static WindowsNamespaceItem? ReadChild(IntPtr parent, IntPtr child, bool recycle)
     {
         var absolute = ILCombine(parent, child);
         if (absolute == IntPtr.Zero) return null;
@@ -100,7 +107,7 @@ static partial class WindowsNamespaceItems
             var bytes = new byte[size];
             Marshal.Copy(absolute, bytes, 0, bytes.Length);
             var isFolder = item.GetAttributes(FolderAttribute, out var flags) >= 0 && (flags & FolderAttribute) != 0;
-            return new(label, parsing, isFolder, filePath, bytes);
+            return new(label, parsing, isFolder, filePath, bytes) { Details = recycle ? ItemMetadata.ReadRecycledItem(absolute) : null };
         }
         finally
         {

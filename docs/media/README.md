@@ -1,8 +1,22 @@
 # Screenshots and GIF walkthroughs
 
-The current README uses the real Fylr interface with **Acrylic dark** selected.
+The README combines the current Fylr interface with walkthroughs from earlier releases.
 
-## How these captures were made
+## Fylr 0.3.78
+
+These captures were rendered on 2026-12-08 from production WPF controls. The offscreen host applied Acrylic dark, Violet Echo artwork, and the current Janna LT typography at 105%.
+
+| Capture | Demonstrates |
+| --- | --- |
+| [current-files.webp](current-files.webp) | Sample workspace with detailed sidebar icons and item highlights |
+| [current-properties.gif](current-properties.gif) | General, Details, and Shortcut in the compact Properties window |
+| [current-control-panel.webp](current-control-panel.webp) | Control Panel in Large icons view with built-in applet examples |
+| [current-network.webp](current-network.webp) | Sample SMB shares and their actions on the Network page |
+| [current-recycle-bin.gif](current-recycle-bin.gif) | Details, Tiles, and Large icons using fictional deleted items |
+
+The current captures use a temporary public sample directory, a generated image, a sample Windows shortcut, built-in Control Panel entries, and fictional share and Recycle Bin entries. The GIFs show sequential views of the real controls with held frames.
+
+## Earlier captures
 
 - Captured on **2026-11-30** from the current **0.3.47-based source**, including the correction that displays media-player names as readable labels.
 - Production WPF windows and controls were rendered in an offscreen documentation host. The host used sample folders, text, artwork and a generated test video, with the visual-test preferences guard enabled. Saved user preferences were not changed.

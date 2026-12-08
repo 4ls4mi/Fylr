@@ -68,7 +68,7 @@ sealed partial class FylrWindow
             var label = new StackPanel { Orientation = Orientation.Horizontal };
             label.Children.Add(new Image
             {
-                Source = ControlPanelIcons.Create(views[index].Icon),
+                Source = AppletArtwork(views[index].Icon, 32),
                 Width = 21, Height = 21, Margin = new Thickness(0, 0, 7, 0),
                 IsHitTestVisible = false
             });
@@ -82,6 +82,9 @@ sealed partial class FylrWindow
                 RestoreBrowserScroll();
             }, views[index].Label);
             AutomationProperties.SetName(button, views[index].Label);
+            ControlPanelPresentation.Accent(button, (Image)label.Children[0]);
+            button.SetResourceReference(Control.BackgroundProperty, "FylrChromeSurface");
+            button.SetResourceReference(Control.BorderBrushProperty, "FylrPanelEdge");
             button.Margin = new Thickness(0, 0, 7, 4);
             buttons[index] = button;
             options.Children.Add(button);
@@ -92,8 +95,7 @@ sealed partial class FylrWindow
             content.Content = pages[index] ??= views[index].Create();
             for (var item = 0; item < buttons.Length; item++)
             {
-                buttons[item].Background = item == index ? ThemeBrush("#49395F") : CardSurface;
-                buttons[item].BorderBrush = item == index ? Violet : Edge;
+                NeonChrome.SetSelected(buttons[item], item == index);
                 AutomationProperties.SetItemStatus(buttons[item], item == index ? "Current page" : "");
             }
         }

@@ -6,6 +6,7 @@ using System.Text;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Media;
 
 namespace Fylr;
 
@@ -18,16 +19,20 @@ sealed partial class FylrWindow
     {
         var canonical = applet.Canonical.ToUpperInvariant();
         if (canonical == "FYLR.TASKMANAGER") return BuildTaskManagerPage();
-        var fullHeight = canonical is "MICROSOFT.PROGRAMSANDFEATURES" or "MICROSOFT.DEVICEMANAGER" or "MICROSOFT.BITLOCKERDRIVEENCRYPTION" or
-            "MICROSOFT.NETWORKANDSHARINGCENTER" or "FYLR.NETWORKCONNECTIONS" or "FYLR.ADVANCEDSHARINGSETTINGS" or "FYLR.MEDIASTREAMINGOPTIONS";
-        var identity = Horizontal();
-        identity.Margin = new Thickness(0, 0, 0, 16);
-        Put(identity, new Image
+        var fullHeight = canonical is "MICROSOFT.PROGRAMSANDFEATURES" or "MICROSOFT.BITLOCKERDRIVEENCRYPTION" or "FYLR.NETWORKCONNECTIONS";
+        var page = new DockPanel { Margin = new Thickness(18, 4, 18, 12) };
+        ControlPanelPresentation.ApplyResources(page);
+        AutomationProperties.SetAutomationId(page, "Fylr.ControlPanel.AppletPage");
+        AutomationProperties.SetName(page, applet.Label);
+        var identity = ControlPanelPresentation.Heading(applet.Label, AppletArtwork(applet.Canonical, 64));
+        var change = new MenuItem { Header = "Change icon…" };
+        change.Click += (_, _) =>
         {
-            Source = ControlPanelIcons.Create(applet.Canonical), Width = 48, Height = 48,
-            Margin = new Thickness(0, 0, 12, 0), IsHitTestVisible = false
-        });
-        Put(identity, Text(applet.Label, 23, Ink, FontWeights.SemiBold));
+            ChangeIcon(AppletLocation(applet.Canonical));
+            if (identity.Children[0] is Image icon) icon.Source = AppletArtwork(applet.Canonical, 64);
+        };
+        identity.ContextMenu = new ContextMenu { Items = { change } };
+        Put(page, identity, Dock.Top);
 
         var controls = canonical switch
         {
@@ -53,31 +58,28 @@ sealed partial class FylrWindow
             _ => BuildAdditionalControlPanelApplet(applet.Canonical) ?? BuildSystemApplet(applet.Canonical)
         };
 
-        var windows = Capsule("\uE8A7", controls == null ? "Open Windows controls" : "Open additional controls in Windows", () =>
+        if (controls == null)
         {
-            if (!ControlPanelView.OpenControlPanel(applet.Canonical)) Notify("Windows could not open " + applet.Label + ".");
-        });
-        windows.HorizontalAlignment = HorizontalAlignment.Left;
-        windows.Margin = new Thickness(0, 12, 0, 0);
-        if (fullHeight && controls != null)
-        {
-            var pageLayout = new DockPanel { Margin = new Thickness(30, 0, 30, 14) };
-            Put(pageLayout, identity, Dock.Top);
-            if (controls == null && canonical is not ("MICROSOFT.PROGRAMSANDFEATURES" or "MICROSOFT.NETWORKANDSHARINGCENTER" or
-                "FYLR.NETWORKCONNECTIONS" or "FYLR.ADVANCEDSHARINGSETTINGS" or "FYLR.MEDIASTREAMINGOPTIONS" or
-                "FYLR.INTERNETOPTIONS" or "FYLR.WINDOWSDEFENDERFIREWALL")) Put(pageLayout, windows, Dock.Bottom);
-            Put(pageLayout, controls);
-            return pageLayout;
+            var windows = Capsule("\uE8A7", "Open Windows controls", () =>
+            {
+                if (!ControlPanelView.OpenControlPanel(applet.Canonical)) Notify("Windows could not open " + applet.Label + ".");
+            });
+            windows.HorizontalAlignment = HorizontalAlignment.Left;
+            windows.VerticalAlignment = VerticalAlignment.Top;
+            controls = windows;
         }
 
-        var page = PageBody();
-        page.Children.Add(identity);
-        if (controls != null) page.Children.Add(controls);
-        if (controls == null && canonical is not ("MICROSOFT.MOUSE" or "MICROSOFT.NETWORKANDSHARINGCENTER" or "FYLR.NETWORKCONNECTIONS" or
-            "FYLR.ADVANCEDSHARINGSETTINGS" or "FYLR.MEDIASTREAMINGOPTIONS" or "FYLR.INTERNETOPTIONS" or
-            "FYLR.WINDOWSDEFENDERFIREWALL")) page.Children.Add(windows);
-        return new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        if (fullHeight) Put(page, controls);
+        else Put(page, new ScrollViewer
+        {
+            Content = controls, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        });
+        return page;
     }
+
+    ImageSource AppletArtwork(string canonical, int pixels) =>
+        FindPresetIcon(AppletLocation(canonical), false, pixels) ?? ControlPanelIcons.Create(canonical);
 
     bool ConfirmWindowsChange(string artwork, string title, string subject, string explanation, string action, bool requiresElevation = true)
     {

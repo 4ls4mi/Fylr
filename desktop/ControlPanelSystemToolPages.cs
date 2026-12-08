@@ -114,8 +114,12 @@ sealed partial class FylrWindow
         foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(wrapped)) })
             start.ArgumentList.Add(argument);
         using var process = Process.Start(start) ?? throw new IOException("Windows did not start the query.");
-        var text = await process.StandardOutput.ReadToEndAsync();
-        await process.WaitForExitAsync();
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync().ConfigureAwait(false);
+        var text = await output.ConfigureAwait(false);
+        await error.ConfigureAwait(false);
+        if (process.ExitCode != 0) throw new IOException("Windows did not complete the query.");
         return text;
     }
 

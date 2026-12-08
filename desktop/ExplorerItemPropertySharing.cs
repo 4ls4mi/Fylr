@@ -18,6 +18,13 @@ sealed partial class FylrWindow
         public override string ToString() => Share.SystemShare ? Share.Name + "   ·   Windows-managed" : Share.Name;
     }
 
+    sealed record ShareUserLimitChoice(string Label, uint? Count)
+    {
+        public override string ToString() => Label;
+    }
+
+    sealed record ShareSettingInputs(TextBox Comment, ComboBox Limit, TextBox CustomLimit);
+
     void BuildItemSharingPage(ItemPropertyDetails item, TabControl tabs, TabItem tab, StackPanel page, Window dialog,
         CancellationToken token)
     {
@@ -30,9 +37,12 @@ sealed partial class FylrWindow
             return;
         }
         var shareList = ItemPropertiesList("Network shares");
+        shareList.Visibility = Visibility.Collapsed;
         main.Children.Add(shareList);
         var address = ItemPropertiesField(main, "Network path", "");
         address.IsReadOnly = true;
+        address.BorderThickness = new Thickness(0);
+        address.Background = System.Windows.Media.Brushes.Transparent;
         var shareDetail = ItemPropertiesNote(main, "");
         var shareActions = new WrapPanel();
         main.Children.Add(shareActions);
@@ -106,6 +116,7 @@ sealed partial class FylrWindow
             {
                 hasResult = true;
                 shareList.ItemsSource = shares;
+                shareList.Visibility = shares.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
                 shareList.SelectedItem = shares.FirstOrDefault(view => string.Equals(view.Share.Name, name, StringComparison.OrdinalIgnoreCase)) ??
                                          shares.FirstOrDefault();
                 status.Text = applied ? "Share settings updated." :
@@ -118,6 +129,7 @@ sealed partial class FylrWindow
                 {
                     hasResult = false;
                     shareList.ItemsSource = null;
+                    shareList.Visibility = Visibility.Collapsed;
                 }
                 status.Text = (applied ? "Updated the share. Fylr could not reload the settings. " : "") + ItemPermissionMessage(error);
                 busy = false;
@@ -128,6 +140,9 @@ sealed partial class FylrWindow
         void Sync()
         {
             var share = SelectedShare()?.Share;
+            var shareVisible = share == null ? Visibility.Collapsed : Visibility.Visible;
+            ((FrameworkElement)address.Parent).Visibility = shareDetail.Visibility =
+                ((FrameworkElement)security.Parent).Visibility = copy.Visibility = edit.Visibility = remove.Visibility = shareVisible;
             var editable = !busy && share is { SystemShare: false };
             refresh.IsEnabled = !busy;
             create.IsEnabled = !busy && hasResult;
@@ -147,33 +162,33 @@ sealed partial class FylrWindow
         void CreateShare()
         {
             var body = new StackPanel();
-            ItemPropertiesNote(body, "Choose a name and the first account allowed to access this folder over the network.");
             var defaults = ItemPropertiesField(body, "Share name", item.Drive == null ? item.Name : item.Path[..1] + "-Drive");
             defaults.MaxLength = 80;
-            var settings = ShareSettingsFields(body, null);
             using var identity = WindowsIdentity.GetCurrent();
-            var account = ItemPropertiesField(body, "User or group name or SID", identity.Name);
+            var account = ItemPropertyAccountPicker(dialog, body, "User or group", identity.User, identity.Name);
             var access = ItemPropertiesChoice(body, "Share permission", ["Read", "Change", "Full control"], 0);
+            var settings = ShareSettingsFields(body, null);
             var validation = ItemPropertiesNote(body, "");
+            uint limit = 0;
             if (!ShowItemPropertyEditor(dialog, "Share folder", body, "Share folder", "\uE72D",
-                () => ShareFieldsAreValid(settings.Limit, validation) && CheckCreateFields(), defaults)) return;
+                () => CheckCreateFields() && TryReadShareLimit(settings, validation, out limit), defaults) ||
+                SelectedPropertyAccount(account) is not { } source) return;
             var name = defaults.Text.Trim();
-            var source = account.Text;
             var comment = settings.Comment.Text;
-            var limit = ShareUserLimit(settings.Limit);
             var mask = access.SelectedIndex == 0 ? ItemPermissions.ReadExecute :
                 access.SelectedIndex == 1 ? ItemPermissions.Modify : ItemPermissions.FullControl;
             LoadShares(() => new(PropertyShareUpdate.Operation.Create, name, item.Path, Comment: comment,
-                MaximumUsers: limit, AccountSid: ItemPermissions.ResolveAccount(source).Value, Rights: mask));
+                MaximumUsers: limit, AccountSid: source.Value, Rights: mask));
 
             bool CheckCreateFields()
             {
-                if (string.IsNullOrWhiteSpace(defaults.Text) || string.IsNullOrWhiteSpace(account.Text))
+                if (string.IsNullOrWhiteSpace(defaults.Text))
                 {
-                    validation.Text = "Enter a share name and an account.";
+                    validation.Text = "Enter a share name.";
+                    defaults.Focus();
                     return false;
                 }
-                return true;
+                return RequirePropertyAccount(account, validation);
             }
         }
 
@@ -184,10 +199,10 @@ sealed partial class FylrWindow
             ItemPropertiesNote(body, share.Address);
             var settings = ShareSettingsFields(body, share);
             var validation = ItemPropertiesNote(body, "");
+            uint limit = 0;
             if (!ShowItemPropertyEditor(dialog, "Edit share", body, "Save share", "\uE73E",
-                () => ShareFieldsAreValid(settings.Limit, validation), settings.Comment)) return;
+                () => TryReadShareLimit(settings, validation, out limit), settings.Comment)) return;
             var comment = settings.Comment.Text;
-            var limit = ShareUserLimit(settings.Limit);
             LoadShares(() => new(PropertyShareUpdate.Operation.EditSettings, share.Name, item.Path, share.Version, comment, limit));
         }
 
@@ -207,7 +222,7 @@ sealed partial class FylrWindow
             if (existing && row is not { Entry: not null, Inherited: false }) return;
             if (EditItemPermission(dialog, row, folder: false, sharing: true) is not { } input) return;
             LoadShares(() => new(existing ? PropertyShareUpdate.Operation.EditRule : PropertyShareUpdate.Operation.AddRule,
-                share.Name, item.Path, share.Version, AccountSid: input.Resolve().Account.Value,
+                share.Name, item.Path, share.Version, AccountSid: input.Account.Value,
                 Deny: input.Type == AceQualifier.AccessDenied, Rights: input.Mask, RuleIndex: row?.Index ?? -1));
         }
 
@@ -222,23 +237,46 @@ sealed partial class FylrWindow
         }
     }
 
-    static (TextBox Comment, TextBox Limit) ShareSettingsFields(Panel body, PropertyShareUpdate.Share? share)
+    static ShareSettingInputs ShareSettingsFields(Panel body, PropertyShareUpdate.Share? share)
     {
         var comment = ItemPropertiesField(body, "Description", share?.Comment ?? "");
-        var limit = ItemPropertiesField(body, "Maximum simultaneous users (blank for unlimited)",
-            share is { MaximumUsers: not uint.MaxValue } ? share.MaximumUsers.ToString(CultureInfo.InvariantCulture) : "");
-        return (comment, limit);
+        var existing = share?.MaximumUsers ?? uint.MaxValue;
+        uint[] common = [1, 2, 5, 10, 20, 50, 100];
+        var counts = common.Append(existing).Where(count => count > 0 && count != uint.MaxValue).Distinct().Order();
+        var options = counts.Select(count => new ShareUserLimitChoice(count.ToString("N0", CultureInfo.CurrentCulture), count))
+            .Prepend(new("Unlimited", uint.MaxValue)).Append(new("Custom…", null)).ToArray();
+        var limit = new ComboBox
+        {
+            ItemsSource = options, SelectedItem = options.FirstOrDefault(choice => choice.Count == existing) ?? options[0],
+            Padding = new Thickness(8, 3, 28, 3), MinHeight = 27
+        };
+        limit.SetResourceReference(StyleProperty, "FylrSettingsComboBox");
+        AutomationProperties.SetAutomationId(limit, "FylrShareUserLimit");
+        ItemPropertyInput(body, "Maximum simultaneous users", limit);
+        var customLimit = ItemPropertiesField(body, "Custom user limit", existing is > 0 and not uint.MaxValue
+            ? existing.ToString(CultureInfo.InvariantCulture) : "");
+        customLimit.MaxLength = 10;
+        var customRow = (FrameworkElement)customLimit.Parent;
+        limit.SelectionChanged += (_, _) =>
+        {
+            var custom = limit.SelectedItem is ShareUserLimitChoice { Count: null };
+            customRow.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
+        };
+        customRow.Visibility = Visibility.Collapsed;
+        return new(comment, limit, customLimit);
     }
 
-    static bool ShareFieldsAreValid(TextBox limit, TextBlock validation)
+    static bool TryReadShareLimit(ShareSettingInputs settings, TextBlock validation, out uint count)
     {
-        if (string.IsNullOrWhiteSpace(limit.Text) ||
-            uint.TryParse(limit.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var users) && users > 0)
+        if (settings.Limit.SelectedItem is ShareUserLimitChoice { Count: uint value })
+        {
+            count = value;
             return true;
-        validation.Text = "Enter a positive whole number, or leave the user limit blank.";
+        }
+        if (uint.TryParse(settings.CustomLimit.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out count) &&
+            count is > 0 and < uint.MaxValue) return true;
+        validation.Text = "Enter a positive whole number or choose Unlimited.";
+        settings.CustomLimit.Focus();
         return false;
     }
-
-    static uint ShareUserLimit(TextBox limit) =>
-        string.IsNullOrWhiteSpace(limit.Text) ? uint.MaxValue : uint.Parse(limit.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture);
 }

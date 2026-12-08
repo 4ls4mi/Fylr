@@ -2,25 +2,37 @@
 
 # Fylr
 
-**Browse inside folders from the right panel. Work across up to ten panes. Make the whole app yours.**
-
-Working folder panel · Resizable split workspaces · Acrylic dark UI · Themed Open / Save dialogs · Integrated Windows tools
+**A customizable Windows file manager with split workspaces, themed Open and Save dialogs, and integrated Windows tools.**
 
 [![Latest release](https://img.shields.io/github/v/release/4ls4mi/Fylr?style=flat-square&color=8b80f9)](https://github.com/4ls4mi/Fylr/releases/latest)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square)](https://github.com/4ls4mi/Fylr/releases/latest)
-[![Support on Patreon](https://img.shields.io/badge/Support-Patreon-C83740?style=flat-square&logo=patreon&logoColor=white)](https://www.patreon.com/c/Alsamii)
+[![Donate on Patreon](https://img.shields.io/badge/Donate-Patreon-C83740?style=flat-square&logo=patreon&logoColor=white)](https://www.patreon.com/c/Alsamii)
 
 [**Download Fylr**](https://github.com/4ls4mi/Fylr/releases/latest) · [Release history](https://github.com/4ls4mi/Fylr/releases) · [Report an issue](https://github.com/4ls4mi/Fylr/issues)
 
 </div>
 
-![Fylr in Acrylic dark with a selected folder and its usable contents panel on the right](docs/media/preview-folder.png)
+![Fylr in Acrylic dark browsing a sample workspace with detailed navigation icons and a selected item](docs/media/current-files.webp)
 
 Fylr is a native Windows file manager that brings folder browsing, file previews, multiple tasks, a themed file picker, and Windows management into one customizable app. Its right panel can act as a second place to work with files, while split workspaces let you arrange up to ten independent folder views.
 
-All screenshots and walkthroughs in this README use the real interface with **Acrylic dark selected** and sample files. GIFs show sequences of actual UI states. See the [capture notes](docs/media/README.md) for details about sample data and Windows transparency.
+The 0.3.78 captures use the real interface with sample files and share entries, Acrylic dark, Violet Echo item artwork, and Janna LT typography. Older walkthroughs show earlier versions of the interface. [Capture notes](docs/media/README.md)
 
-**Explore:** [Right panel](#a-right-panel-you-can-work-in) · [Split workspace](#up-to-ten-tasks-in-one-workspace) · [Picker](#your-file-picker-in-the-same-theme) · [All features](#at-a-glance) · [Install](#install) · [File actions](#selection-and-file-actions) · [Search](#local-indexed-search) · [Windows tools](#windows-integration-and-control-panel) · [Appearance](#make-fylr-your-own) · [Shortcuts](#keyboard-shortcuts) · [Build](#build-from-source)
+[Properties](#compact-file-and-folder-properties) · [Recycle Bin](#recycle-bin-views-and-icons) · [Windows tools](#windows-integration-and-control-panel) · [Split workspace](#up-to-ten-tasks-in-one-workspace) · [Picker](#your-file-picker-in-the-same-theme) · [Install](#install) · [Appearance](#make-fylr-your-own) · [Shortcuts](#keyboard-shortcuts) · [Build](#build-from-source)
+
+## Compact file and folder Properties
+
+Open **Properties** from an item’s menu or press **Alt+Enter**. General keeps the name, location, size, dates and attributes together. Other tabs appear when relevant, including Details, Security, Sharing, Shortcut, Previous versions, and Customize.
+
+![A walkthrough of the compact Fylr Properties window on sample items](docs/media/current-properties.gif)
+
+Security and Sharing use selectable Windows accounts, permission presets, and inheritance scopes. Use **Find account** to look up a specific user or group. The Shortcut tab lets you edit the target and working directory, select the starting window mode, and choose a replacement icon. Details exposes editable metadata where the file type supports it.
+
+## Recycle Bin views and icons
+
+Open the Recycle Bin in Fylr and choose **View** for Details, Tiles, Content, List, or the four icon sizes. Details shows each item's original location, deletion date, type, and size. Use **Item icons** to choose Fylr artwork or Windows icons, or customize the location icon and item-type icons separately.
+
+![Recycle Bin with fictional deleted items switching between Details, Tiles, and large icons](docs/media/current-recycle-bin.gif)
 
 ## A right panel you can work in
 
@@ -115,7 +127,7 @@ Under **Feedback**, choose from six sound sets, set a master volume, and indepen
 | File display | Eight views, sorting, grouping, background folder-size calculation, extension-labelled artwork and custom item/file-type icons |
 | Media | Muted inline video Quick View, external player selection, installed-player detection, custom players and optional preview sound |
 | Selection | Ctrl-click, Shift-click, keyboard selection, drag selection and repeated-letter cycling |
-| File actions | Copy, move, rename, recycle, permanently delete, copy paths, create links and open Windows Properties |
+| File actions | Copy, move, rename, recycle, permanently delete, copy paths, create links and open Fylr Properties |
 | Search | A persistent local index, filename/path matching, quoted phrases, extension filters and typo tolerance |
 | Picker | Browse and choose files or folders in Fylr from supported native Windows Open, Save and folder dialogs |
 | Windows tools | Control Panel, Programs and Features, Device Manager, BitLocker, networking and more |
@@ -140,7 +152,7 @@ Fresh installs are configured to start Fylr in the background after Setup and at
 
 ### Home, tabs and workspaces
 
-- **This PC:** the default start page shows only devices and drives, with a collapsible group and compact capacity tiles. Drive bars use blue below 85% usage, amber from 85% and red from 95%. Choose Home instead in Settings under Tabs. Previously open tabs can reopen alongside the start page. A folder shortcut opens the requested folder.
+- **This PC** is the default start page, with a collapsible drives group and horizontal capacity bars. The bars use blue below 85% usage, amber from 85% and red from 95%. Choose Home instead in Settings under Tabs. Previously open tabs can reopen alongside the start page. A folder shortcut opens the requested folder.
 - **Home:** Quick access combines known Windows folders, folders from Windows Quick access, and Fylr pins. Favourites and active Fylr LAN shares are available under Favourites & shared. Recent activity, user directories and the original storage cards have their own sections.
 - **Tabs:** middle-click a folder or breadcrumb to open it in the background. Right-click a tab to duplicate it, or middle-click a tab to close it.
 - **Multiple windows:** open another browser window with `Ctrl+N`. Drag a Fylr title onto another window’s tab strip and release when **Drop to join windows** appears to join them.
@@ -200,7 +212,7 @@ Use **View → Show** to manage file name extensions, hidden items, and selectio
 
 The selected-item menu provides a compact action strip for **Rename, Copy, Move, and Create link**, with **Copy path** in the top strip for files. Move an item to the Recycle Bin or delete it permanently; folders can open in new tabs or windows. Available Windows shell actions are included where Windows supplies them.
 
-Choose **Hide** or **Unhide** to change an item's Windows Hidden attribute. Use **View → Show → Hidden items** to show ordinary hidden files and folders. **Properties** or **Alt+Enter** opens Fylr's item details, including Hidden and Read-only controls. Open Windows Properties from there for Windows-specific settings. **More options** includes Quick View, extraction, printing, LAN sharing, favourites, tags, ZIP creation, and Terminal commands where applicable. Folder **Copy path** is available here too.
+Choose **Hide** or **Unhide** to change an item's Windows Hidden attribute. Use **View → Show → Hidden items** to show ordinary hidden files and folders. **Properties** or **Alt+Enter** opens Fylr's item details and available settings. **More options** includes Quick View, extraction, printing, LAN sharing, favourites, tags, ZIP creation, and Terminal commands where applicable. Folder **Copy path** is available here too.
 
 Right-click a file or folder and select **Lock with password** to encrypt it at its current path. Opening it in Fylr asks for the password. Lock it again when you finish using the restored item. **Protect copy with password** creates a separate encrypted `.fylrlock` file that you can unlock into a folder you choose. To require a password each time you launch an executable through Fylr, choose **Require password to launch in Fylr**. Windows can still launch the app directly.
 
@@ -251,7 +263,11 @@ In **Settings → Navigation → Global search**, choose files and/or folders, e
 
 ## Windows integration and Control Panel
 
-![The real Fylr Control Panel overview with themed icons and a view selector](docs/media/control-panel.png)
+![Fylr Control Panel displaying a themed gallery of common Windows tools](docs/media/current-control-panel.webp)
+
+The themed Control Panel supports Category, Large icons, Small icons, and Details views where applicable. Search for an applet and right-click its entry to change its icon. The Network page separates locally hosted SMB shares from temporary Fylr sharing links and offers quick actions to open a share, copy its path, or see its folder properties.
+
+![Fylr Network showing sample SMB shares with path and folder properties actions](docs/media/current-network.webp)
 
 ### Folder and desktop integration
 
@@ -273,7 +289,7 @@ Open **Task Manager** from the Fylr sidebar, or use **Ctrl+Shift+Esc** while Win
 
 The built-in manager offers **Apps**, **Process tree**, and **List** views, multiple process selection, priority and efficiency controls, and a **Find window** tool. **Resource history** records resource use while Task Manager is open and lets you select a time to inspect the busiest apps. **Connections** lists local TCP and UDP endpoints. Drop a file or folder into Task Manager to check **File locks**. **Startup apps** includes scheduled tasks triggered at boot or sign-in. The process views and tools follow the workflows in [Argus](https://github.com/Ray-lea/Argus).
 
-Drag a column divider in **Processes** or **Details** to resize a column. **Processes** shows separate **Download**, **Upload**, and **TCP** columns. Live rates require access to Windows performance tracing. Task Manager indicates when that access is unavailable.
+Drag a column divider in **Processes** or **Details** to resize a column. **Processes** shows separate **Download**, **Upload**, and **TCP** columns. Task Manager starts monitoring automatically and asks for approval if Windows requires it. Use **Enable network rates** to try again after declining the prompt.
 
 Use **App limits** for Fylr’s CPU and memory caps, download limiter, and per-app network controls. You can also open Task Manager directly with `Fylr.exe --fylr-taskmgr`.
 
@@ -293,7 +309,7 @@ Search and sort the installed-program list by the available metadata, such as pu
 
 | Area | Included controls and information |
 | --- | --- |
-| Control Panel navigation | Category, Large icons and Small icons; category tasks and focused applet pages |
+| Control Panel navigation | Category, Large icons, Small icons and Details, with searchable applets and custom icons |
 | Device Manager | Hardware tree, device status and properties, driver information and supported management actions |
 | BitLocker | Drive encryption/protection information and supported management operations |
 | Networking | Network and Sharing Center, adapter connections, advanced sharing and media streaming pages |
@@ -335,7 +351,7 @@ Transparency depends on Windows transparency settings and compositor support. Th
 ### Artwork, media and typography
 
 - Pick folder/file artwork such as Edge Light, Corner Light, Prism Light, Frostline, Signal, Afterglow, Rose Arc, Tidal Arc, Violet Echo, Solar Echo, Polar Flare or Jade Flare, alongside the newer preset materials.
-- Choose among eleven drive-meter styles: Lightpipe, Pulse, Afterglow, Twin Rail, Beacon, Helix, Facet, Tideglass, Notch, Halo and Offset.
+- Choose among eleven drive-meter styles, including segmented Pulse, inset Afterglow, Twin Rail and the rounded Halo. Each style retains an accurate horizontal capacity bar.
 - Use a custom icon for one item or a file type, reset an override, or choose Windows fallback icons. Generic file artwork includes its extension.
 - Set a background image or looping video and a separate Home banner. Adjust fit, opacity, dimming, blur, banner height and inactive-media behavior.
 - Select an installed font or import a TrueType/OpenType font; adjust text size and color.
@@ -350,7 +366,9 @@ Transparency depends on Windows transparency settings and compositor support. Th
 
 Export a **`.fylrbackup`** under **Settings → Updates & backup → Settings backup**. It can include preferences, favourites, workspaces, tags, layouts, search exclusions, and Fylr-owned custom icons and fonts. External folder and media paths remain references.
 
-Import takes effect after closing and reopening Fylr. **Restore previous preferences** returns to the pre-import setup. Current fresh-install appearance defaults are based on the selected custom theme; personal path history and window placement are not distributed as app defaults. Existing preference files are retained during upgrades.
+Import takes effect after closing and reopening Fylr. **Restore previous preferences** returns to the pre-import setup.
+
+Fresh installs use Acrylic dark, Violet Echo artwork, Lightpipe drive bars, and Janna LT at 105% when that font is installed. Home, This PC, ordinary folders, and folder pickers start in Medium icons. Save dialogs start in List, and Control Panel opens in Large icons. The full sidebar starts with Windows tools expanded, and you can open the right preview pane as needed.
 
 ### Update behavior
 
@@ -429,4 +447,4 @@ The official workflow builds the installer, runs its required checks, and publis
 
 Found a problem? [Open an issue](https://github.com/4ls4mi/Fylr/issues) with the Fylr version, Windows version, steps to reproduce it and a screenshot when useful. For picker issues, include the calling application and whether it was an Open or Save request. Remove private file names and paths before posting.
 
-If you would like to support development, visit [Patreon](https://www.patreon.com/c/Alsamii).
+Use **Donate** in Fylr’s main menu or **Settings → Updates & backup → Support Fylr** to help fund development. [Donate on Patreon](https://www.patreon.com/c/Alsamii)

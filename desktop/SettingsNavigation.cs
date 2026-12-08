@@ -60,7 +60,8 @@ sealed partial class FylrWindow
         new("feedback", "tooltips", "Tooltips", "Choose the delay before tooltips appear.", "hover delay timing tips", () => SettingsGroup(FillTooltipOptions)),
         new("feedback", "window-controls", "Window controls", "Amber minimizes, mint maximizes, and coral closes.", "minimize maximize restore close function colors hover", WindowControlsPreview),
         new("updates", "updates", "Updates", $"Version {UpdateChannel.CurrentVersion.ToString(3)} · Check for the latest Fylr release.", "version release automatic updates install download", UpdateSettingsOptions, true),
-        new("updates", "backup", "Settings backup", "Export, import or restore your preferences.", "backup restore export import favourites workspaces tags custom icons fonts", PreferenceBackupOptions)
+        new("updates", "backup", "Settings backup", "Export, import or restore your preferences.", "backup restore export import favourites workspaces tags custom icons fonts", PreferenceBackupOptions),
+        new("updates", "support", "Support Fylr", "", "donate donation patreon sponsor", SupportSettingsOptions, true)
     ];
 
     StackPanel SettingsPage()

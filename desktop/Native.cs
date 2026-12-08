@@ -23,6 +23,8 @@ static class Native
     [DllImport("user32")] static extern bool DestroyIcon(IntPtr icon);
     [DllImport("shell32", CharSet = CharSet.Unicode, EntryPoint = "ExtractIconExW")]
     static extern uint ExtractIconEx(string file, int index, out IntPtr large, IntPtr small, uint count);
+    [DllImport("shell32", CharSet = CharSet.Unicode, EntryPoint = "ExtractIconExW")]
+    static extern uint ExtractIconCount(string file, int index, IntPtr large, IntPtr small, uint count);
     [DllImport("shell32", CharSet = CharSet.Unicode, ExactSpelling = true)]
     static extern int SHDefExtractIconW(string file, int index, uint flags, out IntPtr large, IntPtr small, uint size);
     [DllImport("shell32", CharSet = CharSet.Unicode, ExactSpelling = true)]
@@ -42,6 +44,8 @@ static class Native
         }
     }
     [DllImport("shell32", CharSet = CharSet.Unicode)] static extern int SHCreateItemFromParsingName(string path, IntPtr context, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out ShellImage result);
+    [DllImport("shell32.dll", ExactSpelling = true)] static extern int SHCreateItemFromIDList(IntPtr path, in Guid iid,
+        [MarshalAs(UnmanagedType.Interface)] out ShellImage result);
     [DllImport("shell32", CharSet = CharSet.Unicode)] static extern int SHGetKnownFolderPath(ref Guid folder, uint flags, IntPtr token, out IntPtr path);
 
     [StructLayout(LayoutKind.Sequential)] struct CompositionData { public int Attribute; public IntPtr Data; public int Size; }
@@ -184,6 +188,12 @@ static class Native
         return TakeShellIcon(handle);
     }
 
+    internal static int IconResourceCount(string file)
+    {
+        var count = ExtractIconCount(file, -1, IntPtr.Zero, IntPtr.Zero, 0);
+        return count == uint.MaxValue ? 0 : (int)Math.Min(count, 8192u);
+    }
+
     static BitmapSource? TakeShellIcon(IntPtr handle)
     {
         if (handle == IntPtr.Zero) return null;
@@ -314,19 +324,38 @@ static class Native
         try
         {
             if (SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out var factory) != 0 || factory == null) return null;
-            try
-            {
-                if (factory.GetImage(new ImageSize(width, width), flags, out var handle) != 0 || handle == IntPtr.Zero) return null;
-                try
-                {
-                    var image = Imaging.CreateBitmapSourceFromHBitmap(handle, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-                    image.Freeze();
-                    return image;
-                }
-                finally { DeleteObject(handle); }
-            }
-            finally { Marshal.ReleaseComObject(factory); }
+            return TakeShellBitmap(factory, width, flags);
         }
         catch (COMException) { return null; }
+    }
+
+    internal static BitmapSource? NamespaceIcon(byte[] id, int width)
+    {
+        var path = WindowsNamespaceItems.AllocateIdList(id);
+        if (path == IntPtr.Zero) return null;
+        try
+        {
+            var iid = typeof(ShellImage).GUID;
+            return SHCreateItemFromIDList(path, in iid, out var factory) == 0 && factory != null
+                ? TakeShellBitmap(factory, width, ShellMayReturnLargerImage | ShellIconOnly) : null;
+        }
+        catch (COMException) { return null; }
+        finally { Marshal.FreeCoTaskMem(path); }
+    }
+
+    static BitmapSource? TakeShellBitmap(ShellImage factory, int width, int flags)
+    {
+        try
+        {
+            if (factory.GetImage(new ImageSize(width, width), flags, out var handle) != 0 || handle == IntPtr.Zero) return null;
+            try
+            {
+                var image = Imaging.CreateBitmapSourceFromHBitmap(handle, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                image.Freeze();
+                return image;
+            }
+            finally { DeleteObject(handle); }
+        }
+        finally { Marshal.ReleaseComObject(factory); }
     }
 }

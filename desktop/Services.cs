@@ -522,30 +522,6 @@ sealed partial class FylrWindow
         Save();
     }
 
-    FrameworkElement NetworkPanel()
-    {
-        var body = new StackPanel();
-        var pathButtons = new WrapPanel();
-        pathButtons.Children.Add(Capsule("\uE968", "Open a network folder", () =>
-        {
-            var path = Prompt("Open network folder", @"Enter a Windows network path such as \\computer\share.", @"\\", "Open");
-            if (path != null) OpenAddress(path);
-        }));
-        body.Children.Add(SettingCard("Shared folders", "Open a Windows network location by its path.", pathButtons));
-        var active = new StackPanel();
-        foreach (var share in shares.Where(x => !x.Expired).ToArray())
-        {
-            var row = Horizontal();
-            Put(row, Capsule("\uE71B", "Copy link", () => CopyText(share.Url)), Dock.Right);
-            Put(row, Capsule("\uE711", "Stop sharing", () => { share.Dispose(); shares.Remove(share); RenderContent(); }), Dock.Right);
-            Put(row, Text(share.Name, 13, Ink));
-            active.Children.Add(row);
-        }
-        if (active.Children.Count == 0) active.Children.Add(Text("No active shares", 13, Muted));
-        body.Children.Add(SettingCard("LAN shares", "Use More options on a file or folder to share it.", active));
-        return body;
-    }
-
     async void Share(string path)
     {
         if (!File.Exists(path) && !Directory.Exists(path)) return;

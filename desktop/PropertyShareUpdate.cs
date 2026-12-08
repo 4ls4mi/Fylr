@@ -40,7 +40,13 @@ internal static class PropertyShareUpdate
     internal static Share[] Read(string path)
     {
         if (!IsLocalFolder(path)) return [];
-        path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        return ReadShares(Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)));
+    }
+
+    internal static Share[] ReadLocal() => ReadShares(null).Where(share => !share.SystemShare).ToArray();
+
+    static Share[] ReadShares(string? path)
+    {
         var shares = new List<Share>();
         var stride = Marshal.SizeOf<ShareInfo>();
         var resume = 0u;
@@ -55,7 +61,7 @@ internal static class PropertyShareUpdate
                 for (var i = 0; i < count; i++)
                 {
                     var native = Marshal.PtrToStructure<ShareInfo>(IntPtr.Add(buffer, checked(i * stride)));
-                    if ((native.Type & 0xff) == 0 && SamePath(native.Path, path)) shares.Add(FromNative(native));
+                    if ((native.Type & 0xff) == 0 && (path == null || SamePath(native.Path, path))) shares.Add(FromNative(native));
                 }
             }
             finally { if (buffer != IntPtr.Zero) NetApiBufferFree(buffer); }

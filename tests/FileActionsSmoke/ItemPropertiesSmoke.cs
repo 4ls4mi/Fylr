@@ -15,6 +15,7 @@ static partial class Program
 {
     static void VerifyItemProperties(Window browser)
     {
+        VerifyItemPropertyChoices(browser);
         var folder = Directory.CreateTempSubdirectory("Fylr-item-properties-");
         var file = Path.Combine(folder.FullName, "Document.txt");
         var versioned = Path.Combine(folder.FullName, "Versioned.dll");
@@ -75,6 +76,8 @@ static partial class Program
             {
                 Check(AutomationProperties.GetAutomationId(dialog) == "FylrItemPropertiesWindow" && !dialog.IsVisible,
                     "the standard action builds a native Fylr Properties window without showing it in the fixture");
+                Check(dialog.Width <= 500 && dialog.Height <= 465,
+                    "Properties opens at the compact initial size");
                 dialog.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
                 Until(() => Walk(dialog).OfType<TextBlock>().Any(text => text.Text == "TXT file"), "item details did not render");
                 var controls = Walk(dialog).ToArray();
@@ -151,6 +154,8 @@ static partial class Program
             {
                 var arguments = ById<TextBox>(page, "FylrShortcutArguments");
                 Until(() => arguments.IsEnabled && !arguments.IsReadOnly && arguments.Text == "--sample \"with spaces\"", "shortcut arguments did not load");
+                Check(ById<ComboBox>(page, "FylrShortcutShowCommand").SelectedItem is string { Length: > 0 },
+                    "Shortcut Properties displays the current window mode as a readable choice");
                 var applyShortcut = ById<Button>(page, "FylrShortcutApply");
                 arguments.Text = "--changed";
                 Check(applyShortcut.IsEnabled, "editing real Shortcut arguments enables in-app Apply");

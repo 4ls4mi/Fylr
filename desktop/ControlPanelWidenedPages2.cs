@@ -413,23 +413,51 @@ sealed partial class FylrWindow
 
     // ---- Region: formats ----
 
+    sealed record RegionalFormatOption(string Label, string? Value);
+
     FrameworkElement BuildRegionFormatsSection()
     {
         var body = new StackPanel();
         const string international = @"Control Panel\International";
         void Format(string label, string name, string[] suggestions)
         {
-            var current = ReadRegistryString(Registry.CurrentUser, international, name) ?? "";
-            var list = suggestions.ToList();
-            if (!list.Contains(current)) list.Insert(0, current);
-            var combo = new ComboBox { ItemsSource = list, Text = current, IsEditable = true, MinWidth = 260, MaxWidth = 420, HorizontalAlignment = HorizontalAlignment.Left };
+            var saved = ReadRegistryString(Registry.CurrentUser, international, name) ?? "";
+            var values = suggestions.Prepend(saved).Distinct(StringComparer.Ordinal);
+            var choices = new System.Collections.ObjectModel.ObservableCollection<RegionalFormatOption>(values.Select(value =>
+                new RegionalFormatOption(value == "" ? "None" : value == " " ? "Space" : value, value)));
+            var custom = new RegionalFormatOption("Custom format…", null);
+            choices.Add(custom);
+            var combo = new ComboBox
+            {
+                ItemsSource = choices, DisplayMemberPath = nameof(RegionalFormatOption.Label), SelectedIndex = 0,
+                MinWidth = 152, MaxWidth = 360, HorizontalAlignment = HorizontalAlignment.Stretch
+            };
+            AutomationProperties.SetName(combo, label);
+            var previous = choices[0];
+            combo.SelectionChanged += (_, _) =>
+            {
+                if (combo.SelectedItem is not RegionalFormatOption option) return;
+                if (option.Value != null) { previous = option; return; }
+                var value = Prompt(label, "Enter a custom format", previous.Value ?? "");
+                if (value == null) { combo.SelectedItem = previous; return; }
+                var choice = choices.FirstOrDefault(candidate => candidate.Value == value);
+                if (choice == null)
+                {
+                    choice = new RegionalFormatOption(value == "" ? "None" : value == " " ? "Space" : value, value);
+                    choices.Insert(choices.Count - 1, choice);
+                }
+                combo.SelectedItem = choice;
+            };
             var apply = Capsule("", "Apply", () =>
             {
+                if (combo.SelectedItem is not RegionalFormatOption { Value: { } value } || value == saved) return;
+                if (value.Length > 80 || value.Any(char.IsControl)) { Notify("Enter a format of up to 80 characters."); return; }
                 try
                 {
                     using var key = Registry.CurrentUser.CreateSubKey(international);
-                    key.SetValue(name, combo.Text, RegistryValueKind.String);
+                    key.SetValue(name, value, RegistryValueKind.String);
                     BroadcastSettingChange("intl");
+                    saved = value;
                     Notify(label + " saved.");
                 }
                 catch (Exception error) when (error is System.Security.SecurityException or UnauthorizedAccessException or IOException) { Notify("Windows could not save that format."); }

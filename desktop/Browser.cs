@@ -86,9 +86,16 @@ sealed partial class FylrWindow
     }
 
     string ViewKey => Location is Home or ThisPc ? Location : "folders";
-    string CurrentView => CurrentExplorerView.Layout;
+    string CurrentView => WindowsLocationPath(Location) is { } path && SupportsWindowsItemViews(path)
+        ? WindowsItemView(path) : CurrentExplorerView.Layout;
     void SetBrowserView(string view)
     {
+        if (WindowsLocationPath(Location) is { } path)
+        {
+            if (SupportsWindowsItemViews(path)) SetWindowsItemView(path, view);
+            return;
+        }
+        if (Location is Settings or Network) return;
         if ((splitOwner ?? this).splitTree != null) splitView = view;
         else StoreBrowserLayout(view);
         Save();
@@ -240,9 +247,26 @@ sealed partial class FylrWindow
         fileCommands.Children.Clear();
         var browser = ActiveSplitBrowser;
         UpdateSharedPreviewButton();
-        var show = browser.Location != Settings && WindowsLocationPath(browser.Location) == null;
+        var windowsPath = WindowsLocationPath(browser.Location);
+        var show = browser.Location is not (Settings or Network) && windowsPath == null;
         fileCommands.Visibility = Visibility.Visible;
-        if (!show) { fileCommands.Children.Add(browser.BuildSplitButton()); ResizeFolderCommands(); return; }
+        if (!show)
+        {
+            if (windowsPath != null && browser.SupportsWindowsItemViews(windowsPath))
+            {
+                var namespaceView = Capsule("\uE80A", "View", () => { });
+                SetDropdown(namespaceView, []);
+                namespaceView.ContextMenu!.Opened += (_, _) =>
+                {
+                    namespaceView.ContextMenu.Items.Clear();
+                    foreach (var item in browser.WindowsItemViewMenu(windowsPath)) namespaceView.ContextMenu.Items.Add(item);
+                };
+                fileCommands.Children.Add(namespaceView);
+            }
+            fileCommands.Children.Add(browser.BuildSplitButton());
+            ResizeFolderCommands();
+            return;
+        }
 
         if (!browser.Location.StartsWith('@'))
         {

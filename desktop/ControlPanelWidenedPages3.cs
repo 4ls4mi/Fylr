@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Microsoft.Win32;
@@ -134,36 +135,76 @@ sealed partial class FylrWindow
     FrameworkElement BuildNetworkProfileSection()
     {
         var body = new StackPanel();
-        body.Children.Add(Text("Reading network profiles…", 12.5, Muted));
-        var section = AppletSection("Network profile type", body);
+        var status = ControlPanelPresentation.Label("Reading network profiles…", 12, secondary: true);
+        AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+        body.Children.Add(status);
+        var profiles = new StackPanel();
+        body.Children.Add(profiles);
+        var section = AppletSection("Network profiles", body);
+        var started = false;
         section.Loaded += async (_, _) =>
         {
+            if (started) return;
+            started = true;
             try
             {
                 var rows = JsonRows(await ReadPowerShell("Get-NetConnectionProfile | ForEach-Object { [pscustomobject]@{ Name=$_.Name; Interface=$_.InterfaceAlias; Category=[string]$_.NetworkCategory; Index=$_.InterfaceIndex; IPv4=[string]$_.IPv4Connectivity } } | ConvertTo-Json -Compress"));
-                body.Children.Clear();
+                status.Text = rows.Count == 0 ? "You are not connected to a network." : "";
+                status.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
                 foreach (var row in rows)
                 {
-                    var alias = Field(row, "Interface");
+                    var name = Field(row, "Name");
                     var category = Field(row, "Category");
-                    var index = category switch { "Public" => 0, "Private" => 1, _ => 2 };
-                    var combo = InstantChoice(["Public network (Recommended)", "Private network", "Domain network"], index, picked =>
+                    var caption = ControlPanelPresentation.Label(name + " · " + Field(row, "Interface"), 13, emphasis: true);
+                    profiles.Children.Add(caption);
+                    if ((category is not ("Public" or "Private")) || !uint.TryParse(Field(row, "Index"), out var index) || index == 0)
                     {
-                        if (picked == 2) return false;
-                        try { return RunNetworkPowerShell($"Set-NetConnectionProfile -InterfaceAlias {PowerShellQuote(alias)} -NetworkCategory {(picked == 0 ? "Public" : "Private")}").GetAwaiter().GetResult() == 0; }
-                        catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error)) { return false; }
-                    });
-                    body.Children.Add(Labelled(Field(row, "Name") + "  ·  " + alias + "  ·  Internet: " + Field(row, "IPv4"), combo));
+                        profiles.Children.Add(ControlPanelPresentation.Label(category == "DomainAuthenticated"
+                            ? "Domain network · Managed by Windows" : "This profile cannot be changed.", 12, secondary: true));
+                        continue;
+                    }
+                    var controls = new WrapPanel { Margin = new Thickness(0, 4, 0, 10) };
+                    var combo = new ComboBox
+                    {
+                        ItemsSource = new[] { "Public", "Private" }, SelectedItem = category,
+                        MinWidth = 134, Margin = new Thickness(0, 0, 8, 0)
+                    };
+                    AutomationProperties.SetName(combo, name + " network profile");
+                    var saved = category;
+                    var busy = false;
+                    var apply = Capsule("\uE73E", "Apply", () => { });
+                    apply.IsEnabled = false;
+                    combo.SelectionChanged += (_, _) => apply.IsEnabled = !busy && !Equals(combo.SelectedItem, saved);
+                    apply.Click += async (_, _) =>
+                    {
+                        if (busy || combo.SelectedItem is not string wanted || wanted is not ("Public" or "Private") || wanted == saved) return;
+                        if (!ConfirmWindowsChange("Microsoft.NetworkAndSharingCenter", "Change network profile", name,
+                            $"Set the Windows network profile to {wanted}.", "Apply")) return;
+                        busy = true;
+                        apply.IsEnabled = combo.IsEnabled = false;
+                        try
+                        {
+                            var exit = await RunNetworkPowerShell($"Set-NetConnectionProfile -InterfaceIndex {index} -NetworkCategory {wanted}");
+                            if (exit == 0) saved = wanted;
+                            Notify(WindowsManagementResult(exit, "Network profile updated."));
+                        }
+                        catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error))
+                        { Notify(ManagementOperationFailure(error)); }
+                        finally
+                        {
+                            busy = false;
+                            combo.IsEnabled = true;
+                            apply.IsEnabled = !Equals(combo.SelectedItem, saved);
+                        }
+                    };
+                    controls.Children.Add(combo);
+                    controls.Children.Add(apply);
+                    profiles.Children.Add(controls);
                 }
-                if (rows.Count == 0) body.Children.Add(Text("You are not connected to a network.", 12.5, Muted));
             }
             catch (Exception error) when (error is IOException or Win32Exception or JsonException)
-            { body.Children.Clear(); body.Children.Add(Text("Windows could not read the network profiles.", 12.5, Muted)); }
-            var wrap = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
-            wrap.Children.Add(ToolCard("", "Troubleshoot problems", "Diagnose and repair network problems.", () => Navigate(AppletLocation("Microsoft.Troubleshooting"))));
-            wrap.Children.Add(ToolCard("", "Internet Options", "Proxy, security zones and browsing data.", () => Navigate(AppletLocation("Microsoft.InternetOptions"))));
-            wrap.Children.Add(ToolCard("", "Windows Defender Firewall", "Firewall profiles and allowed apps.", () => Navigate(AppletLocation("Microsoft.WindowsFirewall"))));
-            body.Children.Add(wrap);
+            { status.Text = "Windows could not read the network profiles."; }
+            body.Children.Add(NetworkPageButton("Microsoft.Troubleshooting", "Troubleshoot problems", "Diagnose network problems."));
         };
         return section;
     }
