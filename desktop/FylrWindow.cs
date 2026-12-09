@@ -923,6 +923,7 @@ sealed partial class FylrWindow : Window
         AutomationProperties.SetHelpText(addressBreadcrumbView, "Click a path segment to navigate, its arrow to browse that location, or the empty address field to edit and view recent paths.");
         WheelScrollsSideways(addressBreadcrumbView);
         addressHost.Children.Add(addressBreadcrumbView);
+        AttachAddressMenus();
         addressHost.PreviewMouseLeftButtonDown += (_, e) =>
         {
             if (addressBreadcrumbView?.Visibility != Visibility.Visible ||
