@@ -373,10 +373,12 @@ sealed partial class FylrWindow
             }
             var name = Path.GetFileName(info.Existing);
             var body = new StackPanel { Margin = new Thickness(18, 14, 18, 14) };
-            body.Children.Add(Text(info.SourceIsFolder ? "A file with this folder's name already exists" : "This destination already has a file named", 15, Ink, FontWeights.SemiBold));
-            var file = Text(name, 15, Ink, FontWeights.SemiBold);
-            file.Margin = new Thickness(0, 2, 0, 12);
-            body.Children.Add(file);
+            // Same heading card as Fylr's other dialogs: the icon in the warning colour, then the question.
+            var heading = owner.ConfirmationText("“" + name + "” already exists",
+                info.SourceIsFolder ? "A file with this folder's name is already in the destination." : "The destination already has a file with this name.",
+                "\uE7BA", tone: DialogTone.Warning);
+            heading.Margin = new Thickness(0, 0, 0, 12);
+            body.Children.Add(heading);
             Border Card(string label, string path, bool folder)
             {
                 var stack = new StackPanel();
@@ -440,11 +442,7 @@ sealed partial class FylrWindow
         {
             var parent = Show();
             var body = new StackPanel { Margin = new Thickness(18, 14, 18, 14) };
-            body.Children.Add(Text("Fylr couldn't finish “" + Path.GetFileName(path) + "”", 15, Ink, FontWeights.SemiBold));
-            var reason = Text(message, 13, Muted);
-            reason.TextWrapping = TextWrapping.Wrap;
-            reason.Margin = new Thickness(0, 6, 0, 0);
-            body.Children.Add(reason);
+            body.Children.Add(owner.ConfirmationText("Fylr couldn't finish “" + Path.GetFileName(path) + "”", message, "\uEA39", tone: DialogTone.Danger));
             var choice = ErrorChoice.Cancel;
             Window? dialog = null;
             var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };

@@ -137,8 +137,11 @@ sealed partial class FylrWindow
                 ? () => Dispatcher.BeginInvoke(() => Rename(following), DispatcherPriority.Loaded) : null;
             if (changed && !folder && hiddenExtension.Length == 0 &&
                 !string.Equals(Path.GetExtension(original), Path.GetExtension(target), StringComparison.OrdinalIgnoreCase) &&
-                !ConfirmAction("Rename", "If you change a file name extension, the file might become unusable.",
-                    "Are you sure you want to change it?", "Yes", ""))
+                !ConfirmAction("Rename", "Change the file name extension?",
+                    "If you change a file name extension, the file might become unusable. " +
+                    (Path.GetExtension(original) is { Length: > 0 } before ? "“" + before + "” becomes " : "It becomes ") +
+                    (Path.GetExtension(target) is { Length: > 0 } changedTo ? "“" + changedTo + "”." : "no extension."),
+                    "Change extension", "\uE8AC", tone: DialogTone.Warning))
                 changed = false;
             if (changed) commit(target, after);
             else

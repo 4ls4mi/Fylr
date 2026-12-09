@@ -494,7 +494,7 @@ sealed partial class FylrWindow
         if (string.IsNullOrWhiteSpace(name)) return;
         if (!ValidName(name))
         {
-            ShowActionMessage("Rename", "That name can’t be used", InvalidNameCharacters, DialogTone.Warning);
+            ShowActionMessage("Rename", "That name can’t be used", InvalidNameMessage, DialogTone.Warning);
             return;
         }
         var parent = Path.GetDirectoryName(path);
@@ -525,13 +525,13 @@ sealed partial class FylrWindow
         });
     }
 
-    const string InvalidNameCharacters = "A name cannot contain any of these characters: \\ / : * ? \" < > |";
+    const string InvalidNameMessage = "A name cannot contain any of these characters: \\ / : * ? \" < > |";
 
     // Why a typed name cannot be used for this item, or null when it can.
     static string? RenameProblem(string path, string? parent, string name)
     {
         if (string.IsNullOrWhiteSpace(name)) return "Enter a name.";
-        if (!ValidName(name)) return InvalidNameCharacters;
+        if (!ValidName(name)) return InvalidNameMessage;
         if (parent == null) return null;
         var target = Path.Combine(parent, name);
         return !string.Equals(path, target, StringComparison.OrdinalIgnoreCase) && (File.Exists(target) || Directory.Exists(target))
@@ -1060,7 +1060,7 @@ sealed partial class FylrWindow
             {
                 var value = typed.Trim();
                 if (value.Length == 0) return "Enter a name.";
-                if (!ValidName(value)) return InvalidNameCharacters;
+                if (!ValidName(value)) return InvalidNameMessage;
                 if (!folder && !Path.HasExtension(value)) value += ".txt";
                 var target = Path.Combine(parent, value);
                 return File.Exists(target) || Directory.Exists(target) ? "An item with that name already exists. Choose a different name." : null;

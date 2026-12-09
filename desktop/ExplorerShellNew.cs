@@ -126,8 +126,17 @@ sealed partial class FylrWindow
     void CreateShellNewItem(string folder, ShellNewType type)
     {
         var suggested = "New " + type.Name + type.Extension;
-        var name = Prompt("New " + type.Name.ToLowerInvariant(), "Enter a name.", suggested, "Create");
+        var name = Prompt("New " + type.Name.ToLowerInvariant(), "Enter a name.", suggested, "Create", "\uE8A5", typed =>
+        {
+            var value = typed.Trim();
+            if (value.Length == 0) return "Enter a name.";
+            if (!ValidName(value)) return InvalidNameMessage;
+            if (!Path.HasExtension(value)) value += type.Extension;
+            var target = Path.Combine(folder, value);
+            return File.Exists(target) || Directory.Exists(target) ? "An item with that name already exists. Choose a different name." : null;
+        });
         if (string.IsNullOrWhiteSpace(name)) return;
+        name = name.Trim();
         if (!ValidName(name)) { Notify("Enter a valid file name."); return; }
         if (!Path.HasExtension(name)) name += type.Extension;
         var path = Path.Combine(folder, name);
@@ -171,11 +180,9 @@ sealed partial class FylrWindow
     void NewShortcut(string folder)
     {
         var body = new StackPanel();
-        var question = Text("What item would you like to create a shortcut for? Type the location of a file, folder or web address.", 13);
-        question.TextWrapping = TextWrapping.Wrap;
-        question.Margin = new Thickness(0, 0, 0, 10);
-        body.Children.Add(question);
-        var row = new DockPanel();
+        body.Children.Add(ConfirmationText("What item would you like to create a shortcut for?",
+            "Type the location of a file, folder or web address, or browse for it.", "\uE71B", iconColor: "#FFD089"));
+        var row = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
         var browseFile = Capsule("", "File…", () => { });
         var browseFolder = Capsule("", "Folder…", () => { });
         Put(row, browseFolder, Dock.Right);
@@ -185,15 +192,35 @@ sealed partial class FylrWindow
         body.Children.Add(row);
         browseFile.Click += (_, _) => { if (ChoosePickerPath("Choose the item for the shortcut", folder, [], allowExistingFile: true) is { } file) target.Text = file; };
         browseFolder.Click += (_, _) => { if (ChoosePath("Choose the folder for the shortcut", folder) is { } chosen) target.Text = chosen; };
-        var dialog = ActionDialog("Create shortcut", body, "Next", "", primaryIsDefault: true, canAccept: () => target.Text.Trim().Length > 0);
+        var problem = Text("", 12, ThemeColors.TextBrush("#FF6478", "#FF6478"));
+        problem.TextWrapping = TextWrapping.Wrap;
+        problem.Margin = new Thickness(2, 7, 0, 0);
+        problem.Visibility = Visibility.Collapsed;
+        body.Children.Add(problem);
+        target.TextChanged += (_, _) => problem.Visibility = Visibility.Collapsed;
+        // The location is checked inside the wizard instead of closing it with a status-bar note.
+        bool LocationFound()
+        {
+            var typed = Environment.ExpandEnvironmentVariables(target.Text.Trim().Trim('"'));
+            var isWeb = Uri.TryCreate(typed, UriKind.Absolute, out var address) && address.Scheme is "http" or "https";
+            if (typed.Length > 0 && (isWeb || File.Exists(typed) || Directory.Exists(typed))) return true;
+            problem.Text = typed.Length == 0 ? "Type a location or browse for it." : "Fylr can’t find that item. Check the location and try again.";
+            problem.Visibility = Visibility.Visible;
+            PlayFeedback(FeedbackCue.Error);
+            target.Focus();
+            return false;
+        }
+        var dialog = ActionDialog("Create shortcut", body, "Next", "\uE72A", primaryIsDefault: true, canAccept: LocationFound);
         dialog.Loaded += (_, _) => target.Focus();
         if (dialog.ShowDialog() != true) return;
         var location = Environment.ExpandEnvironmentVariables(target.Text.Trim().Trim('"'));
         var web = Uri.TryCreate(location, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https";
         if (!web && !File.Exists(location) && !Directory.Exists(location)) { Notify("Fylr can’t find that item."); return; }
         var label = web ? uri!.Host : LabelFor(location);
-        var name = Prompt("Create shortcut", "What would you like to name the shortcut?", label, "Finish");
+        var name = Prompt("Create shortcut", "What would you like to name the shortcut?", label, "Finish", "\uE71B",
+            typed => typed.Trim().Length == 0 ? "Enter a name." : ValidName(typed.Trim()) ? null : InvalidNameMessage);
         if (string.IsNullOrWhiteSpace(name)) return;
+        name = name.Trim();
         if (!ValidName(name)) { Notify("Enter a valid file name."); return; }
         var path = UniqueTarget(folder, name + (web ? ".url" : ".lnk"), false);
         try
