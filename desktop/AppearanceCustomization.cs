@@ -9,7 +9,6 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Threading;
-using Forms = System.Windows.Forms;
 
 namespace Fylr;
 
@@ -669,10 +668,8 @@ sealed partial class FylrWindow
 
     void SelectBackgroundFill()
     {
-        using var dialog = new Forms.ColorDialog { FullOpen = true };
-        if (RGBFill() is Color current) dialog.Color = System.Drawing.Color.FromArgb(current.R, current.G, current.B);
-        if (dialog.ShowDialog() != Forms.DialogResult.OK) return;
-        prefs.BackgroundFill = $"#{dialog.Color.R:X2}{dialog.Color.G:X2}{dialog.Color.B:X2}";
+        if (PickColor("Background color", RGBFill() ?? Colors.Black) is not Color chosen) return;
+        prefs.BackgroundFill = ColorHex(chosen);
         RefreshBackgroundFill();
         Save();
     }

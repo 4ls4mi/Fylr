@@ -9,7 +9,6 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Media;
-using Forms = System.Windows.Forms;
 
 namespace Fylr;
 
@@ -202,14 +201,8 @@ sealed partial class FylrWindow
         var custom = Capsule("\uE790", "Choose custom color", () =>
         {
             var color = ThemeColors.Parse(ThemeColors.Normalize(prefs.AccentColor));
-            using var picker = new Forms.ColorDialog
-            {
-                Color = System.Drawing.Color.FromArgb(color.R, color.G, color.B),
-                FullOpen = true,
-                AnyColor = true
-            };
-            if (picker.ShowDialog() != Forms.DialogResult.OK) return;
-            SetAccentColor($"#{picker.Color.R:X2}{picker.Color.G:X2}{picker.Color.B:X2}");
+            if (PickColor("Accent color", color) is not Color chosen) return;
+            SetAccentColor(ColorHex(chosen));
             ShowSelection();
         });
         custom.Margin = new Thickness(0, 0, 7, 7);

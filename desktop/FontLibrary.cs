@@ -5,7 +5,6 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
-using Forms = System.Windows.Forms;
 
 namespace Fylr;
 
@@ -57,13 +56,8 @@ sealed partial class FylrWindow
         colors.Children.Add(Capsule("\uE790", "Choose font color", () =>
         {
             var ink = ThemeColors.Parse(ThemeColors.NormalizeHex(prefs.FontColor) ?? "#F0EFF8");
-            using var picker = new Forms.ColorDialog
-            {
-                Color = System.Drawing.Color.FromArgb(ink.R, ink.G, ink.B),
-                FullOpen = true
-            };
-            if (picker.ShowDialog() != Forms.DialogResult.OK) return;
-            SetFontColor($"#{picker.Color.R:X2}{picker.Color.G:X2}{picker.Color.B:X2}");
+            if (PickColor("Font color", ink) is not Color chosen) return;
+            SetFontColor(ColorHex(chosen));
         }));
         colors.Children.Add(Capsule("\uE711", "Use theme text color", () => SetFontColor("")));
         content.Children.Add(colors);

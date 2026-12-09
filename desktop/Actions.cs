@@ -401,40 +401,12 @@ sealed partial class FylrWindow
         catch (JsonException) { Notify("Fylr could not open that workspace."); }
     }
 
+    // Larger tool windows (Quick view, BitLocker, device properties) use the same themed window as Fylr's dialogs.
     Window Dialog(string title, FrameworkElement content, double width, double height, ScrollViewer? scroller = null)
     {
-        var dialog = new Window
-        {
-            Owner = ShownOwner(BrowserOwner), Title = title, Width = width, Height = height,
-            Background = SurfaceBrush("#1F1B32", "#78201A33"), Foreground = Ink, FontFamily = FontFamily,
-            WindowStartupLocation = ShownOwner(BrowserOwner) != null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen,
-            ShowInTaskbar = false, Icon = Icon, ResizeMode = ResizeMode.CanResize
-        };
-        AppTypography.SetBaseSize(dialog, 13);
-        if (DesktopEffectsEnabled && prefs.Material != "Solid")
-        {
-            dialog.SourceInitialized += (_, _) =>
-            {
-                dialog.Background = SurfaceBrush("#1F1B32", "#78201A33", ApplyWindowBackdrop(dialog, prefs.Material));
-            };
-        }
-        if (scroller != null) { scroller.Content = content; dialog.Content = scroller; }
-        else dialog.Content = content;
-        return dialog;
-    }
-
-    string? Prompt(string title, string message, string initial, string confirm = "Save")
-    {
-        var content = new StackPanel();
-        var question = Text(message, 14);
-        question.TextWrapping = TextWrapping.Wrap;
-        question.Margin = new Thickness(0, 0, 0, 12);
-        content.Children.Add(question);
-        var box = PickerField(message, initial);
-        content.Children.Add(box);
-        var dialog = ActionDialog(title, content, confirm, "\uE73E", primaryIsDefault: true);
-        dialog.Loaded += (_, _) => { box.Focus(); box.SelectAll(); };
-        return dialog.ShowDialog() == true ? box.Text : null;
+        FrameworkElement body = content;
+        if (scroller != null) { scroller.Content = content; body = scroller; }
+        return PickerWindow(title, body, width, height, this, resizable: true);
     }
 
     void Rename(string path, Action? completed = null)
@@ -449,17 +421,28 @@ sealed partial class FylrWindow
     {
         var original = Path.GetFileName(path);
         var hiddenExtension = Directory.Exists(path) ? "" : HiddenExtension(original);
-        var name = Prompt("Rename", "Enter a new name.", original[..(original.Length - hiddenExtension.Length)], "Rename");
+        var parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(path));
+        var name = Prompt("Rename", "Rename “" + original + "”", original[..(original.Length - hiddenExtension.Length)], "Rename",
+            "\uE8AC", typed => RenameProblem(path, parent, typed.Trim() + hiddenExtension), detail: "Enter a new name.");
         if (!string.IsNullOrWhiteSpace(name)) RenameTo(path, name.Trim() + hiddenExtension, completed);
     }
 
     void RenameTo(string path, string name, Action? completed = null)
     {
         if (string.IsNullOrWhiteSpace(name)) return;
-        if (!ValidName(name)) { PlayFeedback(FeedbackCue.Error); Notify("A name cannot contain any of these characters: \\ / : * ? \" < > |"); return; }
+        if (!ValidName(name))
+        {
+            ShowActionMessage("Rename", "That name can’t be used", InvalidNameCharacters, DialogTone.Warning);
+            return;
+        }
         var parent = Path.GetDirectoryName(path);
         if (parent == null) return;
         var target = Path.Combine(parent, name);
+        if (!string.Equals(path, target, StringComparison.OrdinalIgnoreCase) && (File.Exists(target) || Directory.Exists(target)))
+        {
+            ShowActionMessage("Rename", "“" + name + "” already exists", "Another item in this folder already has that name. Choose a different name.", DialogTone.Warning);
+            return;
+        }
         var renamed = false;
         RunFileAction("Name changed.", () =>
         {
@@ -478,6 +461,19 @@ sealed partial class FylrWindow
             }
             completed?.Invoke();
         });
+    }
+
+    const string InvalidNameCharacters = "A name cannot contain any of these characters: \\ / : * ? \" < > |";
+
+    // Why a typed name cannot be used for this item, or null when it can.
+    static string? RenameProblem(string path, string? parent, string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return "Enter a name.";
+        if (!ValidName(name)) return InvalidNameCharacters;
+        if (parent == null) return null;
+        var target = Path.Combine(parent, name);
+        return !string.Equals(path, target, StringComparison.OrdinalIgnoreCase) && (File.Exists(target) || Directory.Exists(target))
+            ? "An item with that name already exists. Choose a different name." : null;
     }
 
     // F2 or Rename with several items selected opens the batch rename window.
@@ -997,8 +993,18 @@ sealed partial class FylrWindow
 
     void CreateItem(string parent, bool folder)
     {
-        var name = Prompt(folder ? "New folder" : "New text document", "Enter a name.", folder ? "New folder" : "New document.txt", "Create");
+        var name = Prompt(folder ? "New folder" : "New text document", "Enter a name.", folder ? "New folder" : "New document.txt", "Create",
+            folder ? "\uE8F4" : "\uE7C3", typed =>
+            {
+                var value = typed.Trim();
+                if (value.Length == 0) return "Enter a name.";
+                if (!ValidName(value)) return InvalidNameCharacters;
+                if (!folder && !Path.HasExtension(value)) value += ".txt";
+                var target = Path.Combine(parent, value);
+                return File.Exists(target) || Directory.Exists(target) ? "An item with that name already exists. Choose a different name." : null;
+            });
         if (string.IsNullOrWhiteSpace(name)) return;
+        name = name.Trim();
         if (!ValidName(name)) { Notify("Enter a valid file or folder name."); return; }
         if (!folder && !Path.HasExtension(name)) name += ".txt";
         var path = Path.Combine(parent, name);

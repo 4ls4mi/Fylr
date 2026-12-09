@@ -24,7 +24,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 pub enum Reply {
-    Chosen { paths: Vec<String>, filter: Option<u32> },
+    /// `confirmed`: Fylr already asked, in its own dialog, whether to replace an existing file.
+    Chosen { paths: Vec<String>, filter: Option<u32>, confirmed: bool },
     Cancelled,
     /// Fylr is not running, refused, or the user asked for the Windows dialog.
     Unavailable,
@@ -211,10 +212,10 @@ pub fn ask(request: &str, owner: HWND) -> Reply {
     let Some(answer) = answer else { return Reply::Unavailable };
     let mut parts = answer.split('\t');
     match parts.next() {
-        Some("ok") => {
+        Some(kind @ ("ok" | "okc")) => {
             let filter = parts.next().and_then(|v| v.parse::<u32>().ok());
             let paths: Vec<String> = parts.filter(|p| !p.is_empty()).map(str::to_string).collect();
-            Reply::Chosen { paths, filter }
+            Reply::Chosen { paths, filter, confirmed: kind == "okc" }
         }
         Some("cancel") => Reply::Cancelled,
         _ => Reply::Unavailable,

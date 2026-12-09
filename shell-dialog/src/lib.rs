@@ -111,6 +111,10 @@ impl Core {
         };
         let mut request = ipc::Request::new(kind);
         request.field("multi", if options & FOS_ALLOWMULTISELECT != 0 && !self.save { "1" } else { "0" });
+        // Fylr asks about replacing an existing file in its own themed dialog and answers "okc" when it did.
+        if self.save && options & FOS_OVERWRITEPROMPT != 0 {
+            request.field("overwritePrompt", "1");
+        }
         request.field("owner", &(owner.0 as isize).to_string());
         if let Some(value) = &state.title {
             request.field("title", value);
@@ -139,7 +143,7 @@ impl Core {
         loop {
             let request = self.request(owner, file_name.as_deref());
             match ipc::ask(&request, owner) {
-                ipc::Reply::Chosen { paths, filter } if !paths.is_empty() => {
+                ipc::Reply::Chosen { paths, filter, confirmed } if !paths.is_empty() => {
                     // The Windows dialog refuses a file or folder that does not exist when the program asked for one
                     // that must; say so and ask again instead of handing back a path that is not there.
                     let missing = paths.iter().find(|p| {
@@ -154,7 +158,8 @@ impl Core {
                         file_name = Some(name);
                         continue;
                     }
-                    if self.save && self.options() & FOS_OVERWRITEPROMPT != 0 && std::path::Path::new(&paths[0]).exists() {
+                    // An older Fylr does not ask itself; then the Windows message box is the fallback.
+                    if self.save && !confirmed && self.options() & FOS_OVERWRITEPROMPT != 0 && std::path::Path::new(&paths[0]).exists() {
                         let name = std::path::Path::new(&paths[0])
                             .file_name()
                             .map(|n| n.to_string_lossy().into_owned())

@@ -227,14 +227,13 @@ sealed partial class FylrWindow
         }
 
         var owner = display ?? this;
-        var dialog = new Window
-        {
-            Owner = owner, Title = "Fylr Updates", Icon = owner.Icon, FontFamily = owner.FontFamily, Foreground = Ink,
-            Background = ThemeBrush("#1F1B32"), Width = 500, Height = 370, MinWidth = 380, MinHeight = 285,
-            ShowActivated = activate, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.CenterOwner
-        };
-        var content = new DockPanel { Margin = new Thickness(20) };
-        var title = Text("Fylr Updates", 24, Ink, FontWeights.SemiBold);
+        var content = new DockPanel { Margin = new Thickness(20, 16, 20, 18) };
+        // Fylr's themed window: rounded, Mica or the theme surface, light and dark, like every other Fylr dialog.
+        var dialog = owner.PickerWindow("Fylr Updates", content, 500, 390, owner, resizable: true);
+        dialog.MinWidth = 380;
+        dialog.MinHeight = 300;
+        dialog.ShowActivated = activate;
+        var title = Text("Fylr Updates", 20, Ink, FontWeights.SemiBold);
         title.Margin = new Thickness(0, 0, 0, 12);
         Put(content, title, Dock.Top);
 
@@ -257,11 +256,12 @@ sealed partial class FylrWindow
         };
         var close = ButtonFor("Close", dialog.Close);
         close.Padding = Box(12, 6);
+        close.SetResourceReference(BackgroundProperty, "FylrPickerActionFill");
         buttons.Children.Add(close);
         var action = ButtonFor("Check for updates", () => _ = RunUpdateAction());
         action.Margin = new Thickness(8, 0, 0, 0);
         action.Padding = Box(12, 6);
-        action.Background = ThemeBrush("#493467");
+        action.SetResourceReference(BackgroundProperty, "FylrPickerPrimaryFill");
         buttons.Children.Add(action);
         footer.Children.Add(buttons);
         Put(content, footer, Dock.Bottom);
@@ -281,7 +281,6 @@ sealed partial class FylrWindow
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         });
         Put(content, notesPanel);
-        dialog.Content = content;
         dialog.Loaded += (_, _) => owner.PositionUpdateWindow(dialog);
         dialog.PreviewKeyDown += (_, args) =>
         {
@@ -299,6 +298,8 @@ sealed partial class FylrWindow
         {
             title.Text = availableRelease is { } release ? $"Fylr {release.Version}" : "Fylr Updates";
             notesPanel.Visibility = availableRelease == null ? Visibility.Collapsed : Visibility.Visible;
+            // The window's own title already says "Fylr Updates"; the heading only adds the new version.
+            title.Visibility = notesPanel.Visibility;
             var releaseNotes = availableRelease?.Notes;
             notes.Text = string.IsNullOrWhiteSpace(releaseNotes) ? "No release notes were provided." : releaseNotes;
             status.Text = message;

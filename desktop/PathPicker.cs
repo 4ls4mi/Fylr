@@ -42,6 +42,7 @@ sealed partial class FylrWindow
                 request.Multiple ? "Select files with Fylr" : request.Kind == "save" ? "Save with Fylr" : "Choose a file with Fylr",
                 folder, filters, saveName: ValidDownloadFileName(name) ? name : "", allowMultiple: request.Multiple && request.Kind == "open",
                 externalOwner: owner, nativeActionLabel: action, saveMode: request.Kind == "save",
+                confirmOverwrite: request.Kind == "save" && request.OverwritePrompt, defaultExtension: request.DefaultExtension,
                 ownerIsApplication: true, initialFilter: request.FilterIndex - 1, onShown: request.Shown, onClosing: () => { request.Closing?.Invoke(); if (owner != IntPtr.Zero) PickerFocus.Return(owner); });
         }
         if (outcome.Paths is not { Length: > 0 } chosen) return outcome.UseWindows ? "windows" : "cancel";
@@ -49,7 +50,7 @@ sealed partial class FylrWindow
         if (request.Kind == "save" && request.DefaultExtension.Length > 0 && chosen.Length == 1 &&
             !Path.HasExtension(chosen[0]) && !Directory.Exists(chosen[0]))
             chosen[0] += "." + request.DefaultExtension.TrimStart('.');
-        return "ok	" + outcome.FilterIndex + "	" + string.Join('	', chosen);
+        return (request.Kind == "save" && request.OverwritePrompt ? "okc	" : "ok	") + outcome.FilterIndex + "	" + string.Join('	', chosen);
     }
 
     // "*.png;*.jpg" -> [".png", ".jpg"]; anything that is not a plain extension mask means every file.
@@ -149,7 +150,8 @@ sealed partial class FylrWindow
     async Task<PickerOutcome> ChoosePickerPathsAsync(string title, string? initialDirectory, (string Label, string[] Extensions)[] filters,
         string? saveName = null, Window? owner = null, bool allowMultiple = false, IntPtr? externalOwner = null,
         Func<HiddenOpenDialog?>? hideOriginal = null, string? nativeActionLabel = null, bool ownerIsApplication = false,
-        int initialFilter = 0, Action? onShown = null, Action? onClosing = null, bool allowExistingFile = false, bool? saveMode = null)
+        int initialFilter = 0, Action? onShown = null, Action? onClosing = null, bool allowExistingFile = false, bool? saveMode = null,
+        bool confirmOverwrite = false, string defaultExtension = "")
     {
         HiddenOpenDialog? hiddenOwner = null;
         var saving = saveMode ?? (saveName != null);
@@ -1048,6 +1050,16 @@ sealed partial class FylrWindow
                 filename.Focus();
                 return;
             }
+            // The program asked to confirm replacing a file (as the Windows Save dialog does); ask in Fylr's own dialog.
+            var final = !Path.HasExtension(target) && defaultExtension.Length > 0 ? target + "." + defaultExtension.TrimStart('.') : target;
+            if (externalOwner.HasValue && confirmOverwrite && File.Exists(final) &&
+                !ConfirmAction("Confirm Save As", "“" + Path.GetFileName(final) + "” already exists", "Do you want to replace it?",
+                    "Replace", "\uE7BA", owner: dialog, tone: DialogTone.Warning))
+            {
+                filename.Focus();
+                filename.SelectAll();
+                return;
+            }
             Accept(target);
         }
 
@@ -1110,43 +1122,28 @@ sealed partial class FylrWindow
     void CreatePickerItem(Window owner, string? parent, bool createFolder, Action<string> created)
     {
         if (parent == null) return;
-        var content = new StackPanel { Margin = new Thickness(16) };
-        var name = PickerField(createFolder ? "New folder name" : "New text document name",
-            createFolder ? "New folder" : "New document.txt");
-        content.Children.Add(name);
-        var message = Text("", 12, Muted);
-        message.TextWrapping = TextWrapping.Wrap;
-        content.Children.Add(message);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0) };
-        content.Children.Add(buttons);
-        var dialog = PickerWindow(createFolder ? "New folder" : "New text document", content, 400, 192, owner, resizable: false);
-        var cancel = PickerAction("\uE711", "Cancel", () => dialog.DialogResult = false);
-        cancel.IsCancel = true;
-        cancel.Margin = new Thickness(0, 0, 7, 0);
-        buttons.Children.Add(cancel);
-        var create = PickerAction(createFolder ? "\uE8F4" : "\uE7C3", createFolder ? "Create folder" : "Create document", () =>
-        {
-            var value = name.Text.Trim();
-            if (value.Length == 0 || !ValidName(value)) { message.Text = "Enter a valid name."; return; }
-            if (!createFolder && !Path.HasExtension(value)) value += ".txt";
-            try
+        string? made = null;
+        Prompt(createFolder ? "New folder" : "New text document", createFolder ? "New folder name" : "New text document name",
+            createFolder ? "New folder" : "New document.txt", createFolder ? "Create folder" : "Create document",
+            createFolder ? "\uE8F4" : "\uE7C3", typed =>
             {
-                var target = Path.Combine(parent, value);
-                if (Path.Exists(target)) { message.Text = "An item already has that name."; return; }
-                if (createFolder) Directory.CreateDirectory(target);
-                else { using var document = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None); }
-                dialog.DialogResult = true;
-                created(target);
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-            {
-                message.Text = error.Message;
-            }
-        });
-        create.SetResourceReference(BackgroundProperty, "FylrPickerPrimaryFill");
-        create.IsDefault = true;
-        buttons.Children.Add(create);
-        dialog.Loaded += (_, _) => name.Focus();
-        dialog.ShowDialog();
+                var value = typed.Trim();
+                if (value.Length == 0 || !ValidName(value)) return "Enter a valid name.";
+                if (!createFolder && !Path.HasExtension(value)) value += ".txt";
+                try
+                {
+                    var target = Path.Combine(parent, value);
+                    if (Path.Exists(target)) return "An item already has that name.";
+                    if (createFolder) Directory.CreateDirectory(target);
+                    else { using var document = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None); }
+                    made = target;
+                    return null;
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+                {
+                    return error.Message;
+                }
+            }, owner);
+        if (made != null) created(made);
     }
 }

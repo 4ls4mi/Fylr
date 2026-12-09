@@ -18,10 +18,13 @@ sealed record FileDialogRequest(string Kind, bool Multiple, IntPtr Owner, string
     // own window without Windows handing focus to some other program in between.
     public Action? Shown { get; set; }
     public Action? Closing { get; set; }
+    // The program asked to confirm replacing an existing file; Fylr asks in its own dialog and answers "okc".
+    public bool OverwritePrompt { get; init; }
 }
 
 // Answers the stand-in file dialog (fylrdlg.dll) that other programs load: one request, one answer, over a per-user
-// named pipe. The answer is "ok<TAB>filterIndex<TAB>path...", "cancel", or "windows" (use the Windows dialog).
+// named pipe. The answer is "ok<TAB>filterIndex<TAB>path...", "cancel", or "windows" (use the Windows dialog);
+// "okc" instead of "ok" means Fylr already asked about replacing an existing file.
 sealed class FileDialogServer : IDisposable
 {
     readonly Dispatcher dispatcher;
@@ -155,6 +158,7 @@ sealed class FileDialogServer : IDisposable
         }
         string kind = "open", title = "", ok = "", name = "", folder = "", ext = "";
         var multiple = false;
+        var overwritePrompt = false;
         long owner = 0;
         var index = 1;
         var filters = new List<(string, string)>();
@@ -166,6 +170,7 @@ sealed class FileDialogServer : IDisposable
             {
                 case "kind": kind = parts[1]; break;
                 case "multi": multiple = parts[1] == "1"; break;
+                case "overwritePrompt": overwritePrompt = parts[1] == "1"; break;
                 case "owner": long.TryParse(parts[1], out owner); break;
                 case "title": title = parts[1]; break;
                 case "okLabel": ok = parts[1]; break;
@@ -176,7 +181,8 @@ sealed class FileDialogServer : IDisposable
                 case "filter" when parts.Length >= 3: filters.Add((parts[1], parts[2])); break;
             }
         }
-        return new FileDialogRequest(kind, multiple, new IntPtr(owner), title, ok, name, folder, ext, Math.Max(1, index), filters);
+        return new FileDialogRequest(kind, multiple, new IntPtr(owner), title, ok, name, folder, ext, Math.Max(1, index), filters)
+            { OverwritePrompt = overwritePrompt };
     }
 
     public void Dispose()
