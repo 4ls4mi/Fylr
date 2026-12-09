@@ -111,6 +111,13 @@ internal sealed class TmTable
     readonly FylrWindow owner;
     public readonly Grid Root = new();
     readonly Grid header = new();
+    readonly ScrollViewer headerScroll = new()
+    {
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        Focusable = false, IsTabStop = false
+    };
+    bool bodyScrollsSideways;
+    double processGutter, processViewportSource;
     readonly RowHost body;
     readonly Dictionary<string, RowView> views = new();
     Dictionary<string, TmRow> rowsByKey = new(StringComparer.Ordinal);
@@ -183,6 +190,9 @@ internal sealed class TmTable
             VirtualizingPanel.SetVirtualizationMode(this, VirtualizationMode.Recycling);
             VirtualizingPanel.SetScrollUnit(this, ScrollUnit.Pixel);
             ScrollViewer.SetVerticalScrollBarVisibility(this, ScrollBarVisibility.Auto);
+            ScrollViewer.SetHorizontalScrollBarVisibility(this, ScrollBarVisibility.Disabled);
+            // The corner between the two scroll bars would otherwise be painted in the light system colour.
+            Resources[SystemColors.ControlBrushKey] = Brushes.Transparent;
             Focusable = false;
         }
 
@@ -219,7 +229,8 @@ internal sealed class TmTable
             var scroll = new FrameworkElementFactory(typeof(ScrollViewer), "RowsScroll");
             scroll.SetValue(ScrollViewer.VerticalScrollBarVisibilityProperty,
                 new TemplateBindingExtension(ScrollViewer.VerticalScrollBarVisibilityProperty));
-            scroll.SetValue(ScrollViewer.HorizontalScrollBarVisibilityProperty, ScrollBarVisibility.Disabled);
+            scroll.SetValue(ScrollViewer.HorizontalScrollBarVisibilityProperty,
+                new TemplateBindingExtension(ScrollViewer.HorizontalScrollBarVisibilityProperty));
             scroll.SetValue(ScrollViewer.CanContentScrollProperty, true);
             scroll.SetValue(UIElement.FocusableProperty, false);
             scroll.AppendChild(new FrameworkElementFactory(typeof(ItemsPresenter)));
@@ -242,17 +253,36 @@ internal sealed class TmTable
         body = new RowHost(this);
         Root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Root.RowDefinitions.Add(new RowDefinition());
-        Grid.SetRow(header, 0);
+        Grid.SetRow(headerScroll, 0);
         header.Margin = new Thickness(0, 0, 0, 2);
+        headerScroll.Content = header;
         Grid.SetRow(body, 1);
-        Root.Children.Add(header);
+        Root.Children.Add(headerScroll);
         Root.Children.Add(body);
+        // The header follows the rows: it leaves room for the vertical scroll bar and scrolls sideways with them.
         body.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, e) =>
         {
-            if (ProcessLayout || e.OriginalSource != body.Scroller || e.ViewportWidth <= 0) return;
+            if (e.OriginalSource != body.Scroller || e.ViewportWidth <= 0) return;
             var gutter = Math.Max(0, body.ActualWidth - e.ViewportWidth);
+            if (ProcessLayout)
+            {
+                if (Math.Abs(processGutter - gutter) <= .1) return;
+                processGutter = gutter;
+                header.Margin = new Thickness(ProcessFrameInset, 0, ProcessFrameInset + gutter, 2);
+                if (processViewportSource > 0) { processViewportWidth = 0; FitProcessesToViewport(processViewportSource); }
+                return;
+            }
             if (Math.Abs(header.Margin.Right - gutter) > .1) header.Margin = new Thickness(0, 0, gutter, 2);
+            var width = bodyScrollsSideways ? Math.Max(e.ExtentWidth, e.ViewportWidth) : double.NaN;
+            if (!header.Width.Equals(width)) header.Width = width;
+            if (Math.Abs(headerScroll.HorizontalOffset - e.HorizontalOffset) > .1) headerScroll.ScrollToHorizontalOffset(e.HorizontalOffset);
         }));
+        body.PreviewMouseWheel += (_, e) =>
+        {
+            if (!bodyScrollsSideways || Keyboard.Modifiers != ModifierKeys.Shift || body.Scroller is not { ScrollableWidth: > 0 } rows) return;
+            rows.ScrollToHorizontalOffset(rows.HorizontalOffset - e.Delta);
+            e.Handled = true;
+        };
         Root.Focusable = true;
         Root.KeyDown += (_, e) => HandleKey(e);
         Root.Unloaded += (_, _) =>
@@ -309,22 +339,31 @@ internal sealed class TmTable
     public void EnableColumnResize(IReadOnlyDictionary<string, double>? saved, Action<string, double?> persist)
     {
         saveColumnWidth = persist;
-        if (ProcessLayout) ScrollViewer.SetVerticalScrollBarVisibility(body, ScrollBarVisibility.Hidden);
         for (var index = 0; index < Columns.Count; index++)
             if (Columns[index].Id.Length > 0 && saved != null && saved.TryGetValue(Columns[index].Id, out var width) && double.IsFinite(width))
                 columnWidths[Columns[index].Id] = Math.Clamp(width, MinimumColumnWidth(index), MaximumColumnWidth);
         UpdateMinimumTableWidth();
     }
 
-    void UpdateMinimumTableWidth() => Root.MinWidth = ProcessLayout ? ProcessMinimum + 2 * ProcessFrameInset :
+    void UpdateMinimumTableWidth() => Root.MinWidth = ProcessLayout ? ProcessMinimum + 2 * ProcessFrameInset : bodyScrollsSideways ? 0 :
         SystemParameters.VerticalScrollBarWidth + Enumerable.Range(0, Columns.Count).Sum(index =>
     {
         var width = ColumnLength(index);
         return width.IsAbsolute ? width.Value : DefaultFlexibleWidth;
     });
 
-    public ScrollViewer BuildHorizontalScroller()
+    // Wide tables scroll sideways inside the row list, so the vertical scroll bar always stays in view and
+    // resizing a column only moves that column; the header is kept in step with the rows.
+    public FrameworkElement BuildHorizontalScroller()
     {
+        if (!ProcessLayout)
+        {
+            bodyScrollsSideways = true;
+            headerScroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden;
+            ScrollViewer.SetHorizontalScrollBarVisibility(body, ScrollBarVisibility.Auto);
+            UpdateMinimumTableWidth();
+            return Root;
+        }
         UpdateMinimumTableWidth();
         var scroller = ProcessLayout ? new ProcessViewport(this) : new ScrollViewer();
         scroller.Content = Root;
@@ -343,10 +382,11 @@ internal sealed class TmTable
 
     void FitProcessesToViewport(double width)
     {
-        var contentWidth = Math.Max(ProcessMinimum, width - 2 * ProcessFrameInset);
+        processViewportSource = width;
+        var contentWidth = Math.Max(ProcessMinimum, width - 2 * ProcessFrameInset - processGutter);
         if (processViewportWidth.Equals(contentWidth)) return;
         processViewportWidth = contentWidth;
-        Root.Width = contentWidth + 2 * ProcessFrameInset;
+        Root.Width = contentWidth + processGutter + 2 * ProcessFrameInset;
         ReflowProcessColumns();
     }
 
@@ -526,7 +566,7 @@ internal sealed class TmTable
         ApplyColumns(header);
         if (ProcessLayout)
         {
-            header.Margin = new Thickness(ProcessFrameInset, 0, ProcessFrameInset, 2);
+            header.Margin = new Thickness(ProcessFrameInset, 0, ProcessFrameInset + processGutter, 2);
             header.SetResourceReference(Panel.BackgroundProperty, "FylrThemeMenuFill");
         }
         for (var index = 0; index < Columns.Count; index++)
@@ -723,8 +763,8 @@ internal sealed class TmTable
             {
                 Foreground = ink, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis,
                 TextAlignment = column.Right ? TextAlignment.Right : TextAlignment.Left,
-                Margin = new Thickness(column.Right ? (ProcessLayout ? 3 : 6) : 12, ProcessLayout ? 4 : 7,
-                    ProcessLayout ? ProcessValueInset - ProcessHeatInset : 12, ProcessLayout ? 4 : 7)
+                Margin = new Thickness(column.Right ? (ProcessLayout ? 3 : 6) : 12, ProcessLayout ? 3 : 5,
+                    ProcessLayout ? ProcessValueInset - ProcessHeatInset : 12, ProcessLayout ? 3 : 5)
             };
             if (index == 0)
             {
@@ -745,7 +785,7 @@ internal sealed class TmTable
                 panel.Children.Add(icon);
                 if (ProcessLayout)
                 {
-                    var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 3, 6, 3) };
+                    var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 2, 6, 2) };
                     view.Subtitle = new TextBlock { Foreground = muted, FontSize = 10.5, TextTrimming = TextTrimming.CharacterEllipsis };
                     AppTypography.SetBaseSize(view.Subtitle, 10);
                     labels.Children.Add(text);
@@ -756,7 +796,7 @@ internal sealed class TmTable
                 else
                 {
                     panel.Children.Add(text);
-                    text.Margin = new Thickness(4, 7, 12, 7);
+                    text.Margin = new Thickness(4, 5, 12, 5);
                 }
                 heat.Child = panel;
             }
@@ -832,7 +872,22 @@ internal sealed class TmTable
             menu.Closed -= OnClosed;
             openRowMenu = null;
             FlushDeferredRows();
+            // A right-click on another row while a menu is open only closes the menu; carry on to that row's menu
+            // so it opens with the same click instead of needing a second one.
+            Root.Dispatcher.BeginInvoke(() =>
+            {
+                if (Mouse.RightButton != MouseButtonState.Pressed || contextPress != null || openRowMenu != null || !Root.IsVisible) return;
+                if (RowUnderMouse() is { } next && CanOpenContextMenu(next) && next.Frame.CaptureMouse()) contextPress = next;
+            }, System.Windows.Threading.DispatcherPriority.Input);
         }
+    }
+
+    RowView? RowUnderMouse()
+    {
+        if (Root.InputHitTest(Mouse.GetPosition(Root)) is not DependencyObject hit) return null;
+        for (var node = hit; node != null; node = node is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(node) : LogicalTreeHelper.GetParent(node))
+            if (node is Border frame && views.Values.FirstOrDefault(view => ReferenceEquals(view.Frame, frame)) is { } view) return view;
+        return null;
     }
 
     void ReleaseContextPress()

@@ -81,10 +81,10 @@ static partial class Program
             }
             if (scale != 125) return;
             var vertical = (ScrollViewer)body.GetType().GetProperty("Scroller", I)!.GetValue(body)!;
-            Check(vertical.ComputedVerticalScrollBarVisibility == Visibility.Collapsed && vertical.ScrollableHeight > 0 &&
+            Check(vertical.ComputedVerticalScrollBarVisibility == Visibility.Visible && vertical.ScrollableHeight > 0 &&
                 viewport.ComputedHorizontalScrollBarVisibility == Visibility.Collapsed && viewport.ScrollableWidth < .1,
-                "Processes conceals scrollbars and keeps a vertical wheel-scroll extent");
-            Check(!Tree(dashboard).OfType<GridSplitter>().Any() && inspector.ActualWidth is > 0 and <= 220 &&
+                "Processes shows a vertical scroll bar and never a horizontal page scroll bar");
+            Check(!Tree(dashboard).OfType<GridSplitter>().Any() && (inspector.ActualWidth is > 0 and <= 220 || inspector.Visibility == Visibility.Collapsed) &&
                 AutomationProperties.GetName(headerLabels[8]) == "Download" && AutomationProperties.GetName(headerLabels[9]) == "Upload" &&
                 headerLabels[8].ActualWidth > 0 && headerLabels[9].ActualWidth > 0,
                 "network columns stay visible and accessible beside the fixed inspector");

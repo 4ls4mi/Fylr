@@ -51,6 +51,9 @@ sealed partial class FylrWindow
             updateStatus = Text("", 11, muted);
             DockPanel.SetDock(updateStatus, Dock.Right);
             status.Children.Add(updateStatus);
+            var fewer = FewerDetailsButton();
+            DockPanel.SetDock(fewer, Dock.Left);
+            status.Children.Add(fewer);
             status.Children.Add(dashboardStatus);
             return status;
         }
@@ -85,8 +88,8 @@ sealed partial class FylrWindow
 
             var workspace = new Grid();
             workspace.ColumnDefinitions.Add(new ColumnDefinition());
-            workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
-            workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(220) });
+            workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+            workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(200) });
             var table = new DockPanel();
             DockPanel.SetDock(modes, Dock.Top);
             table.Children.Add(modes);
@@ -96,6 +99,14 @@ sealed partial class FylrWindow
             var inspector = BuildProcessInspector();
             Grid.SetColumn(inspector, 2);
             workspace.Children.Add(inspector);
+            // In a small window the table keeps the room; the side panel returns when the window is wider.
+            workspace.SizeChanged += (_, _) =>
+            {
+                var show = workspace.ActualWidth >= 1040;
+                inspector.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+                workspace.ColumnDefinitions[1].Width = new GridLength(show ? 6 : 0);
+                workspace.ColumnDefinitions[2].Width = new GridLength(show ? 200 : 0);
+            };
             Grid.SetRow(workspace, 1);
             root.Children.Add(workspace);
             return root;
@@ -121,13 +132,13 @@ sealed partial class FylrWindow
                 var card = new DockPanel();
                 var graph = new TmGraph
                 {
-                    Height = 40, ClipToBounds = true, VerticalAlignment = VerticalAlignment.Center, Compact = true,
+                    Height = 30, ClipToBounds = true, VerticalAlignment = VerticalAlignment.Center, Compact = true,
                     LineBrush = color, FillBrush = new SolidColorBrush(((SolidColorBrush)color).Color) { Opacity = .20 },
                     BackBrush = Brushes.Transparent, MinWidth = 32, Margin = new Thickness(5, 0, 0, 0)
                 };
                 var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
                 var caption = Text(label, 11, muted, FontWeights.SemiBold);
-                var value = Text("—", 18, ink, FontWeights.SemiBold);
+                var value = Text("—", 15, ink, FontWeights.SemiBold);
                 var detail = Text("", 10.5, muted);
                 value.TextTrimming = TextTrimming.CharacterEllipsis;
                 detail.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -139,8 +150,8 @@ sealed partial class FylrWindow
                 card.Children.Add(labels);
                 card.Children.Add(graph);
                 var button = ButtonFor(card, () => { perfKey = performancePage(); perfBuilt = ""; Select("Performance"); }, $"{label} performance");
-                button.Padding = new Thickness(9, 6, 9, 6);
-                button.Margin = new Thickness(3, 0, 3, 5);
+                button.Padding = new Thickness(8, 3, 8, 3);
+                button.Margin = new Thickness(3, 0, 3, 4);
                 button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
                 button.SetResourceReference(Control.BackgroundProperty, "FylrFieldFill");
                 button.SetResourceReference(Control.BorderBrushProperty, "FylrFieldEdge");
@@ -289,18 +300,22 @@ sealed partial class FylrWindow
             inspectorFacts.Text = facts;
         }
 
-        static string ProcessSubtitle(string executable, string status) => status.Length > 0 ? executable + " · " + status : executable;
+        // Rows stay one line; only a status (not responding, efficiency mode) adds a second line. The program file is in the tooltip.
+        static string ProcessSubtitle(string executable, string status) => status;
 
         static (double? Download, double? Upload) SumProcessNetwork(IReadOnlyCollection<TaskProcess> processes)
         {
+            // A process that started after the last sample has no rate yet; it must not blank its whole app group.
             double received = 0, sent = 0;
+            var measured = false;
             foreach (var process in processes)
             {
-                if (process.DownloadBytesPerSecond is not { } download || process.UploadBytesPerSecond is not { } upload) return default;
+                if (process.DownloadBytesPerSecond is not { } download || process.UploadBytesPerSecond is not { } upload) continue;
                 received += download;
                 sent += upload;
+                measured = true;
             }
-            return (received, sent);
+            return measured ? (received, sent) : (null, null);
         }
 
         static double? SumProcessIo(IReadOnlyCollection<TaskProcess> processes, Func<TaskProcess, double?> rate)

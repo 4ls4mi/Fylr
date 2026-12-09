@@ -289,8 +289,8 @@ static partial class Program
         var row = rows.Single(item => !(bool)rowType.GetField("IsHeader", I)!.GetValue(item)!);
         var values = (string[])rowType.GetField("Cells", I)!.GetValue(row)!;
         Check(values[1] == "245" && values[4] == "16 KB/s" && values[5] == "—" &&
-            ((string)rowType.GetField("Subtitle", I)!.GetValue(row)!).Contains("fixture.exe"),
-            "process rows show a separate PID, executable name, measured read I/O, and an unavailable write rate");
+            ((string)rowType.GetField("Tip", I)!.GetValue(row)!).Contains("fixture.exe") && ((string)rowType.GetField("Subtitle", I)!.GetValue(row)!).Length == 0,
+            "process rows are one line with a separate PID, the executable in the tooltip, measured read I/O, and an unavailable write rate");
         var select = tableType.GetMethod("Select", I, null, [typeof(string)], null)!;
         select.Invoke(table, [rowType.GetField("Key", I)!.GetValue(row)]);
         var inspectorSubtitle = (TextBlock)pageType.GetField("inspectorSubtitle", I)!.GetValue(page)!;

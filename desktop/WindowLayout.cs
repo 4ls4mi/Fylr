@@ -77,7 +77,8 @@ sealed partial class FylrWindow
     {
         windowLayoutTarget = updateRestartLayout?.Target ?? target;
         var locationLayout = targetAlreadyOpen ? null : WindowLayoutSnapshot.ForTarget(prefs, windowLayoutTarget);
-        var savedLayout = updateRestartLayout ?? locationLayout ?? (prefs.LastWindowLayout is { IsUsable: true } last ? last : null);
+        if (updateRestartLayout == null && UseTaskManagerDefaultSize(locationLayout)) locationLayout = null;
+        var savedLayout = updateRestartLayout ?? locationLayout ?? (!IsTaskManagerLocation(windowLayoutTarget) && prefs.LastWindowLayout is { IsUsable: true } last ? last : null);
         if (savedLayout != null && additionalWindows > 0 && locationLayout == null && updateRestartLayout == null)
         {
             // Cascade newly opened windows that don't have a placement of their own.
@@ -130,7 +131,7 @@ sealed partial class FylrWindow
     void QueueWindowLayoutCapture()
     {
         if (browserSession == null || !windowLayoutTracking || windowMovingOrResizing || !IsVisible || explorerFullScreen != null ||
-            WindowState == WindowState.Minimized) return;
+            WindowState == WindowState.Minimized || taskManagerCompactWindow) return;
         pendingLayoutEdit = browserSession.NextWindowLayoutEdit();
         if (pendingLayoutCapture?.Status == DispatcherOperationStatus.Pending) return;
         pendingLayoutCapture = Dispatcher.BeginInvoke(() => RecordWindowLayout(), DispatcherPriority.Background);
@@ -144,7 +145,7 @@ sealed partial class FylrWindow
     void RecordWindowLayout(bool initial = false)
     {
         if (browserSession == null || !windowLayoutTracking || windowMovingOrResizing || joinedIntoAnotherWindow || explorerFullScreen != null ||
-            ReadWindowLayout() is not { } layout || layout == observedWindowLayout) return;
+            taskManagerCompactWindow || ReadWindowLayout() is not { } layout || layout == observedWindowLayout) return;
         if (!initial && observedWindowLayout is { } old && (old.Width != layout.Width || old.Height != layout.Height))
             PlayFeedback(FeedbackCue.Resize);
         observedWindowLayout = layout;
