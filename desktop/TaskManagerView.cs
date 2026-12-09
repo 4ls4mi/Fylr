@@ -300,6 +300,7 @@ sealed partial class FylrWindow
         {
             var speed = w.prefs.TaskManagerSpeed;
             timer.Interval = TimeSpan.FromMilliseconds(speed switch { "High" => 500, "Low" => 4000, _ => 1000 });
+            TmGraph.StepDuration = timer.Interval;
             paused = speed == "Paused";
             UpdateProcessNetworkCapture();
         }
