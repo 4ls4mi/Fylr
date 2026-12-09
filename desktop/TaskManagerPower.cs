@@ -57,9 +57,10 @@ sealed partial class FylrWindow
 
         // ---- Menu entries ----
 
-        void AddPowerEntries(ContextMenu menu, TaskProcess[] items, TaskProcess lead)
+        // The Net Limiter and other limits, loaded when the submenu opens.
+        MenuItem LimitsMenu(TaskProcess lead)
         {
-            var limits = MenuEntry("Limits", "");
+            var limits = MenuEntry("Limits", "\uE72E");
             limits.Items.Add(new MenuItem { Header = "Loading limits…", IsEnabled = false });
             limits.SubmenuOpened += async (_, e) =>
             {
@@ -69,11 +70,7 @@ sealed partial class FylrWindow
                 await LoadRules();
                 if (limits.IsSubmenuOpen) refreshChecks();
             };
-            menu.Items.Add(limits);
-            menu.Items.Add(MenuAction("Show network connections…", () => ShowConnections(items), null, ""));
-            menu.Items.Add(MenuAction("Show loaded modules…", () => ShowModules(lead), null, ""));
-            menu.Items.Add(MenuAction("Copy command line", () => CopyCommandLine(lead), null, ""));
-            menu.Items.Add(MenuAction("End all with this name", () => EndAllNamed(lead), null, ""));
+            return limits;
         }
 
         Action BuildLimitEntries(MenuItem limits, TaskProcess lead)

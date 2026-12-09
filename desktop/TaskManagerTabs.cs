@@ -226,7 +226,7 @@ sealed partial class FylrWindow
                 case "mem":
                     title.Text = "Memory"; model.Text = Megabytes(sys?.MemoryTotal ?? 0);
                     mainGraph = NewGraph(MemoryColor); detail.Children.Add(Text("Memory usage over 60 seconds", 11.5, faint)); detail.Children.Add(mainGraph);
-                    detail.Children.Add(StatBlock("In use", "Available", "Committed", "Cached", "Paged pool", "Non-paged pool"));
+                    detail.Children.Add(StatBlock("In use", "Available", "Committed", "Cached", "Modified", "Standby", "Free", "Paged pool", "Non-paged pool"));
                     break;
                 case "disk":
                     var disk = disks.FirstOrDefault(item => item.Instance == id);
@@ -424,6 +424,7 @@ sealed partial class FylrWindow
                     Set("In use", Megabytes(system.MemoryTotal - system.MemoryAvailable)); Set("Available", Megabytes(system.MemoryAvailable));
                     Set("Committed", Megabytes(system.CommitUsed) + " / " + Megabytes(system.CommitLimit)); Set("Cached", Megabytes(system.MemoryCached));
                     Set("Paged pool", Megabytes(system.PagedPool)); Set("Non-paged pool", Megabytes(system.NonPagedPool));
+                    Set("Modified", Megabytes(system.ModifiedBytes)); Set("Standby", Megabytes(system.StandbyBytes)); Set("Free", Megabytes(system.FreeBytes));
                     break;
                 case "disk":
                     var disk = disks.FirstOrDefault(item => item.Instance == id);
@@ -612,12 +613,15 @@ sealed partial class FylrWindow
             {
                 if (row.Tag is not StartupItem item) return null;
                 var menu = w.AcrylicMenu();
-                menu.Items.Add(MenuAction(item.Enabled ? "Disable" : "Enable", () => ToggleStartup(item), null, item.Enabled ? "" : ""));
-                if (item.Kind == "Scheduled task") menu.Items.Add(MenuAction("Remove scheduled task…", () => _ = RemoveScheduledStartup(item)));
-                else menu.Items.Add(MenuAction("Remove startup entry…", () => _ = RemoveStartupEntry(item)));
-                if (item.FilePath != null) menu.Items.Add(MenuAction("Open file location", () => w.OpenFileLocation(item.FilePath), null, ""));
-                menu.Items.Add(MenuAction("Search online", () => { try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://www.bing.com/search?q=" + Uri.EscapeDataString(item.Name + " startup")) { UseShellExecute = true })?.Dispose(); } catch (Win32Exception) { } }, null, ""));
-                if (item.FilePath != null) menu.Items.Add(MenuAction("Properties", () => w.ShowItemProperties(item.FilePath), null, ""));
+                menu.Items.Add(IconRow(
+                    new MenuIcon(item.Enabled ? "Disable" : "Enable", item.Enabled ? "\uE71A" : "\uE768", item.Enabled ? "#FFBC89" : "#97E8B9", () => ToggleStartup(item)),
+                    new MenuIcon("Open file location", "\uE8B7", "#FAC48D", () => w.OpenFileLocation(item.FilePath!), item.FilePath != null),
+                    new MenuIcon("Properties", "\uE946", "#9BBCFF", () => w.ShowItemProperties(item.FilePath!), item.FilePath != null),
+                    new MenuIcon(item.Kind == "Scheduled task" ? "Remove scheduled task…" : "Remove startup entry…", "\uE74D", "#FFA5B8",
+                        () => _ = item.Kind == "Scheduled task" ? RemoveScheduledStartup(item) : RemoveStartupEntry(item))));
+                menu.Items.Add(new Separator());
+                menu.Items.Add(MenuAction("Search online", () => { try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://www.bing.com/search?q=" + Uri.EscapeDataString(item.Name + " startup")) { UseShellExecute = true })?.Dispose(); } catch (Win32Exception) { } }, null, "\uE721"));
+                menu.Items.Add(MenuAction("Copy command", () => w.CopyText(item.Command), null, "\uE8C8"));
                 return menu;
             };
             startupTable.Activated += row => { if (row.Tag is StartupItem item) ToggleStartup(item); };
@@ -866,17 +870,21 @@ sealed partial class FylrWindow
             {
                 if (row.Tag is not ServiceItem item) return null;
                 var menu = w.AcrylicMenu();
-                menu.Items.Add(MenuAction("Start", () => ServiceAction("Start", item), null, ""));
-                menu.Items.Add(MenuAction("Stop", () => ServiceAction("Stop", item), null, ""));
-                menu.Items.Add(MenuAction("Restart", () => ServiceAction("Restart", item), null, ""));
-                var startup = MenuEntry("Startup type", "");
+                var running = item.State == "Running";
+                menu.Items.Add(IconRow(
+                    new MenuIcon("Start", "\uE768", "#97E8B9", () => ServiceAction("Start", item), !running),
+                    new MenuIcon("Stop", "\uE71A", "#FFA5B8", () => ServiceAction("Stop", item), running),
+                    new MenuIcon("Restart", "\uE72C", "#9BBCFF", () => ServiceAction("Restart", item), running),
+                    new MenuIcon("Go to details", "\uE8FD", "#9BBCFF", () => GoTo("Details", "d:" + item.Pid), item.Pid > 0)));
+                menu.Items.Add(new Separator());
+                var startup = MenuEntry("Startup type", "\uE7E8");
                 foreach (var (label, mode) in new[] { ("Automatic", "auto"), ("Automatic (delayed)", "delayed-auto"), ("Manual", "demand"), ("Disabled", "disabled") })
                     startup.Items.Add(CheckedMenu(label, item.StartType == label, () => ServiceStartup(item, label, mode)));
                 menu.Items.Add(startup);
+                menu.Items.Add(MenuAction("Search online", () => { try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://www.bing.com/search?q=" + Uri.EscapeDataString(item.Display + " windows service")) { UseShellExecute = true })?.Dispose(); } catch (Win32Exception) { } }, null, "\uE721"));
+                menu.Items.Add(MenuAction("Copy name", () => w.CopyText(item.Name), null, "\uE8C8"));
+                menu.Items.Add(MenuAction("Open Services console", () => { try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("services.msc") { UseShellExecute = true })?.Dispose(); } catch (Win32Exception) { } }, null, "\uE713"));
                 menu.Items.Add(MenuAction("Delete service…", () => _ = DeleteService(item)));
-                menu.Items.Add(new Separator());
-                if (item.Pid > 0) menu.Items.Add(MenuAction("Go to details", () => GoTo("Details", "d:" + item.Pid), null, ""));
-                menu.Items.Add(MenuAction("Search online", () => { try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://www.bing.com/search?q=" + Uri.EscapeDataString(item.Display + " windows service")) { UseShellExecute = true })?.Dispose(); } catch (Win32Exception) { } }, null, ""));
                 return menu;
             };
             return servicesTable.BuildHorizontalScroller();
@@ -952,6 +960,14 @@ sealed partial class FylrWindow
         {
             if (verb != "Start" && !w.ConfirmWindowsChange("Fylr.TaskManager", verb + " service", item.Display, verb + "ing a service can stop programs that depend on it.", verb)) return;
             if (verb == "Start" && !w.ConfirmWindowsChange("Fylr.TaskManager", "Start service", item.Display, "Windows starts this service.", "Start")) return;
+            // The engine asks the Service Control Manager directly; only when Windows wants administrator rights does an
+            // approved elevated PowerShell do it.
+            if (verb is "Start" or "Stop" && await Task.Run(() => TaskManagerSystem.ControlService(item.Name, verb == "Start")) == 0)
+            {
+                w.Notify(item.Display + ": " + verb.ToLowerInvariant() + " requested.");
+                InvalidateServices();
+                return;
+            }
             try
             {
                 var command = verb switch { "Start" => "Start-Service", "Stop" => "Stop-Service -Force", _ => "Restart-Service -Force" } + " -Name " + PowerShellQuote(item.Name);
@@ -1024,6 +1040,14 @@ sealed partial class FylrWindow
             virtualAdapters.Checked += (_, _) => { w.prefs.TaskManagerVirtualAdapters = true; w.Save(); };
             virtualAdapters.Unchecked += (_, _) => { w.prefs.TaskManagerVirtualAdapters = false; w.Save(); };
             card.Children.Add(virtualAdapters);
+            var hotkey = new CheckBox { Content = "Ctrl+Alt+Esc shows or hides Task Manager from anywhere (after Fylr restarts)", IsChecked = w.prefs.TaskManagerHotkey, Margin = new Thickness(0, 0, 0, 10) };
+            hotkey.Checked += (_, _) => { w.prefs.TaskManagerHotkey = true; w.Save(); };
+            hotkey.Unchecked += (_, _) => { w.prefs.TaskManagerHotkey = false; w.Save(); };
+            card.Children.Add(hotkey);
+            var trayCpu = new CheckBox { Content = "Show live CPU use in the notification area", IsChecked = w.prefs.TaskManagerTrayCpu, Margin = new Thickness(0, 0, 0, 14) };
+            trayCpu.Checked += (_, _) => { w.prefs.TaskManagerTrayCpu = true; w.Save(); w.UpdateCpuMeter(); };
+            trayCpu.Unchecked += (_, _) => { w.prefs.TaskManagerTrayCpu = false; w.Save(); w.UpdateCpuMeter(); };
+            card.Children.Add(trayCpu);
 
             var networkApproval = new CheckBox
             {

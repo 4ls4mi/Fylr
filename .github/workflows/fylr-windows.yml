@@ -112,6 +112,17 @@ jobs:
           }
           "RUSTUP_TOOLCHAIN=$toolchain" >> $env:GITHUB_ENV
 
+      - name: Build and test the Task Manager engine
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location -LiteralPath (Join-Path $env:FYLR_SOURCE 'taskmgr')
+          cargo test --release
+          if ($LASTEXITCODE) { throw 'The Task Manager engine tests failed.' }
+          cargo build --release
+          if ($LASTEXITCODE) { throw 'The Task Manager engine (fylrtm.dll) failed to build.' }
+
       - name: Verify password-protected copies
         timeout-minutes: 3
         shell: pwsh

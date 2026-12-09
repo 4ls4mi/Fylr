@@ -31,4 +31,17 @@
       <EmbeddedResource Include="$(_TaskManagerBridge)" LogicalName="Fylr.TaskManagerBridge.exe" />
     </ItemGroup>
   </Target>
+  <!-- The Task Manager engine (Rust, ../taskmgr): built with cargo and shipped next to the app as fylrtm.dll.
+       Set FylrSkipNativeBuild=true to use an already built library (CI builds it first). -->
+  <Target Name="BuildTaskManagerEngine" BeforeTargets="AssignTargetPaths">
+    <PropertyGroup>
+      <_TaskManagerEngineFolder>$(MSBuildProjectDirectory)\..\taskmgr</_TaskManagerEngineFolder>
+      <_TaskManagerEngine>$(_TaskManagerEngineFolder)\target\release\fylrtm.dll</_TaskManagerEngine>
+    </PropertyGroup>
+    <Exec Condition="'$(FylrSkipNativeBuild)' != 'true'" Command="cargo build --release --quiet" WorkingDirectory="$(_TaskManagerEngineFolder)" />
+    <Error Condition="!Exists('$(_TaskManagerEngine)')" Text="The Task Manager engine was not built: $(_TaskManagerEngine)" />
+    <ItemGroup>
+      <None Include="$(_TaskManagerEngine)" Link="fylrtm.dll" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
 </Project>

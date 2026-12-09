@@ -13,6 +13,15 @@ $versionMatch = [regex]::Match((Get-Content -Raw -LiteralPath (Join-Path $app 'C
 if (!$versionMatch.Success) { throw 'Expected a numeric major.minor.patch package version in Cargo.toml.' }
 $version = $versionMatch.Groups[1].Value
 
+# The Task Manager engine (fylrtm.dll), built first so the desktop build only copies it.
+Push-Location (Join-Path $app 'taskmgr')
+try {
+    cargo build --release
+    if ($LASTEXITCODE -ne 0) { throw 'The Task Manager engine failed to build.' }
+} finally {
+    Pop-Location
+}
+
 Push-Location $app
 try {
     cargo build --release
@@ -49,6 +58,7 @@ $files = [ordered]@{
     'WinDivert-LICENSE.txt' = Join-Path $app 'desktop/native/WinDivert-LICENSE.txt'
     'fylrdlg.dll' = Join-Path $app 'shell-dialog/target/release/fylrdlg.dll'
     'fylrdlg32.dll' = Join-Path $app 'shell-dialog/target/i686-pc-windows-msvc/release/fylrdlg.dll'
+    'fylrtm.dll' = Join-Path $app 'taskmgr/target/release/fylrtm.dll'
 }
 foreach ($file in 'Fylr.Desktop.dll', 'Fylr.Desktop.deps.json', 'Fylr.Desktop.runtimeconfig.json') {
     $files[$file] = Join-Path $release "desktop/$file"

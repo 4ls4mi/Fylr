@@ -19,78 +19,15 @@ internal static class TaskManagerLimits
 {
     // ---- Network connections per process ----
 
-    [DllImport("iphlpapi.dll", SetLastError = true)] static extern uint GetExtendedTcpTable(IntPtr table, ref int size, bool order, int family, int klass, uint reserved);
-    [DllImport("iphlpapi.dll", SetLastError = true)] static extern uint GetExtendedUdpTable(IntPtr table, ref int size, bool order, int family, int klass, uint reserved);
-
-    static string[] StateNames = ["", "Closed", "Listening", "SYN sent", "SYN received", "Established", "FIN wait 1", "FIN wait 2", "Close wait", "Closing", "Last ACK", "Time wait", "Delete TCB"];
-
+    // TCP and UDP, IPv4 and IPv6, with the owning process: read by the Rust engine.
     public static List<NetConnection> ReadConnections()
     {
-        var list = new List<NetConnection>();
-        foreach (var family in new[] { 2, 23 })
-        {
-            var size = 0;
-            GetExtendedTcpTable(IntPtr.Zero, ref size, false, family, 5, 0);
-            var buffer = Marshal.AllocHGlobal(size);
-            try
-            {
-                if (GetExtendedTcpTable(buffer, ref size, false, family, 5, 0) == 0)
-                {
-                    var count = Marshal.ReadInt32(buffer);
-                    var rowSize = family == 2 ? 24 : 56;
-                    for (var index = 0; index < count; index++)
-                    {
-                        var row = IntPtr.Add(buffer, 4 + index * rowSize);
-                        string local, remote;
-                        int state, pid;
-                        if (family == 2)
-                        {
-                            state = Marshal.ReadInt32(row);
-                            local = new IPAddress((uint)Marshal.ReadInt32(row, 4)) + ":" + Port(Marshal.ReadInt32(row, 8));
-                            remote = new IPAddress((uint)Marshal.ReadInt32(row, 12)) + ":" + Port(Marshal.ReadInt32(row, 16));
-                            pid = Marshal.ReadInt32(row, 20);
-                        }
-                        else
-                        {
-                            local = Address6(row, 0) + ":" + Port(Marshal.ReadInt32(row, 20));
-                            remote = Address6(row, 24) + ":" + Port(Marshal.ReadInt32(row, 44));
-                            state = Marshal.ReadInt32(row, 48);
-                            pid = Marshal.ReadInt32(row, 52);
-                        }
-                        list.Add(new NetConnection(pid, "TCP" + (family == 23 ? "6" : ""), local, remote, state > 0 && state < StateNames.Length ? StateNames[state] : ""));
-                    }
-                }
-            }
-            finally { Marshal.FreeHGlobal(buffer); }
-            size = 0;
-            GetExtendedUdpTable(IntPtr.Zero, ref size, false, family, 1, 0);
-            buffer = Marshal.AllocHGlobal(size);
-            try
-            {
-                if (GetExtendedUdpTable(buffer, ref size, false, family, 1, 0) == 0)
-                {
-                    var count = Marshal.ReadInt32(buffer);
-                    var rowSize = family == 2 ? 12 : 28;
-                    for (var index = 0; index < count; index++)
-                    {
-                        var row = IntPtr.Add(buffer, 4 + index * rowSize);
-                        var local = family == 2 ? new IPAddress((uint)Marshal.ReadInt32(row)) + ":" + Port(Marshal.ReadInt32(row, 4)) : Address6(row, 0) + ":" + Port(Marshal.ReadInt32(row, 20));
-                        var pid = Marshal.ReadInt32(row, family == 2 ? 8 : 24);
-                        list.Add(new NetConnection(pid, "UDP" + (family == 23 ? "6" : ""), local, "*", ""));
-                    }
-                }
-            }
-            finally { Marshal.FreeHGlobal(buffer); }
-        }
+        using var document = TaskManagerNative.Query(TaskManagerNative.Connections);
+        var list = new List<NetConnection>(1024);
+        foreach (var row in document.Items("c"))
+            if (row.GetArrayLength() == 5)
+                list.Add(new NetConnection(row[0].GetInt32(), row[1].GetString() ?? "", row[2].GetString() ?? "", row[3].GetString() ?? "", row[4].GetString() ?? ""));
         return list;
-
-        static int Port(int value) => ((value & 0xFF) << 8) | ((value >> 8) & 0xFF);
-        static string Address6(IntPtr row, int offset)
-        {
-            var bytes = new byte[16];
-            Marshal.Copy(IntPtr.Add(row, offset), bytes, 0, 16);
-            return new IPAddress(bytes).ToString();
-        }
     }
 
     // ---- CPU and memory caps through job objects ----

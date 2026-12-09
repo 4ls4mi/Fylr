@@ -1,0 +1,107 @@
+//! Which file a process row's icon comes from. Programs use their own file; packaged (Store and system) apps use
+//! the logo their package manifest names, since many of their executables carry no icon.
+
+use std::path::Path;
+
+pub fn resolve(path: &str) -> String {
+    package_logo(path).unwrap_or_else(|| path.to_owned())
+}
+
+fn package_root(path: &str) -> Option<(String, String)> {
+    let lower = path.to_lowercase();
+    let marker = ["\\windowsapps\\", "\\systemapps\\"].iter().find_map(|marker| lower.find(marker).map(|at| at + marker.len()))?;
+    let end = marker + path[marker..].find('\\')?;
+    Some((path[..end].to_owned(), path[end + 1..].to_owned()))
+}
+
+/// The value of attribute `name` inside `element` (an XML start tag), if present.
+fn attribute(element: &str, name: &str) -> Option<String> {
+    let mut rest = element;
+    while let Some(at) = rest.find(name) {
+        let before = rest[..at].chars().last();
+        let after = &rest[at + name.len()..];
+        if before.is_some_and(char::is_whitespace) {
+            let after = after.trim_start();
+            if let Some(value) = after.strip_prefix('=') {
+                let value = value.trim_start();
+                let quote = value.chars().next()?;
+                if quote == '"' || quote == '\'' {
+                    let value = &value[1..];
+                    return value.find(quote).map(|end| value[..end].to_owned());
+                }
+            }
+        }
+        rest = &rest[at + name.len()..];
+    }
+    None
+}
+
+fn package_logo(path: &str) -> Option<String> {
+    let (root, relative) = package_root(path)?;
+    let manifest = std::fs::read_to_string(Path::new(&root).join("AppxManifest.xml")).ok()?;
+    // <Application ... Executable="relative"> ... <uap:VisualElements Square44x44Logo="..."/>
+    let applications: Vec<&str> = manifest.split("<Application ").skip(1).collect();
+    let application = applications
+        .iter()
+        .find(|text| {
+            let tag = &text[..text.find('>').unwrap_or(text.len())];
+            attribute(&format!(" {tag}"), "Executable").is_some_and(|exe| exe.eq_ignore_ascii_case(&relative))
+        })
+        .or(applications.first());
+    let mut logo = application.and_then(|text| {
+        let body = &text[..text.find("</Application>").unwrap_or(text.len())];
+        let visual = body.find("VisualElements").map(|at| &body[at..])?;
+        let tag = &visual[..visual.find('>').unwrap_or(visual.len())];
+        let tag = format!(" {tag}");
+        attribute(&tag, "Square44x44Logo").or_else(|| attribute(&tag, "Square150x150Logo"))
+    });
+    if logo.is_none() {
+        let start = manifest.find("<Logo>")? + 6;
+        let end = start + manifest[start..].find("</Logo>")?;
+        logo = Some(manifest[start..end].trim().to_owned());
+    }
+    asset(&Path::new(&root).join(logo?.replace('/', "\\")))
+}
+
+/// Manifests name "Assets\Logo.png"; the files are scale or target-size variants such as
+/// Logo.targetsize-32_altform-unplated.png. Picks the one closest to 32 px, unplated first.
+fn asset(logo: &Path) -> Option<String> {
+    if logo.is_file() {
+        return Some(logo.to_string_lossy().into_owned());
+    }
+    let folder = logo.parent()?;
+    let stem = format!("{}.", logo.file_stem()?.to_string_lossy().to_lowercase());
+    let extension = logo.extension().map(|e| format!(".{}", e.to_string_lossy().to_lowercase())).unwrap_or_default();
+    let number_after = |name: &str, key: &str| -> Option<i64> {
+        let at = name.find(key)? + key.len();
+        let digits: String = name[at..].chars().take_while(char::is_ascii_digit).collect();
+        digits.parse().ok()
+    };
+    std::fs::read_dir(folder)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            if !name.starts_with(&stem) || !name.ends_with(&extension) || name.contains("contrast-") || name.contains("altform-lightunplated") {
+                return None;
+            }
+            let base = if name.contains("altform-unplated") { 0 } else { 1000 };
+            let rank = if let Some(size) = number_after(&name, "targetsize-") {
+                base + (size - 32).abs()
+            } else {
+                base + 500 + number_after(&name, "scale-").map_or(300, |scale| (scale - 200).abs())
+            };
+            Some((rank, entry.path().to_string_lossy().into_owned()))
+        })
+        .min_by_key(|(rank, _)| *rank)
+        .map(|(_, path)| path)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn reads_attributes() {
+        assert_eq!(super::attribute(" Id=\"App\" Executable=\"wt.exe\"", "Executable").as_deref(), Some("wt.exe"));
+        assert_eq!(super::attribute(" XExecutable=\"no\"", "Executable"), None);
+    }
+}
