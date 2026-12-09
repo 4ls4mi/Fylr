@@ -12,6 +12,8 @@
 mod actions;
 mod counters;
 mod etw;
+mod health;
+mod sensors;
 mod icons;
 mod lists;
 mod net;
@@ -36,6 +38,10 @@ pub const STARTUP: u32 = 9;
 pub const ADAPTERS: u32 = 10;
 /// CPU, memory and total network for the tray and taskbar readouts, from samplers of their own.
 pub const VITALS: u32 = 11;
+/// Disk health (NVMe health log, temperature; ATA SMART needs administrator rights, flag bit 0 asks for it).
+pub const DISK_HEALTH: u32 = 12;
+/// Thermal zones, NVIDIA GPUs (NVML) and batteries.
+pub const SENSORS: u32 = 13;
 
 pub struct Engine {
     processes: Mutex<procs::Processes>,
@@ -45,6 +51,7 @@ pub struct Engine {
     nics: Mutex<net::Nics>,
     meter: Mutex<system::System>,
     meter_nics: Mutex<net::Nics>,
+    sensors: Mutex<sensors::Sensors>,
 }
 
 impl Engine {
@@ -57,6 +64,7 @@ impl Engine {
             nics: Mutex::new(net::Nics::new()),
             meter: Mutex::new(system::System::new()),
             meter_nics: Mutex::new(net::Nics::new()),
+            sensors: Mutex::new(sensors::Sensors::new()),
         }
     }
 
@@ -96,6 +104,12 @@ impl Engine {
                 }
             }
             CONNECTIONS => net::connections(&mut json),
+            DISK_HEALTH => health::write_all(&mut json, flags & 1 != 0),
+            SENSORS => {
+                if let Ok(mut sensors) = self.sensors.lock() {
+                    sensors.sample(&mut json);
+                }
+            }
             VITALS => {
                 if let Ok(mut meter) = self.meter.lock() {
                     json.num("cpu", meter.cpu());
@@ -348,6 +362,17 @@ pub unsafe extern "C" fn fylrtm_run_unelevated(command: *const u16) -> i32 {
 #[no_mangle]
 pub extern "C" fn fylrtm_is_elevated() -> i32 {
     actions::elevated() as i32
+}
+
+/// Turns a Store app's startup task on or off; `task` is "Family\\TaskId". 0, or the Windows error.
+/// # Safety
+/// `task` must be a NUL-terminated UTF-16 string.
+#[no_mangle]
+pub unsafe extern "C" fn fylrtm_store_startup(task: *const u16, enabled: i32) -> i32 {
+    if task.is_null() {
+        return 87;
+    }
+    lists::set_store_startup(&util::from_pwstr(task), enabled != 0)
 }
 
 // ---- Per-process network rates (ETW) ----

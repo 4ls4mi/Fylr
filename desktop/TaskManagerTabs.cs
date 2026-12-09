@@ -234,7 +234,8 @@ sealed partial class FylrWindow
                     mainGraph = NewGraph(DiskColor, 150); detail.Children.Add(Text("Active time", 11.5, faint)); detail.Children.Add(mainGraph);
                     secondGraph = NewGraph(DiskColor, 110);
                     detail.Children.Add(Text("Disk transfer rate (read and write)", 11.5, faint)); detail.Children.Add(secondGraph);
-                    detail.Children.Add(StatBlock("Active time", "Average response time", "Read speed", "Write speed", "Type", "Capacity", "Letters"));
+                    detail.Children.Add(StatBlock("Active time", "Average response time", "Read speed", "Write speed", "Type", "Capacity", "Letters",
+                        "Health", "Temperature", "Life used", "Power-on hours", "Data written", "Data read", "Media errors", "Health source"));
                     break;
                 case "net":
                     var net = nets.FirstOrDefault(item => item.Id == id);
@@ -435,6 +436,16 @@ sealed partial class FylrWindow
                     secondGraph.Primary = reads; secondGraph.Secondary = writes; secondGraph.SecondLineBrush = Solid("#A8F2D0"); secondGraph.InvalidateVisual();
                     Set("Active time", Percent(disk.ActivePercent)); Set("Average response time", disk.ResponseMs.ToString("0.0", CultureInfo.CurrentCulture) + " ms");
                     Set("Read speed", Rate(disk.ReadBytesPerSecond)); Set("Write speed", Rate(disk.WriteBytesPerSecond));
+                    if (TaskManagerData.DiskHealthFor(disk.Instance) is { } health)
+                    {
+                        Set("Health", L(health.Status)); Set("Temperature", health.Temperature is { } celsius ? celsius + " °C" : "—");
+                        Set("Life used", health.UsedPercent is { } used ? used + "%" : "—");
+                        Set("Power-on hours", health.PowerOnHours is { } hours ? hours.ToString("N0", CultureInfo.CurrentCulture) : "—");
+                        Set("Data written", health.BytesWritten is { } written ? Megabytes(written) : "—");
+                        Set("Data read", health.BytesRead is { } read ? Megabytes(read) : "—");
+                        Set("Media errors", (health.MediaErrors ?? health.Reallocated) is { } errors ? errors.ToString("N0", CultureInfo.CurrentCulture) : "—");
+                        Set("Health source", health.Source.Length == 0 ? L("Turn on the background service to read SMART from this drive") : health.Source);
+                    }
                     var number = id.Split(' ')[0];
                     Set("Type", diskInfo.TryGetValue(number, out var info) ? info.Kind : ""); Set("Capacity", diskInfo.TryGetValue(number, out info) && info.Size > 0 ? Megabytes(info.Size) : "—");
                     Set("Letters", disk.Label);
@@ -530,7 +541,7 @@ sealed partial class FylrWindow
 
         void ResetHistory()
         {
-            if (!w.ConfirmAction("Delete usage history", "Delete the usage history?", "Fylr starts counting CPU time and I/O for each app again from now.", "Delete", "", destructive: true)) return;
+            if (!Confirm("Delete usage history", "Delete the usage history?", "Fylr starts counting CPU time and I/O for each app again from now.", "Delete", "", destructive: true)) return;
             usage.Clear();
             usageSince = DateTime.Now;
             SaveHistory();
@@ -617,8 +628,8 @@ sealed partial class FylrWindow
                     new MenuIcon(item.Enabled ? "Disable" : "Enable", item.Enabled ? "\uE71A" : "\uE768", item.Enabled ? "#FFBC89" : "#97E8B9", () => ToggleStartup(item)),
                     new MenuIcon("Open file location", "\uE8B7", "#FAC48D", () => w.OpenFileLocation(item.FilePath!), item.FilePath != null),
                     new MenuIcon("Properties", "\uE946", "#9BBCFF", () => w.ShowItemProperties(item.FilePath!), item.FilePath != null),
-                    new MenuIcon(item.Kind == "Scheduled task" ? "Remove scheduled task…" : "Remove startup entry…", "\uE74D", "#FFA5B8",
-                        () => _ = item.Kind == "Scheduled task" ? RemoveScheduledStartup(item) : RemoveStartupEntry(item))));
+                    new MenuIcon(item.Kind == "Scheduled task" ? "Remove scheduled task…" : item.Kind == "Store app" ? "Store apps cannot be removed from startup; disable them instead" : "Remove startup entry…", "\uE74D", "#FFA5B8",
+                        () => _ = item.Kind == "Scheduled task" ? RemoveScheduledStartup(item) : RemoveStartupEntry(item), item.Kind != "Store app")));
                 menu.Items.Add(new Separator());
                 menu.Items.Add(MenuAction("Search online", () => { try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://www.bing.com/search?q=" + Uri.EscapeDataString(item.Name + " startup")) { UseShellExecute = true })?.Dispose(); } catch (Win32Exception) { } }, null, "\uE721"));
                 menu.Items.Add(MenuAction("Copy command", () => w.CopyText(item.Command), null, "\uE8C8"));
@@ -697,7 +708,7 @@ sealed partial class FylrWindow
         {
             var key = startupTable?.SelectedKey;
             var item = startupItems.FirstOrDefault(entry => "st:" + entry.Hive + entry.ApprovalKey + entry.ApprovalName == key);
-            if (item == null) { w.Notify("Select a startup item first."); return; }
+            if (item == null) { Say("Select a startup item first."); return; }
             ToggleStartup(item);
         }
 
@@ -707,18 +718,19 @@ sealed partial class FylrWindow
             bool ok;
             if (item.Kind == "Scheduled task")
             {
-                if (!w.ConfirmWindowsChange(FylrTaskManager, enable ? "Enable startup task" : "Disable startup task", item.Name, item.Location, enable ? "Enable" : "Disable")) return;
+                if (!ConfirmChange(FylrTaskManager, enable ? "Enable startup task" : "Disable startup task", item.Name, item.Location, enable ? "Enable" : "Disable")) return;
                 ok = await ChangeScheduledStartup(item, enable ? "Enable-ScheduledTask" : "Disable-ScheduledTask");
             }
+            else if (item.Kind == "Store app") ok = TaskManagerNative.fylrtm_store_startup(item.ApprovalName, enable ? 1 : 0) == 0;
             else if (item.Hive == "HKCU") ok = TaskManagerSystem.SetStartupEnabled(item, enable);
             else
             {
-                if (!w.ConfirmWindowsChange("Fylr.TaskManager", enable ? "Enable startup item" : "Disable startup item", item.Name, "This item starts for every user on this PC.", enable ? "Enable" : "Disable")) return;
+                if (!ConfirmChange("Fylr.TaskManager", enable ? "Enable startup item" : "Disable startup item", item.Name, "This item starts for every user on this PC.", enable ? "Enable" : "Disable")) return;
                 var script = $"$k='HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\{item.ApprovalKey}'; if (-not (Test-Path $k)) {{ New-Item $k -Force | Out-Null }}; Set-ItemProperty $k -Name {PowerShellQuote(item.ApprovalName)} -Type Binary -Value ([byte[]]({(enable ? "2" : "3")},0,0,0,0,0,0,0,0,0,0,0))";
                 try { ok = await RunNetworkPowerShell(script) == 0; }
                 catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error)) { ok = false; }
             }
-            w.Notify(ok ? item.Name + (enable ? " will start with Windows." : " will no longer start with Windows.") : "Windows could not change that startup item.");
+            Say(ok ? item.Name + (enable ? " will start with Windows." : " will no longer start with Windows.") : "Windows could not change that startup item.");
             startupRevision++;
             startupReadAt = DateTime.MinValue;
             Refresh();
@@ -733,10 +745,10 @@ sealed partial class FylrWindow
 
         async Task RemoveScheduledStartup(StartupItem item)
         {
-            if (!w.ConfirmAction("Remove scheduled startup task", $"Remove “{item.Name}” from Task Scheduler?",
+            if (!Confirm("Remove scheduled startup task", $"Remove “{item.Name}” from Task Scheduler?",
                 item.Location + "  ·  This removes the task registration.", "Remove task", "\uE74D", destructive: true)) return;
             var removed = await ChangeScheduledStartup(item, "Unregister-ScheduledTask -Confirm:$false");
-            w.Notify(removed ? "Scheduled task removed." : "Windows could not remove that scheduled task.");
+            Say(removed ? "Scheduled task removed." : "Windows could not remove that scheduled task.");
             startupRevision++;
             startupReadAt = DateTime.MinValue;
             Refresh();
@@ -746,14 +758,14 @@ sealed partial class FylrWindow
         {
             if (item.Kind == "Folder" && item.FilePath is { } file)
             {
-                if (!w.ConfirmAction("Remove startup file", $"Move “{item.Name}” to the Recycle Bin?",
+                if (!Confirm("Remove startup file", $"Move “{item.Name}” to the Recycle Bin?",
                         "This removes the file itself from the Startup folder.", "Move to Recycle Bin", "\uE74D", destructive: true)) return;
                 w.Remove([file], recycle: true, RefreshStartupAfterChange);
                 return;
             }
 
             if (TaskManagerSystem.StartupRegistryPath(item) is not { } path ||
-                !w.ConfirmAction("Remove startup entry", $"Remove “{item.Name}” from startup?",
+                !Confirm("Remove startup entry", $"Remove “{item.Name}” from startup?",
                     item.Location + " · This removes the startup registration.", "Remove entry", "\uE74D", destructive: true)) return;
             var removed = false;
             if (item.Hive == "HKCU")
@@ -773,7 +785,7 @@ sealed partial class FylrWindow
                 try { removed = await RunNetworkPowerShell(script) == 0; }
                 catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error)) { }
             }
-            w.Notify(removed ? "Startup entry removed." : "Windows could not remove that startup entry. Refresh and verify the item.");
+            Say(removed ? "Startup entry removed." : "Windows could not remove that startup entry. Refresh and verify the item.");
             RefreshStartupAfterChange();
         }
 
@@ -808,10 +820,10 @@ sealed partial class FylrWindow
             {
                 if (row.Tag is not SessionItem session) return null;
                 var menu = w.AcrylicMenu();
-                menu.Items.Add(MenuAction("Disconnect", () => { w.Notify(TaskManagerSystem.WTSDisconnectSession(IntPtr.Zero, session.Id, false) ? "Disconnected." : "Windows could not disconnect that session."); sessionsAt = DateTime.MinValue; }, null, ""));
+                menu.Items.Add(MenuAction("Disconnect", () => { Say(TaskManagerSystem.WTSDisconnectSession(IntPtr.Zero, session.Id, false) ? "Disconnected." : "Windows could not disconnect that session."); sessionsAt = DateTime.MinValue; }, null, ""));
                 menu.Items.Add(MenuAction("Sign off", () =>
                 {
-                    if (w.ConfirmAction("Sign off", "Sign off " + session.User + "?", "Their unsaved work is lost.", "Sign off", "", destructive: true)) { TaskManagerSystem.WTSLogoffSession(IntPtr.Zero, session.Id, false); sessionsAt = DateTime.MinValue; }
+                    if (Confirm("Sign off", "Sign off " + session.User + "?", "Their unsaved work is lost.", "Sign off", "", destructive: true)) { TaskManagerSystem.WTSLogoffSession(IntPtr.Zero, session.Id, false); sessionsAt = DateTime.MinValue; }
                 }, null, ""));
                 return menu;
             };
@@ -956,19 +968,19 @@ sealed partial class FylrWindow
         void ServiceAction(string verb)
         {
             var item = services.FirstOrDefault(entry => "s:" + entry.Name == servicesTable?.SelectedKey);
-            if (item == null) { w.Notify("Select a service first."); return; }
+            if (item == null) { Say("Select a service first."); return; }
             ServiceAction(verb, item);
         }
 
         async void ServiceAction(string verb, ServiceItem item)
         {
-            if (verb != "Start" && !w.ConfirmWindowsChange("Fylr.TaskManager", verb + " service", item.Display, verb + "ing a service can stop programs that depend on it.", verb)) return;
-            if (verb == "Start" && !w.ConfirmWindowsChange("Fylr.TaskManager", "Start service", item.Display, "Windows starts this service.", "Start")) return;
+            if (verb != "Start" && !ConfirmChange("Fylr.TaskManager", verb + " service", item.Display, verb + "ing a service can stop programs that depend on it.", verb)) return;
+            if (verb == "Start" && !ConfirmChange("Fylr.TaskManager", "Start service", item.Display, "Windows starts this service.", "Start")) return;
             // The engine asks the Service Control Manager directly; only when Windows wants administrator rights does an
             // approved elevated PowerShell do it.
             if (verb is "Start" or "Stop" && await Task.Run(() => TaskManagerSystem.ControlService(item.Name, verb == "Start")) == 0)
             {
-                w.Notify(item.Display + ": " + verb.ToLowerInvariant() + " requested.");
+                Say(item.Display + ": " + verb.ToLowerInvariant() + " requested.");
                 InvalidateServices();
                 return;
             }
@@ -976,46 +988,46 @@ sealed partial class FylrWindow
             {
                 var command = verb switch { "Start" => "Start-Service", "Stop" => "Stop-Service -Force", _ => "Restart-Service -Force" } + " -Name " + PowerShellQuote(item.Name);
                 var exit = await RunNetworkPowerShell(command);
-                w.Notify(exit == 0 ? item.Display + ": " + verb.ToLowerInvariant() + " finished." : "Windows could not " + verb.ToLowerInvariant() + " " + item.Display + ".");
+                Say(exit == 0 ? item.Display + ": " + verb.ToLowerInvariant() + " finished." : "Windows could not " + verb.ToLowerInvariant() + " " + item.Display + ".");
             }
-            catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error)) { w.Notify(ManagementOperationFailure(error)); }
+            catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error)) { Say(ManagementOperationFailure(error)); }
             InvalidateServices();
         }
 
         async void ServiceStartup(ServiceItem item, string type, string mode)
         {
-            if (!w.ConfirmWindowsChange("Fylr.TaskManager", "Change startup type", item.Display, "The new startup type is " + type + ".", "Change")) return;
+            if (!ConfirmChange("Fylr.TaskManager", "Change startup type", item.Display, "The new startup type is " + type + ".", "Change")) return;
             if (TaskManagerService.Available && await Task.Run(() => TaskManagerService.Send("service-startup", item.Name, mode).Code) == 0)
             {
-                w.Notify("Startup type set to " + type + ".");
+                Say("Startup type set to " + type + ".");
                 InvalidateServices();
                 return;
             }
             try
             {
                 var exit = await WindowsManagementQuery.RunApprovedTool("sc.exe", ["config", item.Name, "start=", mode]);
-                w.Notify(exit == 0 ? "Startup type set to " + type + "." : "Windows could not change the startup type.");
+                Say(exit == 0 ? "Startup type set to " + type + "." : "Windows could not change the startup type.");
             }
-            catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error)) { w.Notify(ManagementOperationFailure(error)); }
+            catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error)) { Say(ManagementOperationFailure(error)); }
             InvalidateServices();
         }
 
         async Task DeleteService(ServiceItem item)
         {
-            if (!w.ConfirmAction("Delete service", $"Delete the Windows service “{item.Display}”?",
+            if (!Confirm("Delete service", $"Delete the Windows service “{item.Display}”?",
                     item.Name + " · Programs that depend on this service can stop working.", "Delete service", "\uE74D", destructive: true)) return;
             if (TaskManagerService.Available && await Task.Run(() => TaskManagerService.Send("service-delete", item.Name).Code) == 0)
             {
-                w.Notify(item.Display + " was deleted.");
+                Say(item.Display + " was deleted.");
                 InvalidateServices();
                 return;
             }
             try
             {
                 var exit = await WindowsManagementQuery.RunApprovedTool("sc.exe", ["delete", item.Name]);
-                w.Notify(exit == 0 ? "Windows accepted the service deletion." : "Windows could not delete that service.");
+                Say(exit == 0 ? "Windows accepted the service deletion." : "Windows could not delete that service.");
             }
-            catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error)) { w.Notify(ManagementOperationFailure(error)); }
+            catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error)) { Say(ManagementOperationFailure(error)); }
             InvalidateServices();
         }
 
@@ -1080,7 +1092,7 @@ sealed partial class FylrWindow
                 if (changing) return;
                 changing = true;
                 var ok = await TaskManagerService.SetInstalled(on);
-                w.Notify(ok ? (on ? "The background service is installed." : "The background service was removed.") : "Windows did not change the background service.");
+                Say(ok ? (on ? "The background service is installed." : "The background service was removed.") : "Windows did not change the background service.");
                 background.IsChecked = TaskManagerService.Available || (ok && on);
                 changing = false;
             }
@@ -1100,7 +1112,7 @@ sealed partial class FylrWindow
                 if (language.SelectedIndex < 0) return;
                 w.prefs.TaskManagerLanguage = TaskManagerLanguage.Available[language.SelectedIndex].Id;
                 w.Save();
-                w.Notify("The Task Manager language changes the next time it opens.");
+                Say("The Task Manager language changes the next time it opens.");
             };
             languageRow.Children.Add(language);
             card.Children.Add(languageRow);
@@ -1132,7 +1144,7 @@ sealed partial class FylrWindow
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException)
                 {
                     aiAccess.IsChecked = TaskManagerMcp.IsEnabled(TaskMcpDirectory);
-                    w.Notify("Fylr could not change MCP access. " + error.Message);
+                    Say("Fylr could not change MCP access. " + error.Message);
                 }
             };
             card.Children.Add(aiAccess);
@@ -1144,8 +1156,8 @@ sealed partial class FylrWindow
             {
                 if (Environment.ProcessPath is not { } executable) return;
                 var config = new { mcpServers = new Dictionary<string, object> { ["fylr-task-manager"] = new { command = executable, args = new[] { "--mcp" } } } };
-                try { Clipboard.SetText(JsonSerializer.Serialize(config, new JsonSerializerOptions { WriteIndented = true })); w.Notify("MCP configuration copied."); }
-                catch (System.Runtime.InteropServices.ExternalException) { w.Notify("Windows could not copy the MCP configuration."); }
+                try { Clipboard.SetText(JsonSerializer.Serialize(config, new JsonSerializerOptions { WriteIndented = true })); Say("MCP configuration copied."); }
+                catch (System.Runtime.InteropServices.ExternalException) { Say("Windows could not copy the MCP configuration."); }
             });
             aiConfig.HorizontalAlignment = HorizontalAlignment.Left;
             aiConfig.Margin = new Thickness(0, 0, 0, 14);
@@ -1154,6 +1166,7 @@ sealed partial class FylrWindow
             var replacementSettings = w.Capsule("\uE713", "Windows replacement settings", w.OpenWindowsReplacementSettings);
             replacementSettings.HorizontalAlignment = HorizontalAlignment.Left;
             card.Children.Add(replacementSettings);
+            AddExtraSettings(card);
             settingsPanel.Children.Add(card);
         }
     }

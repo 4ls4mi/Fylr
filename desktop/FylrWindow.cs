@@ -158,6 +158,14 @@ sealed class Preferences
     public List<string>? TaskManagerWatched { get; set; }
     public bool TaskManagerTaskbarReadout { get; set; }
     public string? TaskManagerLanguage { get; set; }
+    public List<string>? TaskManagerProcessColumns { get; set; }
+    public List<string>? TaskManagerAlwaysShow { get; set; }
+    public List<string>? TaskManagerAlsoHide { get; set; }
+    public List<string>? TaskManagerLeakIgnore { get; set; }
+    public bool TaskManagerOnboarded { get; set; }
+    public double TaskManagerScale { get; set; } = 1;
+    public string? TaskManagerFont { get; set; }
+    public string TaskManagerAnimation { get; set; } = "Smooth";
     public bool TaskManagerCompact { get; set; }
     public bool TaskManagerDefaultSizeApplied { get; set; }
     public bool TaskManagerFullAccount { get; set; }

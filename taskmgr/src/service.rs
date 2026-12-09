@@ -57,6 +57,7 @@ pub enum Command {
     CloseTcp { local: u32, local_port: u16, remote: u32, remote_port: u16 },
     RestartExplorer,
     NetRates,
+    DiskHealth,
 }
 
 fn number<T: std::str::FromStr>(text: Option<&str>) -> Result<T, &'static str> {
@@ -152,6 +153,7 @@ pub fn parse(line: &str) -> Result<Command, &'static str> {
         },
         "restart-explorer" => Command::RestartExplorer,
         "net-rates" => Command::NetRates,
+        "disk-health" => Command::DiskHealth,
         _ => return Err("unknown command"),
     };
     if parts.next().is_some() {
@@ -228,6 +230,13 @@ fn execute(command: Command, state: &State) -> (i32, String) {
         Command::ServiceStartup { name, mode } => (lists::set_service_startup(&name, mode), String::new()),
         Command::CloseTcp { local, local_port, remote, remote_port } => (net::close_tcp(local, local_port, remote, remote_port), String::new()),
         Command::RestartExplorer => (actions::restart_explorer_for_user(), String::new()),
+        Command::DiskHealth => {
+            let mut json = crate::util::Json::new();
+            json.begin_object();
+            crate::health::write_all(&mut json, true);
+            json.end_object();
+            (0, json.out)
+        }
         Command::NetRates => {
             let processes: Vec<(u32, i64)> = match state.buffer.lock() {
                 Ok(mut buffer) => procs::identities(&mut buffer).into_iter().filter(|row| row.pid > 0).map(|row| (row.pid, row.created)).collect(),

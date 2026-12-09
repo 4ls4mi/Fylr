@@ -140,7 +140,7 @@ sealed partial class FylrWindow
         {
             if (compactTable?.SelectedRows.FirstOrDefault()?.Tag is not TaskProcess[] members)
             {
-                w.Notify("Select an app first.");
+                Say("Select an app first.");
                 return;
             }
             EndTask(members, tree: false, confirmBatch: false);

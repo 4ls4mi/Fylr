@@ -100,7 +100,7 @@ sealed partial class FylrWindow
             if (existing != null) list.Remove(existing); else list.Add(item.Path);
             w.Save();
             tabs.Remove("ResourceHistory");
-            w.Notify(existing != null ? "Stopped watching " + ProcessLabel(item) + "." : "Watching " + ProcessLabel(item) + ": Resource history records it every sample.");
+            Say(existing != null ? "Stopped watching " + ProcessLabel(item) + "." : "Watching " + ProcessLabel(item) + ": Resource history records it every sample.");
         }
     }
 }

@@ -132,14 +132,14 @@ sealed partial class FylrWindow
 
         async Task<bool> RunElevated(string script, string title, string subject, string explanation, string action)
         {
-            if (!w.ConfirmWindowsChange("Fylr.TaskManager", title, subject, explanation, action)) return false;
+            if (!ConfirmChange("Fylr.TaskManager", title, subject, explanation, action)) return false;
             try { return await RunNetworkPowerShell(script) == 0; }
-            catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error)) { w.Notify(ManagementOperationFailure(error)); return false; }
+            catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error)) { Say(ManagementOperationFailure(error)); return false; }
         }
 
         async void BlockInternet(TaskProcess item, bool block)
         {
-            if (item.Path == null) { w.Notify("Windows did not give Fylr this app's location."); return; }
+            if (item.Path == null) { Say("Windows did not give Fylr this app's location."); return; }
             var exe = Path.GetFileName(item.Path);
             var path = PowerShellQuote(item.Path);
             var script = block
@@ -147,13 +147,13 @@ sealed partial class FylrWindow
                 : $"Get-NetFirewallRule -Group '{RuleGroup}' | Where-Object {{ ($_ | Get-NetFirewallApplicationFilter).Program -eq {path} }} | Remove-NetFirewallRule";
             var ok = await RunElevated(script, block ? "Block internet access" : "Allow internet access again", exe,
                 block ? "Windows Firewall stops this app from sending or receiving anything over the network, including the Internet. You can undo it from this menu or the App limits page." : "The firewall rule Fylr added for this app is removed.", block ? "Block" : "Allow");
-            w.Notify(ok ? (block ? exe + " is blocked from the network." : exe + " can use the network again.") : "Windows could not change the firewall.");
+            Say(ok ? (block ? exe + " is blocked from the network." : exe + " can use the network again.") : "Windows could not change the firewall.");
             if (ok) await LoadRules();
         }
 
         async void LimitUpload(TaskProcess item, long bits)
         {
-            if (item.Path == null) { w.Notify("Windows did not give Fylr this app's location."); return; }
+            if (item.Path == null) { Say("Windows did not give Fylr this app's location."); return; }
             var exe = Path.GetFileName(item.Path);
             var name = PowerShellQuote("Fylr limit: " + exe);
             var script = bits > 0
@@ -161,7 +161,7 @@ sealed partial class FylrWindow
                 : $"Get-NetQosPolicy -Name {name} -ErrorAction SilentlyContinue | Remove-NetQosPolicy -Confirm:$false";
             var ok = await RunElevated(script, bits > 0 ? "Limit upload speed" : "Remove the upload limit", exe,
                 bits > 0 ? $"Windows caps what {exe} can send to about {Bits(bits)}. Downloads are not limited, because Windows only shapes outgoing traffic." : "The upload limit for this app is removed.", bits > 0 ? "Limit" : "Remove");
-            w.Notify(ok ? (bits > 0 ? $"{exe} can upload at {Bits(bits)} at most." : "Upload limit removed.") : "Windows could not change the limit.");
+            Say(ok ? (bits > 0 ? $"{exe} can upload at {Bits(bits)} at most." : "Upload limit removed.") : "Windows could not change the limit.");
             if (ok) await LoadRules();
         }
 
@@ -169,7 +169,7 @@ sealed partial class FylrWindow
         {
             var text = w.Prompt("Limit upload speed", "Maximum upload speed in megabits per second, for example 2.5", "2", "Limit");
             if (text == null) return;
-            if (!double.TryParse(text.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.CurrentCulture, out var megabits) || megabits < 0.05 || megabits > 10000) { w.Notify("Enter a number between 0.05 and 10000."); return; }
+            if (!double.TryParse(text.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.CurrentCulture, out var megabits) || megabits < 0.05 || megabits > 10000) { Say("Enter a number between 0.05 and 10000."); return; }
             LimitUpload(item, (long)(megabits * 1_000_000));
         }
 
@@ -186,18 +186,18 @@ sealed partial class FylrWindow
         void CapCpu(TaskProcess item, int percent)
         {
             var error = TaskManagerLimits.SetCpuCap(item.Pid, percent);
-            if (error != null) { w.Notify(error); return; }
+            if (error != null) { Say(error); return; }
             Remember(item, percent, -1);
-            w.Notify(percent > 0 ? $"{item.Name} can use at most {percent}% of the CPU." : "CPU limit removed.");
+            Say(percent > 0 ? $"{item.Name} can use at most {percent}% of the CPU." : "CPU limit removed.");
         }
 
         void CapMemory(TaskProcess item, int megabytes)
         {
-            if (megabytes > 0 && !w.ConfirmAction("Limit memory", $"Limit {item.Name} to {Megabytes(megabytes * 1048576L)}?", "If the app needs more it may fail to allocate memory and crash. Unsaved data in it can be lost.", "Limit", "", destructive: true)) return;
+            if (megabytes > 0 && !Confirm("Limit memory", $"Limit {item.Name} to {Megabytes(megabytes * 1048576L)}?", "If the app needs more it may fail to allocate memory and crash. Unsaved data in it can be lost.", "Limit", "", destructive: true)) return;
             var error = TaskManagerLimits.SetMemoryCap(item.Pid, megabytes);
-            if (error != null) { w.Notify(error); return; }
+            if (error != null) { Say(error); return; }
             Remember(item, -1, megabytes);
-            w.Notify(megabytes > 0 ? $"{item.Name} is limited to {Megabytes(megabytes * 1048576L)}." : "Memory limit removed.");
+            Say(megabytes > 0 ? $"{item.Name} is limited to {Megabytes(megabytes * 1048576L)}." : "Memory limit removed.");
         }
 
         async void PermanentPriority(TaskProcess item, string? level)
@@ -206,7 +206,7 @@ sealed partial class FylrWindow
             var exe = Path.GetFileName(item.Path);
             var ok = await RunElevated(TaskManagerLimits.PermanentPriorityScript(exe, level), level == null ? "Stop remembering the priority" : "Always run with this priority", exe,
                 level == null ? "New copies of this app start with Windows' normal priority again." : $"Every time {exe} starts, Windows runs it at {level.ToLowerInvariant()} priority.", level == null ? "Remove" : "Remember");
-            w.Notify(ok ? (level == null ? "Priority is no longer remembered." : $"{exe} will always start at {level.ToLowerInvariant()} priority.") : "Windows could not save the priority.");
+            Say(ok ? (level == null ? "Priority is no longer remembered." : $"{exe} will always start at {level.ToLowerInvariant()} priority.") : "Windows could not save the priority.");
             if (ok) await LoadRules();
         }
 
@@ -216,7 +216,7 @@ sealed partial class FylrWindow
         {
             var text = w.Prompt("Limit download speed", "Maximum download speed in megabits per second, for example 8", "8", "Limit");
             if (text == null) return;
-            if (!double.TryParse(text.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.CurrentCulture, out var megabits) || megabits < 0.05 || megabits > 10000) { w.Notify("Enter a number between 0.05 and 10000."); return; }
+            if (!double.TryParse(text.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.CurrentCulture, out var megabits) || megabits < 0.05 || megabits > 10000) { Say("Enter a number between 0.05 and 10000."); return; }
             SetDownload(item, (long)(megabits * 1_000_000));
         }
 
@@ -226,17 +226,17 @@ sealed partial class FylrWindow
             if (bits == 0)
             {
                 await DownloadLimits.Remove(item.GroupKey);
-                w.Notify("Download limit removed.");
+                Say("Download limit removed.");
                 if (tab == "Limits") RefreshLimits();
                 return;
             }
             var pids = procs.Where(other => string.Equals(other.GroupKey, item.GroupKey, StringComparison.OrdinalIgnoreCase)).Select(other => other.Pid).ToArray();
             var bytes = bits / 8;
-            if (DownloadLimits.All.Count == 0 && !w.ConfirmAction("Limit download speed", $"Limit {name} to {Bits(bits)}?",
+            if (DownloadLimits.All.Count == 0 && !Confirm("Limit download speed", $"Limit {name} to {Bits(bits)}?",
                 "Windows can only slow what an app sends. To slow what it receives, Fylr starts a helper with administrator rights that uses the open-source WinDivert network driver to hold incoming data back. The limit lasts until you close Fylr.", "Limit", "")) return;
-            w.Notify("Starting the network driver…");
+            Say("Starting the network driver…");
             var failure = await DownloadLimits.TryDriver(item.GroupKey, name, bytes, pids);
-            if (failure == null) { w.Notify($"{name} can download at {Bits(bits)} at most."); if (tab == "Limits") RefreshLimits(); return; }
+            if (failure == null) { Say($"{name} can download at {Bits(bits)} at most."); if (tab == "Limits") RefreshLimits(); return; }
             w.ShowActionMessage("Limit download speed", failure + " Upload limits and blocking an app's internet access do not need the driver.");
         }
 
@@ -269,7 +269,7 @@ sealed partial class FylrWindow
             var content = new DockPanel();
             Window? dialog = null;
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-            var copy = w.PickerAction("", "Copy", () => { try { Clipboard.SetText(box.Text); w.Notify("Copied."); } catch (System.Runtime.InteropServices.ExternalException) { } });
+            var copy = w.PickerAction("", "Copy", () => { try { Clipboard.SetText(box.Text); Say("Copied."); } catch (System.Runtime.InteropServices.ExternalException) { } });
             copy.Margin = new Thickness(0, 0, 8, 0);
             var close = w.PickerAction("", "Close", () => dialog!.Close());
             close.IsCancel = true;
@@ -307,7 +307,7 @@ sealed partial class FylrWindow
             }
             catch (Exception error) when (error is Win32Exception or InvalidOperationException or ArgumentException or NotSupportedException)
             {
-                w.Notify("Windows would not list this process's modules. It may be protected or need administrator rights.");
+                Say("Windows would not list this process's modules. It may be protected or need administrator rights.");
                 return;
             }
             ShowText("Loaded modules", ProcessLabel(item) + " · " + modules.Count + " files loaded", filter =>
@@ -324,18 +324,18 @@ sealed partial class FylrWindow
             try
             {
                 var text = (await ReadPowerShell($"(Get-CimInstance Win32_Process -Filter 'ProcessId={item.Pid}').CommandLine")).Trim();
-                if (text.Length == 0) { w.Notify("Windows did not return a command line for this process."); return; }
+                if (text.Length == 0) { Say("Windows did not return a command line for this process."); return; }
                 Clipboard.SetText(text);
-                w.Notify("Command line copied.");
+                Say("Command line copied.");
             }
-            catch (Exception error) when (error is IOException or Win32Exception or System.Runtime.InteropServices.ExternalException) { w.Notify("Windows could not read the command line."); }
+            catch (Exception error) when (error is IOException or Win32Exception or System.Runtime.InteropServices.ExternalException) { Say("Windows could not read the command line."); }
         }
 
         void EndAllNamed(TaskProcess item)
         {
             var same = procs.Where(other => string.Equals(other.Name, item.Name, StringComparison.OrdinalIgnoreCase) && other.Pid > 4).ToArray();
             if (same.Length == 0) return;
-            if (!w.ConfirmAction("End all", $"End all {same.Length} “{item.Name}” processes?", "Every process with this name is ended. Unsaved data in them is lost.", "End all", "", destructive: true)) return;
+            if (!Confirm("End all", $"End all {same.Length} “{item.Name}” processes?", "Every process with this name is ended. Unsaved data in them is lost.", "End all", "", destructive: true)) return;
             EndTask(same, tree: false);
         }
 
@@ -385,7 +385,7 @@ sealed partial class FylrWindow
             limitsPanel.Children.Add(Section("Download speed limits (until Fylr closes)", "No app has a download limit.", DownloadLimits.All.Select(limit => (limit.Name, "Down to " + Bits(limit.BytesPerSecond * 8) + "  ·  network driver", (Action)(async () =>
             {
                 await DownloadLimits.Remove(limit.GroupKey);
-                w.Notify("Download limit removed.");
+                Say("Download limit removed.");
                 RefreshLimits();
             })))));
             limitsPanel.Children.Add(Section("Upload speed limits", "No app has an upload limit.", uploadRules.Select(rule => (rule.App, "Up to " + Bits(rule.Bits), (Action)(async () =>
@@ -400,7 +400,7 @@ sealed partial class FylrWindow
                     TaskManagerLimits.SetMemoryCap(record.Pid, 0);
                     TaskManagerLimits.WriteRecords(TaskManagerLimits.ReadRecords().Where(other => other.Pid != record.Pid).ToList());
                     limitRecords = limitRecords.Where(other => other.Pid != record.Pid).ToList();
-                    w.Notify("Limits removed from " + record.Exe + ".");
+                    Say("Limits removed from " + record.Exe + ".");
                     RefreshLimits();
                 })))));
             limitsPanel.Children.Add(Section("Remembered priorities", "No app has a remembered priority.", permanentPriorities.Select(pair => (pair.Key, "Always starts at " + pair.Value.ToLowerInvariant() + " priority", (Action)(async () =>

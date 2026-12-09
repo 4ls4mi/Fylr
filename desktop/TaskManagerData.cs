@@ -54,6 +54,13 @@ internal sealed record TaskDisk(string Instance, string Label, double ActivePerc
 internal sealed record TaskNetwork(string Id, string Name, string Kind, double SendBitsPerSecond, double ReceiveBitsPerSecond, long SpeedBits, string Address);
 internal sealed record TaskGpu(string Id, double Utilization, double Engine3D, double MemoryBytes, string Name = "", long TotalMemory = 0);
 
+internal sealed record TaskDiskHealth(int Number, string Model, string Bus, string Kind, int? Temperature, int? UsedPercent, long? PowerOnHours,
+    long? BytesRead, long? BytesWritten, long? MediaErrors, long? Reallocated, string Status, string Source);
+
+internal sealed record TaskSensors(IReadOnlyList<(string Name, double Celsius)> Zones,
+    IReadOnlyList<(string Name, int? Celsius, double? Watts, int? FanPercent, int? Mhz)> NvidiaGpus,
+    IReadOnlyList<(long Design, long Full, long Cycles, double? HealthPercent, long? RateMilliwatts)> Batteries);
+
 internal enum TaskWindowAction { Activate, Restore, Minimize, Maximize, Close }
 internal enum TaskProcessChange { Changed, Exited, Denied }
 
@@ -62,6 +69,8 @@ internal enum TaskProcessChange { Changed, Exited, Denied }
 internal static class TaskManagerData
 {
     public static int LogicalProcessors => Environment.ProcessorCount;
+    // Programs whose leak warnings the user chose to ignore (by image name).
+    internal static HashSet<string> LeakIgnore = new(StringComparer.OrdinalIgnoreCase);
     static readonly object processLock = new(), systemLock = new(), diskLock = new(), gpuLock = new(), networkLock = new();
 
     // ---- Processes ----
@@ -96,7 +105,7 @@ internal static class TaskManagerData
                 item.VirtualBytes = row.Long("vm"); item.PeakVirtualBytes = row.Long("pvm"); item.PageFaults = row.Long("pf");
                 item.ContextSwitches = row.Long("cs");
                 item.KernelTime = TimeSpan.FromTicks(row.Long("kt")); item.UserTime = TimeSpan.FromTicks(row.Long("ut"));
-                item.LeakKind = row.Text("leak");
+                item.LeakKind = LeakIgnore.Contains(row.Text("n")) ? "" : row.Text("leak");
                 if (started > 0)
                     try { item.Started = DateTime.FromFileTimeUtc(started).ToLocalTime(); } catch (ArgumentOutOfRangeException) { }
                 if (gpuByProcess != null && gpuByProcess.TryGetValue(item.Pid, out var gpu)) item.Gpu = gpu.Utilization;
@@ -250,6 +259,51 @@ internal static class TaskManagerData
                 if (pair.GetArrayLength() == 2) byProcess[pair[0].GetInt32()] = new GpuShare(pair[1].GetDouble());
             return (cards, byProcess);
         }
+    }
+
+    // ---- Disk health and sensors ----
+
+    static List<TaskDiskHealth> diskHealth = [];
+    static DateTime diskHealthAt;
+
+    // Drive health from the engine (NVMe health log, drive temperature). ATA SMART needs administrator rights, so for
+    // drives the engine cannot read directly the background service is asked when installed. Refreshed every minute.
+    public static List<TaskDiskHealth> ReadDiskHealth()
+    {
+        if ((DateTime.UtcNow - diskHealthAt).TotalSeconds < 60) return diskHealth;
+        diskHealthAt = DateTime.UtcNow;
+        List<TaskDiskHealth> Parse(JsonDocument document) => document.Items("dh").Select(drive => new TaskDiskHealth((int)drive.Long("n"), drive.Text("model"), drive.Text("bus"),
+            drive.Text("kind"), Optional(drive, "t"), Optional(drive, "used"), OptionalLong(drive, "hours"), OptionalLong(drive, "read"), OptionalLong(drive, "written"),
+            OptionalLong(drive, "media"), OptionalLong(drive, "realloc"), drive.Text("health", "Unknown"), drive.Text("src"))).ToList();
+        List<TaskDiskHealth> list;
+        using (var document = TaskManagerNative.Query(TaskManagerNative.DiskHealth)) list = Parse(document);
+        if (list.Any(drive => drive.Source is "" or "temperature") && TaskManagerService.Available && TaskManagerService.Send("disk-health") is { Code: 0, Payload.Length: > 0 } answer)
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(answer.Payload);
+                var elevated = Parse(document).ToDictionary(drive => drive.Number);
+                list = list.Select(drive => drive.Source is "" or "temperature" && elevated.TryGetValue(drive.Number, out var better) ? better : drive).ToList();
+            }
+            catch (JsonException) { }
+        }
+        return diskHealth = list;
+    }
+
+    static int? Optional(JsonElement item, string name) => item.OptionalNumber(name) is { } value ? (int)value : null;
+    static long? OptionalLong(JsonElement item, string name) => item.TryGetProperty(name, out var value) && value.TryGetInt64(out var number) ? number : null;
+
+    // The Performance disk instance "1 C: E:" is PhysicalDrive1.
+    public static TaskDiskHealth? DiskHealthFor(string instance) =>
+        int.TryParse(instance.Split(' ')[0], out var number) ? ReadDiskHealth().FirstOrDefault(drive => drive.Number == number) : null;
+
+    public static TaskSensors ReadSensors()
+    {
+        using var document = TaskManagerNative.Query(TaskManagerNative.Sensors);
+        return new TaskSensors(
+            document.Items("zones").Select(zone => (zone.Text("n"), zone.Number("c"))).ToList(),
+            document.Items("nv").Select(gpu => (gpu.Text("n"), Optional(gpu, "c"), gpu.OptionalNumber("w"), Optional(gpu, "fan"), Optional(gpu, "mhz"))).ToList(),
+            document.Items("bat").Select(battery => (battery.Long("design"), battery.Long("full"), battery.Long("cycles"), battery.OptionalNumber("health"), OptionalLong(battery, "rate"))).ToList());
     }
 
     // ---- Network adapters ----

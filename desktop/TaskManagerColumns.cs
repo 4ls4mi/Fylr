@@ -85,16 +85,126 @@ sealed partial class FylrWindow
             return button;
         }
 
+        // ---- Processes table columns: the ten standard ones plus optional ones; Process always stays first ----
+
+        sealed record ProcessColumn(string Id, string Header, double Width, bool Right, bool Heat);
+
+        static readonly ProcessColumn[] ProcessCatalog =
+        [
+            new("process", "Process", 0, false, false), new("pid", "PID", 58, true, false), new("cpu", "CPU", 58, true, true),
+            new("memory", "Memory", 80, true, true), new("io-read", "I/O read", 76, true, true), new("io-write", "I/O write", 76, true, true),
+            new("gpu", "GPU", 55, true, true), new("tcp", "TCP", 52, true, false), new("download", "Download", 80, true, true), new("upload", "Upload", 80, true, true),
+            // Optional
+            new("power", "Power usage", 90, false, true), new("status", "Status", 110, false, false), new("user", "User name", 120, false, false),
+            new("threads", "Threads", 64, true, false), new("handles", "Handles", 70, true, false), new("working-set", "Working set", 90, true, false),
+            new("commit", "Commit size", 90, true, false), new("page-faults", "Page faults", 90, true, false), new("cpu-time", "CPU time", 80, true, false),
+            new("started", "Started", 130, false, false),
+        ];
+
+        static readonly string[] DefaultProcessColumns = ["process", "pid", "cpu", "memory", "io-read", "io-write", "gpu", "tcp", "download", "upload"];
+
+        int[] VisibleProcessIndexes()
+        {
+            var ids = w.prefs.TaskManagerProcessColumns is { Count: > 0 } saved ? saved : DefaultProcessColumns.ToList();
+            var indexes = ids.Select(id => Array.FindIndex(ProcessCatalog, column => column.Id == id)).Where(index => index > 0).Distinct().ToList();
+            indexes.Insert(0, 0);
+            return indexes.ToArray();
+        }
+
+        void AddOptionalProcessColumns(TmRow row, IReadOnlyCollection<TaskProcess> members)
+        {
+            var lead = members.FirstOrDefault(item => item.HasWindow) ?? members.FirstOrDefault();
+            var power = members.Count == 0 ? 0 : members.Sum(PowerScore);
+            var threads = members.Sum(item => item.Threads);
+            var handles = members.Sum(item => item.Handles);
+            var workingSet = members.Sum(item => item.WorkingSet);
+            var commit = members.Sum(item => item.CommitBytes);
+            var faults = members.Sum(item => item.PageFaults);
+            var cpuTime = TimeSpan.FromTicks(members.Sum(item => (item.KernelTime + item.UserTime).Ticks));
+            var status = lead == null ? "" : ProcessStatus(lead);
+            var started = members.Where(item => item.Started != default).Select(item => item.Started).DefaultIfEmpty().Min();
+            row.Cells = [.. row.Cells, L(PowerUsageLevel(power)), status, lead?.User ?? "", threads.ToString("N0", CultureInfo.CurrentCulture),
+                handles.ToString("N0", CultureInfo.CurrentCulture), Megabytes(workingSet), Megabytes(commit), faults.ToString("N0", CultureInfo.CurrentCulture),
+                Duration(cpuTime), started == default ? "" : started.ToString("g", CultureInfo.CurrentCulture)];
+            row.Heat = [.. row.Heat, Math.Clamp(power / 60, 0, 1), 0, 0, 0, 0, 0, 0, 0, 0, 0];
+            row.Sorts = [.. row.Sorts, power, status, lead?.User ?? "", threads, handles, workingSet, commit, faults, cpuTime, started];
+        }
+
+        void ProjectProcessColumns(TmRow row)
+        {
+            var visible = VisibleProcessIndexes();
+            if (visible.Length == ProcessCatalog.Length && visible.SequenceEqual(Enumerable.Range(0, visible.Length))) return;
+            string[] cells = row.Cells; double[] heat = row.Heat; IComparable?[] sorts = row.Sorts;
+            row.Cells = visible.Select(index => index < cells.Length ? cells[index] : "").ToArray();
+            row.Heat = visible.Select(index => index < heat.Length ? heat[index] : 0).ToArray();
+            row.Sorts = visible.Select(index => index < sorts.Length ? sorts[index] : null).ToArray();
+        }
+
+        void ApplyProcessColumns()
+        {
+            if (processTable == null) return;
+            var visible = VisibleProcessIndexes();
+            processTable.Columns.Clear();
+            for (var position = 0; position < visible.Length; position++)
+            {
+                var at = position;
+                var column = ProcessCatalog[visible[position]];
+                processTable.Columns.Add(new TmColumn { Id = column.Id, Header = column.Header, Width = column.Width, Right = column.Right, Heat = column.Heat, Sort = row => row.Sorts[at] });
+            }
+            if (processTable.SortColumn >= visible.Length) processTable.SortColumn = 2;
+            processTable.BuildHeader();
+        }
+
+        void SaveProcessColumns(IEnumerable<string> ids)
+        {
+            w.prefs.TaskManagerProcessColumns = ids.Where(id => id != "process").Prepend("process").Distinct().ToList();
+            w.Save();
+            ApplyProcessColumns();
+            RefreshProcesses();
+        }
+
+        void ShowProcessColumnMenu(int index)
+        {
+            var visible = VisibleProcessIndexes().Select(position => ProcessCatalog[position].Id).ToList();
+            var menu = w.AcrylicMenu();
+            if (index > 0 && index < visible.Count)
+            {
+                var id = visible[index];
+                menu.Items.Add(MenuAction("Hide “" + L(ProcessCatalog.First(column => column.Id == id).Header) + "”", () => SaveProcessColumns(visible.Where(item => item != id)), null, "\uE8F2"));
+                menu.Items.Add(new Separator());
+            }
+            var choose = MenuEntry("Columns", "\uE71D");
+            foreach (var column in ProcessCatalog.Skip(1))
+            {
+                var id = column.Id;
+                var on = visible.Contains(id);
+                choose.Items.Add(CheckedMenu(column.Header, on, () => SaveProcessColumns(on ? visible.Where(entry => entry != id) : visible.Append(id))));
+            }
+            menu.Items.Add(choose);
+            menu.Items.Add(MenuAction("Reset columns", () => SaveProcessColumns(DefaultProcessColumns), null, "\uE777"));
+            menu.Items.Add(new MenuItem { Header = L("Drag a header to move its column"), IsEnabled = false });
+            menu.IsOpen = true;
+        }
+
+        void MoveProcessColumn(int from, int to)
+        {
+            var visible = VisibleProcessIndexes().Select(position => ProcessCatalog[position].Id).ToList();
+            if (from <= 0 || to <= 0 || from >= visible.Count || to >= visible.Count) return;
+            var id = visible[from];
+            visible.RemoveAt(from);
+            visible.Insert(to, id);
+            SaveProcessColumns(visible);
+        }
+
+        static string PowerUsageLevel(double score) => score switch { < 1 => "Very low", < 5 => "Low", < 15 => "Moderate", < 35 => "High", _ => "Very high" };
+
         static string Duration(TimeSpan time) => time.TotalHours >= 1 ? $"{(int)time.TotalHours}:{time:mm\\:ss}" : time.ToString("mm\\:ss", CultureInfo.InvariantCulture);
 
         // Windows' five power-usage levels from the process's CPU, GPU, disk and network activity.
         static double PowerScore(TaskProcess item) =>
             item.Cpu + item.Gpu * 0.6 + item.IoBytesPerSecond / (4 << 20) + ((item.DownloadBytesPerSecond ?? 0) + (item.UploadBytesPerSecond ?? 0)) / (2 << 20);
 
-        static string PowerUsage(TaskProcess item) => PowerScore(item) switch
-        {
-            < 1 => "Very low", < 5 => "Low", < 15 => "Moderate", < 35 => "High", _ => "Very high"
-        };
+        static string PowerUsage(TaskProcess item) => L(PowerUsageLevel(PowerScore(item)));
 
         (string? CommandLine, string? Architecture) Detail(TaskProcess item)
         {

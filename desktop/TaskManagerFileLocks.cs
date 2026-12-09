@@ -181,7 +181,7 @@ sealed partial class FylrWindow
                 var end = MenuAction("End task", () =>
                 {
                     if (FindLockHolder(holder) is { } process) EndTask([process], tree: false);
-                    else w.Notify("That process is no longer in the current task list.");
+                    else Say("That process is no longer in the current task list.");
                 });
                 end.IsEnabled = FindLockHolder(holder) is { Pid: > 4 };
                 menu.Items.Add(end);
@@ -194,7 +194,7 @@ sealed partial class FylrWindow
         void OpenHolderInDetails(TaskManagerFileLocks.Holder holder)
         {
             if (FindLockHolder(holder) == null)
-            { w.Notify("That process is no longer in the current task list."); return; }
+            { Say("That process is no longer in the current task list."); return; }
             GoTo("Details", "d:" + holder.Pid);
         }
 

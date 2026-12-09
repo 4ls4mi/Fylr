@@ -137,9 +137,12 @@ sealed partial class FylrWindow
                     BackBrush = Brushes.Transparent, MinWidth = 32, Margin = new Thickness(5, 0, 0, 0)
                 };
                 var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-                var caption = Text(label, 11, muted, FontWeights.SemiBold);
+                var caption = Text(L(label), 11, muted, FontWeights.SemiBold);
                 var value = Text("—", 15, ink, FontWeights.SemiBold);
                 var detail = Text("", 10.5, muted);
+                // Readings ("12%", "25.3 GB in use") keep left-to-right order in a right-to-left page.
+                value.FlowDirection = detail.FlowDirection = FlowDirection.LeftToRight;
+                if (TaskManagerLanguage.RightToLeft) value.HorizontalAlignment = detail.HorizontalAlignment = HorizontalAlignment.Right;
                 value.TextTrimming = TextTrimming.CharacterEllipsis;
                 detail.TextTrimming = TextTrimming.CharacterEllipsis;
                 detail.MaxWidth = 114;
@@ -231,8 +234,10 @@ sealed partial class FylrWindow
             TextBlock Metric(string name, Brush color)
             {
                 var panel = new StackPanel { Margin = new Thickness(8, 5, 8, 5) };
-                panel.Children.Add(Text(name, 11, muted));
+                panel.Children.Add(Text(L(name), 11, muted));
                 var reading = Text("—", 15, ink, FontWeights.SemiBold);
+                reading.FlowDirection = FlowDirection.LeftToRight;
+                if (TaskManagerLanguage.RightToLeft) reading.HorizontalAlignment = HorizontalAlignment.Right;
                 reading.TextTrimming = TextTrimming.CharacterEllipsis;
                 panel.Children.Add(reading);
                 var tile = DashboardSurface(panel, 6);
@@ -265,6 +270,29 @@ sealed partial class FylrWindow
             return (inspectedDetails.CommandLine, inspectedDetails.Architecture);
         }
 
+        TaskSensors? sensors;
+        DateTime sensorsAt;
+
+        // Temperatures and power Windows reports without a driver: ACPI thermal zones, NVIDIA GPUs, battery wear.
+        string SensorFacts()
+        {
+            if ((DateTime.UtcNow - sensorsAt).TotalSeconds > 2) { sensors = TaskManagerData.ReadSensors(); sensorsAt = DateTime.UtcNow; }
+            if (sensors == null) return "";
+            var text = new System.Text.StringBuilder();
+            foreach (var zone in sensors.Zones.Take(3)) text.Append($"\n{L("Thermal zone")} {zone.Name} · {zone.Celsius:0} °C");
+            foreach (var gpu in sensors.NvidiaGpus)
+                text.Append($"\n{gpu.Name} · " + string.Join(" · ", new[]
+                {
+                    gpu.Celsius is { } celsius ? celsius + " °C" : null, gpu.Watts is { } watts ? watts.ToString("0", CultureInfo.CurrentCulture) + " W" : null,
+                    gpu.FanPercent is { } fan ? L("fan") + " " + fan + "%" : null, gpu.Mhz is { } mhz ? mhz + " MHz" : null
+                }.Where(part => part != null)));
+            foreach (var battery in sensors.Batteries)
+                text.Append($"\n{L("Battery health")} · " + (battery.HealthPercent is { } health ? health.ToString("0", CultureInfo.CurrentCulture) + "%" : "—") +
+                    (battery.Cycles > 0 ? $" · {battery.Cycles} {L("cycles")}" : "") +
+                    (battery.RateMilliwatts is { } rate && rate != 0 ? $" · {Math.Abs(rate) / 1000d:0.0} W {(rate < 0 ? L("discharging") : L("charging"))}" : ""));
+            return text.Length == 0 ? "" : "\n" + text;
+        }
+
         void RefreshProcessInspector(TaskProcess[] selection)
         {
             if (inspectorTitle == null || inspectorSubtitle == null || inspectorFacts == null ||
@@ -287,10 +315,10 @@ sealed partial class FylrWindow
                 var network = nets.Count == 1 ? nets[0].Name : $"{nets.Count} monitored";
                 var graphics = gpus.Count == 1 && gpus[0].Name.Length > 0 ? gpus[0].Name : $"{gpus.Count} monitored";
                 inspectorFacts.Text = $"{TaskManagerSystem.ProcessorName()}\n{cpu}\n\n" +
-                    $"Installed memory · {Megabytes(system.MemoryTotal)}\n\n" +
-                    $"Disk · {disk}\nNetwork · {network}\nGPU · {graphics}\n\nUptime · {system.Uptime:d\\.hh\\:mm\\:ss}" +
-                    (system.BatteryPercent is { } battery ? $"\nBattery · {battery}%" + (system.OnAcPower ? " · plugged in" :
-                        system.BatteryRemaining is { } left ? $" · {left:h\\:mm} left" : "") : "");
+                    L("Installed memory") + $" · {Megabytes(system.MemoryTotal)}\n\n" +
+                    L("Disk") + $" · {disk}\n" + L("Network") + $" · {network}\n" + L("GPU") + $" · {graphics}\n\n" + L("Uptime") + $" · {system.Uptime:d\\.hh\\:mm\\:ss}" +
+                    (system.BatteryPercent is { } battery ? $"\n" + L("Battery") + $" · {battery}%" + (system.OnAcPower ? " · plugged in" :
+                        system.BatteryRemaining is { } left ? $" · {left:h\\:mm} left" : "") : "") + SensorFacts();
                 return;
             }
 
@@ -301,23 +329,23 @@ sealed partial class FylrWindow
             var read = SumProcessIo(selection, item => item.ReadBytesPerSecond);
             var write = SumProcessIo(selection, item => item.WriteBytesPerSecond);
             var (download, upload) = SumProcessNetwork(selection);
-            var facts = $"I/O read · {ProcessRate(read)}\nI/O write · {ProcessRate(write)}\nGPU · {Percent(selection.Sum(item => item.Gpu))}\n" +
-                $"Download · {ProcessRate(download)}\nUpload · {ProcessRate(upload)}\n" +
-                $"TCP connections · {selection.Sum(item => connectionCount.GetValueOrDefault(item.Pid)):N0}\n" +
-                $"Threads · {selection.Sum(item => item.Threads):N0}\nHandles · {selection.Sum(item => item.Handles):N0}";
+            var facts = L("I/O read") + $" · {ProcessRate(read)}\n" + L("I/O write") + $" · {ProcessRate(write)}\n" + L("GPU") + $" · {Percent(selection.Sum(item => item.Gpu))}\n" +
+                L("Download") + $" · {ProcessRate(download)}\n" + L("Upload") + $" · {ProcessRate(upload)}\n" +
+                L("TCP connections") + $" · {selection.Sum(item => connectionCount.GetValueOrDefault(item.Pid)):N0}\n" +
+                L("Threads") + $" · {selection.Sum(item => item.Threads):N0}\n" + L("Handles") + $" · {selection.Sum(item => item.Handles):N0}";
             if (selection is [var lead])
             {
-                facts += $"\n\nStatus · {ProcessStatus(lead, includeRunning: true)}\nPriority · {lead.Priority}";
-                if (lead.IoPriority is >= 0 and < 3 and var io) facts += "\nI/O priority · " + TaskManagerData.IoPriorities[io];
-                if (lead.User is { Length: > 0 } user) facts += "\nUser · " + user;
-                if (lead.Started != default) facts += "\nStarted · " + lead.Started.ToString("g", CultureInfo.CurrentCulture);
-                facts += $"\nParent PID · {lead.ParentPid} · Session {lead.SessionId}";
+                facts += $"\n\n" + L("Status") + $" · {ProcessStatus(lead, includeRunning: true)}\n" + L("Priority") + $" · {lead.Priority}";
+                if (lead.IoPriority is >= 0 and < 3 and var io) facts += "\n" + L("I/O priority") + $" · " + TaskManagerData.IoPriorities[io];
+                if (lead.User is { Length: > 0 } user) facts += "\n" + L("User") + $" · " + user;
+                if (lead.Started != default) facts += "\n" + L("Started") + $" · " + lead.Started.ToString("g", CultureInfo.CurrentCulture);
+                facts += $"\n" + L("Parent PID") + $" · {lead.ParentPid} · Session {lead.SessionId}";
                 var (commandLine, architecture) = InspectedDetails(lead);
-                if (architecture is { Length: > 0 }) facts += "\nArchitecture · " + architecture;
-                facts += $"\n\nWorking set · {Megabytes(lead.WorkingSet)} (peak {Megabytes(lead.PeakWorkingSet)})" +
-                    $"\nCommit · {Megabytes(lead.CommitBytes)} (peak {Megabytes(lead.PeakCommitBytes)})" +
-                    $"\nPage faults · {lead.PageFaults:N0}\nCPU time · {lead.KernelTime + lead.UserTime:h\\:mm\\:ss} (kernel {lead.KernelTime:h\\:mm\\:ss})" +
-                    $"\nContext switches · {lead.ContextSwitches:N0}";
+                if (architecture is { Length: > 0 }) facts += "\n" + L("Architecture") + $" · " + architecture;
+                facts += $"\n\n" + L("Working set") + $" · {Megabytes(lead.WorkingSet)} (peak {Megabytes(lead.PeakWorkingSet)})" +
+                    $"\n" + L("Commit") + $" · {Megabytes(lead.CommitBytes)} (peak {Megabytes(lead.PeakCommitBytes)})" +
+                    $"\n" + L("Page faults") + $" · {lead.PageFaults:N0}\n" + L("CPU time") + $" · {lead.KernelTime + lead.UserTime:h\\:mm\\:ss} (kernel {lead.KernelTime:h\\:mm\\:ss})" +
+                    $"\n" + L("Context switches") + $" · {lead.ContextSwitches:N0}";
                 if (lead.PossibleLeak) facts += "\n\n" + lead.LeakKind switch
                 {
                     "handles" => "The handle count has kept climbing for five minutes: this program may be leaking handles.",
@@ -377,6 +405,8 @@ sealed partial class FylrWindow
                 Math.Clamp((read ?? 0) / (20 << 20), 0, 1), Math.Clamp((write ?? 0) / (20 << 20), 0, 1), Math.Clamp(gpu / 40, 0, 1), 0,
                 Math.Clamp((download ?? 0) / (20 << 20), 0, 1), Math.Clamp((upload ?? 0) / (20 << 20), 0, 1)];
             row.Sorts = [name, pid ?? -1, cpu, memory, read ?? -1, write ?? -1, gpu, tcp, download, upload];
+            AddOptionalProcessColumns(row, members);
+            ProjectProcessColumns(row);
         }
     }
 }
