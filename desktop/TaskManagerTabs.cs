@@ -1056,6 +1056,23 @@ sealed partial class FylrWindow
             readout.Checked += (_, _) => { w.prefs.TaskManagerTaskbarReadout = true; w.Save(); w.UpdateTaskbarReadout(); };
             readout.Unchecked += (_, _) => { w.prefs.TaskManagerTaskbarReadout = false; w.Save(); w.UpdateTaskbarReadout(); };
             card.Children.Add(readout);
+            var languageRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 14) };
+            var languageLabel = Text(L("Language"), 12.5, ink);
+            languageLabel.VerticalAlignment = VerticalAlignment.Center;
+            languageLabel.Margin = new Thickness(0, 0, 10, 0);
+            languageRow.Children.Add(languageLabel);
+            var language = new ComboBox { ItemsSource = TaskManagerLanguage.Available.Select(item => item.Id == "System" ? L(item.Name) : item.Name).ToArray(), MinWidth = 190 };
+            language.Style = (Style)w.FindResource("FylrSettingsComboBox");
+            language.SelectedIndex = Math.Max(0, Array.FindIndex(TaskManagerLanguage.Available, item => item.Id == (w.prefs.TaskManagerLanguage ?? "System")));
+            language.SelectionChanged += (_, _) =>
+            {
+                if (language.SelectedIndex < 0) return;
+                w.prefs.TaskManagerLanguage = TaskManagerLanguage.Available[language.SelectedIndex].Id;
+                w.Save();
+                w.Notify("The Task Manager language changes the next time it opens.");
+            };
+            languageRow.Children.Add(language);
+            card.Children.Add(languageRow);
             var debuggerInfo = Text("Debugger used by Debug: " + (debuggerCommand.Value ?? "none registered (Visual Studio or WinDbg register one with Windows)"), 12, muted);
             debuggerInfo.TextWrapping = TextWrapping.Wrap;
             debuggerInfo.Margin = new Thickness(0, 0, 0, 14);

@@ -276,7 +276,7 @@ sealed partial class FylrWindow
             inspectorEndTask.Visibility = selection.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             if (selection.Length == 0)
             {
-                inspectorTitle.Text = "This PC";
+                inspectorTitle.Text = L("This PC");
                 inspectorSubtitle.Text = Environment.MachineName;
                 inspectorCpu.Text = sys is { } readings ? Percent(readings.Cpu) : "—";
                 inspectorMemory.Text = sys is { MemoryTotal: > 0 } memory ? Megabytes(memory.MemoryTotal - memory.MemoryAvailable) : "—";

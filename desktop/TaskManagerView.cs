@@ -86,6 +86,8 @@ sealed partial class FylrWindow
         {
             w = window;
             accent = Violet;
+            TaskManagerLanguage.Apply(w.prefs.TaskManagerLanguage);
+            Root.FlowDirection = TaskManagerLanguage.Direction;
             Root.Margin = new Thickness(10, 0, 10, 6);
             Root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             Root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -181,8 +183,8 @@ sealed partial class FylrWindow
         {
             // Short captions keep all pages on one line at the compact default width; the full name is the tooltip.
             var caption = label switch { "Resource history" => "Resources", "App history" => "History", "Startup apps" => "Startup", "App limits" => "Limits", _ => label };
-            var button = w.Capsule(glyph, caption, () => Select(id));
-            if (caption != label) button.ToolTip = label;
+            var button = Localized(w.Capsule(glyph, caption, () => Select(id)));
+            if (caption != label) button.ToolTip = L(label);
             button.Padding = new Thickness(6, 3, 6, 3);
             button.Margin = new Thickness(1, 1, 1, 1);
             button.Background = Brushes.Transparent;
@@ -230,7 +232,7 @@ sealed partial class FylrWindow
 
         Button HeaderButton(string glyph, string label, Action click, bool primary = false)
         {
-            var button = w.Capsule(glyph, label, click);
+            var button = Localized(w.Capsule(glyph, label, click));
             button.Margin = new Thickness(4, 1, 0, 1);
             button.Padding = new Thickness(9, 4, 9, 4);
             if (primary) button.SetResourceReference(Control.BackgroundProperty, "FylrPickerPrimaryFill");
@@ -541,7 +543,7 @@ sealed partial class FylrWindow
             var modeButtons = new List<Button>();
             foreach (var mode in ProcessViews)
             {
-                var button = w.Capsule(mode switch { "Apps" => "\uECAA", "Process tree" => "\uE8FD", _ => "\uE8FD" }, mode, () =>
+                var button = Localized(w.Capsule(mode switch { "Apps" => "\uECAA", "Process tree" => "\uE8FD", _ => "\uE8FD" }, mode, () =>
                 {
                     w.prefs.TaskManagerProcessView = mode;
                     w.Save();
@@ -549,7 +551,7 @@ sealed partial class FylrWindow
                     foreach (var selector in modeButtons) NeonChrome.SetSelected(selector, Equals(selector.Tag, mode));
                     RefreshProcesses();
                     processTable.Root.Focus();
-                });
+                }));
                 button.Tag = mode;
                 button.Margin = new Thickness(0, 0, 5, 0);
                 button.Padding = new Thickness(9, 4, 9, 4);
@@ -559,7 +561,7 @@ sealed partial class FylrWindow
                 modes.Children.Add(button);
             }
             modes.Children.Add(BuildWindowPicker());
-            var hide = w.Capsule("\uE8F2", "Hide Windows processes", () => { });
+            var hide = Localized(w.Capsule("\uE8F2", "Hide Windows processes", () => { }));
             hide.Margin = new Thickness(5, 0, 0, 0);
             hide.Padding = new Thickness(9, 4, 9, 4);
             hide.ToolTip = "Show only apps and background programs. A search still finds Windows processes.";
@@ -667,7 +669,7 @@ sealed partial class FylrWindow
                     if (inGroup.Count == 0) continue;
                     var groupKey = "h:" + groupName;
                     var collapsed = query.Length == 0 && collapsedGroups.Contains(groupKey);
-                    var header = new TmRow { Key = groupKey, IsHeader = true, Title = $"{groupName} ({inGroup.Count})", Expanded = !collapsed };
+                    var header = new TmRow { Key = groupKey, IsHeader = true, Title = $"{L(groupName)} ({inGroup.Count})", Expanded = !collapsed };
                     SetProcessColumns(header, header.Title, null, inGroup.SelectMany(group => group).ToArray());
                     rows.Add(header);
                     if (collapsed) continue;
@@ -711,7 +713,9 @@ sealed partial class FylrWindow
 
         static string ProcessKey(string prefix, TaskProcess item) => $"{prefix}:{item.Pid}:{item.Started.ToBinary()}";
 
-        static string ProcessStatus(TaskProcess item, bool includeRunning = false) => item.NotResponding ? "Not responding" :
+        static string ProcessStatus(TaskProcess item, bool includeRunning = false) => L(EnglishStatus(item, includeRunning));
+
+        static string EnglishStatus(TaskProcess item, bool includeRunning) => item.NotResponding ? "Not responding" :
             item.Suspended ? "Suspended" : item.LeakKind switch { "handles" => "Possible handle leak ", "children" => "Child processes piling up ", "leftover" => "Leftover process ", _ => "" } is { Length: > 0 } leak ? leak.TrimEnd() : item.Efficient ? "Efficiency mode" : includeRunning ? "Running" : "";
 
         TmRow ChildRow(TaskProcess item, int depth)

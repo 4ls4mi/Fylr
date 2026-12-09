@@ -72,9 +72,9 @@ sealed partial class FylrWindow
 
         Button FilterButton(string label, string current, string[] choices, Action<string> choose)
         {
-            var button = w.Capsule("\uE71C", current == "All" || current == "Shown" ? label : label + ": " + current, () => { });
+            var button = w.Capsule("\uE71C", current == "All" || current == "Shown" ? L(label) : L(label) + ": " + L(current), () => { });
             button.Margin = new System.Windows.Thickness(6, 0, 0, 0);
-            button.ToolTip = "Filter the list by " + label.ToLowerInvariant();
+            button.ToolTip = L(label);
             w.SetDropdown(button, choices.Select(choice => CheckedMenu(choice, choice == current, () =>
             {
                 choose(choice);

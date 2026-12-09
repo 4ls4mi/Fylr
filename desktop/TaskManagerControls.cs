@@ -740,7 +740,7 @@ internal sealed class TmTable
     string HeaderText(int index)
     {
         var column = Columns[index];
-        var name = column.Header;
+        var name = TaskManagerLanguage.L(column.Header);
         if (ProcessLayout && processWidths is { } widths && widths[index] < column.Width - 4)
         {
             name = column.Id switch
@@ -883,6 +883,14 @@ internal sealed class TmTable
                 Margin = new Thickness(column.Right ? (ProcessLayout ? 3 : 6) : 12, ProcessLayout ? 3 : 5,
                     ProcessLayout ? ProcessValueInset - ProcessHeatInset : 12, ProcessLayout ? 3 : 5)
             };
+            if (TaskManagerLanguage.RightToLeft)
+            {
+                // Values and program names are left-to-right text inside a right-to-left page: lay the cell out LTR
+                // (so "125 MB" and "Notepad (2)" read correctly) and mirror its alignment to match the page.
+                text.FlowDirection = FlowDirection.LeftToRight;
+                text.TextAlignment = column.Right ? TextAlignment.Left : TextAlignment.Right;
+                text.Margin = new Thickness(text.Margin.Right, text.Margin.Top, text.Margin.Left, text.Margin.Bottom);
+            }
             if (index == 0)
             {
                 var panel = new DockPanel();
@@ -1035,6 +1043,11 @@ internal sealed class TmTable
                 view.Heats[index].Background = Brushes.Transparent;
             }
             view.Cells[0].FontWeight = FontWeights.SemiBold;
+            if (TaskManagerLanguage.RightToLeft && TaskManagerLanguage.HasArabic(view.Cells[0].Text))
+            {
+                view.Cells[0].FlowDirection = FlowDirection.RightToLeft;
+                view.Cells[0].TextAlignment = TextAlignment.Left;
+            }
             if (!ProcessLayout) view.Cells[0].FontSize = 12;
             view.Frame.Margin = new Thickness(0, ProcessLayout ? 3 : 10, 0, 2);
         }
