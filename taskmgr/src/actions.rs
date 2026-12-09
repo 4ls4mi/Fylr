@@ -218,3 +218,89 @@ pub fn window_at_cursor() -> u32 {
     unsafe { GetWindowThreadProcessId(if top.0.is_null() { window } else { top }, Some(&mut pid)) };
     pid
 }
+
+windows_link::link!("ntdll.dll" "system" fn NtQueryInformationProcess(process: HANDLE, class: u32, information: *mut core::ffi::c_void, length: u32, returned: *mut u32) -> i32);
+windows_link::link!("ntdll.dll" "system" fn NtSetInformationProcess(process: HANDLE, class: u32, information: *const core::ffi::c_void, length: u32) -> i32);
+
+const PROCESS_IO_PRIORITY: u32 = 33;
+const PROCESS_COMMAND_LINE: u32 = 60;
+
+/// I/O priority: 0 very low, 1 low, 2 normal, 3 high.
+pub fn io_priority(process: HANDLE) -> Option<u32> {
+    let mut value = 0u32;
+    let status = unsafe { NtQueryInformationProcess(process, PROCESS_IO_PRIORITY, (&mut value as *mut u32).cast(), 4, std::ptr::null_mut()) };
+    (status >= 0).then_some(value)
+}
+
+/// Very low, low or normal (high needs a privilege Windows reserves for itself).
+pub fn set_io_priority(pid: u32, created: i64, level: u32) -> i32 {
+    if level > 2 {
+        return DENIED;
+    }
+    change_current(pid, created, PROCESS_SET_INFORMATION, |handle| unsafe {
+        NtSetInformationProcess(handle, PROCESS_IO_PRIORITY, (&level as *const u32).cast(), 4) >= 0
+    })
+}
+
+/// What the details pane reads on demand: command line and architecture.
+pub fn details(pid: u32, json: &mut crate::util::Json) {
+    json.begin_object();
+    if let Ok(handle) = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) } {
+        if let Some(handle) = Owned::new(handle) {
+            let mut needed = 0u32;
+            unsafe { NtQueryInformationProcess(handle.0, PROCESS_COMMAND_LINE, std::ptr::null_mut(), 0, &mut needed) };
+            if needed > 0 && needed < 1 << 20 {
+                let mut buffer = crate::util::Aligned::new(needed as usize);
+                if unsafe { NtQueryInformationProcess(handle.0, PROCESS_COMMAND_LINE, buffer.ptr().cast(), needed, &mut needed) } >= 0 {
+                    // UNICODE_STRING { Length, MaximumLength, Buffer }
+                    let bytes = buffer.bytes();
+                    let length = crate::util::read::<u16>(bytes, 0) as usize / 2;
+                    let pointer = crate::util::read::<usize>(bytes, 8) as *const u16;
+                    if !pointer.is_null() && length > 0 {
+                        let text = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(pointer, length) });
+                        json.str("cmd", &text);
+                    }
+                }
+            }
+            let (mut process, mut native) = (Default::default(), Default::default());
+            if unsafe { windows::Win32::System::Threading::IsWow64Process2(handle.0, &mut process, Some(&mut native)) }.is_ok() {
+                let machine = if process.0 == 0 { native.0 } else { process.0 };
+                json.str("arch", match machine { 0x8664 => "x64", 0xAA64 => "ARM64", 0x14c => "x86", 0x1c4 => "ARM", _ => "" });
+            }
+        }
+    }
+    json.end_object();
+}
+
+pub fn shell_pid() -> u32 {
+    let shell = unsafe { windows::Win32::UI::WindowsAndMessaging::GetShellWindow() };
+    let mut pid = 0u32;
+    if !shell.0.is_null() {
+        unsafe { GetWindowThreadProcessId(shell, Some(&mut pid)) };
+    }
+    pid
+}
+
+/// Restarts Windows Explorer (the desktop shell): ends the shell process and starts it again if Windows does not.
+pub fn restart_explorer() -> i32 {
+    use windows::Win32::UI::WindowsAndMessaging::GetShellWindow;
+    let pid = shell_pid();
+    if pid != 0 {
+        let ended = change_current(pid, 0, PROCESS_TERMINATE, |handle| unsafe { TerminateProcess(handle, 1) }.is_ok());
+        if ended == DENIED {
+            return DENIED;
+        }
+    }
+    // Windows restarts the shell by itself (AutoRestartShell); start it ourselves if it has not come back.
+    for _ in 0..30 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        if !unsafe { GetShellWindow() }.0.is_null() {
+            return CHANGED;
+        }
+    }
+    let explorer = wide(&format!("{}\\explorer.exe", crate::util::expand_environment("%SystemRoot%")));
+    let started = unsafe {
+        windows::Win32::UI::Shell::ShellExecuteW(None, PCWSTR::null(), PCWSTR(explorer.as_ptr()), PCWSTR::null(), PCWSTR::null(), windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL)
+    };
+    if started.0 as isize > 32 { CHANGED } else { DENIED }
+}

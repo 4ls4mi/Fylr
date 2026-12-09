@@ -16,11 +16,41 @@ pub fn logical_processors() -> u32 {
 
 pub struct System {
     last: Option<(Vec<i64>, Vec<i64>)>,
+    memory: Option<crate::counters::Query>,
 }
 
 impl System {
     pub fn new() -> Self {
-        Self { last: None }
+        Self { last: None, memory: None }
+    }
+
+    /// Whole-machine CPU percent only (for the tray meter, which keeps its own sampler).
+    pub fn cpu(&mut self) -> f64 {
+        let mut json = Json::new();
+        json.begin_object();
+        self.sample(&mut json);
+        json.end_object();
+        json.out.split("\"cpu\":").nth(1).and_then(|rest| rest.split(',').next()).and_then(|value| value.parse().ok()).unwrap_or(0.0)
+    }
+
+    /// Memory composition like Windows' own graph: modified, standby and free page lists (no privilege needed).
+    fn memory_lists(&mut self) -> Option<(f64, f64, f64)> {
+        use windows::Win32::System::Performance::PDH_FMT_LARGE;
+        if self.memory.is_none() {
+            self.memory = crate::counters::Query::open(&[
+                "\\Memory\\Modified Page List Bytes",
+                "\\Memory\\Standby Cache Core Bytes",
+                "\\Memory\\Standby Cache Normal Priority Bytes",
+                "\\Memory\\Standby Cache Reserve Bytes",
+                "\\Memory\\Free & Zero Page List Bytes",
+            ]);
+        }
+        let query = self.memory.as_ref()?;
+        if !query.collect() {
+            return None;
+        }
+        let value = |index: usize| query.values(index, PDH_FMT_LARGE).first().map_or(0.0, |(_, value)| *value);
+        Some((value(0), value(1) + value(2) + value(3), value(4)))
     }
 
     pub fn sample(&mut self, json: &mut Json) {
@@ -119,6 +149,19 @@ impl System {
         json.int("tc", if have { info.ThreadCount as i64 } else { 0 });
         json.int("hc", if have { info.HandleCount as i64 } else { 0 });
         json.int("up", unsafe { GetTickCount64() } as i64);
+        if let Some((modified, standby, free)) = self.memory_lists() {
+            json.num("mod", modified);
+            json.num("sb", standby);
+            json.num("fr", free);
+        }
+        let mut power = windows::Win32::System::Power::SYSTEM_POWER_STATUS::default();
+        if unsafe { windows::Win32::System::Power::GetSystemPowerStatus(&mut power) }.is_ok() && power.BatteryFlag != 128 && power.BatteryLifePercent <= 100 {
+            json.int("bat", power.BatteryLifePercent as i64);
+            json.bool("ac", power.ACLineStatus == 1);
+            if power.BatteryLifeTime != u32::MAX {
+                json.int("batl", power.BatteryLifeTime as i64);
+            }
+        }
         json.end_object();
     }
 }

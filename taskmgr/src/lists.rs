@@ -368,3 +368,15 @@ pub fn startup(json: &mut Json) {
     }
     json.end_array();
 }
+
+/// 0 signs the session off, 1 disconnects it.
+pub fn session_action(id: u32, action: u32) -> bool {
+    use windows::Win32::System::RemoteDesktop::{WTSDisconnectSession, WTSLogoffSession};
+    unsafe {
+        if action == 0 {
+            WTSLogoffSession(Some(WTS_CURRENT_SERVER_HANDLE), id, false).is_ok()
+        } else {
+            WTSDisconnectSession(Some(WTS_CURRENT_SERVER_HANDLE), id, false).is_ok()
+        }
+    }
+}

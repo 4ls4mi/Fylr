@@ -40,6 +40,7 @@ pub struct Engine {
     disks: Mutex<counters::Disks>,
     gpu: Mutex<counters::Gpu>,
     nics: Mutex<net::Nics>,
+    meter: Mutex<system::System>,
 }
 
 impl Engine {
@@ -50,6 +51,7 @@ impl Engine {
             disks: Mutex::new(counters::Disks::new()),
             gpu: Mutex::new(counters::Gpu::new()),
             nics: Mutex::new(net::Nics::new()),
+            meter: Mutex::new(system::System::new()),
         }
     }
 
@@ -159,6 +161,14 @@ pub unsafe extern "C" fn fylrtm_last(buffer: *mut u8, capacity: i32) -> i32 {
     })
 }
 
+/// Whole-machine CPU percent from a sampler of its own (the tray meter), independent of the Task Manager page.
+/// # Safety
+/// `engine` from `fylrtm_open`.
+#[no_mangle]
+pub unsafe extern "C" fn fylrtm_cpu(engine: *const Engine) -> f64 {
+    engine.as_ref().and_then(|engine| engine.meter.lock().ok().map(|mut meter| meter.cpu())).unwrap_or(0.0)
+}
+
 // ---- Process and window actions ----
 
 #[no_mangle]
@@ -237,6 +247,48 @@ pub unsafe extern "C" fn fylrtm_service(name: *const u16, start: i32) -> i32 {
         return 87;
     }
     lists::control_service(&util::from_pwstr(name), start != 0)
+}
+
+/// level: 0 very low, 1 low, 2 normal.
+#[no_mangle]
+pub extern "C" fn fylrtm_set_io_priority(pid: u32, created: i64, level: u32) -> i32 {
+    actions::set_io_priority(pid, created, level)
+}
+
+/// The process id of the desktop shell (the Explorer that owns the desktop and taskbar), or 0.
+#[no_mangle]
+pub extern "C" fn fylrtm_shell_pid() -> u32 {
+    actions::shell_pid()
+}
+
+#[no_mangle]
+pub extern "C" fn fylrtm_restart_explorer() -> i32 {
+    actions::restart_explorer()
+}
+
+/// Command line and architecture of one process, as JSON ({"cmd":…,"arch":…}); same size protocol as fylrtm_query.
+/// # Safety
+/// `buffer` writable for `capacity` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn fylrtm_details(pid: u32, buffer: *mut u8, capacity: i32) -> i32 {
+    let mut json = Json::new();
+    actions::details(pid, &mut json);
+    let text = json.out.into_bytes();
+    let result = deliver(&text, buffer, capacity);
+    LAST.with(|last| *last.borrow_mut() = if result < 0 { text } else { Vec::new() });
+    result
+}
+
+/// Closes an IPv4 TCP connection (needs elevation): 0, or the Windows error.
+#[no_mangle]
+pub extern "C" fn fylrtm_close_tcp(local_address: u32, local_port: u16, remote_address: u32, remote_port: u16) -> i32 {
+    net::close_tcp(local_address, local_port, remote_address, remote_port)
+}
+
+/// Signs a session off (`action` 0) or disconnects it (1). Returns 1 on success.
+#[no_mangle]
+pub extern "C" fn fylrtm_session(id: u32, action: u32) -> i32 {
+    lists::session_action(id, action) as i32
 }
 
 // ---- Per-process network rates (ETW) ----

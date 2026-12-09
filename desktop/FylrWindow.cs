@@ -151,6 +151,8 @@ sealed class Preferences
     public bool TaskManagerTopmost { get; set; }
     public bool TaskManagerVirtualAdapters { get; set; }
     public bool TaskManagerAutoNetworkApproval { get; set; } = true;
+    public bool TaskManagerHotkey { get; set; } = true;
+    public bool TaskManagerTrayCpu { get; set; }
     public bool TaskManagerCompact { get; set; }
     public bool TaskManagerDefaultSizeApplied { get; set; }
     public bool TaskManagerFullAccount { get; set; }
@@ -477,6 +479,7 @@ sealed partial class FylrWindow : Window
         ApplyBackground();
         InitializeAppearanceMedia();
         InitializeMaterial();
+        InitializeTaskManagerReach();
         InitializeFolderDefaultStatus();
         if (screenshot != null) Loaded += (_, _) => QueueScreenshot(screenshot);
         Closing += (_, _) => SaveSplitWorkspace();

@@ -30,6 +30,14 @@ internal static class TaskManagerNative
     [DllImport(Library, CharSet = CharSet.Unicode)] internal static extern int fylrtm_dump(uint pid, string path);
     [DllImport(Library, CharSet = CharSet.Unicode)] internal static extern int fylrtm_service(string name, int start);
 
+    [DllImport(Library)] internal static extern int fylrtm_set_io_priority(uint pid, long created, uint level);
+    [DllImport(Library)] internal static extern int fylrtm_restart_explorer();
+    [DllImport(Library)] internal static extern uint fylrtm_shell_pid();
+    [DllImport(Library)] static extern int fylrtm_details(uint pid, [Out] byte[] buffer, int capacity);
+    [DllImport(Library)] internal static extern int fylrtm_close_tcp(uint localAddress, ushort localPort, uint remoteAddress, ushort remotePort);
+    [DllImport(Library)] internal static extern int fylrtm_session(uint id, uint action);
+    [DllImport(Library)] static extern double fylrtm_cpu(IntPtr engine);
+
     [DllImport(Library)] internal static extern IntPtr fylrtm_net_start();
     [DllImport(Library)] internal static extern void fylrtm_net_stop(IntPtr network);
     [DllImport(Library)] internal static extern int fylrtm_net_sample(IntPtr network, uint[] pids, long[] created, int count, [Out] double[] down, [Out] double[] up);
@@ -60,6 +68,20 @@ internal static class TaskManagerNative
         }
         finally { ArrayPool<byte>.Shared.Return(buffer); }
     }
+
+    // Command line and architecture of one process, read on demand.
+    internal static (string? CommandLine, string? Architecture) Details(int pid)
+    {
+        var buffer = new byte[64 * 1024];
+        var length = fylrtm_details((uint)pid, buffer, buffer.Length);
+        if (length < 0) { buffer = new byte[-length]; length = fylrtm_last(buffer, buffer.Length); }
+        if (length <= 0) return (null, null);
+        using var document = JsonDocument.Parse(buffer.AsMemory(0, length));
+        return (document.RootElement.OptionalText("cmd"), document.RootElement.OptionalText("arch"));
+    }
+
+    // Whole-machine CPU percent from the engine's separate meter sampler (tray icon).
+    internal static double Cpu() => fylrtm_cpu(engine.Value);
 
     internal static string Text(this JsonElement item, string name, string fallback = "") =>
         item.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? fallback : fallback;

@@ -97,6 +97,8 @@ sealed partial class FylrWindow
             navigation.Children.Add(NavigationButton("Settings", "Settings", ""));
             var navigationHost = TaskManagerGroup("FylrTaskManagerTabs", "Task Manager pages", DashboardSurface(navigation));
             Root.Children.Add(navigationHost);
+            // When the window is too narrow for every page on one line, the page icons give way before the line wraps.
+            navigation.SizeChanged += (_, e) => { if (e.WidthChanged) FitNavigation(navigation); };
 
             var top = new DockPanel { Margin = new Thickness(0, 5, 0, 5) };
             Grid.SetRow(top, 1);
@@ -157,10 +159,31 @@ sealed partial class FylrWindow
             };
         }
 
+        static void FitNavigation(WrapPanel navigation)
+        {
+            static void Icons(WrapPanel panel, bool visible)
+            {
+                foreach (var child in panel.Children)
+                    if (child is Button { Content: StackPanel { Children.Count: 2 } content })
+                    {
+                        content.Children[0].Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+                        ((FrameworkElement)content.Children[1]).Margin = new Thickness(visible ? 9 : 0, 0, 0, 0);
+                    }
+            }
+            if (navigation.ActualWidth <= 0 || navigation.Children.Count == 0) return;
+            Icons(navigation, true);
+            navigation.Measure(new Size(navigation.ActualWidth, double.PositiveInfinity));
+            var row = ((FrameworkElement)navigation.Children[0]).DesiredSize.Height;
+            if (navigation.DesiredSize.Height > row * 1.5) Icons(navigation, false);
+        }
+
         Button NavigationButton(string id, string label, string glyph)
         {
-            var button = w.Capsule(glyph, label, () => Select(id));
-            button.Padding = new Thickness(7, 3, 7, 3);
+            // Short captions keep all pages on one line at the compact default width; the full name is the tooltip.
+            var caption = label switch { "Resource history" => "Resources", "App history" => "History", "Startup apps" => "Startup", "App limits" => "Limits", _ => label };
+            var button = w.Capsule(glyph, caption, () => Select(id));
+            if (caption != label) button.ToolTip = label;
+            button.Padding = new Thickness(6, 3, 6, 3);
             button.Margin = new Thickness(1, 1, 1, 1);
             button.Background = Brushes.Transparent;
             button.BorderBrush = Brushes.Transparent;
@@ -400,7 +423,8 @@ sealed partial class FylrWindow
                 ApplyRememberedEfficiencyRules();
                 Record();
                 if (!quick) RecordResourceHistory();
-                Refresh();
+                // Holding Ctrl freezes the Processes and Performance pages so a row can be read or picked; sampling continues.
+                if (!(Keyboard.Modifiers == ModifierKeys.Control && w.IsActive && tab is "Processes" or "Performance")) Refresh();
                 StartNetworkRatesByDefault();
                 if (quick) Tick();
             }, DispatcherPriority.Background), TaskScheduler.Default);
@@ -665,7 +689,7 @@ sealed partial class FylrWindow
         static string ProcessKey(string prefix, TaskProcess item) => $"{prefix}:{item.Pid}:{item.Started.ToBinary()}";
 
         static string ProcessStatus(TaskProcess item, bool includeRunning = false) => item.NotResponding ? "Not responding" :
-            item.Efficient ? "Efficiency mode" : includeRunning ? "Running" : "";
+            item.Suspended ? "Suspended" : item.PossibleLeak ? "Possible handle leak" : item.Efficient ? "Efficiency mode" : includeRunning ? "Running" : "";
 
         TmRow ChildRow(TaskProcess item, int depth)
         {
@@ -748,47 +772,82 @@ sealed partial class FylrWindow
             var lead = items.FirstOrDefault(item => item.HasWindow) ?? items.FirstOrDefault();
             if (lead == null) return menu;
             var details = tab == "Details";
+            // Short menu: an icon row for the most used actions, a few frequent rows, everything else grouped in submenus.
+            var shell = TaskManagerData.IsShellExplorer(lead) && !batch;
+            menu.Items.Add(IconRow(
+                new MenuIcon(batch ? "End selected tasks (Del)" : "End task (Del)", "\uE74D", "#FFA5B8", () => EndTask(items, tree: false)),
+                new MenuIcon("End process tree", "\uE7BA", "#FFBC89", () => EndTask(items, tree: true)),
+                new MenuIcon("Open file location", "\uE8B7", "#FAC48D", () => OpenFileLocation(lead), !batch && lead.Path != null),
+                new MenuIcon(details ? "Properties" : "Go to details", details ? "\uE946" : "\uE8FD", "#9BBCFF",
+                    () => { if (details) { if (lead.Path != null) w.ShowItemProperties(lead.Path); } else GoTo("Details", ProcessKey("d", lead)); }, !batch)));
+            menu.Items.Add(new Separator());
             if (row.Expandable && !batch)
-                menu.Items.Add(MenuAction(row.Expanded ? "Collapse" : "Expand", () => ToggleProcessRow(row), null, ""));
+                menu.Items.Add(MenuAction(row.Expanded ? "Collapse" : "Expand", () => ToggleProcessRow(row), null, "\uE70D"));
             if (lead.HasWindow && !batch)
             {
-                menu.Items.Add(MenuAction("Switch to", () => ChangeWindow(lead, TaskWindowAction.Activate), null, ""));
+                menu.Items.Add(MenuAction("Switch to", () => ChangeWindow(lead, TaskWindowAction.Activate), null, "\uE8A7"));
                 var window = MenuEntry("Window", "\uE737");
                 foreach (var action in new[] { TaskWindowAction.Restore, TaskWindowAction.Minimize, TaskWindowAction.Maximize, TaskWindowAction.Close })
                     window.Items.Add(MenuAction(action.ToString(), () => ChangeWindow(lead, action), null, null));
                 menu.Items.Add(window);
             }
-            menu.Items.Add(MenuAction("End task", () => EndTask(items, tree: false), "Del", ""));
-            menu.Items.Add(MenuAction("End process tree", () => EndTask(items, tree: true), null, ""));
-            menu.Items.Add(MenuAction(items.All(item => item.Efficient) ? "Turn off efficiency mode" : "Efficiency mode", () => ToggleEfficiency(items), null, ""));
+            if (shell) menu.Items.Add(MenuAction("Restart Windows Explorer", RestartExplorer, null, "\uE72C"));
+            menu.Items.Add(MenuAction(items.All(item => item.Efficient) ? "Turn off efficiency mode" : "Efficiency mode", () => ToggleEfficiency(items), null, "\uE9D2"));
+            if (!batch)
+            {
+                menu.Items.Add(MenuAction("Search online", () => SearchOnline(lead), null, "\uE721"));
+                menu.Items.Add(MenuAction("Go to service(s)", () => GoToServices(lead), null, "\uE713"));
+            }
             menu.Items.Add(new Separator());
-            var priority = MenuEntry("Set priority", "");
+
+            var priority = MenuEntry("Priority", "\uE8D2");
             foreach (var level in new[] { "Realtime", "High", "Above normal", "Normal", "Below normal", "Low" })
                 priority.Items.Add(CheckedMenu(level, items.All(item => item.Priority == level), () => SetPriority(items, level)));
-            menu.Items.Add(priority);
-            var memoryPriority = MenuEntry("Set memory priority", "\uEEA1");
+            priority.Items.Add(new Separator());
+            var memoryPriority = MenuEntry("Memory priority", "\uEEA1");
             for (uint index = 1; index <= ProcessMemoryPriorities.Length; index++)
             {
                 var level = index;
                 memoryPriority.Items.Add(CheckedMenu(MemoryPriorityName(level), items.All(item => item.MemoryPriority == level), () => SetMemoryPriority(items, level)));
             }
-            menu.Items.Add(memoryPriority);
-            menu.Items.Add(MenuAction("Suspend", () => Suspend(items, true), null, ""));
-            menu.Items.Add(MenuAction("Resume", () => Suspend(items, false), null, ""));
-            menu.Items.Add(MenuAction(batch ? "Copy selected rows" : "Copy row", () => CopyProcessRows(batch ? chosen : [row]), "Ctrl+C", ""));
-            if (batch) return menu;
-            menu.Items.Add(MenuAction("Set affinity…", () => SetAffinity(lead), null, ""));
-            menu.Items.Add(MenuAction("Create memory dump file…", () => CreateDump(lead), null, ""));
-            if (lead.Path != null)
-                menu.Items.Add(CheckedMenu("Enable efficiency mode on future launches", w.prefs.TaskManagerEfficiencyRules.Contains(lead.Path), () => SetEfficiencyRule(lead)));
-            AddPowerEntries(menu, items, lead);
-            menu.Items.Add(new Separator());
-            if (!details) menu.Items.Add(MenuAction("Go to details", () => GoTo("Details", ProcessKey("d", lead)), null, ""));
-            menu.Items.Add(MenuAction("Go to service(s)", () => GoToServices(lead), null, ""));
-            menu.Items.Add(MenuAction("Open file location", () => OpenFileLocation(lead), null, ""));
-            menu.Items.Add(MenuAction("Search online", () => SearchOnline(lead), null, ""));
-            menu.Items.Add(MenuAction("Copy path", () => { if (lead.Path != null) { try { Clipboard.SetText(lead.Path); w.Notify("Path copied."); } catch (ExternalException) { } } }, null, ""));
-            menu.Items.Add(MenuAction("Properties", () => { if (lead.Path != null) w.ShowItemProperties(lead.Path); }, null, ""));
+            priority.Items.Add(memoryPriority);
+            var ioPriority = MenuEntry("I/O priority", "\uE8B7");
+            for (var index = 0; index < TaskManagerData.IoPriorities.Length; index++)
+            {
+                var level = index;
+                ioPriority.Items.Add(CheckedMenu(TaskManagerData.IoPriorities[level], items.All(item => item.IoPriority == level), () => SetIoPriority(items, level)));
+            }
+            priority.Items.Add(ioPriority);
+            if (!batch) priority.Items.Add(MenuAction("Set affinity…", () => SetAffinity(lead), null, "\uE950"));
+            if (!batch && lead.Path != null)
+                priority.Items.Add(CheckedMenu("Enable efficiency mode on future launches", w.prefs.TaskManagerEfficiencyRules.Contains(lead.Path), () => SetEfficiencyRule(lead)));
+            menu.Items.Add(priority);
+
+            var control = MenuEntry("Process", "\uE9F5");
+            control.Items.Add(MenuAction("Suspend", () => Suspend(items, true), null, "\uE769"));
+            control.Items.Add(MenuAction("Resume", () => Suspend(items, false), null, "\uE768"));
+            if (!batch)
+            {
+                control.Items.Add(MenuAction("Create memory dump file…", () => CreateDump(lead), null, "\uE74E"));
+                control.Items.Add(MenuAction("Show network connections…", () => ShowConnections(items), null, "\uE968"));
+                control.Items.Add(MenuAction("Show loaded modules…", () => ShowModules(lead), null, "\uE74C"));
+                control.Items.Add(MenuAction("End all with this name", () => EndAllNamed(lead), null, "\uE74D"));
+            }
+            else control.Items.Add(MenuAction("Show network connections…", () => ShowConnections(items), null, "\uE968"));
+            menu.Items.Add(control);
+
+            var copy = MenuEntry("Copy", "\uE8C8");
+            copy.Items.Add(MenuAction(batch ? "Copy selected rows" : "Copy row", () => CopyProcessRows(batch ? chosen : [row]), "Ctrl+C", "\uE8C8"));
+            if (!batch)
+            {
+                copy.Items.Add(MenuAction("Copy name", () => w.CopyText(lead.Name), null, "\uE8C8"));
+                copy.Items.Add(MenuAction("Copy PID", () => w.CopyText(lead.Pid.ToString(CultureInfo.InvariantCulture)), null, "\uE8C8"));
+                if (lead.Path != null) copy.Items.Add(MenuAction("Copy path", () => w.CopyText(lead.Path), null, "\uE8C8"));
+                copy.Items.Add(MenuAction("Copy command line", () => CopyCommandLine(lead), null, "\uE8C8"));
+            }
+            menu.Items.Add(copy);
+            if (!batch) menu.Items.Add(LimitsMenu(lead));
+            if (!batch && details) menu.Items.Add(MenuAction("Properties", () => { if (lead.Path != null) w.ShowItemProperties(lead.Path); }, null, "\uE946"));
             return menu;
         }
 
@@ -846,6 +905,13 @@ sealed partial class FylrWindow
         async void EndTask(TaskProcess[] items, bool tree, bool confirmBatch = true)
         {
             if (items.Length == 0) return;
+            // Ending the desktop shell would leave no taskbar: offer what is almost always meant, a restart.
+            if (!tree && items.Length == 1 && TaskManagerData.IsShellExplorer(items[0]))
+            {
+                if (w.ConfirmAction("Windows Explorer", "Restart Windows Explorer?", "The taskbar and desktop disappear for a moment and come back. Open folder windows close.",
+                    "Restart", "")) RestartExplorer();
+                return;
+            }
             var hierarchy = tree ? new TaskManagerProcessTree(procs) : null;
             var targets = (hierarchy == null ? items : items.SelectMany(hierarchy.ChildrenFirst)).DistinctBy(item => (item.Pid, item.Started)).ToArray();
             var windows = targets.Any(item => item.Group == "Windows processes" || item.Pid <= 4);
@@ -913,8 +979,24 @@ sealed partial class FylrWindow
 
         void SetPriority(TaskProcess[] items, string level)
         {
+            if (level == "Realtime" && !w.ConfirmAction("Set priority", "Run at realtime priority?",
+                "A realtime process can take the processor from Windows itself and make the PC stop responding.", "Set realtime", "")) return;
             var ok = items.Count(item => TaskManagerData.SetCurrentPriority(item, level));
             ReportProcessChange("Changed priority", ok, items.Length);
+            Tick();
+        }
+
+        void SetIoPriority(TaskProcess[] items, int level)
+        {
+            var ok = items.Count(item => TaskManagerData.SetCurrentIoPriority(item, level));
+            ReportProcessChange("Changed I/O priority", ok, items.Length);
+            Tick();
+        }
+
+        async void RestartExplorer()
+        {
+            var ok = await Task.Run(TaskManagerData.RestartExplorer);
+            w.Notify(ok ? "Restarted Windows Explorer." : "Windows could not restart Explorer.");
             Tick();
         }
 

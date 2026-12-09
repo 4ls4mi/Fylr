@@ -198,3 +198,17 @@ pub fn connections(json: &mut Json) {
     }
     json.end_array();
 }
+
+/// Closes an IPv4 TCP connection by setting its state to Delete TCB. Addresses are in network byte order as
+/// `u32::from_be_bytes(octets)`; ports in host order. 0, or the Windows error (5 needs elevation).
+pub fn close_tcp(local_address: u32, local_port: u16, remote_address: u32, remote_port: u16) -> i32 {
+    use windows::Win32::NetworkManagement::IpHelper::{SetTcpEntry, MIB_TCPROW_LH, MIB_TCPROW_LH_0, MIB_TCP_STATE_DELETE_TCB};
+    let row = MIB_TCPROW_LH {
+        Anonymous: MIB_TCPROW_LH_0 { State: MIB_TCP_STATE_DELETE_TCB },
+        dwLocalAddr: local_address.to_be(),
+        dwLocalPort: (local_port.to_be()) as u32,
+        dwRemoteAddr: remote_address.to_be(),
+        dwRemotePort: (remote_port.to_be()) as u32,
+    };
+    unsafe { SetTcpEntry(&row) as i32 }
+}

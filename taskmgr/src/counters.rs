@@ -13,7 +13,7 @@ use windows_core::PCWSTR;
 const PDH_MORE_DATA: u32 = 0x800007D2;
 const PDH_FMT_NOCAP100: PDH_FMT = PDH_FMT(0x8000);
 
-struct Query {
+pub(crate) struct Query {
     query: PDH_HQUERY,
     counters: Vec<PDH_HCOUNTER>,
 }
@@ -21,7 +21,7 @@ struct Query {
 unsafe impl Send for Query {}
 
 impl Query {
-    fn open(paths: &[&str]) -> Option<Self> {
+    pub(crate) fn open(paths: &[&str]) -> Option<Self> {
         let mut query = PDH_HQUERY::default();
         if unsafe { PdhOpenQueryW(PCWSTR::null(), 0, &mut query) } != 0 {
             return None;
@@ -37,12 +37,12 @@ impl Query {
         Some(Self { query, counters })
     }
 
-    fn collect(&self) -> bool {
+    pub(crate) fn collect(&self) -> bool {
         unsafe { PdhCollectQueryData(self.query) == 0 }
     }
 
     /// (instance, value) pairs of counter `index`.
-    fn values(&self, index: usize, format: PDH_FMT) -> Vec<(String, f64)> {
+    pub(crate) fn values(&self, index: usize, format: PDH_FMT) -> Vec<(String, f64)> {
         let Some(&counter) = self.counters.get(index) else { return Vec::new() };
         if counter.is_invalid() {
             return Vec::new();

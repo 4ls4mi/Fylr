@@ -96,8 +96,8 @@ internal static class TaskManagerSystem
 
     // ---- Sessions ----
 
-    [DllImport("wtsapi32.dll", SetLastError = true)] public static extern bool WTSLogoffSession(IntPtr server, int session, bool wait);
-    [DllImport("wtsapi32.dll", SetLastError = true)] public static extern bool WTSDisconnectSession(IntPtr server, int session, bool wait);
+    public static bool WTSLogoffSession(IntPtr server, int session, bool wait) => TaskManagerNative.fylrtm_session((uint)session, 0) != 0;
+    public static bool WTSDisconnectSession(IntPtr server, int session, bool wait) => TaskManagerNative.fylrtm_session((uint)session, 1) != 0;
 
     public static List<SessionItem> ReadSessions()
     {

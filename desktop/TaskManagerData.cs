@@ -26,7 +26,12 @@ internal sealed class TaskProcess
     public bool Suspended;
     public string Group = "Background processes";
     public string GroupKey = "";
-    public string? IconPath;    // the file the row icon comes from (a packaged app's logo, the program, or null for kernel processes)
+    public string? IconPath;
+    public int SessionId;
+    public int? IoPriority;       // 0 very low, 1 low, 2 normal, 3 high
+    public long WorkingSet, PeakWorkingSet, PeakCommitBytes, VirtualBytes, PeakVirtualBytes, PageFaults, ContextSwitches;
+    public TimeSpan KernelTime, UserTime;
+    public bool PossibleLeak;     // the handle count kept climbing for five minutes    // the file the row icon comes from (a packaged app's logo, the program, or null for kernel processes)
 }
 
 internal sealed record TaskSystem(
@@ -35,6 +40,13 @@ internal sealed record TaskSystem(
     int ProcessCount, int ThreadCount, int HandleCount, TimeSpan Uptime)
 {
     internal double[] LogicalMhz { get; init; } = [];
+    // Memory composition (page lists) and the battery, when there is one.
+    internal long ModifiedBytes { get; init; }
+    internal long StandbyBytes { get; init; }
+    internal long FreeBytes { get; init; }
+    internal int? BatteryPercent { get; init; }
+    internal bool OnAcPower { get; init; }
+    internal TimeSpan? BatteryRemaining { get; init; }
 }
 
 internal sealed record TaskDisk(string Instance, string Label, double ActivePercent, double ReadBytesPerSecond, double WriteBytesPerSecond, double ResponseMs);
@@ -77,6 +89,13 @@ internal static class TaskManagerData
                     Group = row.Text("grp", "Background processes"), GroupKey = row.Text("gk")
                 };
                 item.HasWindow = item.Window != IntPtr.Zero;
+                item.SessionId = (int)row.Long("ses");
+                item.IoPriority = row.OptionalNumber("iop") is { } io ? (int)io : null;
+                item.WorkingSet = row.Long("ws"); item.PeakWorkingSet = row.Long("pws"); item.PeakCommitBytes = row.Long("pcm");
+                item.VirtualBytes = row.Long("vm"); item.PeakVirtualBytes = row.Long("pvm"); item.PageFaults = row.Long("pf");
+                item.ContextSwitches = row.Long("cs");
+                item.KernelTime = TimeSpan.FromTicks(row.Long("kt")); item.UserTime = TimeSpan.FromTicks(row.Long("ut"));
+                item.PossibleLeak = row.Flag("leak");
                 if (started > 0)
                     try { item.Started = DateTime.FromFileTimeUtc(started).ToLocalTime(); } catch (ArgumentOutOfRangeException) { }
                 if (gpuByProcess != null && gpuByProcess.TryGetValue(item.Pid, out var gpu)) item.Gpu = gpu.Utilization;
@@ -118,6 +137,17 @@ internal static class TaskManagerData
 
     internal static bool SetCurrentMemoryPriority(TaskProcess item, uint priority) => priority is >= 1 and <= 5 &&
         Current(item, (pid, started) => TaskManagerNative.fylrtm_set_memory_priority(pid, started, priority)) == TaskProcessChange.Changed;
+
+    internal static readonly string[] IoPriorities = ["Very low", "Low", "Normal"];
+
+    internal static bool SetCurrentIoPriority(TaskProcess item, int level) => level is >= 0 and <= 2 &&
+        Current(item, (pid, started) => TaskManagerNative.fylrtm_set_io_priority(pid, started, (uint)level)) == TaskProcessChange.Changed;
+
+    // Ends the desktop shell and starts it again.
+    internal static bool RestartExplorer() => TaskManagerNative.fylrtm_restart_explorer() == 0;
+
+    // The Explorer process that is the desktop shell (ending it would leave no taskbar), as opposed to folder windows.
+    internal static bool IsShellExplorer(TaskProcess item) => item.Pid > 4 && item.Pid == (int)TaskManagerNative.fylrtm_shell_pid();
 
     internal static int WindowProcessAtCursor() => (int)TaskManagerNative.fylrtm_window_at_cursor();
 
@@ -162,7 +192,12 @@ internal static class TaskManagerData
                 s.TryGetProperty(name, out var list) && list.ValueKind == JsonValueKind.Array ? list.EnumerateArray().Select(item => item.GetDouble()).ToArray() : [];
             return new TaskSystem(s.Number("cpu"), Numbers(s, "cores"), s.Number("cur"), s.Number("base"), (int)s.Long("lp"),
                 s.Long("mt"), s.Long("ma"), s.Long("mc"), s.Long("cu"), s.Long("cl"), s.Long("pp"), s.Long("np"),
-                (int)s.Long("pc"), (int)s.Long("tc"), (int)s.Long("hc"), TimeSpan.FromMilliseconds(s.Long("up"))) { LogicalMhz = Numbers(s, "mhz") };
+                (int)s.Long("pc"), (int)s.Long("tc"), (int)s.Long("hc"), TimeSpan.FromMilliseconds(s.Long("up")))
+            {
+                LogicalMhz = Numbers(s, "mhz"), ModifiedBytes = (long)s.Number("mod"), StandbyBytes = (long)s.Number("sb"), FreeBytes = (long)s.Number("fr"),
+                BatteryPercent = s.OptionalNumber("bat") is { } battery ? (int)battery : null, OnAcPower = s.Flag("ac"),
+                BatteryRemaining = s.OptionalNumber("batl") is { } seconds ? TimeSpan.FromSeconds(seconds) : null
+            };
         }
     }
 

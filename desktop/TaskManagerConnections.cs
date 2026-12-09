@@ -77,12 +77,16 @@ sealed partial class FylrWindow
             {
                 if (row.Tag is not NetConnection entry) return null;
                 var menu = w.AcrylicMenu();
-                menu.Items.Add(MenuAction("Copy endpoints", () => w.CopyText(entry.Local + " → " + entry.Remote)));
-                menu.Items.Add(MenuAction("Go to process details", () => GoTo("Details", "d:" + entry.Pid)));
-                var close = MenuAction("Close connection", () => _ = CloseConnection(entry));
-                close.IsEnabled = TaskManagerConnections.TryEndpoints(entry, out _, out _);
-                close.ToolTip = "Windows supports closing established IPv4 TCP connections.";
-                menu.Items.Add(close);
+                var closable = TaskManagerConnections.TryEndpoints(entry, out _, out _);
+                menu.Items.Add(IconRow(
+                    new MenuIcon(closable ? "Close connection" : "Windows supports closing established IPv4 TCP connections", "\uE711", "#FFA5B8", () => _ = CloseConnection(entry), closable),
+                    new MenuIcon("Go to process details", "\uE8FD", "#9BBCFF", () => GoTo("Details", "d:" + entry.Pid), entry.Pid > 0),
+                    new MenuIcon("Copy endpoints", "\uE8C8", "#9BBCFF", () => w.CopyText(entry.Local + " → " + entry.Remote))));
+                menu.Items.Add(new Separator());
+                menu.Items.Add(MenuAction("Copy local address", () => w.CopyText(entry.Local)));
+                if (entry.Remote != "*") menu.Items.Add(MenuAction("Copy remote address", () => w.CopyText(entry.Remote)));
+                if (procs.FirstOrDefault(item => item.Pid == entry.Pid && item.Pid > 4) is { } owner)
+                    menu.Items.Add(MenuAction("End " + ProcessLabel(owner), () => EndTask([owner], tree: false), null, "\uE74D"));
                 return menu;
             };
             return connectionsTable.BuildHorizontalScroller();
@@ -116,6 +120,15 @@ sealed partial class FylrWindow
             if (!TaskManagerConnections.TryEndpoints(connection, out _, out _) ||
                 !w.ConfirmAction("Close network connection", $"Close the connection from {connection.Local} to {connection.Remote}?",
                     "This may interrupt the app’s current transfer. Windows may ask for administrator approval.", "Close connection", "\uE711", destructive: true)) return;
+            // The engine closes it directly when Fylr already runs elevated; otherwise an approved elevated script does.
+            if (TaskManagerConnections.TryEndpoints(connection, out var from, out var to) &&
+                TaskManagerNative.fylrtm_close_tcp(System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(from!.Address.GetAddressBytes()), (ushort)from.Port,
+                    System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(to!.Address.GetAddressBytes()), (ushort)to.Port) == 0)
+            {
+                w.Notify("Connection closed.");
+                Tick();
+                return;
+            }
             try
             {
                 var result = await RunNetworkPowerShell(TaskManagerConnections.CloseScript(connection));

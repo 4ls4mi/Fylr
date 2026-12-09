@@ -252,6 +252,19 @@ sealed partial class FylrWindow
             }
         }
 
+        // Command line and architecture are read on demand and kept per process identity.
+        (int Pid, DateTime Started, string? CommandLine, string? Architecture) inspectedDetails;
+
+        (string? CommandLine, string? Architecture) InspectedDetails(TaskProcess item)
+        {
+            if (inspectedDetails.Pid != item.Pid || inspectedDetails.Started != item.Started)
+            {
+                var (commandLine, architecture) = TaskManagerNative.Details(item.Pid);
+                inspectedDetails = (item.Pid, item.Started, commandLine, architecture);
+            }
+            return (inspectedDetails.CommandLine, inspectedDetails.Architecture);
+        }
+
         void RefreshProcessInspector(TaskProcess[] selection)
         {
             if (inspectorTitle == null || inspectorSubtitle == null || inspectorFacts == null ||
@@ -275,7 +288,9 @@ sealed partial class FylrWindow
                 var graphics = gpus.Count == 1 && gpus[0].Name.Length > 0 ? gpus[0].Name : $"{gpus.Count} monitored";
                 inspectorFacts.Text = $"{TaskManagerSystem.ProcessorName()}\n{cpu}\n\n" +
                     $"Installed memory · {Megabytes(system.MemoryTotal)}\n\n" +
-                    $"Disk · {disk}\nNetwork · {network}\nGPU · {graphics}\n\nUptime · {system.Uptime:d\\.hh\\:mm\\:ss}";
+                    $"Disk · {disk}\nNetwork · {network}\nGPU · {graphics}\n\nUptime · {system.Uptime:d\\.hh\\:mm\\:ss}" +
+                    (system.BatteryPercent is { } battery ? $"\nBattery · {battery}%" + (system.OnAcPower ? " · plugged in" :
+                        system.BatteryRemaining is { } left ? $" · {left:h\\:mm} left" : "") : "");
                 return;
             }
 
@@ -293,9 +308,19 @@ sealed partial class FylrWindow
             if (selection is [var lead])
             {
                 facts += $"\n\nStatus · {ProcessStatus(lead, includeRunning: true)}\nPriority · {lead.Priority}";
+                if (lead.IoPriority is >= 0 and < 3 and var io) facts += "\nI/O priority · " + TaskManagerData.IoPriorities[io];
                 if (lead.User is { Length: > 0 } user) facts += "\nUser · " + user;
                 if (lead.Started != default) facts += "\nStarted · " + lead.Started.ToString("g", CultureInfo.CurrentCulture);
+                facts += $"\nParent PID · {lead.ParentPid} · Session {lead.SessionId}";
+                var (commandLine, architecture) = InspectedDetails(lead);
+                if (architecture is { Length: > 0 }) facts += "\nArchitecture · " + architecture;
+                facts += $"\n\nWorking set · {Megabytes(lead.WorkingSet)} (peak {Megabytes(lead.PeakWorkingSet)})" +
+                    $"\nCommit · {Megabytes(lead.CommitBytes)} (peak {Megabytes(lead.PeakCommitBytes)})" +
+                    $"\nPage faults · {lead.PageFaults:N0}\nCPU time · {lead.KernelTime + lead.UserTime:h\\:mm\\:ss} (kernel {lead.KernelTime:h\\:mm\\:ss})" +
+                    $"\nContext switches · {lead.ContextSwitches:N0}";
+                if (lead.PossibleLeak) facts += "\n\nThe handle count has kept climbing for five minutes: this program may be leaking handles.";
                 if (lead.Path is { Length: > 0 } path) facts += "\n\n" + path;
+                if (commandLine is { Length: > 0 }) facts += "\n" + commandLine;
             }
             inspectorFacts.Text = facts;
         }

@@ -48,7 +48,15 @@ const P_PRIVATE_PAGES: usize = 200;
 const P_READ_BYTES: usize = 232;
 const P_WRITE_BYTES: usize = 240;
 const P_OTHER_BYTES: usize = 248;
+const P_PEAK_VIRTUAL: usize = 112;
+const P_VIRTUAL: usize = 120;
+const P_PAGE_FAULTS: usize = 128;
+const P_PEAK_WORKING_SET: usize = 136;
+const P_PEAK_PAGEFILE: usize = 192;
 const P_SIZE: usize = 256;
+const T_CONTEXT_SWITCHES: usize = 64;
+const LEAK_SPACING_SECONDS: u64 = 30;
+const LEAK_SAMPLES: usize = 20;
 // SYSTEM_THREAD_INFORMATION (x64).
 const T_SIZE: usize = 80;
 const T_STATE: usize = 68;
@@ -77,7 +85,15 @@ struct Window {
     hung: bool,
 }
 
+/// Handle counts sampled every 30 s, for the possible-leak flag.
+struct Trend {
+    created: i64,
+    handles: Vec<u32>,
+    at: Instant,
+}
+
 pub struct Processes {
+    trends: HashMap<u32, Trend>,
     buffer: Aligned,
     previous: HashMap<u32, Previous>,
     known: HashMap<u32, Known>,
@@ -99,6 +115,7 @@ impl Processes {
     pub fn new() -> Self {
         let windows_directory = util::expand_environment("%SystemRoot%");
         Self {
+            trends: HashMap::new(),
             buffer: Aligned::new(1024 * 1024),
             previous: HashMap::new(),
             known: HashMap::new(),
@@ -169,6 +186,7 @@ impl Processes {
             }
         }
         self.previous.retain(|pid, _| seen.contains(pid));
+        self.trends.retain(|pid, _| seen.contains(pid));
         self.known.retain(|pid, _| seen.contains(pid));
         classify(&mut rows, &self.windows_directory);
         json.array("p");
@@ -224,8 +242,18 @@ impl Processes {
                 1..=4 => "Low",
                 _ => "Normal",
             },
+            peak_working_set: read::<usize>(entry, P_PEAK_WORKING_SET) as u64,
+            working_set: read::<usize>(entry, P_WORKING_SET) as u64,
+            peak_commit: read::<usize>(entry, P_PEAK_PAGEFILE) as u64,
+            virtual_size: read::<usize>(entry, P_VIRTUAL) as u64,
+            peak_virtual: read::<usize>(entry, P_PEAK_VIRTUAL) as u64,
+            page_faults: read::<u32>(entry, P_PAGE_FAULTS),
+            kernel_time: read::<i64>(entry, P_KERNEL),
+            user_time: read::<i64>(entry, P_USER),
+            context_switches: (0..threads as usize).map(|index| read::<u32>(entry, P_SIZE + index * T_SIZE + T_CONTEXT_SWITCHES) as u64).sum(),
             ..Process::default()
         };
+        item.leak = self.leak(pid, created, item.handles, now);
         if item.private == 0 {
             item.private = read::<usize>(entry, P_WORKING_SET) as u64;
         }
@@ -280,6 +308,7 @@ impl Processes {
                     }
                     .is_ok()
                         && (throttling.ControlMask & throttling.StateMask & 1) != 0;
+                    item.io_priority = crate::actions::io_priority(handle.0);
                     let mut memory = MEMORY_PRIORITY_INFORMATION::default();
                     if unsafe {
                         GetProcessInformation(
@@ -326,6 +355,25 @@ impl Processes {
             item.hung = window.hung;
         }
         item
+    }
+
+    /// True when the handle count has kept climbing for at least five minutes (sampled every 30 s): the
+    /// signature of a handle leak.
+    fn leak(&mut self, pid: u32, created: i64, handles: u32, now: Instant) -> bool {
+        if pid <= 4 {
+            return false;
+        }
+        let trend = self.trends.entry(pid).or_insert_with(|| Trend { created, handles: vec![handles], at: now });
+        if trend.created != created {
+            *trend = Trend { created, handles: vec![handles], at: now };
+        } else if now.duration_since(trend.at).as_secs() >= LEAK_SPACING_SECONDS {
+            trend.handles.push(handles);
+            trend.at = now;
+            if trend.handles.len() > LEAK_SAMPLES {
+                trend.handles.remove(0);
+            }
+        }
+        leaking(&trend.handles)
     }
 
     /// The image of a process that cannot be opened, from its process id alone (NT path turned into a drive path).
@@ -379,6 +427,16 @@ impl Processes {
         }
         nt.strip_prefix("\\??\\").map(str::to_owned)
     }
+}
+
+/// A leak needs ten or more samples, 3000+ more handles than at the start and growth in at least 80% of the steps.
+fn leaking(handles: &[u32]) -> bool {
+    if handles.len() < 10 {
+        return false;
+    }
+    let (first, last) = (handles[0], handles[handles.len() - 1]);
+    let rising = handles.windows(2).filter(|pair| pair[1] > pair[0]).count();
+    last >= first.saturating_add(3000) && rising * 10 >= (handles.len() - 1) * 8
 }
 
 /// Every process as (pid, creation time): the cheapest possible enumeration, for the network trace.
@@ -601,6 +659,17 @@ struct Process {
     write_total: u64,
     group: &'static str,
     group_key: String,
+    io_priority: Option<u32>,
+    peak_working_set: u64,
+    working_set: u64,
+    peak_commit: u64,
+    virtual_size: u64,
+    peak_virtual: u64,
+    page_faults: u32,
+    kernel_time: i64,
+    user_time: i64,
+    context_switches: u64,
+    leak: bool,
 }
 
 impl Process {
@@ -636,6 +705,20 @@ impl Process {
         json.int("wb", self.write_total as i64);
         json.str("grp", self.group);
         json.str("gk", &self.group_key);
+        json.int("ses", self.session as i64);
+        if let Some(priority) = self.io_priority {
+            json.int("iop", priority as i64);
+        }
+        json.int("ws", self.working_set as i64);
+        json.int("pws", self.peak_working_set as i64);
+        json.int("pcm", self.peak_commit as i64);
+        json.int("vm", self.virtual_size as i64);
+        json.int("pvm", self.peak_virtual as i64);
+        json.int("pf", self.page_faults as i64);
+        json.int("kt", self.kernel_time);
+        json.int("ut", self.user_time);
+        json.int("cs", self.context_switches as i64);
+        json.bool("leak", self.leak);
         json.end_object();
     }
 }
@@ -661,5 +744,19 @@ fn classify(all: &mut [Process], windows_directory: &str) {
             "Background processes"
         };
         item.group_key = group_key;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn leak_needs_steady_growth() {
+        let rising: Vec<u32> = (0..12).map(|step| 1000 + step * 400).collect();
+        assert!(super::leaking(&rising));
+        let flat = vec![5000u32; 12];
+        assert!(!super::leaking(&flat));
+        let spike: Vec<u32> = (0..12).map(|step| if step == 11 { 9000 } else { 1000 }).collect();
+        assert!(!super::leaking(&spike));
+        assert!(!super::leaking(&rising[..5]));
     }
 }
