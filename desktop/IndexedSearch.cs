@@ -9,25 +9,17 @@ namespace Fylr;
 
 sealed partial class FylrWindow
 {
-    readonly record struct SearchEntry
+    // One indexed path: a view into its batch's shared text. The index holds millions of paths; keeping each one as
+    // its own string object made every full garbage collection walk all of them, which froze the window for a moment.
+    readonly struct SearchEntry(SearchBatch batch, int index)
     {
-        readonly int nameStart;
-        readonly int extensionStart;
-
-        public SearchEntry(string path, bool folder)
-        {
-            Path = path;
-            Folder = folder;
-            var name = System.IO.Path.GetFileName(path.AsSpan());
-            nameStart = path.Length - name.Length;
-            extensionStart = path.Length - System.IO.Path.GetExtension(name).Length;
-        }
-
-        public string Path { get; }
-        public bool Folder { get; }
-        public ReadOnlySpan<char> Name => Path.AsSpan(nameStart);
-        public ReadOnlySpan<char> Stem => Path.AsSpan(nameStart, extensionStart - nameStart);
-        public ReadOnlySpan<char> Extension => Path.AsSpan(extensionStart);
+        public bool Folder => batch.IsFolder(index);
+        public ReadOnlySpan<char> PathSpan => batch.PathOf(index);
+        // Allocates; read it only for matches.
+        public string Path => batch.PathOf(index).ToString();
+        public ReadOnlySpan<char> Name => batch.NameOf(index);
+        public ReadOnlySpan<char> Stem => batch.StemOf(index);
+        public ReadOnlySpan<char> Extension => batch.ExtensionOf(index);
     }
 
     sealed class SearchBatch
@@ -37,29 +29,99 @@ sealed partial class FylrWindow
         const int FilterBits = 4096;
         const int FilterWords = FilterBits / 64;
 
+        // All paths of the batch, back to back. starts has Count + 1 entries; the name and extension offsets are relative to
+        // each path's start (Windows paths are at most 32,767 characters).
+        readonly char[] text;
+        readonly int[] starts;
+        readonly ushort[] nameOffsets;
+        readonly ushort[] extensionOffsets;
+        readonly bool[] folders;
         readonly ulong[] names;
         readonly ulong[] pathFilter;
         readonly uint unicodeBlocks;
 
-        public SearchBatch(SearchEntry[] entries)
+        SearchBatch(char[] text, int[] starts, ushort[] nameOffsets, ushort[] extensionOffsets, bool[] folders)
         {
-            Entries = entries;
-            names = IndexNames(entries);
-            pathFilter = IndexPaths(entries, out unicodeBlocks);
+            this.text = text;
+            this.starts = starts;
+            this.nameOffsets = nameOffsets;
+            this.extensionOffsets = extensionOffsets;
+            this.folders = folders;
+            names = IndexNames(this);
+            pathFilter = IndexPaths(this, out unicodeBlocks);
         }
 
-        public SearchEntry[] Entries { get; }
-        public int BlockCount => (Entries.Length + BlockSize - 1) / BlockSize;
-
-        static ulong[] IndexNames(SearchEntry[] entries)
+        public static SearchBatch From(IEnumerable<(string Path, bool Folder)> entries)
         {
-            var keys = new ulong[entries.Length * 2];
-            var count = 0;
-            for (var index = 0; index < entries.Length; index++)
+            var builder = new Builder();
+            foreach (var (path, folder) in entries) builder.Add(path, folder);
+            return builder.Build();
+        }
+
+        public int Count => folders.Length;
+        public int BlockCount => (Count + BlockSize - 1) / BlockSize;
+        public SearchEntry this[int index] => new(this, index);
+        public bool IsFolder(int index) => folders[index];
+        public ReadOnlySpan<char> PathOf(int index) => text.AsSpan(starts[index], starts[index + 1] - starts[index]);
+        public ReadOnlySpan<char> NameOf(int index) => text.AsSpan(starts[index] + nameOffsets[index], starts[index + 1] - starts[index] - nameOffsets[index]);
+        public ReadOnlySpan<char> StemOf(int index) => text.AsSpan(starts[index] + nameOffsets[index], extensionOffsets[index] - nameOffsets[index]);
+        public ReadOnlySpan<char> ExtensionOf(int index) => text.AsSpan(starts[index] + extensionOffsets[index], starts[index + 1] - starts[index] - extensionOffsets[index]);
+
+        public sealed class Builder
+        {
+            char[] text = new char[Capacity * 96];
+            int[] starts = new int[Capacity + 1];
+            ushort[] nameOffsets = new ushort[Capacity];
+            ushort[] extensionOffsets = new ushort[Capacity];
+            bool[] folders = new bool[Capacity];
+            int used;
+
+            public int Count { get; private set; }
+
+            public void Add(ReadOnlySpan<char> path, bool folder)
             {
-                var entry = entries[index];
-                var name = NameHash(entry.Name);
-                var stem = NameHash(entry.Stem);
+                if (path.Length == 0 || path.Length > ushort.MaxValue) return;
+                if (Count == folders.Length)
+                {
+                    Array.Resize(ref starts, Count * 2 + 1);
+                    Array.Resize(ref nameOffsets, Count * 2);
+                    Array.Resize(ref extensionOffsets, Count * 2);
+                    Array.Resize(ref folders, Count * 2);
+                }
+                if (used + path.Length > text.Length) Array.Resize(ref text, Math.Max(text.Length * 2, used + path.Length));
+                path.CopyTo(text.AsSpan(used));
+                var name = System.IO.Path.GetFileName(path);
+                starts[Count] = used;
+                nameOffsets[Count] = (ushort)(path.Length - name.Length);
+                extensionOffsets[Count] = (ushort)(path.Length - System.IO.Path.GetExtension(name).Length);
+                folders[Count] = folder;
+                used += path.Length;
+                Count++;
+            }
+
+            // Copies the collected paths into an exactly sized batch and starts over.
+            public SearchBatch Build()
+            {
+                var count = Count;
+                var finalStarts = new int[count + 1];
+                Array.Copy(starts, finalStarts, count);
+                finalStarts[count] = used;
+                var batch = new SearchBatch(text.AsSpan(0, used).ToArray(), finalStarts, nameOffsets.AsSpan(0, count).ToArray(),
+                    extensionOffsets.AsSpan(0, count).ToArray(), folders.AsSpan(0, count).ToArray());
+                used = 0;
+                Count = 0;
+                return batch;
+            }
+        }
+
+        static ulong[] IndexNames(SearchBatch batch)
+        {
+            var keys = new ulong[batch.Count * 2];
+            var count = 0;
+            for (var index = 0; index < batch.Count; index++)
+            {
+                var name = NameHash(batch.NameOf(index));
+                var stem = NameHash(batch.StemOf(index));
                 // Sort by hash, then by original entry position. The matcher confirms the actual name.
                 keys[count++] = ((ulong)name << 32) | (uint)index;
                 if (stem != name) keys[count++] = ((ulong)stem << 32) | (uint)index;
@@ -78,15 +140,15 @@ sealed partial class FylrWindow
             return names.AsSpan(start, end - start);
         }
 
-        static ulong[] IndexPaths(SearchEntry[] entries, out uint unicodeBlocks)
+        static ulong[] IndexPaths(SearchBatch batch, out uint unicodeBlocks)
         {
-            var bits = new ulong[((entries.Length + BlockSize - 1) / BlockSize) * FilterWords];
+            var bits = new ulong[((batch.Count + BlockSize - 1) / BlockSize) * FilterWords];
             unicodeBlocks = 0;
-            for (var index = 0; index < entries.Length; index++)
+            for (var index = 0; index < batch.Count; index++)
             {
                 var block = index / BlockSize;
                 if ((unicodeBlocks & (1u << block)) != 0) continue;
-                var path = entries[index].Path;
+                var path = batch.PathOf(index);
                 uint folded = 0;
                 var offset = block * FilterWords;
                 for (var which = 0; which < path.Length; which++)
@@ -125,10 +187,10 @@ sealed partial class FylrWindow
         public bool ContainsGram(int block, int bit) => (unicodeBlocks & (1u << block)) != 0 ||
             (pathFilter[block * FilterWords + bit / 64] & (1UL << (bit % 64))) != 0;
 
-        public ReadOnlySpan<SearchEntry> EntriesInBlock(int block)
+        public (int Start, int End) BlockRange(int block)
         {
             var start = block * BlockSize;
-            return Entries.AsSpan(start, Math.Min(BlockSize, Entries.Length - start));
+            return (start, Math.Min(start + BlockSize, Count));
         }
     }
 
@@ -192,7 +254,9 @@ sealed partial class FylrWindow
                 }
                 if (!matchesExtension) return false;
             }
-            return !patterns.Any(pattern => FileSystemName.MatchesSimpleExpression(pattern, entry.Path));
+            foreach (var pattern in patterns)
+                if (FileSystemName.MatchesSimpleExpression(pattern, entry.PathSpan)) return false;
+            return true;
         }
 
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -205,10 +269,12 @@ sealed partial class FylrWindow
                 token.ThrowIfCancellationRequested();
                 foreach (var key in batch.ExactCandidates(hash))
                 {
-                    var item = batch.Entries[(int)(uint)key];
+                    var item = batch[(int)(uint)key];
                     if ((!item.Name.Equals(request.ExactName, IgnoreCase) && !item.Stem.Equals(request.ExactName, IgnoreCase)) ||
-                        !Allowed(item) || !seen.Add(item.Path)) continue;
-                    best.Add(item.Path);
+                        !Allowed(item)) continue;
+                    var path = item.Path;
+                    if (!seen.Add(path)) continue;
+                    best.Add(path);
                     if (best.Count == limit) return best.ToArray();
                 }
             }
@@ -232,22 +298,26 @@ sealed partial class FylrWindow
                 var typo = allowTypos && typoHits.Count < limit && (fuzzyFilter.Length == 0 ||
                     batch.ContainsGram(block, fuzzyFilter[0]) || batch.ContainsGram(block, fuzzyFilter[^1]));
                 if (!literal && !typo) continue;
-                foreach (var item in batch.EntriesInBlock(block))
+                var (first, last) = batch.BlockRange(block);
+                for (var index = first; index < last; index++)
                 {
+                    var item = batch[index];
                     if (item.Folder ? !includeFolders : !includeFiles) continue;
-                    if (filterOnly || exactOnly && item.Path.Equals(request.ExactName, IgnoreCase) ||
+                    if (filterOnly || exactOnly && item.PathSpan.Equals(request.ExactName, IgnoreCase) ||
                         !exactOnly && literal && Matches(item.Name, request.Words))
                     {
-                        if (!Allowed(item) || !seen.Add(item.Path)) continue;
-                        best.Add(item.Path);
+                        if (!Allowed(item)) continue;
+                        var path = item.Path;
+                        if (!seen.Add(path)) continue;
+                        best.Add(path);
                         if (best.Count == limit) return best.ToArray();
                     }
-                    else if (!exactOnly && literal && Matches(item.Path.AsSpan(), request.Words))
+                    else if (!exactOnly && literal && Matches(item.PathSpan, request.Words))
                     {
-                        if (pathHits.Count < limit && Allowed(item) && seen.Add(item.Path)) pathHits.Add(item.Path);
+                        if (pathHits.Count < limit && Allowed(item) && item.Path is var path && seen.Add(path)) pathHits.Add(path);
                     }
                     else if (typo && typoHits.Count < limit && WithinOneEdit(item.Stem, request.ExactName) &&
-                        Allowed(item) && seen.Add(item.Path)) typoHits.Add(item.Path);
+                        Allowed(item) && item.Path is var path && seen.Add(path)) typoHits.Add(path);
                 }
             }
         }

@@ -55,8 +55,9 @@ sealed partial class FylrWindow
         periodicIndex.Tick += (_, _) => { if (prefs.SearchAutoRefresh) ScheduleIndexRefresh(immediate: true); };
         periodicIndex.Start();
         indexing = true;
-        var drivesToIndex = IndexRoots();
-        var restored = await Task.Run(() => RestoreIndex(drivesToIndex));
+        // Asking a removable drive whether it is ready can take a while, so the roots are worked out off the window's thread.
+        var snapshot = drives.ToArray();
+        var restored = await Task.Run(() => RestoreIndex(IndexRoots(snapshot)));
         indexing = false;
         if (indexStopped) return;
         var requested = refreshIndexAfterScan;
@@ -78,7 +79,7 @@ sealed partial class FylrWindow
         }
     }
 
-    string[] IndexRoots() => drives.Where(d => d.IsReady && d.DriveType is DriveType.Fixed or DriveType.Removable or DriveType.Ram)
+    static string[] IndexRoots(DriveInfo[] drives) => drives.Where(d => d.DriveType is DriveType.Fixed or DriveType.Removable or DriveType.Ram && d.IsReady)
         .OrderBy(d => d.Name != Path.GetPathRoot(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile))).Select(d => d.Name).ToArray();
 
     bool RestoreIndex(string[] paths)
@@ -91,17 +92,11 @@ sealed partial class FylrWindow
             using var stream = new GZipStream(File.OpenRead(CacheFile), CompressionMode.Decompress);
             using var reader = new StreamReader(stream);
             if (reader.ReadLine() != CacheHeader(paths)) return false;
-            var batch = new List<SearchEntry>(SearchBatch.Capacity);
-            while (reader.ReadLine() is string line)
+            ReadIndexEntries(reader, batch =>
             {
-                if (!IsIndexEntry(line)) continue;
-                batch.Add(new SearchEntry(line[2..], line[0] == 'D'));
-                count++;
-                if (batch.Count < SearchBatch.Capacity) continue;
-                loaded.Add(new SearchBatch(batch.ToArray()));
-                batch.Clear();
-            }
-            if (batch.Count > 0) loaded.Add(new SearchBatch(batch.ToArray()));
+                loaded.Add(batch);
+                count += batch.Count;
+            });
             if (count == 0) return false;
             ReplaceIndex(loaded, count);
             return true;
@@ -111,7 +106,43 @@ sealed partial class FylrWindow
 
     static string CacheHeader(string[] paths) => "FYLR1|" + string.Join('|', paths);
 
-    static bool IsIndexEntry(string line) => line.Length > 2 && line[1] == '\t' && line[0] is 'D' or 'F';
+    // Reads "D<tab>path" and "F<tab>path" lines straight into search batches. The index has millions of lines; making a
+    // string for each one produced close to a gigabyte of garbage per load, and collecting it slowed the window down.
+    static void ReadIndexEntries(TextReader reader, Action<SearchBatch> completed)
+    {
+        var batch = new SearchBatch.Builder();
+        var buffer = new char[1 << 16];
+        var filled = 0;
+        while (true)
+        {
+            var read = reader.Read(buffer, filled, buffer.Length - filled);
+            filled += read;
+            var position = 0;
+            while (true)
+            {
+                var end = buffer.AsSpan(position, filled - position).IndexOfAny('\r', '\n');
+                if (end < 0) break;
+                Take(buffer.AsSpan(position, end));
+                position += end + 1;
+            }
+            if (read == 0)
+            {
+                Take(buffer.AsSpan(position, filled - position));
+                break;
+            }
+            filled -= position;
+            Array.Copy(buffer, position, buffer, 0, filled);
+            if (filled == buffer.Length) Array.Resize(ref buffer, buffer.Length * 2);
+        }
+        if (batch.Count > 0) completed(batch.Build());
+
+        void Take(ReadOnlySpan<char> line)
+        {
+            if (line.Length <= 2 || line[1] != '\t' || line[0] is not ('D' or 'F')) return;
+            batch.Add(line[2..], line[0] == 'D');
+            if (batch.Count == SearchBatch.Capacity) completed(batch.Build());
+        }
+    }
 
     void ReplaceIndex(List<SearchBatch> batches, int count)
     {
@@ -136,10 +167,10 @@ sealed partial class FylrWindow
                 writer.WriteLine(CacheHeader(paths));
                 foreach (var batch in sets)
                 {
-                    foreach (var item in batch.Entries)
+                    for (var index = 0; index < batch.Count; index++)
                     {
-                        writer.Write(item.Folder ? "D\t" : "F\t");
-                        writer.WriteLine(item.Path);
+                        writer.Write(batch.IsFolder(index) ? "D\t" : "F\t");
+                        writer.WriteLine(batch.PathOf(index));
                     }
                 }
             }
@@ -207,18 +238,21 @@ sealed partial class FylrWindow
             engine = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "fylr.exe"));
             if (!File.Exists(engine)) { (browserSession?.VisibleWindow ?? this).Notify("The search engine is missing from this build."); return; }
         }
-        var paths = IndexRoots();
-        var start = new ProcessStartInfo(engine)
-        {
-            RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8, UseShellExecute = false, CreateNoWindow = true
-        };
-        start.ArgumentList.Add("--index");
-        foreach (var path in paths) start.ArgumentList.Add(path);
+        var snapshot = drives.ToArray();
         indexing = true;
         var startedWithExisting = IndexedCount > 0;
         if (!startedWithExisting) indexPulse.Start();
+        string[] paths = [];
         try
         {
+            paths = await Task.Run(() => IndexRoots(snapshot));
+            if (indexStopped) return;
+            var start = new ProcessStartInfo(engine)
+            {
+                RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8, UseShellExecute = false, CreateNoWindow = true
+            };
+            start.ArgumentList.Add("--index");
+            foreach (var path in paths) start.ArgumentList.Add(path);
             indexProcess = Process.Start(start);
             if (indexProcess == null) throw new InvalidOperationException("Could not start the search engine.");
             LowerPriority(indexProcess);
@@ -227,31 +261,21 @@ sealed partial class FylrWindow
             {
                 var refreshed = new List<SearchBatch>();
                 var count = 0;
-                var batch = new List<SearchEntry>(SearchBatch.Capacity);
-                void CompleteBatch()
+                void CompleteBatch(SearchBatch complete)
                 {
-                    if (batch.Count == 0) return;
-                    var complete = new SearchBatch(batch.ToArray());
                     refreshed.Add(complete);
-                    count += batch.Count;
-                    batch.Clear();
+                    count += complete.Count;
                     if (!startedWithExisting)
                     {
                         lock (indexGuard)
                         {
                             indexed.Add(complete);
-                            indexCount += complete.Entries.Length;
+                            indexCount += complete.Count;
                             indexRevision++;
                         }
                     }
                 }
-                while (reader.ReadLine() is string line)
-                {
-                    if (!IsIndexEntry(line)) continue;
-                    batch.Add(new SearchEntry(line[2..], line[0] == 'D'));
-                    if (batch.Count == SearchBatch.Capacity) CompleteBatch();
-                }
-                CompleteBatch();
+                ReadIndexEntries(reader, CompleteBatch);
                 return (refreshed, count);
             });
             await indexProcess.WaitForExitAsync();

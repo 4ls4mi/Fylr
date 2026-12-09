@@ -514,9 +514,18 @@ sealed partial class FylrWindow : Window
             var request = requestedListing;
             if (shown != null && request != null && WindowsLocationPath(Location) == null)
             {
-                var fresh = await Task.Run(() => ReadListing(request, CancellationToken.None));
+                // Compare there too: in a folder with thousands of items the comparison alone is long enough to stall a frame.
+                var (fresh, unchanged) = await Task.Run(() =>
+                {
+                    var listing = ReadListing(request, CancellationToken.None);
+                    return (listing, ListingSignature(listing) == ListingSignature(shown));
+                });
                 if (shuttingDown || !ReferenceEquals(requestedListing, request) || fileChangePending) return;
-                if (ListingSignature(fresh) == ListingSignature(shown)) return;
+                if (unchanged) return;
+                // Show the listing just read instead of reading the folder a second time behind a "Loading items…" frame.
+                readyListing = fresh;
+                RenderContent();
+                return;
             }
             InvalidateBrowserListing();
             RenderContent();

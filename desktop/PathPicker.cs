@@ -767,7 +767,7 @@ sealed partial class FylrWindow
             {
                 var results = await Task.Run(() =>
                 {
-                    var available = local.Length == 0 ? batches : batches.Append(new SearchBatch(local.Select(entry => new SearchEntry(entry.Path,entry.Folder)).ToArray())).ToArray();
+                    var available = local.Length == 0 ? batches : batches.Append(SearchBatch.From(local.Select(entry => (entry.Path,entry.Folder)))).ToArray();
                     return PickerIndexedMatches(available,query,extensions,chooseFolder,visibility,exclusions,exact,fuzzy,limit,cancel.Token);
                 },cancel.Token);
                 if (cancel.IsCancellationRequested || generation != pickerSearchRequest) return;

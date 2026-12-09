@@ -42,18 +42,18 @@ sealed partial class FylrWindow
         driveSpace.Clear();
         driveTitles.Clear();
         drives.Clear();
+        DriveProbe.Forget();
         drives.AddRange(DriveInfo.GetDrives());
     }
 
     string DriveTitle(DriveInfo drive)
     {
         if (driveTitles.TryGetValue(drive.Name, out var title)) return title;
-        try
-        {
-            title = drive.IsReady && drive.VolumeLabel is { Length: > 0 } label ? label : drive.DriveType switch { DriveType.Network => "Network drive", DriveType.Removable => "Removable drive", DriveType.CDRom => "Optical drive", _ => "Local Disk" };
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { title = "Drive"; }
-        driveTitles[drive.Name] = title;
+        var state = DriveProbe.Read(drive);
+        if (state.Failed) title = "Drive";
+        else title = state.Ready && state.Label is { Length: > 0 } label ? label : drive.DriveType switch { DriveType.Network => "Network drive", DriveType.Removable => "Removable drive", DriveType.CDRom => "Optical drive", _ => "Local Disk" };
+        // A drive that is still answering gets its real name on a later visit.
+        if (!state.Pending) driveTitles[drive.Name] = title;
         return title;
     }
 
@@ -72,9 +72,8 @@ sealed partial class FylrWindow
         var now = Environment.TickCount64;
         if (driveSpace.TryGetValue(drive.Name, out var cached) && now - cached.ReadAt < 5_000)
             return (cached.Total, cached.Free);
-        long total = 0, free = 0;
-        try { if (drive.IsReady) { total = drive.TotalSize; free = drive.AvailableFreeSpace; } }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { total = free = 0; }
+        var state = DriveProbe.Read(drive);
+        long total = state.Ready ? state.Total : 0, free = state.Ready ? state.Free : 0;
         driveSpace[drive.Name] = (now, total, free);
         return (total, free);
     }
@@ -1283,3 +1282,61 @@ sealed partial class FylrWindow
         infoHost = AddInfoPreview(entry, pane);
     }
 }
+
+// Asking Windows about a drive can hang for seconds, or for a minute, when it is a disconnected network share, a sleeping
+// USB disk or an empty card reader. Local fixed disks answer at once and are read directly as before. Any other drive gets a
+// short time limit; if it has not answered, the window carries on with what is known about it and the answer is kept
+// for the next time the drive is drawn.
+static class DriveProbe
+{
+    internal readonly record struct State(bool Ready, string? Label, long Total, long Free, bool Failed = false, bool Pending = false);
+
+    static readonly TimeSpan Patience = TimeSpan.FromMilliseconds(250);
+    static readonly ConcurrentDictionary<string, Task<State>> inFlight = new(StringComparer.OrdinalIgnoreCase);
+    static readonly ConcurrentDictionary<string, (long ReadAt, State State)> answers = new(StringComparer.OrdinalIgnoreCase);
+
+    static State Query(DriveInfo drive)
+    {
+        try
+        {
+            if (!drive.IsReady) return new(false, null, 0, 0);
+            string? label = null;
+            var failed = false;
+            try { label = drive.VolumeLabel; }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { failed = true; }
+            long total = 0, free = 0;
+            try { total = drive.TotalSize; free = drive.AvailableFreeSpace; }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { total = free = 0; }
+            return new(true, label, total, free, Failed: failed);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return new(false, null, 0, 0, Failed: true); }
+    }
+
+    // A refresh asks the drives again (a card may have been inserted).
+    internal static void Forget() => answers.Clear();
+
+    internal static State Read(DriveInfo drive)
+    {
+        DriveType type;
+        try { type = drive.DriveType; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return new(false, null, 0, 0, Failed: true); }
+        if (type is DriveType.Fixed or DriveType.Ram) return Query(drive);
+
+        var name = drive.Name;
+        // A slow drive's last answer stands in for a few seconds, so drawing it again does not wait again.
+        if (answers.TryGetValue(name, out var known) && Environment.TickCount64 - known.ReadAt < 5_000) return known.State;
+        if (inFlight.TryGetValue(name, out var running) && !running.IsCompleted)
+            return known.ReadAt != 0 ? known.State with { Pending = true } : new(false, null, 0, 0, Pending: true);
+        var probe = Task.Run(() => Query(drive));
+        inFlight[name] = probe;
+        _ = probe.ContinueWith(done =>
+        {
+            inFlight.TryRemove(new KeyValuePair<string, Task<State>>(name, done));
+            if (done.IsCompletedSuccessfully) answers[name] = (Environment.TickCount64, done.Result);
+        }, TaskScheduler.Default);
+        try { if (probe.Wait(Patience)) return probe.Result; }
+        catch (AggregateException) { return new(false, null, 0, 0, Failed: true); }
+        return known.ReadAt != 0 ? known.State with { Pending = true } : new(false, null, 0, 0, Pending: true);
+    }
+}
+
