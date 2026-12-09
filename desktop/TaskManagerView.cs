@@ -88,6 +88,9 @@ sealed partial class FylrWindow
             accent = Violet;
             TaskManagerLanguage.Apply(w.prefs.TaskManagerLanguage);
             Root.FlowDirection = TaskManagerLanguage.Direction;
+            ApplyAppearance();
+            ApplyLeakIgnore();
+            if (!w.prefs.TaskManagerOnboarded) Root.Loaded += (_, _) => { if (!w.prefs.TaskManagerOnboarded) ShowOnboarding(); };
             Root.Margin = new Thickness(10, 0, 10, 6);
             Root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             Root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -529,7 +532,9 @@ sealed partial class FylrWindow
             processTable.SortColumn = 2;
             processTable.SortDescending = true;
             EnableTableColumnResize(processTable, "Processes");
-            processTable.BuildHeader();
+            ApplyProcessColumns();
+            processTable.HeaderMenu = ShowProcessColumnMenu;
+            processTable.ColumnMoved = MoveProcessColumn;
             processTable.SortChanged = Refresh;
             processTable.ToggleRequested += ToggleProcessRow;
             processTable.Activated += row =>
@@ -622,8 +627,7 @@ sealed partial class FylrWindow
             var column = processTable.SortColumn;
             var descending = processTable.SortDescending;
             // "Hide Windows processes" keeps the list to apps and background programs; a search still finds everything.
-            var hideWindows = w.prefs.TaskManagerHideWindowsProcesses && query.Length == 0;
-            var visible = procs.Where(item => item.Pid != 0 && Matches(item, query) && !(hideWindows && item.Group == "Windows processes")).ToList();
+            var visible = procs.Where(item => item.Pid != 0 && Matches(item, query) && ShownInProcesses(item, query.Length > 0)).ToList();
             IEnumerable<TmRow> Sort(IEnumerable<TmRow> source)
             {
                 var comparer = Comparer<IComparable>.Create(Compare);
@@ -679,7 +683,7 @@ sealed partial class FylrWindow
                         rows.Add(row);
                         if (row.Expandable && row.Expanded && row.Tag is TaskProcess[] members)
                         {
-                            var children = column is 8 or 9 ? Sort(members.Select(child => ChildRow(child, 1))) :
+                            var children = processTable.Columns[column].Id is "download" or "upload" ? Sort(members.Select(child => ChildRow(child, 1))) :
                                 members.OrderByDescending(item => item.Cpu).ThenByDescending(item => item.PrivateBytes).Select(child => ChildRow(child, 1));
                             rows.AddRange(children);
                         }
@@ -830,6 +834,10 @@ sealed partial class FylrWindow
             if (!batch)
             {
                 control.Items.Add(MenuAction("Create memory dump file…", () => CreateDump(lead), null, "\uE74E"));
+                control.Items.Add(CheckedMenu("Always show this program", InList(w.prefs.TaskManagerAlwaysShow, lead), () => ToggleList(() => w.prefs.TaskManagerAlwaysShow, list => w.prefs.TaskManagerAlwaysShow = list, lead)));
+                control.Items.Add(CheckedMenu("Hide this program", InList(w.prefs.TaskManagerAlsoHide, lead), () => ToggleList(() => w.prefs.TaskManagerAlsoHide, list => w.prefs.TaskManagerAlsoHide = list, lead)));
+                if (lead.PossibleLeak || InList(w.prefs.TaskManagerLeakIgnore, lead))
+                    control.Items.Add(CheckedMenu("Ignore leak warnings for this program", InList(w.prefs.TaskManagerLeakIgnore, lead), () => ToggleList(() => w.prefs.TaskManagerLeakIgnore, list => w.prefs.TaskManagerLeakIgnore = list, lead)));
                 if (lead.Path != null)
                     control.Items.Add(CheckedMenu("Watch this program", w.prefs.TaskManagerWatched?.Contains(lead.Path, StringComparer.OrdinalIgnoreCase) == true, () => ToggleWatch(lead)));
                 var debug = MenuAction("Debug", () => DebugProcess(lead), null, "\uEBE8");

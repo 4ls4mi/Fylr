@@ -400,6 +400,8 @@ sealed partial class FylrWindow
                 Math.Clamp((read ?? 0) / (20 << 20), 0, 1), Math.Clamp((write ?? 0) / (20 << 20), 0, 1), Math.Clamp(gpu / 40, 0, 1), 0,
                 Math.Clamp((download ?? 0) / (20 << 20), 0, 1), Math.Clamp((upload ?? 0) / (20 << 20), 0, 1)];
             row.Sorts = [name, pid ?? -1, cpu, memory, read ?? -1, write ?? -1, gpu, tcp, download, upload];
+            AddOptionalProcessColumns(row, members);
+            ProjectProcessColumns(row);
         }
     }
 }

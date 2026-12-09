@@ -29,13 +29,16 @@ internal sealed class TmGraph : FrameworkElement
     // Graphs glide: each new sample slides in from the right over one refresh interval (set from the page's speed),
     // instead of the curve jumping a step. Off when Windows animations are off.
     public static TimeSpan StepDuration { get; set; } = TimeSpan.FromSeconds(1);
+    // Animation preset: Off (no glide), Subtle (a short glide) or Smooth (glide over the whole interval).
+    public static string Animation { get; set; } = "Smooth";
+    static TimeSpan Glide => Animation switch { "Off" => TimeSpan.Zero, "Subtle" => TimeSpan.FromMilliseconds(Math.Min(250, StepDuration.TotalMilliseconds)), _ => StepDuration };
     (int Count, double Last) seen = (-1, double.NaN);
     DateTime slideStart;
     bool sliding;
 
     void Rendering(object? sender, EventArgs e)
     {
-        if (!sliding || DateTime.UtcNow - slideStart >= StepDuration || !IsVisible)
+        if (!sliding || DateTime.UtcNow - slideStart >= Glide || !IsVisible)
         {
             sliding = false;
             System.Windows.Media.CompositionTarget.Rendering -= Rendering;
@@ -51,7 +54,7 @@ internal sealed class TmGraph : FrameworkElement
         {
             var fresh = seen.Count >= 0 && values.Count >= 2;
             seen = marker;
-            if (fresh && SystemParameters.ClientAreaAnimation && StepDuration > TimeSpan.FromMilliseconds(100))
+            if (fresh && SystemParameters.ClientAreaAnimation && Glide > TimeSpan.FromMilliseconds(100))
             {
                 slideStart = DateTime.UtcNow;
                 if (!sliding) System.Windows.Media.CompositionTarget.Rendering += Rendering;
@@ -59,7 +62,7 @@ internal sealed class TmGraph : FrameworkElement
             }
         }
         if (!sliding) return 0;
-        var progress = Math.Clamp((DateTime.UtcNow - slideStart).TotalMilliseconds / StepDuration.TotalMilliseconds, 0, 1);
+        var progress = Math.Clamp((DateTime.UtcNow - slideStart).TotalMilliseconds / Math.Max(1, Glide.TotalMilliseconds), 0, 1);
         var eased = 1 - Math.Pow(1 - progress, 2);
         return (1 - eased) * step;
     }

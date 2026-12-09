@@ -69,6 +69,8 @@ internal enum TaskProcessChange { Changed, Exited, Denied }
 internal static class TaskManagerData
 {
     public static int LogicalProcessors => Environment.ProcessorCount;
+    // Programs whose leak warnings the user chose to ignore (by image name).
+    internal static HashSet<string> LeakIgnore = new(StringComparer.OrdinalIgnoreCase);
     static readonly object processLock = new(), systemLock = new(), diskLock = new(), gpuLock = new(), networkLock = new();
 
     // ---- Processes ----
@@ -103,7 +105,7 @@ internal static class TaskManagerData
                 item.VirtualBytes = row.Long("vm"); item.PeakVirtualBytes = row.Long("pvm"); item.PageFaults = row.Long("pf");
                 item.ContextSwitches = row.Long("cs");
                 item.KernelTime = TimeSpan.FromTicks(row.Long("kt")); item.UserTime = TimeSpan.FromTicks(row.Long("ut"));
-                item.LeakKind = row.Text("leak");
+                item.LeakKind = LeakIgnore.Contains(row.Text("n")) ? "" : row.Text("leak");
                 if (started > 0)
                     try { item.Started = DateTime.FromFileTimeUtc(started).ToLocalTime(); } catch (ArgumentOutOfRangeException) { }
                 if (gpuByProcess != null && gpuByProcess.TryGetValue(item.Pid, out var gpu)) item.Gpu = gpu.Utilization;

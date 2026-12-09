@@ -1166,6 +1166,7 @@ sealed partial class FylrWindow
             var replacementSettings = w.Capsule("\uE713", "Windows replacement settings", w.OpenWindowsReplacementSettings);
             replacementSettings.HorizontalAlignment = HorizontalAlignment.Left;
             card.Children.Add(replacementSettings);
+            AddExtraSettings(card);
             settingsPanel.Children.Add(card);
         }
     }
