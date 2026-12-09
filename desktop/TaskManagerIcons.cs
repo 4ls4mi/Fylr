@@ -22,7 +22,8 @@ internal static class TaskIcons
     static int workers;
 
     // The icon key for a process row.
-    internal static string For(TaskProcess item) => item.Path ?? SystemKey;
+    // The engine resolves it: the program, a packaged app's manifest logo, or "::system" for kernel processes.
+    internal static string For(TaskProcess item) => item.IconPath ?? item.Path ?? SystemKey;
 
     public static void Get(string path, Action<ImageSource?> apply)
     {
@@ -62,35 +63,19 @@ internal static class TaskIcons
     {
         if (path is SystemKey or ServiceKey) return null;
         if (!System.IO.File.Exists(path)) return null;
-        var bitmap = PackageLogo(path) ?? Native.SystemIcon(path, 32);
+        var bitmap = IsImage(path) ? Picture(path) : Native.SystemIcon(path, 32);
         if (bitmap == null) return null;
         if (!bitmap.IsFrozen) bitmap.Freeze();
         return bitmap;
     }
 
-    // ---- Packaged (Store and system) apps: the logo from the package manifest ----
+    // ---- Packaged (Store and system) apps: the engine picks their logo file ----
 
-    static BitmapSource? PackageLogo(string path)
+    static bool IsImage(string path) => path.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ||
+        path.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase);
+
+    static BitmapSource Picture(string file)
     {
-        var marker = path.IndexOf(@"\WindowsApps\", StringComparison.OrdinalIgnoreCase) is var apps and >= 0 ? apps + 13 :
-            path.IndexOf(@"\SystemApps\", StringComparison.OrdinalIgnoreCase) is var system and >= 0 ? system + 12 : -1;
-        if (marker < 0) return null;
-        var end = path.IndexOf('\\', marker);
-        if (end < 0) return null;
-        var root = path[..end];
-        var manifest = System.IO.Path.Combine(root, "AppxManifest.xml");
-        if (!System.IO.File.Exists(manifest)) return null;
-        var document = System.Xml.Linq.XDocument.Load(manifest);
-        var relative = path[(end + 1)..];
-        var applications = document.Descendants().Where(element => element.Name.LocalName == "Application").ToList();
-        var application = applications.FirstOrDefault(element => string.Equals((string?)element.Attribute("Executable"), relative, StringComparison.OrdinalIgnoreCase))
-            ?? applications.FirstOrDefault();
-        var visual = application?.Descendants().FirstOrDefault(element => element.Name.LocalName == "VisualElements");
-        var logo = (string?)visual?.Attribute("Square44x44Logo") ?? (string?)visual?.Attribute("Square150x150Logo") ??
-            document.Descendants().FirstOrDefault(element => element.Name.LocalName == "Logo")?.Value;
-        if (logo is not { Length: > 0 }) return null;
-        var file = LogoAsset(System.IO.Path.Combine(root, logo));
-        if (file == null) return null;
         var image = new BitmapImage();
         image.BeginInit();
         image.UriSource = new Uri(file);
@@ -99,28 +84,6 @@ internal static class TaskIcons
         image.EndInit();
         image.Freeze();
         return image;
-    }
-
-    // Manifests name "Assets\\Logo.png"; the files are scale or target-size variants such as Logo.targetsize-32_altform-unplated.png.
-    static string? LogoAsset(string logo)
-    {
-        if (System.IO.File.Exists(logo)) return logo;
-        var folder = System.IO.Path.GetDirectoryName(logo);
-        if (folder == null || !System.IO.Directory.Exists(folder)) return null;
-        var stem = System.IO.Path.GetFileNameWithoutExtension(logo) + ".";
-        var candidates = System.IO.Directory.EnumerateFiles(folder, stem + "*" + System.IO.Path.GetExtension(logo))
-            .Where(file => !file.Contains("contrast-", StringComparison.OrdinalIgnoreCase) &&
-                !file.Contains("altform-lightunplated", StringComparison.OrdinalIgnoreCase)).ToList();
-        int Rank(string file)
-        {
-            var name = System.IO.Path.GetFileName(file).ToLowerInvariant();
-            var score = name.Contains("altform-unplated") ? 0 : 1000;
-            var size = System.Text.RegularExpressions.Regex.Match(name, @"targetsize-(\d+)");
-            if (size.Success) return score + Math.Abs(int.Parse(size.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) - 32);
-            var scale = System.Text.RegularExpressions.Regex.Match(name, @"scale-(\d+)");
-            return score + 500 + (scale.Success ? Math.Abs(int.Parse(scale.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) - 200) : 300);
-        }
-        return candidates.OrderBy(Rank).FirstOrDefault();
     }
 
     // ---- Windows stock icons ----

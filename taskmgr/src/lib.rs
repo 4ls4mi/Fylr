@@ -1,0 +1,348 @@
+//! fylrtm.dll: Fylr's Task Manager engine behind a small C ABI.
+//!
+//! Data: `fylrtm_query(handle, section, flags, buffer, capacity)` samples one area and writes compact UTF-8 JSON.
+//! It returns the byte count, or the negated size needed when `capacity` is too small; the result is then kept and
+//! `fylrtm_last(buffer, capacity)` copies it on the same thread without sampling again (so rates stay correct).
+//! Actions return 0 changed, 1 the process has exited, 2 denied.
+//!
+//! Approach after Argus (github.com/Ray-lea/Argus, AGPL-3.0): one SystemProcessInformation snapshot per refresh,
+//! limited-information handles cached per process, NT image paths for processes that cannot be opened, and a
+//! private Kernel-Network ETW session for per-process traffic. The code here is Fylr's own, not copied from Argus.
+
+mod actions;
+mod counters;
+mod etw;
+mod icons;
+mod lists;
+mod net;
+mod procs;
+mod system;
+mod util;
+
+use std::cell::RefCell;
+use std::sync::{Arc, Mutex};
+use util::Json;
+
+pub const PROCESSES: u32 = 1;
+pub const SYSTEM: u32 = 2;
+pub const DISKS: u32 = 3;
+pub const GPU: u32 = 4;
+pub const NETWORK: u32 = 5;
+pub const CONNECTIONS: u32 = 6;
+pub const SERVICES: u32 = 7;
+pub const SESSIONS: u32 = 8;
+pub const STARTUP: u32 = 9;
+pub const ADAPTERS: u32 = 10;
+
+pub struct Engine {
+    processes: Mutex<procs::Processes>,
+    system: Mutex<system::System>,
+    disks: Mutex<counters::Disks>,
+    gpu: Mutex<counters::Gpu>,
+    nics: Mutex<net::Nics>,
+}
+
+impl Engine {
+    pub fn new() -> Self {
+        Self {
+            processes: Mutex::new(procs::Processes::new()),
+            system: Mutex::new(system::System::new()),
+            disks: Mutex::new(counters::Disks::new()),
+            gpu: Mutex::new(counters::Gpu::new()),
+            nics: Mutex::new(net::Nics::new()),
+        }
+    }
+
+    /// One area as JSON. flags bit 0: quick process list / include virtual adapters.
+    pub fn query(&self, section: u32, flags: u32) -> String {
+        let mut json = Json::new();
+        json.begin_object();
+        match section {
+            PROCESSES => {
+                if let Ok(mut processes) = self.processes.lock() {
+                    processes.sample(&mut json, flags & 1 != 0);
+                }
+            }
+            SYSTEM => {
+                if let Ok(mut system) = self.system.lock() {
+                    system.sample(&mut json);
+                }
+            }
+            DISKS => {
+                if let Ok(mut disks) = self.disks.lock() {
+                    disks.sample(&mut json);
+                }
+            }
+            GPU => {
+                if let Ok(mut gpu) = self.gpu.lock() {
+                    gpu.sample(&mut json);
+                }
+            }
+            ADAPTERS => {
+                if let Ok(mut gpu) = self.gpu.lock() {
+                    gpu.write_adapters(&mut json);
+                }
+            }
+            NETWORK => {
+                if let Ok(mut nics) = self.nics.lock() {
+                    nics.sample(&mut json, flags & 1 != 0);
+                }
+            }
+            CONNECTIONS => net::connections(&mut json),
+            SERVICES => lists::services(&mut json),
+            SESSIONS => lists::sessions(&mut json),
+            STARTUP => lists::startup(&mut json),
+            _ => {}
+        }
+        json.end_object();
+        json.out
+    }
+}
+
+impl Default for Engine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+thread_local! {
+    static LAST: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+
+fn deliver(bytes: &[u8], buffer: *mut u8, capacity: i32) -> i32 {
+    let length = bytes.len().min(i32::MAX as usize);
+    if buffer.is_null() || capacity < 0 || (capacity as usize) < length {
+        return -(length as i32);
+    }
+    unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), buffer, length) };
+    length as i32
+}
+
+/// # Safety
+/// Returns an engine handle for the other calls; free it with `fylrtm_close`.
+#[no_mangle]
+pub extern "C" fn fylrtm_open() -> *mut Engine {
+    Box::into_raw(Box::new(Engine::new()))
+}
+
+/// # Safety
+/// `engine` must come from `fylrtm_open` and not be used afterwards.
+#[no_mangle]
+pub unsafe extern "C" fn fylrtm_close(engine: *mut Engine) {
+    if !engine.is_null() {
+        drop(Box::from_raw(engine));
+    }
+}
+
+/// # Safety
+/// `engine` from `fylrtm_open`; `buffer` writable for `capacity` bytes (or null to ask for the size).
+#[no_mangle]
+pub unsafe extern "C" fn fylrtm_query(engine: *const Engine, section: u32, flags: u32, buffer: *mut u8, capacity: i32) -> i32 {
+    let Some(engine) = engine.as_ref() else { return 0 };
+    let text = engine.query(section, flags).into_bytes();
+    let result = deliver(&text, buffer, capacity);
+    LAST.with(|last| *last.borrow_mut() = if result < 0 { text } else { Vec::new() });
+    result
+}
+
+/// # Safety
+/// `buffer` writable for `capacity` bytes. Copies the result a previous `fylrtm_query` on this thread could not fit.
+#[no_mangle]
+pub unsafe extern "C" fn fylrtm_last(buffer: *mut u8, capacity: i32) -> i32 {
+    LAST.with(|last| {
+        let mut last = last.borrow_mut();
+        let result = deliver(&last, buffer, capacity);
+        if result >= 0 {
+            last.clear();
+        }
+        result
+    })
+}
+
+// ---- Process and window actions ----
+
+#[no_mangle]
+pub extern "C" fn fylrtm_end(pid: u32, created: i64) -> i32 {
+    actions::end(pid, created)
+}
+
+#[no_mangle]
+pub extern "C" fn fylrtm_end_tree(pid: u32, created: i64) -> i32 {
+    actions::end_tree(pid, created)
+}
+
+/// level: 0 low, 1 below normal, 2 normal, 3 above normal, 4 high, 5 realtime.
+#[no_mangle]
+pub extern "C" fn fylrtm_set_priority(pid: u32, created: i64, level: u32) -> i32 {
+    actions::set_priority(pid, created, level)
+}
+
+#[no_mangle]
+pub extern "C" fn fylrtm_set_efficiency(pid: u32, created: i64, on: i32, change_priority: i32) -> i32 {
+    actions::set_efficiency(pid, created, on != 0, change_priority != 0)
+}
+
+#[no_mangle]
+pub extern "C" fn fylrtm_set_memory_priority(pid: u32, created: i64, priority: u32) -> i32 {
+    actions::set_memory_priority(pid, created, priority)
+}
+
+#[no_mangle]
+pub extern "C" fn fylrtm_suspend(pid: u32, created: i64, suspend: i32) -> i32 {
+    actions::suspend(pid, created, suspend != 0)
+}
+
+/// # Safety
+/// `process` and `system` must be writable.
+#[no_mangle]
+pub unsafe extern "C" fn fylrtm_get_affinity(pid: u32, process: *mut u64, system: *mut u64) -> i32 {
+    if process.is_null() || system.is_null() {
+        return 0;
+    }
+    actions::affinity(pid, &mut *process, &mut *system) as i32
+}
+
+#[no_mangle]
+pub extern "C" fn fylrtm_set_affinity(pid: u32, created: i64, mask: u64) -> i32 {
+    actions::set_affinity(pid, created, mask)
+}
+
+/// action: 0 activate, 1 restore, 2 minimize, 3 maximize, 4 close.
+#[no_mangle]
+pub extern "C" fn fylrtm_window(pid: u32, created: i64, window: isize, action: u32) -> i32 {
+    actions::window(pid, created, window, action)
+}
+
+#[no_mangle]
+pub extern "C" fn fylrtm_window_at_cursor() -> u32 {
+    actions::window_at_cursor()
+}
+
+/// # Safety
+/// `path` must be a NUL-terminated UTF-16 string.
+#[no_mangle]
+pub unsafe extern "C" fn fylrtm_dump(pid: u32, path: *const u16) -> i32 {
+    if path.is_null() {
+        return 0;
+    }
+    actions::dump(pid, &util::from_pwstr(path)) as i32
+}
+
+/// Starts (`start` 1) or stops a service: 0, or the Windows error code (5 means it needs elevation).
+/// # Safety
+/// `name` must be a NUL-terminated UTF-16 string.
+#[no_mangle]
+pub unsafe extern "C" fn fylrtm_service(name: *const u16, start: i32) -> i32 {
+    if name.is_null() {
+        return 87;
+    }
+    lists::control_service(&util::from_pwstr(name), start != 0)
+}
+
+// ---- Per-process network rates (ETW) ----
+
+pub struct Network(Arc<etw::Tracker>, Mutex<util::Aligned>);
+
+#[no_mangle]
+pub extern "C" fn fylrtm_net_start() -> *mut Network {
+    Box::into_raw(Box::new(Network(etw::Tracker::start(), Mutex::new(util::Aligned::new(1024 * 1024)))))
+}
+
+/// # Safety
+/// `network` from `fylrtm_net_start`, not used afterwards.
+#[no_mangle]
+pub unsafe extern "C" fn fylrtm_net_stop(network: *mut Network) {
+    if !network.is_null() {
+        let network = Box::from_raw(network);
+        network.0.stop();
+    }
+}
+
+/// Rates for the given processes. `down`/`up` receive bytes per second, or NaN where there is no rate yet.
+/// Returns the status: 0 waiting, 1 ready, 2 denied, 3 unavailable, 4 lost samples.
+/// # Safety
+/// All arrays must hold `count` elements.
+#[no_mangle]
+pub unsafe extern "C" fn fylrtm_net_sample(
+    network: *const Network,
+    pids: *const u32,
+    created: *const i64,
+    count: i32,
+    down: *mut f64,
+    up: *mut f64,
+) -> i32 {
+    let Some(network) = network.as_ref() else { return etw::UNAVAILABLE };
+    if count < 0 || (count > 0 && (pids.is_null() || created.is_null() || down.is_null() || up.is_null())) {
+        return etw::UNAVAILABLE;
+    }
+    let count = count as usize;
+    let processes: Vec<(u32, i64)> =
+        (0..count).map(|index| (*pids.add(index), *created.add(index))).collect();
+    network.0.sample(&processes, |status, intervals| {
+        for (index, &(pid, born)) in processes.iter().enumerate() {
+            let rate = if status == etw::READY { intervals.rate(pid, born) } else { None };
+            *down.add(index) = rate.map_or(f64::NAN, |rate| rate.0);
+            *up.add(index) = rate.map_or(f64::NAN, |rate| rate.1);
+        }
+        status
+    })
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct NetRate {
+    pub pid: i32,
+    pub created: i64,
+    pub down: f64,
+    pub up: f64,
+}
+
+/// Rates for every running process (the elevated helper's view). Writes up to `capacity` rows and their count.
+/// # Safety
+/// `rows` writable for `capacity` rows, `written` writable.
+#[no_mangle]
+pub unsafe extern "C" fn fylrtm_net_capture(network: *const Network, rows: *mut NetRate, capacity: i32, written: *mut i32) -> i32 {
+    let Some(network) = network.as_ref() else { return etw::UNAVAILABLE };
+    if !written.is_null() {
+        *written = 0;
+    }
+    let processes: Vec<(u32, i64)> = match network.1.lock() {
+        Ok(mut buffer) => procs::identities(&mut buffer).into_iter().filter(|row| row.pid > 0).map(|row| (row.pid, row.created)).collect(),
+        Err(_) => return etw::UNAVAILABLE,
+    };
+    network.0.sample(&processes, |status, intervals| {
+        if status == etw::READY && !rows.is_null() && capacity > 0 {
+            let mut count = 0usize;
+            for &(pid, born) in &processes {
+                if count >= capacity as usize {
+                    break;
+                }
+                if let Some((down, up)) = intervals.rate(pid, born) {
+                    *rows.add(count) = NetRate { pid: pid as i32, created: born, down, up };
+                    count += 1;
+                }
+            }
+            if !written.is_null() {
+                *written = count as i32;
+            }
+        }
+        status
+    })
+}
+
+/// 1 when (provider, event id, version) is a Kernel-Network send (`*download` 0) or receive (1) event.
+/// # Safety
+/// `provider` points at a GUID, `download` is writable.
+#[no_mangle]
+pub unsafe extern "C" fn fylrtm_net_classify(provider: *const windows_core::GUID, id: u16, version: u8, download: *mut i32) -> i32 {
+    let Some(provider) = provider.as_ref() else { return 0 };
+    match etw::direction(provider, id, version) {
+        Some(value) => {
+            if !download.is_null() {
+                *download = value as i32;
+            }
+            1
+        }
+        None => 0,
+    }
+}

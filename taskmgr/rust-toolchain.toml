@@ -1,0 +1,3 @@
+# Fylr's native parts are built with the MSVC toolchain (CI pins its own via RUSTUP_TOOLCHAIN, which takes precedence).
+[toolchain]
+channel = "stable-x86_64-pc-windows-msvc"

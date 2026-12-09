@@ -594,7 +594,7 @@ internal static class Setup
         {
             foreach (var file in new[] {
                 "Fylr.exe", "fylr-engine.exe", "Fylr.Desktop.dll", "Fylr.Desktop.deps.json", "Fylr.Desktop.runtimeconfig.json",
-                "WinDivert.dll", "WinDivert64.sys", "WinDivert-LICENSE.txt", "fylrdlg.dll", "fylrdlg32.dll"
+                "WinDivert.dll", "WinDivert64.sys", "WinDivert-LICENSE.txt", "fylrdlg.dll", "fylrdlg32.dll", "fylrtm.dll"
             })
             {
                 var entry = archive.GetEntry(file);

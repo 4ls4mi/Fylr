@@ -17,7 +17,6 @@ static class ProcessNetworkSmoke
     static readonly Assembly Fylr = Assembly.Load("Fylr.Desktop");
     static readonly Type ProcessRow = Fylr.GetType("Fylr.TaskProcess", throwOnError: true)!;
     static readonly Type Trace = Fylr.GetType("Fylr.TaskManagerProcessNetwork", throwOnError: true)!;
-    static readonly Type Intervals = Fylr.GetType("Fylr.ProcessNetworkIntervals", throwOnError: true)!;
 
     internal static void VerifyProcessTable()
     {
@@ -113,35 +112,7 @@ static class ProcessNetworkSmoke
         Check(!Direction(kernelNetwork, 14, 0, false) && !Direction(kernelNetwork, 18, 0, false) && !Direction(kernelNetwork, 10, 1, false) &&
             !Direction(Guid.Empty, 10, 0, false), "ignores retransmits, copies, unknown layouts and unrelated providers");
 
-        var interval = Activator.CreateInstance(Intervals, nonPublic: true)!;
-        var sample = Intervals.GetMethod("Sample", Instance)!;
-        var record = Intervals.GetMethod("Record", Instance)!;
-        var start = DateTime.Now.AddMinutes(-1);
-        var first = Row(42, start);
-        var idle = Row(43, start);
-        var unknown = Row(44, default);
-        var current = Rows(first, idle, unknown);
-        string Sample(int seconds, uint lost = 0) => sample.Invoke(interval, [current, (long)seconds * Stopwatch.Frequency, lost, 0u])!.ToString()!;
-        void Traffic(int pid, DateTime timestamp, int bytes, bool download) => record.Invoke(interval, [pid, timestamp.ToFileTimeUtc(), bytes, download]);
-        Check(Sample(0) == "Waiting" && Download(first) == null, "the first interval has no rate yet");
-        Traffic(42, start.AddSeconds(5), 2400, true);
-        Traffic(42, start.AddSeconds(5), 1200, false);
-        Traffic(42, start.AddTicks(-1), 10000, false);
-        Traffic(44, start.AddSeconds(5), 10000, true);
-        Check(Sample(2) == "Ready" && Download(first) == 1200 && Upload(first) == 600 && Download(idle) == 0 &&
-            Upload(unknown) == null, "computes directional bytes per elapsed second and distinguishes idle from unknown identity");
-
-        Traffic(42, start.AddSeconds(10), 9000, true);
-        var reused = Row(42, start.AddSeconds(15));
-        current = Rows(reused);
-        Check(Sample(3) == "Ready" && Download(reused) == null, "a reused PID does not inherit a previous process rate");
-        Traffic(42, start.AddSeconds(10), 9000, true);
-        Traffic(42, start.AddSeconds(16), 700, false);
-        Check(Sample(4) == "Ready" && Download(reused) == 0 && Upload(reused) == 700, "ignores late events older than the process at the reused PID");
-        Traffic(42, start.AddSeconds(17), 8000, true);
-        Check(Sample(5, 1) == "LostSamples" && Download(reused) == null, "a window with dropped trace data has no misleading rate");
-        Traffic(42, start.AddSeconds(18), 1234, true);
-        Check(Sample(6, 1) == "Ready" && Download(reused) == 1234 && Upload(reused) == 0, "clean sampling resumes after lost ETW data");
+        // Interval arithmetic (rates per second, reused PIDs, lost ETW data) is tested in the Rust engine: cargo test in taskmgr/.
         using (var trace = (IDisposable)Activator.CreateInstance(Trace, nonPublic: true)!)
         {
             trace.Dispose();
