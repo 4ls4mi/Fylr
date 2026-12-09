@@ -350,6 +350,7 @@ pub fn startup(json: &mut Json) {
             });
         }
     }
+    store_startup_tasks(&mut items);
     items.sort_by_key(|item| item.name.to_lowercase());
     json.array("st");
     for item in items {
@@ -540,4 +541,83 @@ pub fn remove_service(name: &str) -> i32 {
         windows::Win32::System::Services::DeleteService(service)
     });
     if result == 1060 { 0 } else { result } // ERROR_SERVICE_DOES_NOT_EXIST
+}
+
+const STORE_TASKS: &str = "Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\SystemAppData";
+
+fn subkeys(root: HKEY, path: &str) -> Vec<String> {
+    use windows::Win32::System::Registry::RegEnumKeyExW;
+    let mut names = Vec::new();
+    let mut key = HKEY::default();
+    let text = wide(path);
+    if unsafe { RegOpenKeyExW(root, PCWSTR(text.as_ptr()), None, KEY_READ, &mut key) }.is_err() {
+        return names;
+    }
+    for index in 0..4096u32 {
+        let mut name = vec![0u16; 512];
+        let mut length = name.len() as u32;
+        if unsafe { RegEnumKeyExW(key, index, Some(windows_core::PWSTR(name.as_mut_ptr())), &mut length, None, None, None, None) }.is_err() {
+            break;
+        }
+        names.push(String::from_utf16_lossy(&name[..length as usize]));
+    }
+    let _ = unsafe { RegCloseKey(key) };
+    names
+}
+
+/// Store (MSIX) apps' startup tasks: Windows keeps each task's state under the user's SystemAppData key
+/// (0 disabled, 1 disabled by you, 2 enabled, 3 disabled by policy, 4 enabled by policy).
+fn store_startup_tasks(items: &mut Vec<Startup>) {
+    for family in subkeys(HKEY_CURRENT_USER, STORE_TASKS) {
+        let family_path = format!("{STORE_TASKS}\\{family}");
+        for task in subkeys(HKEY_CURRENT_USER, &family_path) {
+            let task_path = format!("{family_path}\\{task}");
+            let Some(state) = registry_value(HKEY_CURRENT_USER, &task_path, "State", REG_ROUTINE_FLAGS(0)).and_then(|(_, data)| dword_of(&data)) else { continue };
+            let label = crate::icons::family_app_name(&family).unwrap_or_else(|| family.split('_').next().unwrap_or(&family).to_owned());
+            items.push(Startup {
+                name: label,
+                command: format!("{family}!{task}"),
+                location: "Store app",
+                publisher: String::new(),
+                enabled: state == 2 || state == 4,
+                kind: "Store app",
+                hive: "HKCU",
+                approval_key: "StoreTask",
+                approval_name: format!("{family}\\{task}"),
+                file: None,
+            });
+        }
+    }
+}
+
+/// Turns a Store app's startup task on (2) or off (1, "disabled by you"). `task` is "Family\\TaskId". 0 or the error.
+pub fn set_store_startup(task: &str, enabled: bool) -> i32 {
+    use windows::Win32::System::Registry::{RegSetKeyValueW, REG_DWORD};
+    if task.contains("..") || task.matches('\\').count() != 1 || task.contains('/') {
+        return 87;
+    }
+    let path = wide(&format!("{STORE_TASKS}\\{task}"));
+    let name = wide("State");
+    let value: u32 = if enabled { 2 } else { 1 };
+    let current = registry_value(HKEY_CURRENT_USER, &format!("{STORE_TASKS}\\{task}"), "State", REG_ROUTINE_FLAGS(0)).and_then(|(_, data)| dword_of(&data));
+    if matches!(current, Some(3) | Some(4)) || current.is_none() {
+        return 5; // set by policy, or no such task
+    }
+    unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, PCWSTR(path.as_ptr()), PCWSTR(name.as_ptr()), REG_DWORD.0, Some((&value as *const u32).cast()), 4) }.0 as i32
+}
+
+const PACKAGE_REPOSITORY: &str = "Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages";
+
+/// The install folder of the user's package `name`…`publisher` (newest version first found).
+pub fn package_root_folder(name: &str, publisher: &str) -> Option<String> {
+    subkeys(HKEY_CURRENT_USER, PACKAGE_REPOSITORY)
+        .into_iter()
+        .filter(|full| full.starts_with(&format!("{name}_")) && full.ends_with(&format!("_{publisher}")) && !full.contains("_neutral_"))
+        .chain(std::iter::once(String::new()))
+        .find_map(|full| {
+            if full.is_empty() {
+                return None;
+            }
+            registry_value(HKEY_CURRENT_USER, &format!("{PACKAGE_REPOSITORY}\\{full}"), "PackageRootFolder", REG_ROUTINE_FLAGS(0)).map(|(_, data)| text_of(&data))
+        })
 }

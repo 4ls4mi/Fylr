@@ -234,7 +234,8 @@ sealed partial class FylrWindow
                     mainGraph = NewGraph(DiskColor, 150); detail.Children.Add(Text("Active time", 11.5, faint)); detail.Children.Add(mainGraph);
                     secondGraph = NewGraph(DiskColor, 110);
                     detail.Children.Add(Text("Disk transfer rate (read and write)", 11.5, faint)); detail.Children.Add(secondGraph);
-                    detail.Children.Add(StatBlock("Active time", "Average response time", "Read speed", "Write speed", "Type", "Capacity", "Letters"));
+                    detail.Children.Add(StatBlock("Active time", "Average response time", "Read speed", "Write speed", "Type", "Capacity", "Letters",
+                        "Health", "Temperature", "Life used", "Power-on hours", "Data written", "Data read", "Media errors", "Health source"));
                     break;
                 case "net":
                     var net = nets.FirstOrDefault(item => item.Id == id);
@@ -435,6 +436,16 @@ sealed partial class FylrWindow
                     secondGraph.Primary = reads; secondGraph.Secondary = writes; secondGraph.SecondLineBrush = Solid("#A8F2D0"); secondGraph.InvalidateVisual();
                     Set("Active time", Percent(disk.ActivePercent)); Set("Average response time", disk.ResponseMs.ToString("0.0", CultureInfo.CurrentCulture) + " ms");
                     Set("Read speed", Rate(disk.ReadBytesPerSecond)); Set("Write speed", Rate(disk.WriteBytesPerSecond));
+                    if (TaskManagerData.DiskHealthFor(disk.Instance) is { } health)
+                    {
+                        Set("Health", L(health.Status)); Set("Temperature", health.Temperature is { } celsius ? celsius + " °C" : "—");
+                        Set("Life used", health.UsedPercent is { } used ? used + "%" : "—");
+                        Set("Power-on hours", health.PowerOnHours is { } hours ? hours.ToString("N0", CultureInfo.CurrentCulture) : "—");
+                        Set("Data written", health.BytesWritten is { } written ? Megabytes(written) : "—");
+                        Set("Data read", health.BytesRead is { } read ? Megabytes(read) : "—");
+                        Set("Media errors", (health.MediaErrors ?? health.Reallocated) is { } errors ? errors.ToString("N0", CultureInfo.CurrentCulture) : "—");
+                        Set("Health source", health.Source.Length == 0 ? L("Turn on the background service to read SMART from this drive") : health.Source);
+                    }
                     var number = id.Split(' ')[0];
                     Set("Type", diskInfo.TryGetValue(number, out var info) ? info.Kind : ""); Set("Capacity", diskInfo.TryGetValue(number, out info) && info.Size > 0 ? Megabytes(info.Size) : "—");
                     Set("Letters", disk.Label);
@@ -617,8 +628,8 @@ sealed partial class FylrWindow
                     new MenuIcon(item.Enabled ? "Disable" : "Enable", item.Enabled ? "\uE71A" : "\uE768", item.Enabled ? "#FFBC89" : "#97E8B9", () => ToggleStartup(item)),
                     new MenuIcon("Open file location", "\uE8B7", "#FAC48D", () => w.OpenFileLocation(item.FilePath!), item.FilePath != null),
                     new MenuIcon("Properties", "\uE946", "#9BBCFF", () => w.ShowItemProperties(item.FilePath!), item.FilePath != null),
-                    new MenuIcon(item.Kind == "Scheduled task" ? "Remove scheduled task…" : "Remove startup entry…", "\uE74D", "#FFA5B8",
-                        () => _ = item.Kind == "Scheduled task" ? RemoveScheduledStartup(item) : RemoveStartupEntry(item))));
+                    new MenuIcon(item.Kind == "Scheduled task" ? "Remove scheduled task…" : item.Kind == "Store app" ? "Store apps cannot be removed from startup; disable them instead" : "Remove startup entry…", "\uE74D", "#FFA5B8",
+                        () => _ = item.Kind == "Scheduled task" ? RemoveScheduledStartup(item) : RemoveStartupEntry(item), item.Kind != "Store app")));
                 menu.Items.Add(new Separator());
                 menu.Items.Add(MenuAction("Search online", () => { try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://www.bing.com/search?q=" + Uri.EscapeDataString(item.Name + " startup")) { UseShellExecute = true })?.Dispose(); } catch (Win32Exception) { } }, null, "\uE721"));
                 menu.Items.Add(MenuAction("Copy command", () => w.CopyText(item.Command), null, "\uE8C8"));
@@ -710,6 +721,7 @@ sealed partial class FylrWindow
                 if (!w.ConfirmWindowsChange(FylrTaskManager, enable ? "Enable startup task" : "Disable startup task", item.Name, item.Location, enable ? "Enable" : "Disable")) return;
                 ok = await ChangeScheduledStartup(item, enable ? "Enable-ScheduledTask" : "Disable-ScheduledTask");
             }
+            else if (item.Kind == "Store app") ok = TaskManagerNative.fylrtm_store_startup(item.ApprovalName, enable ? 1 : 0) == 0;
             else if (item.Hive == "HKCU") ok = TaskManagerSystem.SetStartupEnabled(item, enable);
             else
             {

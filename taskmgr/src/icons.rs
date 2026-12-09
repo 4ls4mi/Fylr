@@ -135,3 +135,25 @@ pub fn package_app_name(path: &str) -> Option<String> {
         (!name.is_empty() && !name.contains('!')).then_some(name)
     }
 }
+
+/// The Start-menu name of a package family's first app (for Store startup tasks).
+pub fn family_app_name(family: &str) -> Option<String> {
+    use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_MULTITHREADED};
+    use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName, SIGDN_NORMALDISPLAY};
+    // The user's package repository lists each installed package (Name_Version_Arch_ResourceId_PublisherId) with its folder.
+    let (name, publisher) = family.split_once('_')?;
+    let root = crate::lists::package_root_folder(name, publisher)?;
+    let manifest = std::fs::read_to_string(std::path::Path::new(&root).join("AppxManifest.xml")).ok()?;
+    let tag = manifest.split("<Application ").nth(1)?;
+    let id = attribute(&format!(" {}", &tag[..tag.find('>').unwrap_or(tag.len())]), "Id")?;
+    let parsing = crate::util::wide(&format!("shell:AppsFolder\\{family}!{id}"));
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let item: IShellItem = SHCreateItemFromParsingName(windows_core::PCWSTR(parsing.as_ptr()), None).ok()?;
+        let raw = item.GetDisplayName(SIGDN_NORMALDISPLAY).ok()?;
+        let text = crate::util::from_pwstr(raw.0);
+        CoTaskMemFree(Some(raw.0.cast_const().cast()));
+        let text = text.trim().to_owned();
+        (!text.is_empty() && !text.contains('!')).then_some(text)
+    }
+}

@@ -265,6 +265,29 @@ sealed partial class FylrWindow
             return (inspectedDetails.CommandLine, inspectedDetails.Architecture);
         }
 
+        TaskSensors? sensors;
+        DateTime sensorsAt;
+
+        // Temperatures and power Windows reports without a driver: ACPI thermal zones, NVIDIA GPUs, battery wear.
+        string SensorFacts()
+        {
+            if ((DateTime.UtcNow - sensorsAt).TotalSeconds > 2) { sensors = TaskManagerData.ReadSensors(); sensorsAt = DateTime.UtcNow; }
+            if (sensors == null) return "";
+            var text = new System.Text.StringBuilder();
+            foreach (var zone in sensors.Zones.Take(3)) text.Append($"\n{L("Thermal zone")} {zone.Name} · {zone.Celsius:0} °C");
+            foreach (var gpu in sensors.NvidiaGpus)
+                text.Append($"\n{gpu.Name} · " + string.Join(" · ", new[]
+                {
+                    gpu.Celsius is { } celsius ? celsius + " °C" : null, gpu.Watts is { } watts ? watts.ToString("0", CultureInfo.CurrentCulture) + " W" : null,
+                    gpu.FanPercent is { } fan ? L("fan") + " " + fan + "%" : null, gpu.Mhz is { } mhz ? mhz + " MHz" : null
+                }.Where(part => part != null)));
+            foreach (var battery in sensors.Batteries)
+                text.Append($"\n{L("Battery health")} · " + (battery.HealthPercent is { } health ? health.ToString("0", CultureInfo.CurrentCulture) + "%" : "—") +
+                    (battery.Cycles > 0 ? $" · {battery.Cycles} {L("cycles")}" : "") +
+                    (battery.RateMilliwatts is { } rate && rate != 0 ? $" · {Math.Abs(rate) / 1000d:0.0} W {(rate < 0 ? L("discharging") : L("charging"))}" : ""));
+            return text.Length == 0 ? "" : "\n" + text;
+        }
+
         void RefreshProcessInspector(TaskProcess[] selection)
         {
             if (inspectorTitle == null || inspectorSubtitle == null || inspectorFacts == null ||
@@ -290,7 +313,7 @@ sealed partial class FylrWindow
                     $"Installed memory · {Megabytes(system.MemoryTotal)}\n\n" +
                     $"Disk · {disk}\nNetwork · {network}\nGPU · {graphics}\n\nUptime · {system.Uptime:d\\.hh\\:mm\\:ss}" +
                     (system.BatteryPercent is { } battery ? $"\nBattery · {battery}%" + (system.OnAcPower ? " · plugged in" :
-                        system.BatteryRemaining is { } left ? $" · {left:h\\:mm} left" : "") : "");
+                        system.BatteryRemaining is { } left ? $" · {left:h\\:mm} left" : "") : "") + SensorFacts();
                 return;
             }
 
