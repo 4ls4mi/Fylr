@@ -151,6 +151,8 @@ sealed class Preferences
     public bool TaskManagerTopmost { get; set; }
     public bool TaskManagerVirtualAdapters { get; set; }
     public bool TaskManagerAutoNetworkApproval { get; set; } = true;
+    public bool TaskManagerCompact { get; set; }
+    public bool TaskManagerDefaultSizeApplied { get; set; }
     public bool TaskManagerFullAccount { get; set; }
     public bool AutomaticUpdates { get; set; }
     public UpdateNotificationMode UpdateNotifications { get; set; }

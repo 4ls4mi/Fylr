@@ -8,6 +8,21 @@ sealed partial class FylrWindow
     const string FylrTaskManager = "Fylr.TaskManager";
     static readonly string TaskManagerLocation = AppletLocation(FylrTaskManager);
     bool standaloneTaskManager;
+    // While Task Manager shows "Fewer details", its small window size is not remembered as the Task Manager's layout.
+    bool taskManagerCompactWindow;
+    const double TaskManagerDefaultWidth = 1000, TaskManagerDefaultHeight = 640;
+
+    // Task Manager opens at a compact default size: always the first time (this also replaces the big size older
+    // versions remembered), and whenever no size of its own is saved. Later resizes are remembered as usual.
+    bool UseTaskManagerDefaultSize(WindowLayoutSnapshot? saved)
+    {
+        if (!IsTaskManagerLocation(windowLayoutTarget) || (saved != null && prefs.TaskManagerDefaultSizeApplied)) return false;
+        prefs.TaskManagerDefaultSizeApplied = true;
+        Width = TaskManagerDefaultWidth;
+        Height = TaskManagerDefaultHeight;
+        WindowStartupLocation = System.Windows.WindowStartupLocation.CenterScreen;
+        return true;
+    }
 
     static bool IsTaskManagerLocation(string? location) => string.Equals(location, TaskManagerLocation, StringComparison.OrdinalIgnoreCase);
 

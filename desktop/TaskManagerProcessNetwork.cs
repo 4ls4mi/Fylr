@@ -119,25 +119,15 @@ internal sealed class TaskManagerProcessNetwork : IDisposable
             if (status != ProcessNetworkStatus.Ready) return new ProcessNetworkSnapshot(status, []);
         }
 
-        Process[] running;
-        try { running = Process.GetProcesses(); }
-        catch (Win32Exception) { return new ProcessNetworkSnapshot(ProcessNetworkStatus.Unavailable, []); }
-
-        var processes = new List<TaskProcess>(running.Length);
-        foreach (var process in running)
+        // The kernel process list covers services, protected processes and System, which Process.StartTime can refuse.
+        var kernel = TaskProcessInfo.Read();
+        if (kernel.Count == 0) return new ProcessNetworkSnapshot(ProcessNetworkStatus.Unavailable, []);
+        var processes = new List<TaskProcess>(kernel.Count);
+        foreach (var facts in kernel.Values)
         {
-            using (process)
-            {
-                try
-                {
-                    if (process.Id > 0)
-                        processes.Add(new TaskProcess { Pid = process.Id, Started = process.StartTime });
-                }
-                catch (Exception error) when (error is Win32Exception or InvalidOperationException)
-                {
-                    // Processes can exit during enumeration, or forbid querying their creation time.
-                }
-            }
+            if (facts.Pid <= 0 || facts.Created <= 0) continue;
+            try { processes.Add(new TaskProcess { Pid = facts.Pid, Started = DateTime.FromFileTimeUtc(facts.Created).ToLocalTime() }); }
+            catch (ArgumentOutOfRangeException) { }
         }
 
         var sampleStatus = Read(processes);

@@ -100,7 +100,7 @@ sealed partial class FylrWindow
                 var name = app == null ? "PID " + item.Pid : ProcessLabel(app);
                 return new TmRow
                 {
-                    Key = $"net:{item.Pid}:{item.Protocol}:{item.Local}:{item.Remote}", Tag = item, IconPath = app?.Path,
+                    Key = $"net:{item.Pid}:{item.Protocol}:{item.Local}:{item.Remote}", Tag = item, IconPath = app == null ? TaskIcons.SystemKey : TaskIcons.For(app),
                     Cells = [name, item.Pid.ToString(), item.Protocol, item.Local, item.Remote, item.State],
                     Sorts = [name, item.Pid, item.Protocol, item.Local, item.Remote, item.State]
                 };

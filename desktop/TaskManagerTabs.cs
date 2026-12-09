@@ -928,7 +928,7 @@ sealed partial class FylrWindow
                 Key = "s:" + item.Name, Tag = item,
                 Cells = [item.Display, item.Pid > 0 ? item.Pid.ToString() : "", item.State, item.StartType, item.Description],
                 Sorts = [item.Display, item.Pid, item.State, item.StartType, item.Description],
-                Marker = item.State == "Running" ? runningService : null, IconPath = serviceIcons.GetValueOrDefault(item.Name), Tip = item.Name
+                Marker = item.State == "Running" ? runningService : null, IconPath = serviceIcons.GetValueOrDefault(item.Name) ?? TaskIcons.ServiceKey, Tip = item.Name
             }).ToList();
             var ordered = servicesTable.SortDescending ? rows.OrderByDescending(row => row.Sorts[column] ?? "", Comparer<IComparable>.Create(Compare)) : rows.OrderBy(row => row.Sorts[column] ?? "", Comparer<IComparable>.Create(Compare));
             servicesTable.SetRows(ordered.ThenBy(row => row.Key, StringComparer.Ordinal).ToList());

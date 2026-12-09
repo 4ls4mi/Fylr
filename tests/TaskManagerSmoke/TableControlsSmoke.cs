@@ -36,12 +36,14 @@ static partial class Program
         var setRows = tableType.GetMethod("SetRows", I)!;
         setRows.Invoke(table, [rows]);
 
-        var horizontal = (ScrollViewer)tableType.GetMethod("BuildHorizontalScroller", I)!.Invoke(table, null)!;
-        horizontal.Measure(new Size(220, 245));
-        horizontal.Arrange(new Rect(0, 0, 220, 245));
-        horizontal.UpdateLayout();
+        var host = (FrameworkElement)tableType.GetMethod("BuildHorizontalScroller", I)!.Invoke(table, null)!;
+        host.Measure(new Size(220, 245));
+        host.Arrange(new Rect(0, 0, 220, 245));
+        host.UpdateLayout();
         var body = (ListBox)tableType.GetField("body", I)!.GetValue(table)!;
+        // Rows scroll on both axes in one viewer, so the vertical bar stays visible when the table is scrolled sideways.
         var vertical = (ScrollViewer)body.GetType().GetProperty("Scroller", I)!.GetValue(body)!;
+        var horizontal = vertical;
         Check(body.Items.Count == 1800 && views.Count is > 0 and < 100 &&
             VirtualizingPanel.GetVirtualizationMode(body) == VirtualizationMode.Recycling,
             "a large table creates only visible row controls in a recycling viewport");

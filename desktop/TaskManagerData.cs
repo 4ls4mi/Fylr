@@ -153,7 +153,7 @@ internal static class TaskManagerData
     static readonly object processSamplesLock = new();
     static readonly Dictionary<int, Previous> previous = new();
     static readonly Dictionary<string, (string? Description, string? Product)> descriptions = new(StringComparer.OrdinalIgnoreCase);
-    static readonly Dictionary<int, (DateTime Started, string? User, bool Elevated)> identities = new();
+    static readonly Dictionary<int, (DateTime Started, string? User, bool Elevated, string? Path)> identities = new();
     static long[]? lastIdle, lastBusy;
     static long lastWallTicks;
     public static int LogicalProcessors => Environment.ProcessorCount;
@@ -177,6 +177,7 @@ internal static class TaskManagerData
         var snapshot = CreateToolhelp32Snapshot(0x2, 0);
         if (snapshot == IntPtr.Zero || snapshot == new IntPtr(-1)) return result;
         var seen = new HashSet<int>();
+        Dictionary<int, KernelProcess>? kernel = null;
         try
         {
             var entry = new ProcessEntry { Size = (uint)Marshal.SizeOf<ProcessEntry>() };
@@ -191,8 +192,14 @@ internal static class TaskManagerData
                     try { Fill(item, handle, now, quick); }
                     finally { CloseHandle(handle); }
                 }
-                else if (pid == 0) item.Name = "System Idle Process";
-                else if (pid == 4) item.Name = "System";
+                else
+                {
+                    if (pid == 0) item.Name = "System Idle Process";
+                    else if (pid == 4) item.Name = "System";
+                    // Services, protected and other users' processes refuse OpenProcess without elevation; the kernel list still has them.
+                    kernel ??= TaskProcessInfo.Read();
+                    if (pid != 0 && kernel.TryGetValue(pid, out var facts)) FillFromKernel(item, facts, now, quick);
+                }
                 if (windows.TryGetValue(pid, out var window))
                 {
                     item.HasWindow = true;
@@ -208,6 +215,47 @@ internal static class TaskManagerData
         foreach (var gone in previous.Keys.Where(key => !seen.Contains(key)).ToList()) { previous.Remove(gone); identities.Remove(gone); }
         Classify(result);
         return result;
+    }
+
+    static void SampleRates(TaskProcess item, DateTime now, long created, bool haveTimes, long cpuTicks, IoCounters? counters)
+    {
+        if (previous.TryGetValue(item.Pid, out var last) && last.Created == created)
+        {
+            var seconds = (now - last.At).TotalSeconds;
+            if (seconds > 0.05)
+            {
+                if (haveTimes) item.Cpu = Math.Clamp((cpuTicks - last.Cpu) / 1e7 / seconds / LogicalProcessors * 100, 0, 100);
+                if (haveTimes && created != 0 && counters is { } io && last.Io is { } old &&
+                    io.ReadBytes >= old.ReadBytes && io.WriteBytes >= old.WriteBytes && io.OtherBytes >= old.OtherBytes)
+                {
+                    item.ReadBytesPerSecond = (io.ReadBytes - old.ReadBytes) / seconds;
+                    item.WriteBytesPerSecond = (io.WriteBytes - old.WriteBytes) / seconds;
+                    item.IoBytesPerSecond = item.ReadBytesPerSecond.Value + item.WriteBytesPerSecond.Value + (io.OtherBytes - old.OtherBytes) / seconds;
+                }
+                last.Cpu = cpuTicks; last.Io = counters; last.At = now;
+            }
+        }
+        else previous[item.Pid] = new Previous { Created = created, Cpu = cpuTicks, Io = counters, At = now };
+    }
+
+    static void FillFromKernel(TaskProcess item, KernelProcess facts, DateTime now, bool quick)
+    {
+        if (facts.Created > 0)
+            try { item.Started = DateTime.FromFileTimeUtc(facts.Created).ToLocalTime(); } catch (ArgumentOutOfRangeException) { }
+        item.Handles = facts.Handles;
+        item.PrivateBytes = facts.PrivateWorkingSet;
+        item.CommitBytes = facts.Commit;
+        item.ReadBytes = (long)facts.ReadBytes;
+        item.WriteBytes = (long)facts.WriteBytes;
+        SampleRates(item, now, facts.Created, true, facts.CpuTicks,
+            new IoCounters { ReadBytes = facts.ReadBytes, WriteBytes = facts.WriteBytes, OtherBytes = facts.OtherBytes });
+        if (identities.TryGetValue(item.Pid, out var known) && known.Started == item.Started) item.Path = known.Path;
+        else
+        {
+            item.Path = TaskProcessInfo.ImagePath(item.Pid);
+            identities[item.Pid] = (item.Started, null, false, item.Path);
+        }
+        Describe(item, quick);
     }
 
     static void Fill(TaskProcess item, IntPtr handle, DateTime now, bool quick)
@@ -235,23 +283,7 @@ internal static class TaskManagerData
             item.ReadBytes = (long)io.ReadBytes;
             item.WriteBytes = (long)io.WriteBytes;
         }
-        if (previous.TryGetValue(item.Pid, out var last) && last.Created == created)
-        {
-            var seconds = (now - last.At).TotalSeconds;
-            if (seconds > 0.05)
-            {
-                if (haveTimes) item.Cpu = Math.Clamp((cpuTicks - last.Cpu) / 1e7 / seconds / LogicalProcessors * 100, 0, 100);
-                if (haveTimes && created != 0 && haveIo && last.Io is { } old &&
-                    io.ReadBytes >= old.ReadBytes && io.WriteBytes >= old.WriteBytes && io.OtherBytes >= old.OtherBytes)
-                {
-                    item.ReadBytesPerSecond = (io.ReadBytes - old.ReadBytes) / seconds;
-                    item.WriteBytesPerSecond = (io.WriteBytes - old.WriteBytes) / seconds;
-                    item.IoBytesPerSecond = item.ReadBytesPerSecond.Value + item.WriteBytesPerSecond.Value + (io.OtherBytes - old.OtherBytes) / seconds;
-                }
-                last.Cpu = cpuTicks; last.Io = haveIo ? io : null; last.At = now;
-            }
-        }
-        else previous[item.Pid] = new Previous { Created = created, Cpu = cpuTicks, Io = haveIo ? io : null, At = now };
+        SampleRates(item, now, created, haveTimes, cpuTicks, haveIo ? io : null);
         item.Priority = GetPriorityClass(handle) switch
         {
             0x100 => "Realtime", 0x80 => "High", 0x8000 => "Above normal", 0x20 => "Normal", 0x4000 => "Below normal", 0x40 => "Low", _ => "Normal"
@@ -268,10 +300,15 @@ internal static class TaskManagerData
         }
         else if (!quick)
         {
-            identities[item.Pid] = identity = (item.Started, ReadUser(handle, out var elevated), elevated);
+            identities[item.Pid] = identity = (item.Started, ReadUser(handle, out var elevated), elevated, item.Path);
             item.User = identity.User;
             item.Elevated = elevated;
         }
+        Describe(item, quick);
+    }
+
+    static void Describe(TaskProcess item, bool quick)
+    {
         if (item.Path != null)
         {
             (string? Description, string? Product) text = (null, null);
