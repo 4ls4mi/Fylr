@@ -93,7 +93,7 @@ sealed partial class FylrWindow
             // Windows 11 layout in Fylr's style: an icon row for the everyday actions, a short list of frequent commands,
             // grouped submenus, and "More options" with everything else, Windows' own entries included.
             // Shift+right-click (or Shift+F10) shows the full list flat, like Explorer's extended menu.
-            var extended = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
+            var extended = forceExtendedMenu ?? Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
             if (!rootDrive)
             {
                 var actions = new UniformActionRow();
@@ -103,7 +103,7 @@ sealed partial class FylrWindow
                 // In the file area the tile is found by path; elsewhere (picker, tree, sidebar) the clicked element holds the name.
                 actions.Add(ActionButton("Rename", () => Rename(path, refreshPicker,
                     renameHost != null && drawnItems.ContainsKey(path) && drawnItems[path] == renameHost ? null : renameHost), menu, "Rename (F2)"));
-                actions.Add(ActionButton("Copy path", () => CopyText(string.Join(Environment.NewLine, paths)), menu, "Copy path"));
+                actions.Add(ActionButton("Share", () => ShareItems(paths), menu, "Share with Windows"));
                 actions.Add(ActionButton("Delete", () => Remove(paths, true, refreshPicker), menu, "Move to Trash (Del)"));
                 menu.Items.Add(actions);
             }
@@ -130,6 +130,12 @@ sealed partial class FylrWindow
                 menu.Items.Add(MenuAction(IsQuickAccessFolder(path) ? "Unpin from Quick access" : "Pin to Quick access",
                     () => ToggleQuickAccessFolder(path), null, "\uE718"));
 
+            // OneDrive and other cloud folders: Explorer's two availability commands.
+            if (!rootDrive && ShellProperties.InSyncRoot(path))
+            {
+                menu.Items.Add(MenuAction("Always keep on this device", () => SetCloudPinned(paths, true), null, "\uE73E"));
+                menu.Items.Add(MenuAction("Free up space", () => SetCloudPinned(paths, false), null, "\uE753"));
+            }
             if (!rootDrive && shellOwner == null)
             {
                 var compress = CompressToMenu(paths);
@@ -236,7 +242,7 @@ sealed partial class FylrWindow
     static bool DuplicatesFylrAction(string label) => label.ToLowerInvariant() is
         "open" or "open in fylr" or "open in new tab" or "open in new window" or "rename" or "copy" or "cut" or
         "delete" or "create shortcut" or "print" or "properties" or "hide" or "unhide" or "pin to quick access" or "unpin from quick access" or
-        "copy as path" or "compress to" or "compress to zip file";
+        "copy as path" or "compress to" or "compress to zip file" or "share";
 
     sealed class UniformActionRow : System.Windows.Controls.Primitives.UniformGrid
     {

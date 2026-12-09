@@ -105,11 +105,17 @@ sealed partial class FylrWindow
             draggedTab = null;
         }
         if (cancelled) return;
+        if (!GetCursorPos(out var cursor)) cursor = default;
+        FinishTabDrag(moving, result, cursor);
+    }
+
+    void FinishTabDrag(BrowserTab moving, DragDropEffects result, DockPoint cursor)
+    {
         if (draggedTabConsumed) { if (tabs.Contains(moving)) RemoveMovedTab(moving); return; }
         if (result == DragDropEffects.Move) { RemoveMovedTab(moving); return; }
         // Dropped outside every Fylr tab strip: tear the tab off into its own window, unless it is this window's only
         // tab or the pointer is still over this window.
-        if (tabs.Count < 2 || !GetCursorPos(out var cursor) || CursorInside(cursor)) return;
+        if (tabs.Count < 2 || CursorInside(cursor)) return;
         var before = Application.Current.Windows.OfType<FylrWindow>().ToHashSet();
         OpenBrowserWindow(moving.Location);
         RemoveMovedTab(moving);

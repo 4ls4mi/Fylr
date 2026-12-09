@@ -601,7 +601,7 @@ sealed partial class FylrWindow : Window
         return brush;
     }
 
-    static bool IsFolderOrPage(string path) => path is Home or ThisPc or Favorites or Recent or Tags or Network or Settings ||
+    static bool IsFolderOrPage(string path) => path is Home or ThisPc or Favorites or Recent or Tags or Network or Settings or Gallery ||
         WindowsLocationPath(path) != null || Directory.Exists(path);
 
     // The scroll bars are hidden, so the wheel does the scrolling: Shift+wheel goes sideways, and a strip that only
@@ -1198,6 +1198,7 @@ sealed partial class FylrWindow : Window
         }
         SideLabel("LIBRARY");
         SideLink(Home, "Home", "\uE80F");
+        SideLink(Gallery, "Gallery", "\uE91B");
         SideLink(Favorites, "Favourites", "\uE734");
         SideLink(Recent, "Recent", "\uE823");
         SideLink(Tags, "Tags", "\uE8EC");
@@ -1315,14 +1316,14 @@ sealed partial class FylrWindow : Window
 
     string LabelFor(string location) => WindowsLocationLabel(location) ?? (location switch
     {
-        Home => "Home", ThisPc => "This PC", Favorites => "Favourites", Recent => "Recent", Tags => "Tags", Network => "Network",
+        Home => "Home", ThisPc => "This PC", Favorites => "Favourites", Recent => "Recent", Tags => "Tags", Network => "Network", Gallery => "Gallery",
         Settings => "Settings", Search => "Search", _ => drives.Find(d => d.Name.Equals(location, StringComparison.OrdinalIgnoreCase)) is DriveInfo drive
             ? $"{DriveTitle(drive)} ({drive.Name[..2]})" : Path.GetFileName(location.TrimEnd(Path.DirectorySeparatorChar)) is { Length: > 0 } name ? name : location
     });
 
     static string IconFor(string location) => WindowsLocationGlyph(location) ?? (location switch
     {
-        Home => "\uE80F", ThisPc => "\uEDA2", Favorites => "\uE734", Recent => "\uE823", Tags => "\uE8EC", Network => "\uE968", Settings => SettingsGlyph, Search => "\uE721",
+        Home => "\uE80F", ThisPc => "\uEDA2", Favorites => "\uE734", Recent => "\uE823", Tags => "\uE8EC", Network => "\uE968", Gallery => "\uE91B", Settings => SettingsGlyph, Search => "\uE721",
         _ => Path.GetPathRoot(location)?.Equals(location, StringComparison.OrdinalIgnoreCase) == true ? "\uEDA2" : "\uE838"
     });
 

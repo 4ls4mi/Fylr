@@ -29,6 +29,7 @@ sealed partial class FylrWindow
             if (browser.selection.Count == 1) browser.Rename(browser.selection.First());
             else if (browser.selection.Count > 1) browser.RenameMany(browser.selection.ToArray());
         });
+        AddSelectionCommand("\uE72D", "Share", () => browser.ShareItems(browser.selection.ToArray()));
         AddSelectionCommand("", "Delete", () => browser.Remove(browser.selection.ToArray(), true));
         UpdateExplorerCommandStates();
 
@@ -222,5 +223,36 @@ sealed partial class FylrWindow
         compress.Items.Add(sevenZip);
         compress.Items.Add(MenuAction("TAR file", () => CompressItems(paths, tar: true), null, "\uE7B8"));
         return compress;
+    }
+}
+
+sealed partial class FylrWindow
+{
+    // Windows' own Share sheet (the modern share UI), opened through the shell's "Windows.ModernShare" command for the
+    // selected items, owned by this window, exactly as Explorer's Share button does.
+    void ShareItems(string[] paths)
+    {
+        paths = paths.Where(path => File.Exists(path) || Directory.Exists(path)).ToArray();
+        if (paths.Length == 0) return;
+        var parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(paths[0]));
+        var sameFolder = paths.Where(path => string.Equals(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(path)), parent, StringComparison.OrdinalIgnoreCase)).ToArray();
+        var owner = new System.Windows.Interop.WindowInteropHelper(BrowserOwner).Handle;
+        var menu = ShellMenu.OpenPaths(owner, sameFolder);
+        if (menu == null) { Notify("Windows could not open Share for these items."); return; }
+        var share = FindShare(menu, menu.Actions);
+        if (share == null || !menu.Invoke(share.Command, sameFolder[0])) Notify("Sharing isn't available for these items.");
+        // The share sheet runs on its own; the menu object can go once the command has been sent.
+        Dispatcher.BeginInvoke(menu.Dispose, System.Windows.Threading.DispatcherPriority.ContextIdle);
+    }
+
+    static ShellMenu.Action? FindShare(ShellMenu menu, IReadOnlyList<ShellMenu.Action> actions)
+    {
+        foreach (var action in actions)
+        {
+            if (action.Children.Count == 0 && (menu.CanonicalVerb(action.Command).Equals("Windows.ModernShare", StringComparison.OrdinalIgnoreCase) ||
+                action.Label.Equals("Share", StringComparison.CurrentCultureIgnoreCase))) return action;
+            if (FindShare(menu, action.Children) is { } nested) return nested;
+        }
+        return null;
     }
 }

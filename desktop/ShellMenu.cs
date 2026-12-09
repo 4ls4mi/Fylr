@@ -32,6 +32,23 @@ sealed class ShellMenu : IDisposable
         finally { Marshal.FreeCoTaskMem(absolute); }
     }
 
+    // Several file-system items from one folder, as one Windows menu (used for Share with a multiple selection).
+    public static ShellMenu? OpenPaths(IntPtr owner, IReadOnlyList<string> paths)
+    {
+        if (paths.Count == 0) return null;
+        var absolute = new IntPtr[paths.Count];
+        try
+        {
+            for (var index = 0; index < paths.Count; index++)
+                if (SHParseDisplayName(paths[index], IntPtr.Zero, out absolute[index], 0, out _) < 0) return null;
+            return Open(owner, absolute[0], selection: absolute);
+        }
+        finally
+        {
+            foreach (var id in absolute) if (id != IntPtr.Zero) Marshal.FreeCoTaskMem(id);
+        }
+    }
+
     public static ShellMenu? Open(IntPtr owner, byte[] item)
     {
         var absolute = WindowsNamespaceItems.AllocateIdList(item);
