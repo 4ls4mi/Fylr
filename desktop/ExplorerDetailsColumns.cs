@@ -521,7 +521,7 @@ sealed partial class FylrWindow
         if (left is null || left is string { Length: 0 }) return right is null || right is string { Length: 0 } ? 0 : 1;
         if (right is null || right is string { Length: 0 }) return -1;
         if (left is string a && right is string b) return ExplorerNameOrder.Compare(a, b);
-        return left.GetType() == right.GetType() ? left.CompareTo(right) : string.CompareOrdinal(left.GetType().Name, right.GetType().Name);
+        return left.GetType() == right.GetType() ? left.CompareTo(right) : string.CompareOrdinal(left.GetType().Name, right!.GetType().Name);
     });
 
     // Cloud files (OneDrive and other sync providers): Explorer's Status column wording.

@@ -193,6 +193,9 @@ static partial class Program
             }
             Check(true, "all eight file layouts keep hidden artwork faded and names and selection readable");
 
+            // Since 0.3.80 the protection commands live in the shorter menu's "Hide & lock" submenu, so look through submenus too.
+            static IEnumerable<MenuItem> AllItems(ItemsControl root) =>
+                root.Items.OfType<MenuItem>().SelectMany(item => new[] { item }.Concat(AllItems(item)));
             foreach (var path in new[] { hiddenFile, hiddenFolder.FullName })
             {
                 var menu = (ContextMenu)Call(window, "ItemMenu", path)!;
@@ -203,9 +206,6 @@ static partial class Program
                       commands.Single(item => Equals(item.Header, "More options")).Items.OfType<MenuItem>()
                           .All(item => !((string)item.Header).Contains("Properties", StringComparison.OrdinalIgnoreCase)),
                     $"Properties is a direct context command for {(Directory.Exists(path) ? "folders" : "files")}");
-                // Since 0.3.80 the protection commands live in the shorter menu's "Hide & lock" submenu.
-                static IEnumerable<MenuItem> AllItems(ItemsControl root) =>
-                    root.Items.OfType<MenuItem>().SelectMany(item => new[] { item }.Concat(AllItems(item)));
                 var everything = AllItems(menu).ToArray();
                 Check(everything.Count(item => Equals(item.Header, "Protect copy with password…")) == 1,
                     $"Copy protection stays available for {(Directory.Exists(path) ? "folders" : "files")}");
@@ -218,15 +218,15 @@ static partial class Program
             var protectedMenu = (ContextMenu)Call(window, "ItemMenu", protectedPath)!;
             protectedMenu.ApplyTemplate();
             protectedMenu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
-            Check(protectedMenu.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "Unlock with password…")),
+            Check(AllItems(protectedMenu).Any(item => Equals(item.Header, "Unlock with password…")),
                 "Protected copies show an Unlock command.");
             var fileLock = Browser.Assembly.GetType("Fylr.ProtectedFiles", true)!.GetMethod("LockInPlace", Static)!;
             fileLock.Invoke(null, [regularFile, "test file password", default(System.Threading.CancellationToken)]);
             var lockedMenu = (ContextMenu)Call(window, "ItemMenu", regularFile)!;
             lockedMenu.ApplyTemplate();
             lockedMenu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
-            Check(lockedMenu.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "Unlock with password…")) &&
-                !lockedMenu.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "Lock with password…")),
+            Check(AllItems(lockedMenu).Any(item => Equals(item.Header, "Unlock with password…")) &&
+                !AllItems(lockedMenu).Any(item => Equals(item.Header, "Lock with password…")),
                 "An in-place lock keeps its original extension and offers Unlock.");
 
             var app = Path.Combine(folder.FullName, "test.exe");
@@ -234,7 +234,7 @@ static partial class Program
             var appMenu = (ContextMenu)Call(window, "ItemMenu", app)!;
             appMenu.ApplyTemplate();
             appMenu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
-            Check(appMenu.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "Require password to launch in Fylr…")),
+            Check(AllItems(appMenu).Any(item => Equals(item.Header, "Require password to launch in Fylr…")),
                 "Executables show the Fylr launch password command.");
             var storePath = Path.Combine(folder.FullName, "app-locks.json");
             var storeType = Browser.Assembly.GetType("Fylr.AppLaunchLocks", true)!;

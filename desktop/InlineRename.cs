@@ -22,7 +22,7 @@ sealed partial class FylrWindow
     static readonly char[] InvalidNameCharacters = ['\\', '/', ':', '*', '?', '"', '<', '>', '|'];
     bool renamingInPlace;
     // Set while a menu is opened from the keyboard with Shift (Shift+F10) or by automation, to get the full list.
-    bool? forceExtendedMenu;
+    bool? forceExtendedMenu = null;
 
     static TextBlock? FindNameLabel(DependencyObject root)
     {

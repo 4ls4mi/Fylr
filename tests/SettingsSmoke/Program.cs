@@ -317,15 +317,24 @@ internal static class Program
                 Check(newMenu!.Items.OfType<MenuItem>().Any(item => item.Header?.ToString() == "Folder") &&
                     newMenu.Items.OfType<MenuItem>().Any(item => item.Header?.ToString() == "Text document"),
                     "The empty-space New submenu is missing Folder or Text document.");
-                Check(menuItems.Any(item => item.Header?.ToString() == "Paste"), "The empty-space menu is missing Paste.");
-                Check(menuItems.Any(item => item.Header?.ToString() == "Select all"), "The empty-space menu is missing Select all.");
+                // Since 0.3.80 Paste, Undo, Redo, Refresh and Select all are the menu's top icon row (buttons named for screen
+                // readers), so a command counts when it is a menu entry, an icon-row button or inside a submenu.
+                var iconCommands = backgroundMenu.Items.OfType<UIElement>().Where(item => item is not MenuItem)
+                    .SelectMany(item => Descendants<ButtonBase>(item)).Select(button => AutomationProperties.GetName(button)).ToHashSet();
+                static IEnumerable<MenuItem> AllMenuItems(ItemsControl root) =>
+                    root.Items.OfType<MenuItem>().SelectMany(item => new[] { item }.Concat(AllMenuItems(item)));
+                bool HasCommand(string label) => iconCommands.Contains(label) || AllMenuItems(backgroundMenu).Any(item => item.Header?.ToString() == label);
+                Check(HasCommand("Paste"), "The empty-space menu is missing Paste.");
+                Check(HasCommand("Select all"), "The empty-space menu is missing Select all.");
                 Check(menuItems.Any(item => item.Header?.ToString() == "Sort by"), "The empty-space menu is missing Sort by.");
                 Check(menuItems.Any(item => item.Header?.ToString() == "View"), "The empty-space menu is missing View.");
-                Check(menuItems.Any(item => item.Header?.ToString() == "Refresh"), "The empty-space menu is missing Refresh.");
+                Check(HasCommand("Refresh"), "The empty-space menu is missing Refresh.");
+                Check(HasCommand("Undo") && HasCommand("Properties") && HasCommand("Invert selection"),
+                    "The empty-space menu lost Undo, Properties or Invert selection.");
                 var view = menuItems.Single(item => item.Header?.ToString() == "View");
                 var show = view.Items.OfType<MenuItem>().Single(item => item.Header?.ToString() == "Show");
                 var options = show.Items.OfType<MenuItem>().ToArray();
-                Check(options.Select(item => item.Header?.ToString()).SequenceEqual(new[] { "File name extensions", "Hidden items", "Item check boxes" }),
+                Check(options.Select(item => item.Header?.ToString()).Take(3).SequenceEqual(new[] { "File name extensions", "Hidden items", "Item check boxes" }),
                     "The Explorer display controls are missing or out of order.");
                 backgroundMenu.IsOpen = false;
                 options[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));

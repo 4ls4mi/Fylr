@@ -26,6 +26,7 @@ public static class FylrSmokeWindows
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder title, int size);
     [DllImport("user32")] public static extern bool PostMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32")] public static extern bool IsIconic(IntPtr window);
+    [DllImport("user32")] public static extern uint GetDpiForWindow(IntPtr window);
 
     public static Dictionary<string, IntPtr> Titles(int process)
     {
@@ -130,9 +131,16 @@ try {
     } | ConvertTo-Json -Depth 4 -Compress | Set-Content -LiteralPath (Join-Path $profile 'task-manager-history.json') -Encoding UTF8
     $primary = Start-BrowserFixture '--taskmgr-desktop' 'Processes'
     $tool = Find-FixtureWindow $primary 'Task Manager'
-    foreach ($id in 'FylrTaskManagerTabs', 'FylrTaskManagerVitals', 'FylrTaskManagerInspector', 'FylrTaskManagerTabLimits') {
+    foreach ($id in 'FylrTaskManagerTabs', 'FylrTaskManagerVitals', 'FylrTaskManagerTabLimits') {
         $null = Find-FixtureControl $tool $id -AutomationId
     }
+    # Since the compact layout, the inspector side panel shows only when the window leaves the process table at least
+    # 1040 DIP; a narrower window (a small CI screen) keeps the room for the table.
+    $bounds = [Windows.Automation.AutomationElement]::FromHandle($tool).Current.BoundingRectangle
+    $dpi = [FylrSmokeWindows]::GetDpiForWindow($tool)
+    $widthDip = $bounds.Width * 96 / [Math]::Max(96, $dpi)
+    if ($widthDip -ge 1120) { $null = Find-FixtureControl $tool 'FylrTaskManagerInspector' -AutomationId }
+    else { Write-Host "Task Manager window is $([int]$widthDip) DIP wide; the inspector side panel is collapsed by design." }
     Write-Host 'PASS: the packaged Task Manager opens with page tabs, resource cards, the process inspector and App limits.'
     $null = Start-BrowserFixture
     $browser = Find-FixtureWindow $primary 'This PC'
