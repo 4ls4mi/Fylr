@@ -121,7 +121,7 @@ jobs:
           cargo test --release
           if ($LASTEXITCODE) { throw 'The Task Manager engine tests failed.' }
           cargo build --release
-          if ($LASTEXITCODE) { throw 'The Task Manager engine (fylrtm.dll) failed to build.' }
+          if ($LASTEXITCODE) { throw 'The Task Manager engine (fylrtm.dll, fylrtm-svc.exe) failed to build.' }
 
       - name: Verify password-protected copies
         timeout-minutes: 3

@@ -130,6 +130,14 @@ sealed partial class FylrWindow
                 Tick();
                 return;
             }
+            if (TaskManagerService.Available && from != null && to != null && TaskManagerService.Send("close-tcp",
+                    System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(from.Address.GetAddressBytes()), from.Port,
+                    System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(to.Address.GetAddressBytes()), to.Port).Code == 0)
+            {
+                w.Notify("Connection closed.");
+                Tick();
+                return;
+            }
             try
             {
                 var result = await RunNetworkPowerShell(TaskManagerConnections.CloseScript(connection));

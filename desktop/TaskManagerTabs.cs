@@ -985,6 +985,12 @@ sealed partial class FylrWindow
         async void ServiceStartup(ServiceItem item, string type, string mode)
         {
             if (!w.ConfirmWindowsChange("Fylr.TaskManager", "Change startup type", item.Display, "The new startup type is " + type + ".", "Change")) return;
+            if (TaskManagerService.Available && await Task.Run(() => TaskManagerService.Send("service-startup", item.Name, mode).Code) == 0)
+            {
+                w.Notify("Startup type set to " + type + ".");
+                InvalidateServices();
+                return;
+            }
             try
             {
                 var exit = await WindowsManagementQuery.RunApprovedTool("sc.exe", ["config", item.Name, "start=", mode]);
@@ -998,6 +1004,12 @@ sealed partial class FylrWindow
         {
             if (!w.ConfirmAction("Delete service", $"Delete the Windows service “{item.Display}”?",
                     item.Name + " · Programs that depend on this service can stop working.", "Delete service", "\uE74D", destructive: true)) return;
+            if (TaskManagerService.Available && await Task.Run(() => TaskManagerService.Send("service-delete", item.Name).Code) == 0)
+            {
+                w.Notify(item.Display + " was deleted.");
+                InvalidateServices();
+                return;
+            }
             try
             {
                 var exit = await WindowsManagementQuery.RunApprovedTool("sc.exe", ["delete", item.Name]);
@@ -1056,6 +1068,25 @@ sealed partial class FylrWindow
             readout.Checked += (_, _) => { w.prefs.TaskManagerTaskbarReadout = true; w.Save(); w.UpdateTaskbarReadout(); };
             readout.Unchecked += (_, _) => { w.prefs.TaskManagerTaskbarReadout = false; w.Save(); w.UpdateTaskbarReadout(); };
             card.Children.Add(readout);
+            var background = new CheckBox
+            {
+                Content = "Background service (no UAC prompts)", IsChecked = TaskManagerService.Available, Margin = new Thickness(0, 0, 0, 14),
+                ToolTip = "Installs a small Fylr service that runs as SYSTEM and does only Task Manager work: network rates, ending or changing " +
+                    "elevated processes, services and connections. Only you and administrators can use it. Turning it on or off asks Windows once."
+            };
+            var changing = false;
+            async void SetBackground(bool on)
+            {
+                if (changing) return;
+                changing = true;
+                var ok = await TaskManagerService.SetInstalled(on);
+                w.Notify(ok ? (on ? "The background service is installed." : "The background service was removed.") : "Windows did not change the background service.");
+                background.IsChecked = TaskManagerService.Available || (ok && on);
+                changing = false;
+            }
+            background.Checked += (_, _) => { if (!TaskManagerService.Available) SetBackground(true); };
+            background.Unchecked += (_, _) => SetBackground(false);
+            card.Children.Add(background);
             var languageRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 14) };
             var languageLabel = Text(L("Language"), 12.5, ink);
             languageLabel.VerticalAlignment = VerticalAlignment.Center;

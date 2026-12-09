@@ -59,6 +59,7 @@ $files = [ordered]@{
     'fylrdlg.dll' = Join-Path $app 'shell-dialog/target/release/fylrdlg.dll'
     'fylrdlg32.dll' = Join-Path $app 'shell-dialog/target/i686-pc-windows-msvc/release/fylrdlg.dll'
     'fylrtm.dll' = Join-Path $app 'taskmgr/target/release/fylrtm.dll'
+    'fylrtm-svc.exe' = Join-Path $app 'taskmgr/target/release/fylrtm-svc.exe'
 }
 foreach ($file in 'Fylr.Desktop.dll', 'Fylr.Desktop.deps.json', 'Fylr.Desktop.runtimeconfig.json') {
     $files[$file] = Join-Path $release "desktop/$file"

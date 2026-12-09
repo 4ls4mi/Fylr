@@ -361,6 +361,35 @@ internal static class Setup
 
     // Fylr can take over the Windows Task Manager through an Image File Execution Options value in HKLM. Removing Fylr
     // must remove it, or taskmgr.exe would point at a program that no longer exists. HKLM needs one approval.
+    // Fylr's optional background service (fylrtm-svc.exe) lives in Program Files, so changing it needs one UAC prompt.
+    static readonly string ServiceProgram = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Fylr\fylrtm-svc.exe");
+
+    static void RunService(string program, string arguments)
+    {
+        var start = new ProcessStartInfo(program, arguments) { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden };
+        try
+        {
+            using (var process = Process.Start(start))
+                if (process != null) process.WaitForExit(60000);
+        }
+        catch (System.ComponentModel.Win32Exception) { }
+    }
+
+    static void RemoveTaskManagerService()
+    {
+        if (File.Exists(ServiceProgram)) RunService(ServiceProgram, "--uninstall");
+    }
+
+    // After an update, a service the user turned on is refreshed from the new version.
+    static void RefreshTaskManagerService()
+    {
+        var source = Path.Combine(Bin, "fylrtm-svc.exe");
+        if (!File.Exists(ServiceProgram) || !File.Exists(source)) return;
+        var user = System.Security.Principal.WindowsIdentity.GetCurrent().User;
+        if (user == null) return;
+        RunService(source, "--install " + user.Value + " \"" + Bin + "\"");
+    }
+
     static void RemoveTaskManagerReplacement()
     {
         if (!Fylr.TaskManagerReplacement.HasRegistration(Launcher)) return;
@@ -383,6 +412,7 @@ internal static class Setup
                 CheckInstallPaths();
                 RequireFylrClosed();
                 RemoveTaskManagerReplacement();
+                RemoveTaskManagerService();
                 Fylr.ControlPanelStartShortcut.SetEnabled(Launcher, DataRoot, false);
                 Fylr.ControlPanelStartShortcut.SetExplorerEnabled(Launcher, DataRoot, false);
                 Fylr.ControlPanelStartShortcut.SetBrowserHotkey(Launcher, false);
@@ -470,6 +500,7 @@ internal static class Setup
             if (File.Exists(Uninstaller)) File.Replace(stagingUninstaller, Uninstaller, backupUninstaller);
             else File.Move(stagingUninstaller, Uninstaller);
             swappedUninstaller = true;
+            RefreshTaskManagerService();
             if (desktop.HasValue) UpdateShortcut(DesktopLink, desktop.Value);
             if (start.HasValue) UpdateShortcut(StartLink, start.Value);
             using (var key = Registry.CurrentUser.CreateSubKey(UninstallKey))
@@ -594,7 +625,7 @@ internal static class Setup
         {
             foreach (var file in new[] {
                 "Fylr.exe", "fylr-engine.exe", "Fylr.Desktop.dll", "Fylr.Desktop.deps.json", "Fylr.Desktop.runtimeconfig.json",
-                "WinDivert.dll", "WinDivert64.sys", "WinDivert-LICENSE.txt", "fylrdlg.dll", "fylrdlg32.dll", "fylrtm.dll"
+                "WinDivert.dll", "WinDivert64.sys", "WinDivert-LICENSE.txt", "fylrdlg.dll", "fylrdlg32.dll", "fylrtm.dll", "fylrtm-svc.exe"
             })
             {
                 var entry = archive.GetEntry(file);

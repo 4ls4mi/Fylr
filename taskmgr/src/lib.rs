@@ -16,6 +16,7 @@ mod icons;
 mod lists;
 mod net;
 mod procs;
+pub mod service;
 mod system;
 mod util;
 

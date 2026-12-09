@@ -92,7 +92,12 @@ internal static class TaskManagerSystem
     }
 
     // Starts or stops a service directly; 0 on success, otherwise the Windows error (5: it needs an elevated sc.exe).
-    public static int ControlService(string name, bool start) => TaskManagerNative.fylrtm_service(name, start ? 1 : 0);
+    public static int ControlService(string name, bool start)
+    {
+        var result = TaskManagerNative.fylrtm_service(name, start ? 1 : 0);
+        if (result == 5 && TaskManagerService.Available && TaskManagerService.Send(start ? "service-start" : "service-stop", name).Code is var code and >= 0) return code;
+        return result;
+    }
 
     // ---- Sessions ----
 

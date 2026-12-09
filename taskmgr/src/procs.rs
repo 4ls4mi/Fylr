@@ -510,6 +510,33 @@ pub fn identities(buffer: &mut Aligned) -> Vec<Row> {
     rows
 }
 
+/// Processes whose image name is `name` (case-insensitive), as (pid, session, creation time).
+pub fn named(buffer: &mut Aligned, name: &str) -> Vec<(u32, u32, i64)> {
+    let mut rows = Vec::new();
+    let Some(valid) = query_processes(buffer) else { return rows };
+    let base = buffer.bytes().as_ptr() as usize;
+    let length = buffer.len();
+    let bytes = &buffer.bytes()[..valid];
+    let mut offset = 0usize;
+    while offset + P_SIZE <= bytes.len() {
+        let entry = &bytes[offset..];
+        let units = read::<u16>(entry, P_NAME_LENGTH) as usize / 2;
+        let pointer = read::<usize>(entry, P_NAME_BUFFER);
+        if units > 0 && pointer >= base && pointer + units * 2 <= base + length {
+            let image = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(pointer as *const u16, units) });
+            if image.eq_ignore_ascii_case(name) {
+                rows.push((read::<usize>(entry, P_PID) as u32, read::<u32>(entry, P_HANDLES + 4), read::<i64>(entry, P_CREATE)));
+            }
+        }
+        let next = read::<u32>(entry, P_NEXT) as usize;
+        if next == 0 {
+            break;
+        }
+        offset += next;
+    }
+    rows
+}
+
 /// Every process as (pid, parent pid, creation time), for ending a process tree.
 pub fn parents(buffer: &mut Aligned) -> Vec<(u32, u32, i64)> {
     let mut rows = Vec::new();

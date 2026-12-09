@@ -115,34 +115,43 @@ internal static class TaskManagerData
         "Low" => 0, "Below normal" => 1, "Above normal" => 3, "High" => 4, "Realtime" => 5, _ => 2
     };
 
-    // A known process identity is required, so a reused PID is never changed by mistake.
-    static TaskProcessChange Current(TaskProcess item, Func<uint, long, int> change)
+    // A known process identity is required, so a reused PID is never changed by mistake. When Windows denies the
+    // change and Fylr's background service is installed, the service (which runs as SYSTEM) is asked instead.
+    static TaskProcessChange Current(TaskProcess item, Func<uint, long, int> change, string? serviceVerb = null, params object[] serviceArguments)
     {
         var started = StartIdentity(item);
-        return item.Pid <= 4 || started <= 0 ? TaskProcessChange.Denied : TaskManagerNative.Change(change((uint)item.Pid, started));
+        if (item.Pid <= 4 || started <= 0) return TaskProcessChange.Denied;
+        var result = TaskManagerNative.Change(change((uint)item.Pid, started));
+        if (result == TaskProcessChange.Denied && serviceVerb != null && TaskManagerService.Change(serviceVerb, item.Pid, started, serviceArguments) is { } viaService)
+            return viaService;
+        return result;
     }
 
-    internal static TaskProcessChange EndCurrentProcess(int pid, long created) =>
-        pid <= 4 || created <= 0 ? TaskProcessChange.Denied : TaskManagerNative.Change(TaskManagerNative.fylrtm_end((uint)pid, created));
+    internal static TaskProcessChange EndCurrentProcess(int pid, long created)
+    {
+        if (pid <= 4 || created <= 0) return TaskProcessChange.Denied;
+        var result = TaskManagerNative.Change(TaskManagerNative.fylrtm_end((uint)pid, created));
+        return result == TaskProcessChange.Denied && TaskManagerService.Change("end", pid, created) is { } viaService ? viaService : result;
+    }
 
-    internal static TaskProcessChange EndCurrentTree(TaskProcess item) => Current(item, TaskManagerNative.fylrtm_end_tree);
+    internal static TaskProcessChange EndCurrentTree(TaskProcess item) => Current(item, TaskManagerNative.fylrtm_end_tree, "end-tree");
 
     internal static bool SetCurrentPriority(TaskProcess item, string priority) =>
-        Current(item, (pid, started) => TaskManagerNative.fylrtm_set_priority(pid, started, PriorityLevel(priority))) == TaskProcessChange.Changed;
+        Current(item, (pid, started) => TaskManagerNative.fylrtm_set_priority(pid, started, PriorityLevel(priority)), "priority", PriorityLevel(priority)) == TaskProcessChange.Changed;
 
     internal static bool SetCurrentEfficiency(TaskProcess item, bool on, bool changePriority = true) =>
-        Current(item, (pid, started) => TaskManagerNative.fylrtm_set_efficiency(pid, started, on ? 1 : 0, changePriority ? 1 : 0)) == TaskProcessChange.Changed;
+        Current(item, (pid, started) => TaskManagerNative.fylrtm_set_efficiency(pid, started, on ? 1 : 0, changePriority ? 1 : 0), "efficiency", on ? 1 : 0) == TaskProcessChange.Changed;
 
     internal static bool SuspendCurrent(TaskProcess item, bool suspend) =>
-        Current(item, (pid, started) => TaskManagerNative.fylrtm_suspend(pid, started, suspend ? 1 : 0)) == TaskProcessChange.Changed;
+        Current(item, (pid, started) => TaskManagerNative.fylrtm_suspend(pid, started, suspend ? 1 : 0), "suspend", suspend ? 1 : 0) == TaskProcessChange.Changed;
 
     internal static bool SetCurrentMemoryPriority(TaskProcess item, uint priority) => priority is >= 1 and <= 5 &&
-        Current(item, (pid, started) => TaskManagerNative.fylrtm_set_memory_priority(pid, started, priority)) == TaskProcessChange.Changed;
+        Current(item, (pid, started) => TaskManagerNative.fylrtm_set_memory_priority(pid, started, priority), "memory-priority", priority) == TaskProcessChange.Changed;
 
     internal static readonly string[] IoPriorities = ["Very low", "Low", "Normal"];
 
     internal static bool SetCurrentIoPriority(TaskProcess item, int level) => level is >= 0 and <= 2 &&
-        Current(item, (pid, started) => TaskManagerNative.fylrtm_set_io_priority(pid, started, (uint)level)) == TaskProcessChange.Changed;
+        Current(item, (pid, started) => TaskManagerNative.fylrtm_set_io_priority(pid, started, (uint)level), "io-priority", level) == TaskProcessChange.Changed;
 
     // Ends the desktop shell and starts it again.
     internal static bool RestartExplorer() => TaskManagerNative.fylrtm_restart_explorer() == 0;

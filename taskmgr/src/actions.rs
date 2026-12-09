@@ -370,3 +370,46 @@ pub fn elevated() -> bool {
     unsafe { GetTokenInformation(token.0, TokenElevation, Some((&mut elevation as *mut TOKEN_ELEVATION).cast()), 4, &mut length) }.is_ok()
         && elevation.TokenIsElevated != 0
 }
+
+/// Restart Explorer from the background service (session 0, where there is no shell window): ends the oldest
+/// Explorer of the active console session (the shell) and, if Windows does not bring it back, starts it as that user.
+pub fn restart_explorer_for_user() -> i32 {
+    use windows::Win32::System::RemoteDesktop::{WTSGetActiveConsoleSessionId, WTSQueryUserToken};
+    use windows::Win32::System::Threading::{CreateProcessAsUserW, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, STARTUPINFOW};
+    let session = unsafe { WTSGetActiveConsoleSessionId() };
+    if session == u32::MAX {
+        return 1168;
+    }
+    let mut buffer = crate::util::Aligned::new(1024 * 1024);
+    let shell = crate::procs::named(&mut buffer, "explorer.exe").into_iter().filter(|row| row.1 == session).min_by_key(|row| row.2);
+    if let Some((pid, _, created)) = shell {
+        if end(pid, created) == DENIED {
+            return DENIED;
+        }
+    }
+    for _ in 0..30 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        if crate::procs::named(&mut buffer, "explorer.exe").iter().any(|row| row.1 == session) {
+            return CHANGED;
+        }
+    }
+    let mut token = HANDLE::default();
+    if unsafe { WTSQueryUserToken(session, &mut token) }.is_err() {
+        return DENIED;
+    }
+    let Some(token) = Owned::new(token) else { return DENIED };
+    let mut line = wide(&format!("{}\\explorer.exe", crate::util::expand_environment("%SystemRoot%")));
+    let mut desktop = wide("winsta0\\default");
+    let startup = STARTUPINFOW { cb: std::mem::size_of::<STARTUPINFOW>() as u32, lpDesktop: windows_core::PWSTR(desktop.as_mut_ptr()), ..Default::default() };
+    let mut info = PROCESS_INFORMATION::default();
+    match unsafe { CreateProcessAsUserW(Some(token.0), PCWSTR::null(), Some(windows_core::PWSTR(line.as_mut_ptr())), None, None, false, PROCESS_CREATION_FLAGS(0), None, PCWSTR::null(), &startup, &mut info) } {
+        Ok(()) => {
+            unsafe {
+                let _ = windows::Win32::Foundation::CloseHandle(info.hThread);
+                let _ = windows::Win32::Foundation::CloseHandle(info.hProcess);
+            }
+            CHANGED
+        }
+        Err(_) => DENIED,
+    }
+}

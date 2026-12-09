@@ -300,6 +300,7 @@ sealed partial class FylrWindow : Window
     {
         if (args.Length > 0 && args[0] == ElevatedProcessNetwork.Argument)
             return ElevatedProcessNetwork.RunHelper(args).GetAwaiter().GetResult();
+        if (args is ["--task-service-ping"]) return TaskManagerService.Ping();
         if (args is ["--property-share-update", var shareRequest])
             return PropertyShareUpdate.RunWorker(shareRequest);
         // Never run from the install folder. A process's working directory keeps that folder in use, which stops
