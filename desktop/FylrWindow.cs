@@ -175,6 +175,11 @@ sealed class Preferences
     public bool ShowProtectedSystemFiles { get; set; }
     public bool ShowFileNameExtensions { get; set; } = true;
     public bool ShowItemCheckBoxes { get; set; }
+    // File Explorer's "Compact view" and navigation pane options.
+    public bool CompactView { get; set; }
+    public bool NavigationExpandToOpenFolder { get; set; }
+    public bool NavigationShowAllFolders { get; set; }
+    public bool NavigationShowLibraries { get; set; }
     public List<string>? QuickAccessFolders { get; set; }
     public List<string>? HiddenQuickAccessFolders { get; set; }
     public string ExplorerLanding { get; set; } = "@this-pc";
@@ -1349,6 +1354,7 @@ sealed partial class FylrWindow : Window
         toolChromeShown = ToolWindowActive;
         UpdateSidebarSelection();
         RenderBrowserPage();
+        SyncExplorerTree(Location);
         (splitOwner ?? this).SaveSplitWorkspace();
     }
 

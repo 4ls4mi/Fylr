@@ -7,7 +7,9 @@ using System.Windows.Controls;
 
 namespace Fylr;
 
-sealed record ExplorerViewProfile(string Layout, string Sort, bool? SortDescending, string Group);
+// Columns / Widths: the Details view's chosen columns and their widths (null = Explorer's default set, filling the width).
+sealed record ExplorerViewProfile(string Layout, string Sort, bool? SortDescending, string Group,
+    string[]? Columns = null, double[]? Widths = null);
 sealed record RememberedExplorerView(string Path, ExplorerViewProfile Profile, bool IncludeSubfolders = false);
 
 sealed partial class FylrWindow

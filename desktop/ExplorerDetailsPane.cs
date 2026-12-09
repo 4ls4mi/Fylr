@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -11,7 +12,6 @@ namespace Fylr;
 sealed partial class FylrWindow
 {
     bool showExplorerDetails;
-    double[]? fittedDetailsWidths;
     bool CanShowExplorerPane => Location != Settings && WindowsLocationPath(Location) == null && !ToolWindowActive;
 
     void UpdateSharedPreviewButton()
@@ -85,25 +85,8 @@ sealed partial class FylrWindow
     {
         if (CurrentView != "Details" || Location is Home or Settings or Network || WindowsLocationPath(Location) != null)
             return false;
-        var widths = new double[] { 120, 100, 55, 65 };
-        var probe = Text("", 11.5, Muted);
-        var kinds = new HashSet<string>();
-        foreach (var entry in visible)
-        {
-            Fit(0, DisplayFileName(entry), 58);
-            if (entry.Modified != DateTime.MinValue) Fit(1, entry.Modified.ToString("g", CultureInfo.CurrentCulture), 12);
-            if (kinds.Add(entry.Kind)) Fit(2, entry.Kind, 12);
-            if (!entry.Folder) Fit(3, SizeText(entry.Bytes), 12);
-        }
-        fittedDetailsWidths = widths;
-        RenderContent(keepCount: true);
+        var ids = DetailsColumnIds;
+        SetDetailsColumns(ids, ids.Select(FitDetailsColumn).ToArray());
         return true;
-
-        void Fit(int column, string value, int padding)
-        {
-            probe.Text = value;
-            probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            widths[column] = Math.Max(widths[column], Math.Ceiling(probe.DesiredSize.Width) + padding);
-        }
     }
 }

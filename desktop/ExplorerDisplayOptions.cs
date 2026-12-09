@@ -66,7 +66,23 @@ sealed partial class FylrWindow
         show.Items.Add(CheckedMenu("Hidden items", prefs.Hidden, () => SetExplorerDisplay(() => prefs.Hidden = !prefs.Hidden)));
         show.Items.Add(CheckedMenu("Item check boxes", prefs.ShowItemCheckBoxes, () =>
             SetExplorerDisplay(() => prefs.ShowItemCheckBoxes = !prefs.ShowItemCheckBoxes)));
+        show.Items.Add(CheckedMenu("Compact view", prefs.CompactView, () =>
+            SetExplorerDisplay(() => prefs.CompactView = !prefs.CompactView)));
+        show.Items.Add(new Separator());
+        var navigation = MenuEntry("Navigation pane");
+        foreach (var item in NavigationPaneOptionItems()) navigation.Items.Add(item);
+        show.Items.Add(navigation);
         return show;
+    }
+
+    // Explorer's Compact view: rows and list items lose part of their vertical padding; icon grids keep their size.
+    void ApplyCompactSpacing(Border panel, string layout)
+    {
+        if (!prefs.CompactView || layout is not ("Details" or "List" or "Small icons" or "Content" or "Tiles")) return;
+        var padding = panel.Padding;
+        var margin = panel.Margin;
+        panel.Padding = new Thickness(padding.Left, Math.Floor(padding.Top * .4), padding.Right, Math.Floor(padding.Bottom * .4));
+        panel.Margin = new Thickness(margin.Left, Math.Floor(margin.Top * .4), margin.Right, Math.Floor(margin.Bottom * .4));
     }
 
     void SetExplorerDisplay(Action change)

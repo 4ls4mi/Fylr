@@ -38,7 +38,7 @@ sealed partial class FylrWindow
             return ShellFileOperations.RecycleAsync(owner, paths).GetAwaiter().GetResult();
         });
 
-    static string ItemCount(int count) => count == 1 ? "1 item" : count + " items";
+    static string ItemCount(int count) => count == 1 ? "1 item" : $"{count:N0} items";
 
     static string FolderLabel(string path)
     {
@@ -57,6 +57,13 @@ sealed partial class FylrWindow
         finally { view.Finish(); }
     }
 
+    // One window for every running copy, move and delete, like Explorer's: each operation is a card, the window has
+    // its own taskbar button with the overall progress, and it is not owned by a browser window, so Alt+Tab and the
+    // taskbar switch to it on its own.
+    static Window? operationsWindow;
+    static StackPanel? operationsList;
+    static readonly List<TransferView> runningOperations = [];
+
     sealed class TransferView
     {
         readonly FylrWindow owner;
@@ -64,15 +71,22 @@ sealed partial class FylrWindow
         readonly string title, glyph, detail;
         readonly DispatcherTimer timer;
         readonly Stopwatch clock = Stopwatch.StartNew();
-        Window? window;
-        TextBlock? heading, percent, current, speed, remaining, status;
-        ProgressBar? bar;
+        readonly List<double> rates = [];
+        Border? card;
+        TextBlock? heading, percent, current, speed, remaining, counts;
+        Border? track, fill;
+        System.Windows.Shapes.Polyline? graph;
+        FrameworkElement? details;
         Button? pause;
         bool finished;
         long lastBytes;
         long lastTicks;
         double rate;
         double sweep;
+        internal double Fraction { get; private set; }
+        internal bool Indeterminate { get; private set; }
+        internal bool Paused => host.Paused;
+        internal string Title => title;
 
         public TransferView(FylrWindow owner, TransferHost host, string title, string glyph, string detail)
         {
@@ -91,51 +105,98 @@ sealed partial class FylrWindow
         {
             finished = true;
             timer.Stop();
-            if (window != null)
+            if (card == null) return;
+            runningOperations.Remove(this);
+            operationsList?.Children.Remove(card);
+            card = null;
+            if (runningOperations.Count == 0 && operationsWindow is { } closing)
             {
-                var closing = window;
-                window = null;
+                operationsWindow = null;
+                operationsList = null;
                 closing.Close();
             }
+            else UpdateWindow();
         }
+
+        // Delete, copy, move and recycle each keep the colour their menu command uses.
+        Color Tone() => ThemeColors.Parse(title.StartsWith("Deleting", StringComparison.Ordinal) ? "#FF8FA3"
+            : title.Contains("Recycle", StringComparison.Ordinal) ? "#FFBC89"
+            : title.StartsWith("Moving", StringComparison.Ordinal) ? "#84DCCE" : "#9BBCFF");
 
         // The window only opens once a job is slow enough to be worth showing.
         void Tick()
         {
             if (finished) return;
-            if (window == null && clock.ElapsedMilliseconds > 350) Show();
-            if (window == null) return;
+            if (card == null && clock.ElapsedMilliseconds > 350) Show();
+            if (card == null) return;
             var now = clock.ElapsedMilliseconds;
             var done = Interlocked_Read(ref host.DoneBytes);
             var total = host.TotalBytes;
             var items = host.DoneItems;
-            double fraction;
-            if (!host.Determinate || (total <= 0 && host.TotalItems <= 0))
+            Indeterminate = !host.Determinate || (total <= 0 && host.TotalItems <= 0);
+            if (Indeterminate)
             {
-                sweep = (sweep + 4) % 100;
-                bar!.Value = sweep;
+                sweep = (sweep + .02) % 1.3;
                 percent!.Text = host.Status;
-                fraction = 0;
+                Fraction = 0;
             }
             else
             {
-                fraction = total > 0 ? Math.Min(1.0, (double)done / total) : Math.Min(1.0, (double)items / Math.Max(1, host.TotalItems));
-                bar!.Value = fraction * 100;
-                percent!.Text = $"{(int)(fraction * 100)}% complete";
+                Fraction = total > 0 ? Math.Min(1.0, (double)done / total) : Math.Min(1.0, (double)items / Math.Max(1, host.TotalItems));
+                percent!.Text = $"{(int)(Fraction * 100)}% complete";
             }
+            PaintBar();
             if (now - lastTicks >= 500)
             {
                 var seconds = (now - lastTicks) / 1000.0;
-                var instant = (done - lastBytes) / Math.Max(seconds, .001);
+                var measured = total > 0 ? done : items;
+                var instant = (measured - lastBytes) / Math.Max(seconds, .001);
                 rate = rate <= 0 ? instant : rate * .6 + instant * .4;
-                lastBytes = done; lastTicks = now;
-                speed!.Text = total > 0 && host.Determinate ? SizeText((long)Math.Max(rate, 0)) + "/s" : "";
-                if (total > 0 && rate > 1) remaining!.Text = "About " + Duration((total - done) / rate) + " left";
-                else if (host.Determinate && total > 0) remaining!.Text = "Calculating time left…";
-                else remaining!.Text = host.TotalItems > 0 ? $"{Math.Max(0, host.TotalItems - items)} items left" : "";
+                lastBytes = measured; lastTicks = now;
+                rates.Add(Math.Max(rate, 0));
+                if (rates.Count > 60) rates.RemoveAt(0);
+                DrawGraph();
+                speed!.Text = total > 0 && host.Determinate ? "Speed: " + SizeText((long)Math.Max(rate, 0)) + "/s"
+                    : rate > 0 ? $"Speed: {rate:N0} items/s" : "";
+                var left = total > 0 ? (total - done) / Math.Max(rate, 1) : (host.TotalItems - items) / Math.Max(rate, 1);
+                remaining!.Text = rate > 1 && !Indeterminate ? "Time remaining: about " + Duration(left)
+                    : host.Determinate ? "Calculating time remaining…" : "";
             }
-            current!.Text = host.Current.Length > 0 ? host.Current : host.Status;
-            heading!.Text = host.Paused ? title + " (paused)" : title;
+            var itemsLeft = Math.Max(0, host.TotalItems - items);
+            counts!.Text = host.TotalItems > 0
+                ? $"Items remaining: {itemsLeft:N0} of {host.TotalItems:N0}" + (total > 0 ? $" ({SizeText(Math.Max(0, total - done))})" : "")
+                : "";
+            current!.Text = host.Current.Length > 0 ? "Name: " + host.Current : host.Status;
+            heading!.Text = host.Paused ? title + " — paused" : title;
+            UpdateWindow();
+        }
+
+        void PaintBar()
+        {
+            if (track == null || fill == null) return;
+            var width = track.ActualWidth;
+            if (Indeterminate)
+            {
+                fill.Width = width * .3;
+                fill.Margin = new Thickness(width * (sweep - .3), 0, 0, 0);
+            }
+            else
+            {
+                fill.Margin = new Thickness(0);
+                fill.Width = Math.Max(0, width * Fraction);
+            }
+            fill.Opacity = host.Paused ? .45 : 1;
+        }
+
+        void DrawGraph()
+        {
+            if (graph == null || rates.Count < 2) return;
+            var peak = Math.Max(1, rates.Max());
+            const double width = 440, height = 34;
+            var points = new PointCollection();
+            for (var index = 0; index < rates.Count; index++)
+                points.Add(new Point(width * index / 59, height - height * rates[index] / peak));
+            graph.Points = points;
         }
 
         static long Interlocked_Read(ref long value) => System.Threading.Interlocked.Read(ref value);
@@ -150,63 +211,151 @@ sealed partial class FylrWindow
 
         Window Show()
         {
-            if (window != null) return window;
-            heading = Text(title, 17, Ink, FontWeights.SemiBold);
+            var window = EnsureWindow();
+            if (card != null) return window;
+            var tone = Tone();
+            var toneBrush = new SolidColorBrush(tone);
+            heading = Text(title, 15, Ink, FontWeights.SemiBold);
             heading.TextTrimming = TextTrimming.CharacterEllipsis;
             var sub = Text(detail, 12.5, Muted);
-            sub.Margin = new Thickness(0, 4, 0, 0);
+            sub.Margin = new Thickness(0, 3, 0, 0);
             sub.TextTrimming = TextTrimming.CharacterEllipsis;
-            percent = Text("0% complete", 13, Ink, FontWeights.SemiBold);
-            percent.Margin = new Thickness(0, 16, 0, 6);
-            bar = new ProgressBar { Minimum = 0, Maximum = 100, Height = 9, Style = (Style)owner.FindResource("FylrUpdateProgress") };
-            current = Text("", 12.5, Muted);
-            current.Margin = new Thickness(0, 10, 0, 0);
-            current.TextTrimming = TextTrimming.CharacterEllipsis;
-            var facts = new Grid { Margin = new Thickness(0, 4, 0, 0) };
-            facts.ColumnDefinitions.Add(new ColumnDefinition());
-            facts.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            speed = Text("", 12.5, Muted);
-            remaining = Text("", 12.5, Muted);
-            remaining.HorizontalAlignment = HorizontalAlignment.Right;
-            At(facts, speed, 0, 0);
-            At(facts, remaining, 0, 1);
-            status = Text("", 12, Faint);
 
-            var body = new StackPanel { Margin = new Thickness(18, 14, 18, 16) };
-            body.Children.Add(heading);
-            body.Children.Add(sub);
-            body.Children.Add(percent);
-            body.Children.Add(bar);
-            body.Children.Add(current);
-            body.Children.Add(facts);
-
-            var content = new DockPanel();
-            var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-            pause = owner.PickerAction("", "Pause", TogglePause);
-            pause.Margin = new Thickness(0, 0, 8, 0);
-            var cancel = owner.PickerAction("", "Cancel", () => host.Cancel());
-            cancel.IsCancel = true;
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
+            pause = IconButton("\uE769", "Pause", TogglePause);
+            var cancel = IconButton("\uE711", "Cancel", () => host.Cancel());
             actions.Children.Add(pause);
             actions.Children.Add(cancel);
-            Put(content, PickerBand(actions, "FylrPickerFooterFill", new Thickness(0, 1, 0, 0), Box(16, 10)), Dock.Bottom);
-            Put(content, body);
-            var dialog = owner.PickerWindow(title, content, 500, 250, owner, resizable: false);
-            dialog.SizeToContent = SizeToContent.Height;
-            dialog.Closing += (_, args) =>
+            var top = Horizontal();
+            Put(top, actions, Dock.Right);
+            var titles = new StackPanel();
+            titles.Children.Add(heading);
+            titles.Children.Add(sub);
+            Put(top, titles);
+
+            percent = Text("0% complete", 12.5, Ink, FontWeights.SemiBold);
+            percent.Margin = new Thickness(0, 12, 0, 6);
+            track = new Border { Height = 8, CornerRadius = new CornerRadius(4), Background = ColoredWash(toneBrush, 34), BorderBrush = ColoredWash(toneBrush, 70), BorderThickness = new Thickness(1) };
+            fill = new Border
             {
-                if (finished) return;
-                host.Cancel();
+                Height = 8, CornerRadius = new CornerRadius(4), HorizontalAlignment = HorizontalAlignment.Left, Width = 0,
+                Background = new LinearGradientBrush(FylrWindow.Blend(tone, Colors.White, .35, 255), tone, 0),
+                Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = tone, BlurRadius = 10, ShadowDepth = 0, Opacity = .75 }
+            };
+            var bar = new Grid { ClipToBounds = false };
+            bar.Children.Add(track);
+            bar.Children.Add(fill);
+            bar.SizeChanged += (_, _) => PaintBar();
+
+            var facts = new Grid { Margin = new Thickness(0, 7, 0, 0) };
+            facts.ColumnDefinitions.Add(new ColumnDefinition());
+            facts.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            remaining = Text("", 12, Muted);
+            counts = Text("", 12, Muted);
+            counts.HorizontalAlignment = HorizontalAlignment.Right;
+            At(facts, remaining, 0, 0);
+            At(facts, counts, 0, 1);
+
+            // "More details": current item, speed and a small speed graph.
+            current = Text("", 12, Muted);
+            current.TextTrimming = TextTrimming.CharacterEllipsis;
+            speed = Text("", 12, Muted);
+            speed.Margin = new Thickness(0, 3, 0, 0);
+            graph = new System.Windows.Shapes.Polyline { Stroke = toneBrush, StrokeThickness = 1.5, StrokeLineJoin = PenLineJoin.Round };
+            var graphHost = new Border
+            {
+                Height = 38, Margin = new Thickness(0, 6, 0, 0), CornerRadius = new CornerRadius(6), Padding = new Thickness(4, 2, 4, 2),
+                Background = ColoredWash(toneBrush, 22), Child = new Viewbox { Stretch = Stretch.Fill, Child = new Canvas { Width = 440, Height = 34, Children = { graph } } }
+            };
+            var more = new StackPanel { Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
+            more.Children.Add(current);
+            more.Children.Add(speed);
+            more.Children.Add(graphHost);
+            details = more;
+            var toggle = ButtonFor(Inline("\uE70D", "More details", Muted, 12), () => { });
+            toggle.HorizontalAlignment = HorizontalAlignment.Left;
+            toggle.Padding = Box(4, 2);
+            toggle.Margin = new Thickness(-4, 6, 0, 0);
+            toggle.Background = Clear;
+            toggle.BorderThickness = new Thickness(0);
+            toggle.Click += (_, _) =>
+            {
+                var open = more.Visibility != Visibility.Visible;
+                more.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+                toggle.Content = Inline(open ? "\uE70E" : "\uE70D", open ? "Fewer details" : "More details", Muted, 12);
+            };
+
+            var body = new StackPanel();
+            body.Children.Add(top);
+            body.Children.Add(percent);
+            body.Children.Add(bar);
+            body.Children.Add(facts);
+            body.Children.Add(toggle);
+            body.Children.Add(more);
+            var accent = new Border { Width = 3, CornerRadius = new CornerRadius(2), Background = toneBrush, Margin = new Thickness(0, 2, 12, 2) };
+            var row = Horizontal();
+            Put(row, accent);
+            Put(row, body);
+            card = Pill(row, owner.CardSurface, 10, new Thickness(12, 11, 14, 10), ColoredWash(toneBrush, 70));
+            card.Margin = new Thickness(0, 0, 0, 10);
+            runningOperations.Add(this);
+            operationsList!.Children.Add(card);
+            UpdateWindow();
+            if (!window.IsVisible) window.Show();
+            return window;
+        }
+
+        Window EnsureWindow()
+        {
+            if (operationsWindow != null) return operationsWindow;
+            operationsList = new StackPanel { Margin = new Thickness(16, 12, 16, 4) };
+            var content = new ScrollViewer
+            {
+                Content = operationsList, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                MaxHeight = Math.Min(620, SystemParameters.WorkArea.Height * .7)
+            };
+            var window = owner.PickerWindow("File operations", content, 520, 200, null, resizable: false, independent: true);
+            window.SizeToContent = SizeToContent.Height;
+            window.ShowInTaskbar = true;
+            window.ResizeMode = ResizeMode.CanMinimize;
+            window.TaskbarItemInfo = new System.Windows.Shell.TaskbarItemInfo { ProgressState = System.Windows.Shell.TaskbarItemProgressState.Normal };
+            window.Closing += (_, args) =>
+            {
+                if (runningOperations.Count == 0) return;
+                foreach (var view in runningOperations.ToList()) view.host.Cancel();
                 args.Cancel = true;
             };
-            window = dialog;
-            dialog.Show();
-            return dialog;
+            operationsWindow = window;
+            return window;
+        }
+
+        // The window title and its taskbar button show the overall state.
+        static void UpdateWindow()
+        {
+            if (operationsWindow is not { } window || runningOperations.Count == 0) return;
+            var running = runningOperations;
+            var determinate = running.Where(view => !view.Indeterminate).ToList();
+            var overall = determinate.Count > 0 ? determinate.Average(view => view.Fraction) : 0;
+            var title = running.Count == 1 ? running[0].Title : $"{running.Count} operations running";
+            window.Title = determinate.Count > 0 ? $"{(int)(overall * 100)}% · {title}" : title;
+            if (window.TaskbarItemInfo is { } taskbar)
+            {
+                taskbar.ProgressState = running.All(view => view.Paused) ? System.Windows.Shell.TaskbarItemProgressState.Paused
+                    : determinate.Count == 0 ? System.Windows.Shell.TaskbarItemProgressState.Indeterminate
+                    : System.Windows.Shell.TaskbarItemProgressState.Normal;
+                taskbar.ProgressValue = overall;
+            }
         }
 
         void TogglePause()
         {
             if (host.Paused) host.Resume(); else host.Pause();
-            if (pause != null) pause.Content = Inline(host.Paused ? "" : "", host.Paused ? "Resume" : "Pause", Ink, 12);
+            if (pause != null)
+            {
+                pause.Content = NavigationGlyph(host.Paused ? "\uE768" : "\uE769", null);
+                pause.ToolTip = host.Paused ? "Resume" : "Pause";
+                System.Windows.Automation.AutomationProperties.SetName(pause, (string)pause.ToolTip);
+            }
         }
 
         public ConflictAnswer AskConflict(ConflictInfo info)
@@ -240,8 +389,14 @@ sealed partial class FylrWindow
                 card.Margin = new Thickness(0, 0, 0, 8);
                 return card;
             }
-            body.Children.Add(Card("Copy from", info.Source, info.SourceIsFolder));
-            body.Children.Add(Card("Already in the destination", info.Existing, false));
+            var cards = new StackPanel();
+            cards.Children.Add(Card("Copy from", info.Source, info.SourceIsFolder));
+            cards.Children.Add(Card("Already in the destination", info.Existing, false));
+            body.Children.Add(cards);
+            // "Compare info", as in File Explorer: both items side by side with picture, size and dates.
+            var compare = owner.ConflictComparison(info);
+            compare.Visibility = Visibility.Collapsed;
+            body.Children.Add(compare);
             var all = new CheckBox { Content = "Do this for all conflicts", Foreground = Ink, Margin = new Thickness(0, 6, 0, 0) };
             body.Children.Add(all);
 
@@ -258,13 +413,23 @@ sealed partial class FylrWindow
             var cancel = owner.PickerAction("", "Cancel", () => { host.Cancel(); dialog!.Close(); });
             cancel.IsCancel = true;
             actions.Children.Add(cancel);
+            Button? compareButton = null;
+            compareButton = owner.PickerAction("\uE9D5", "Compare info", () =>
+            {
+                var show = compare.Visibility != Visibility.Visible;
+                compare.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+                cards.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+                compareButton!.Content = Inline("\uE9D5", show ? "Hide comparison" : "Compare info", Ink, 12);
+            });
+            compareButton.Margin = new Thickness(8, 0, 0, 0);
+            actions.Children.Add(compareButton);
             Add("", "Skip", ConflictChoice.Skip);
             Add("", "Keep both", ConflictChoice.KeepBoth);
             Add("", "Replace", ConflictChoice.Replace, !info.SourceIsFolder);
             var content = new DockPanel();
             Put(content, PickerBand(actions, "FylrPickerFooterFill", new Thickness(0, 1, 0, 0), Box(16, 10)), Dock.Bottom);
             Put(content, body);
-            dialog = owner.PickerWindow("Replace or skip", content, 520, 320, parent, resizable: false);
+            dialog = owner.PickerWindow("Replace or skip", content, 600, 320, parent, resizable: false);
             dialog.SizeToContent = SizeToContent.Height;
             owner.PlayFeedback(FeedbackCue.Question);
             dialog.ShowDialog();
@@ -301,6 +466,65 @@ sealed partial class FylrWindow
             owner.PlayFeedback(FeedbackCue.Error);
             dialog.ShowDialog();
             return choice;
+        }
+    }
+
+    // Side-by-side comparison for the conflict prompt: thumbnail or icon, size, modified and created dates, with the
+    // newer and larger item marked, like the "Compare info" view of File Explorer's conflict dialog.
+    FrameworkElement ConflictComparison(ConflictInfo info)
+    {
+        var grid = new Grid { Margin = new Thickness(0, 0, 0, 4) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        static FileSystemInfo? Read(string path)
+        {
+            try
+            {
+                FileSystemInfo item = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
+                return item.Exists ? item : null;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
+        }
+        var source = Read(info.Source);
+        var existing = Read(info.Existing);
+        static long Size(FileSystemInfo? item) => item is FileInfo file ? file.Length : -1;
+        At(grid, Side("Copy from", info.Source, source, existing), 0, 0);
+        At(grid, Side("Already in the destination", info.Existing, existing, source), 0, 2);
+        return grid;
+
+        Border Side(string label, string path, FileSystemInfo? item, FileSystemInfo? other)
+        {
+            var stack = new StackPanel();
+            stack.Children.Add(Text(label, 12, Faint, FontWeights.SemiBold));
+            var picture = new Image { Width = 96, Height = 96, Stretch = Stretch.Uniform, Margin = new Thickness(0, 8, 0, 8), HorizontalAlignment = HorizontalAlignment.Left };
+            stack.Children.Add(picture);
+            _ = Task.Run(() => (ImageSource?)(Native.Thumbnail(path, 96) ?? Native.SystemIcon(path, 96)))
+                .ContinueWith(task => { if (task.Status == TaskStatus.RanToCompletion) picture.Source = task.Result; },
+                    TaskScheduler.FromCurrentSynchronizationContext());
+            var name = Text(Path.GetFileName(path), 13, Ink, FontWeights.SemiBold);
+            name.ToolTip = path;
+            stack.Children.Add(name);
+            var where = Text(Path.GetDirectoryName(path) ?? "", 12, Muted);
+            where.ToolTip = path;
+            stack.Children.Add(where);
+            if (item != null)
+            {
+                var size = Size(item);
+                if (size >= 0)
+                    stack.Children.Add(Fact("Size", SizeText(size) + (Size(other) >= 0 && size > Size(other) ? "  · larger" : "")));
+                stack.Children.Add(Fact("Modified", item.LastWriteTime.ToString("g") +
+                    (other != null && item.LastWriteTime > other.LastWriteTime ? "  · newer" : "")));
+                stack.Children.Add(Fact("Created", item.CreationTime.ToString("g")));
+            }
+            return Pill(stack, CardSurface, 9, new Thickness(12, 9, 12, 10), Edge);
+        }
+
+        static TextBlock Fact(string label, string value)
+        {
+            var text = Text(label + ": " + value, 12.5, value.Contains(" · ") ? Ink : Muted);
+            text.Margin = new Thickness(0, 4, 0, 0);
+            return text;
         }
     }
 
