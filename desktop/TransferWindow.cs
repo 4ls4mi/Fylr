@@ -22,8 +22,13 @@ sealed partial class FylrWindow
         var parents = requests.Select(r => Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(r.Source)) ?? r.Source).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var from = parents.Count == 1 ? Path.GetFileName(parents[0]) is { Length: > 0 } leaf ? leaf : parents[0] : "several folders";
         var to = Path.GetFileName(Path.TrimEndingDirectorySeparator(destination)) is { Length: > 0 } name ? name : destination;
+        // Files that already exist in the destination, so "Choose files" can list them all at the first conflict.
+        var conflicts = requests.Select(request => (Source: request.Source,
+                Existing: Path.Combine(destination, request.NewName ?? Path.GetFileName(Path.TrimEndingDirectorySeparator(request.Source)))))
+            .Where(pair => File.Exists(pair.Source) && File.Exists(pair.Existing) &&
+                !string.Equals(pair.Source, pair.Existing, StringComparison.OrdinalIgnoreCase)).ToList();
         return RunOperation(verb + " " + ItemCount(requests.Count), verb == "Moving" ? "" : "", "From " + from + " to " + to, true,
-            host => FileTransferEngine.Transfer(host, requests, destination, kind));
+            host => FileTransferEngine.Transfer(host, requests, destination, kind), conflicts);
     }
 
     internal Task<ShellOutcome<string>> DeleteInWindow(IReadOnlyList<string> paths) =>
@@ -46,11 +51,14 @@ sealed partial class FylrWindow
         return Path.GetFileName(folder) is { Length: > 0 } leaf ? leaf : folder;
     }
 
-    async Task<T> RunOperation<T>(string title, string glyph, string detail, bool determinate, Func<TransferHost, T> work)
+    async Task<T> RunOperation<T>(string title, string glyph, string detail, bool determinate, Func<TransferHost, T> work,
+        IReadOnlyList<(string Source, string Existing)>? conflicts = null)
     {
         var host = new TransferHost { Determinate = determinate };
-        var view = new TransferView(this, host, title, glyph, detail);
-        host.Conflict = info => Dispatcher.Invoke(() => view.AskConflict(info));
+        var view = new TransferView(this, host, title, glyph, detail) { KnownConflicts = conflicts ?? [] };
+        // Answers chosen in the "Choose files" list are used without asking again.
+        host.Conflict = info => view.Decisions.TryGetValue(info.Existing, out var decided)
+            ? new ConflictAnswer(decided, false) : Dispatcher.Invoke(() => view.AskConflict(info));
         host.Failure = (path, message) => Dispatcher.Invoke(() => view.AskError(path, message));
         view.Start();
         try { return await Task.Run(() => work(host)); }
@@ -83,6 +91,8 @@ sealed partial class FylrWindow
         long lastTicks;
         double rate;
         double sweep;
+        internal IReadOnlyList<(string Source, string Existing)> KnownConflicts { get; init; } = [];
+        internal readonly System.Collections.Concurrent.ConcurrentDictionary<string, ConflictChoice> Decisions = new(StringComparer.OrdinalIgnoreCase);
         internal double Fraction { get; private set; }
         internal bool Indeterminate { get; private set; }
         internal bool Paused => host.Paused;
@@ -428,6 +438,21 @@ sealed partial class FylrWindow
             Add("", "Skip", ConflictChoice.Skip);
             Add("", "Keep both", ConflictChoice.KeepBoth);
             Add("", "Replace", ConflictChoice.Replace, !info.SourceIsFolder);
+            // Explorer's "Choose the files to keep": every conflicting file in one list, keep left, right or both.
+            var pending = KnownConflicts.Where(pair => !Decisions.ContainsKey(pair.Existing)).ToList();
+            if (pending.Count > 1)
+            {
+                var choose = owner.PickerAction("\uE762", $"Choose files ({pending.Count:N0})…", () =>
+                {
+                    if (owner.ChooseConflictFiles(pending, Decisions, dialog!) && Decisions.TryGetValue(info.Existing, out var picked))
+                    {
+                        choice = picked;
+                        dialog!.Close();
+                    }
+                });
+                choose.Margin = new Thickness(8, 0, 0, 0);
+                actions.Children.Insert(1, choose);
+            }
             var content = new DockPanel();
             Put(content, PickerBand(actions, "FylrPickerFooterFill", new Thickness(0, 1, 0, 0), Box(16, 10)), Dock.Bottom);
             Put(content, body);
@@ -524,6 +549,88 @@ sealed partial class FylrWindow
             text.Margin = new Thickness(0, 4, 0, 0);
             return text;
         }
+    }
+
+    // A list of every conflicting file: a check box for the copy coming in (left) and the one already there (right).
+    // Left only replaces, right only skips, both keeps both (the new one gets a numbered name).
+    bool ChooseConflictFiles(IReadOnlyList<(string Source, string Existing)> conflicts,
+        System.Collections.Concurrent.ConcurrentDictionary<string, ConflictChoice> decisions, Window parent)
+    {
+        var rows = new List<(CheckBox Left, CheckBox Right, string Existing)>();
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        CheckBox Header(string label, int column)
+        {
+            var box = new CheckBox { Content = label, Foreground = Ink, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) };
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            At(grid, box, 0, column);
+            return box;
+        }
+        var fromFolder = Path.GetDirectoryName(conflicts[0].Source) ?? "";
+        var toFolder = Path.GetDirectoryName(conflicts[0].Existing) ?? "";
+        var allLeft = Header("Files from " + (Path.GetFileName(fromFolder) is { Length: > 0 } a ? a : fromFolder), 0);
+        var allRight = Header("Files already in " + (Path.GetFileName(toFolder) is { Length: > 0 } b ? b : toFolder), 2);
+        var index = 1;
+        foreach (var (source, existing) in conflicts)
+        {
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var left = ConflictFileBox(source, existing);
+            var right = ConflictFileBox(existing, source);
+            At(grid, left, index, 0);
+            At(grid, right, index, 2);
+            rows.Add((left, right, existing));
+            index++;
+        }
+        void Sync(CheckBox all, Func<(CheckBox Left, CheckBox Right, string Existing), CheckBox> pick) =>
+            all.Click += (_, _) => { foreach (var row in rows) pick(row).IsChecked = all.IsChecked == true; };
+        Sync(allLeft, row => row.Left);
+        Sync(allRight, row => row.Right);
+        var body = new StackPanel();
+        var intro = Text($"Which files do you want to keep? If you select both versions, the copied file will have a number added to its name.", 12.5, Muted);
+        intro.TextWrapping = TextWrapping.Wrap;
+        intro.Margin = new Thickness(0, 0, 0, 12);
+        body.Children.Add(intro);
+        body.Children.Add(grid);
+        var dialog = ActionDialog($"{conflicts.Count:N0} file conflicts", body, "Continue", "\uE73E", primaryIsDefault: true);
+        dialog.Owner = parent;
+        dialog.Width = Math.Min(760, SystemParameters.WorkArea.Width * .9);
+        if (dialog.ShowDialog() != true) return false;
+        foreach (var (left, right, existing) in rows)
+            decisions[existing] = (left.IsChecked == true, right.IsChecked == true) switch
+            {
+                (true, true) => ConflictChoice.KeepBoth,
+                (true, false) => ConflictChoice.Replace,
+                _ => ConflictChoice.Skip
+            };
+        return true;
+    }
+
+    CheckBox ConflictFileBox(string path, string other)
+    {
+        var picture = new Image { Width = 40, Height = 40, Stretch = Stretch.Uniform, Margin = new Thickness(0, 0, 8, 0) };
+        _ = Task.Run(() => (ImageSource?)(Native.Thumbnail(path, 48) ?? Native.SystemIcon(path, 48)))
+            .ContinueWith(task => { if (task.Status == TaskStatus.RanToCompletion) picture.Source = task.Result; }, TaskScheduler.FromCurrentSynchronizationContext());
+        var facts = new StackPanel();
+        var name = Text(Path.GetFileName(path), 12.5, Ink, FontWeights.SemiBold);
+        facts.Children.Add(name);
+        try
+        {
+            var info = new FileInfo(path);
+            var otherInfo = new FileInfo(other);
+            var newer = otherInfo.Exists && info.LastWriteTime > otherInfo.LastWriteTime;
+            var larger = otherInfo.Exists && info.Length > otherInfo.Length;
+            facts.Children.Add(Text(info.LastWriteTime.ToString("g") + (newer ? "  · newer" : ""), 11.5, newer ? Ink : Muted));
+            facts.Children.Add(Text(SizeText(info.Length) + (larger ? "  · larger" : ""), 11.5, larger ? Ink : Muted));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        var content = Horizontal();
+        Put(content, picture);
+        Put(content, facts);
+        var box = new CheckBox { Content = content, Foreground = Ink, Margin = new Thickness(0, 0, 0, 8), VerticalContentAlignment = VerticalAlignment.Center };
+        System.Windows.Automation.AutomationProperties.SetName(box, Path.GetFileName(path));
+        return box;
     }
 
     Border CardPill(UIElement content) => Pill(content, CardSurface, 9, new Thickness(12, 9, 12, 9), Edge);

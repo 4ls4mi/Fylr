@@ -29,7 +29,8 @@ sealed partial class FylrWindow
     static bool ExplorerGroupIsSupported(string? group) => group == NoExplorerGroup || ExplorerColumns.Any(column => column.Value == group);
 
     static bool ValidExplorerView(ExplorerViewProfile? profile) => profile != null && Views.Contains(profile.Layout) &&
-        ExplorerColumns.Any(column => column.Value == profile.Sort) && ExplorerGroupIsSupported(profile.Group);
+        (ExplorerColumns.Any(column => column.Value == profile.Sort) || DetailsColumnCatalog.Any(column => column.Sort == profile.Sort)) &&
+        ExplorerGroupIsSupported(profile.Group);
 
     ExplorerViewProfile LegacyExplorerView(string viewKey, string fallback)
     {
@@ -47,7 +48,7 @@ sealed partial class FylrWindow
         get
         {
             var key = ExplorerFolderKey(Location);
-            var profile = key == null ? LegacyExplorerView(ViewKey, Location is Home or ThisPc ? "Tiles" : "Details") :
+            var profile = key == null ? LegacyExplorerView(ViewKey, Location is Home or ThisPc ? "Tiles" : Location == Gallery ? "Large icons" : "Details") :
                 LookupExplorerView(key) ?? DefaultExplorerFolderView;
             return splitView == null ? profile : profile with { Layout = splitView };
         }

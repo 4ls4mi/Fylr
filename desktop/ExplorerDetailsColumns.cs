@@ -14,7 +14,7 @@ namespace Fylr;
 
 // File Explorer's Details columns: right-click the header to choose columns (or "More…"), drag a column edge to
 // resize it, drag a heading to move it, and "Size all columns to fit". The choice is kept per folder with the view.
-sealed record DetailsColumn(string Id, string Label, double Star, double Min, string? Sort);
+sealed record DetailsColumn(string Id, string Label, double Star, double Min, string? Sort, ShellProperties.PropertyKey? Property = null);
 
 sealed partial class FylrWindow
 {
@@ -24,12 +24,27 @@ sealed partial class FylrWindow
         new("Modified", "Date modified", 1.24, 62, "Modified"),
         new("Type", "Type", .85, 48, "Type"),
         new("Size", "Size", .68, 42, "Size"),
-        new("Created", "Date created", 1.24, 62, null),
-        new("Accessed", "Date accessed", 1.24, 62, null),
-        new("Extension", "File extension", .6, 40, null),
-        new("Attributes", "Attributes", .55, 40, null),
-        new("Folder", "Folder path", 2, 80, null),
+        new("Created", "Date created", 1.24, 62, "Created"),
+        new("Accessed", "Date accessed", 1.24, 62, "Accessed"),
+        new("Extension", "File extension", .6, 40, "Extension"),
+        new("Attributes", "Attributes", .55, 40, "Attributes"),
+        new("Folder", "Folder path", 2, 80, "Folder"),
         new("Tags", "Tags", 1, 48, null),
+        new("Status", "Status", .8, 48, "Status"),
+        // Windows property system columns, formatted by Windows as in Explorer.
+        new("Dimensions", "Dimensions", .8, 48, "Dimensions", new("6444048F-4C8B-11D1-8B70-080036B11A03", 13)),
+        new("Duration", "Length", .7, 44, "Duration", new("64440490-4C8B-11D1-8B70-080036B11A03", 3)),
+        new("Bitrate", "Bit rate", .7, 44, "Bitrate", new("64440490-4C8B-11D1-8B70-080036B11A03", 4)),
+        new("FrameRate", "Frame rate", .7, 44, "FrameRate", new("64440491-4C8B-11D1-8B70-080036B11A03", 6)),
+        new("Authors", "Authors", 1, 48, "Authors", new("F29F85E0-4FF9-1068-AB91-08002B27B3D9", 4)),
+        new("Title", "Title", 1.2, 48, "Title", new("F29F85E0-4FF9-1068-AB91-08002B27B3D9", 2)),
+        new("Artist", "Contributing artists", 1, 48, "Artist", new("56A3372E-CE9C-11D2-9F0E-006097C686F6", 2)),
+        new("Album", "Album", 1, 48, "Album", new("56A3372E-CE9C-11D2-9F0E-006097C686F6", 4)),
+        new("CameraModel", "Camera model", 1, 48, "CameraModel", new("14B81DA1-0135-4D31-96D9-6CBFC9671A99", 272)),
+        new("DateTaken", "Date taken", 1.24, 62, "DateTaken", new("14B81DA1-0135-4D31-96D9-6CBFC9671A99", 36867)),
+        new("Company", "Company", 1, 48, "Company", new("D5CDD502-2E9C-101B-9397-08002B2CF9AE", 15)),
+        new("FileVersion", "File version", .8, 48, "FileVersion", new("0CEF7D53-FA64-11D1-A203-0000F81FEDEE", 4)),
+        new("Owner", "Owner", 1, 48, "Owner", new("9B174B34-40FF-11D2-A27E-00C04FC30871", 4)),
     ];
     static readonly string[] DefaultDetailsColumns = ["Name", "Modified", "Type", "Size"];
     // Columns offered straight from the header menu, as Explorer does; the rest are under "More…".
@@ -102,6 +117,7 @@ sealed partial class FylrWindow
 
     Border DetailsHeading()
     {
+        RefreshCloudState();
         activeDetailsColumns = DetailsColumnIds;
         activeDetailsWidths = CurrentDetailsWidths;
         var ids = activeDetailsColumns;
@@ -365,6 +381,7 @@ sealed partial class FylrWindow
         var row = new Grid();
         ApplyDetailsDefinitions(row, ids, activeDetailsWidths);
         bool NeedsInfo(string id) => id is "Created" or "Accessed" or "Attributes";
+        var properties = new List<(TextBlock Text, DetailsColumn Column)>();
         var pending = new List<(TextBlock Text, string Id)>();
         for (var index = 0; index < ids.Length; index++)
         {
@@ -381,6 +398,7 @@ sealed partial class FylrWindow
                 _ => Text("", 11.5, Muted)
             };
             if (NeedsInfo(id)) pending.Add(((TextBlock)cell, id));
+            else if (id == "Status" || DetailsColumnById(id).Property != null) properties.Add(((TextBlock)cell, DetailsColumnById(id)));
             At(row, cell, 0, index);
         }
         if (pending.Count > 0)
@@ -404,6 +422,18 @@ sealed partial class FylrWindow
                         _ => AttributeLetters(read.Attributes)
                     };
             }, TaskScheduler.FromCurrentSynchronizationContext());
+        if (properties.Count > 0)
+        {
+            var cloud = currentFolderInSyncRoot;
+            _ = Task.Run(() => properties.Select(item => item.Column.Id == "Status"
+                    ? (cloud ? CloudStatusText(ShellProperties.StateOf(entry.Path)) : "")
+                    : ShellProperties.Read(entry.Path, item.Column.Property!.Value).Display).ToList())
+                .ContinueWith(task =>
+                {
+                    if (task.Status != TaskStatus.RanToCompletion) return;
+                    for (var index = 0; index < properties.Count; index++) properties[index].Text.Text = task.Result[index];
+                }, TaskScheduler.FromCurrentSynchronizationContext());
+        }
         detailsRowGrids.Add(row);
         return row;
     }
@@ -453,4 +483,63 @@ sealed partial class FylrWindow
         if (id == "Attributes") width = Math.Max(width, Measure("RHSA", 12));
         return Math.Max(column.Min, width);
     }
+}
+
+sealed partial class FylrWindow
+{
+    // Sorting by the extra Details columns. Runs on the listing worker, so it only reads the file system and property store.
+    static Func<FileEntry, IComparable?>? DetailsSortKey(string sort)
+    {
+        if (DetailsColumnCatalog.FirstOrDefault(column => column.Sort == sort && column.Sort is not ("Name" or "Modified" or "Type" or "Size")) is not { } column)
+            return null;
+        return column.Id switch
+        {
+            "Created" => entry => Info(entry)?.CreationTime,
+            "Accessed" => entry => Info(entry)?.LastAccessTime,
+            "Attributes" => entry => Info(entry) is { } info ? AttributeLetters(info.Attributes) : null,
+            "Extension" => entry => entry.Folder ? "" : Path.GetExtension(entry.Path).ToLowerInvariant(),
+            "Folder" => entry => Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(entry.Path)) ?? "",
+            "Status" => entry => (int)ShellProperties.StateOf(entry.Path),
+            _ when column.Property is { } property => entry => ShellProperties.Read(entry.Path, property).Sort,
+            _ => null
+        };
+
+        static FileSystemInfo? Info(FileEntry entry)
+        {
+            try
+            {
+                FileSystemInfo info = entry.Folder ? new DirectoryInfo(entry.Path) : new FileInfo(entry.Path);
+                return info.Exists ? info : null;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
+        }
+    }
+
+    // Empty values last; numbers, dates and text each in their natural order.
+    static readonly IComparer<IComparable?> SortValueOrder = Comparer<IComparable?>.Create((left, right) =>
+    {
+        if (left is null || left is string { Length: 0 }) return right is null || right is string { Length: 0 } ? 0 : 1;
+        if (right is null || right is string { Length: 0 }) return -1;
+        if (left is string a && right is string b) return ExplorerNameOrder.Compare(a, b);
+        return left.GetType() == right.GetType() ? left.CompareTo(right) : string.CompareOrdinal(left.GetType().Name, right.GetType().Name);
+    });
+
+    // Cloud files (OneDrive and other sync providers): Explorer's Status column wording.
+    bool currentFolderInSyncRoot;
+    string cloudCheckedFor = "";
+
+    void RefreshCloudState()
+    {
+        if (string.Equals(cloudCheckedFor, Location, StringComparison.OrdinalIgnoreCase)) return;
+        cloudCheckedFor = Location;
+        currentFolderInSyncRoot = Directory.Exists(Location) && ShellProperties.InSyncRoot(Location);
+    }
+
+    static string CloudStatusText(ShellProperties.CloudState state) => state switch
+    {
+        ShellProperties.CloudState.OnlineOnly => "Available when online",
+        ShellProperties.CloudState.Available => "Available on this device",
+        ShellProperties.CloudState.AlwaysAvailable => "Always available on this device",
+        _ => ""
+    };
 }

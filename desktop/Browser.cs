@@ -84,7 +84,7 @@ sealed partial class FylrWindow
         catch (ArgumentException) { return null; }
     }
 
-    string ViewKey => Location is Home or ThisPc ? Location : "folders";
+    string ViewKey => Location is Home or ThisPc or Gallery ? Location : "folders";
     string CurrentView => WindowsLocationPath(Location) is { } path && SupportsWindowsItemViews(path)
         ? WindowsItemView(path) : CurrentExplorerView.Layout;
     void SetBrowserView(string view)
@@ -164,6 +164,7 @@ sealed partial class FylrWindow
                 Favorites => "Pinned files and folders",
                 Recent => "Files and folders you opened",
                 Tags => "Files organized by your tags",
+                Gallery => "Photos and videos from Pictures and Videos, newest first",
                 Network => "Open a shared folder or share an item on your local network",
                 _ => Location
             };
@@ -190,10 +191,11 @@ sealed partial class FylrWindow
                     Favorites => prefs.Favorites,
                     Recent => prefs.Recent,
                     Tags => prefs.Tags.Keys.ToList(),
+                    Gallery => GalleryPaths(),
                     Search => searchResults,
                     _ => null
                 };
-                var listing = BrowserListing(paths);
+                var listing = Location == Gallery && paths == null ? null : BrowserListing(paths);
                 visible = FilterExplorerItems(listing?.Entries ?? []);
                 if (Location == Search && IndexHost.indexing)
                 {
@@ -210,12 +212,14 @@ sealed partial class FylrWindow
                     body.Children.Add(EmptyState(Location == Search ? "\uE721" : IconFor(Location), Location switch
                     {
                         Favorites => "Your favourites will appear here", Recent => "Your recently opened items will appear here",
+                        Gallery => "No photos or videos yet",
                         Search when IndexHost.indexing => "Waiting for more indexed files", Search => "No matching files", _ => "This folder is empty"
                     }, Location switch
                     {
                         Favorites => "Right-click an item and choose Add to favourites.", Search => "Try another name or extension.",
                         Recent => "Items appear as you browse and open them.", _ => ""
                     }));
+                else if (Location == Gallery) AddGalleryGroups(body, visible.Take(shown));
                 else if (Location == Tags || CurrentExplorerView.Group != NoExplorerGroup)
                 {
                     foreach (var group in GroupExplorerItems(visible.Take(shown)))
@@ -690,7 +694,7 @@ sealed partial class FylrWindow
             ClearFileSelection();
             // Compact, Windows 11 style: an icon row (Paste, Undo, Redo, Refresh, Select all), then View, Sort by, New,
             // Terminal, Properties and "More options" for the rest. Shift+right-click lists everything flat.
-            var extended = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
+            var extended = forceExtendedMenu ?? Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
             var actions = new UniformActionRow();
             var paste = ActionButton("Paste", () => Paste(folder), menu, "Paste (Ctrl+V)");
             paste.IsEnabled = HasFileClipboard();
@@ -869,6 +873,7 @@ sealed partial class FylrWindow
         var panel = FileTileVisual(entry, layout, isDrive);
         ApplyCompactSpacing(panel, layout);
         AttachSlowClickRename(panel, entry.Path);
+        AddCloudBadge(panel, entry, layout);
         AddFileSelectionCheckBox(panel, entry, panel is DriveCapacityCard || layout is "Extra large icons" or "Large icons" or "Medium icons");
         // Each item is drawn once into a bitmap and then only moved. Redrawing every tile's vector artwork on each frame
         // held scrolling to 8 to 30 frames per second; cached, it keeps up with a 144 Hz display.

@@ -21,6 +21,8 @@ sealed partial class FylrWindow
     internal const string NameTag = "fylr-item-name";
     static readonly char[] InvalidNameCharacters = ['\\', '/', ':', '*', '?', '"', '<', '>', '|'];
     bool renamingInPlace;
+    // Set while a menu is opened from the keyboard with Shift (Shift+F10) or by automation, to get the full list.
+    bool? forceExtendedMenu;
 
     static TextBlock? FindNameLabel(DependencyObject root)
     {
@@ -203,18 +205,29 @@ sealed partial class FylrWindow
     [DllImport("user32.dll", EntryPoint = "GetDoubleClickTime")] static extern uint DoubleClickMilliseconds();
     DispatcherTimer? slowRenameTimer;
 
+    long activatedAt = long.MinValue / 2;
+    bool slowRenameHooked;
+
     void AttachSlowClickRename(Border panel, string path)
     {
+        if (!slowRenameHooked)
+        {
+            slowRenameHooked = true;
+            // A click that only brings the window forward does not start a rename.
+            (splitOwner ?? this).Activated += (_, _) => activatedAt = Environment.TickCount64;
+        }
         var armed = false;
         Point pressedAt = default;
-        panel.PreviewMouseLeftButtonDown += (_, e) =>
+        panel.AddHandler(PreviewMouseLeftButtonDownEvent, new MouseButtonEventHandler((_, e) =>
         {
             slowRenameTimer?.Stop();
-            armed = e.ClickCount == 1 && Keyboard.Modifiers == ModifierKeys.None && !renamingInPlace &&
-                selection.Count == 1 && selection.Contains(path) && FindNameLabel(panel) is { IsMouseOver: true };
+            armed = e.ClickCount <= 1 && Keyboard.Modifiers == ModifierKeys.None && !renamingInPlace &&
+                Environment.TickCount64 - activatedAt > 400 &&
+                selection.Count == 1 && selection.Contains(path) && FindNameLabel(panel) is { } label &&
+                e.OriginalSource is DependencyObject hit && (hit == label || hit is Visual visual && visual.IsDescendantOf(label));
             pressedAt = e.GetPosition(panel);
-        };
-        panel.PreviewMouseLeftButtonUp += (_, e) =>
+        }), true);
+        panel.AddHandler(PreviewMouseLeftButtonUpEvent, new MouseButtonEventHandler((_, e) =>
         {
             if (!armed) return;
             armed = false;
@@ -223,10 +236,10 @@ sealed partial class FylrWindow
             slowRenameTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(DoubleClickMilliseconds() + 60), DispatcherPriority.Input, (_, _) =>
             {
                 slowRenameTimer?.Stop();
-                if (!renamingInPlace && selection.Count == 1 && selection.Contains(path) && IsActive) Rename(path);
+                if (!renamingInPlace && selection.Count == 1 && selection.Contains(path) && IsVisible) Rename(path);
             }, Dispatcher);
             slowRenameTimer.Start();
-        };
+        }), true);
     }
 
     sealed class NameEditAdorner : Adorner
@@ -253,6 +266,14 @@ sealed partial class FylrWindow
             var room = Math.Max(label.ActualWidth, slot.Width - label.Margin.Left - label.Margin.Right);
             if (!double.IsFinite(room) || room <= 0) room = label.ActualWidth;
             if (centered) return (-(room - label.ActualWidth) / 2, room);
+            // A one-line label (Small icons, sidebar) lets the box grow to the whole name, as Explorer's does.
+            if (label.TextWrapping == TextWrapping.NoWrap)
+            {
+                var text = new FormattedText(box.Text, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+                    new Typeface(box.FontFamily, box.FontStyle, box.FontWeight, box.FontStretch), box.FontSize, Brushes.Black,
+                    VisualTreeHelper.GetDpi(label).PixelsPerDip);
+                return (0, Math.Min(Math.Max(room, text.WidthIncludingTrailingWhitespace + 16), 460));
+            }
             return (0, Math.Max(room, label.ActualWidth + 24));
         }
 
