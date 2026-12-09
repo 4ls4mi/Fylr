@@ -1052,6 +1052,10 @@ sealed partial class FylrWindow
             trayCpu.Checked += (_, _) => { w.prefs.TaskManagerTrayCpu = true; w.Save(); w.UpdateCpuMeter(); };
             trayCpu.Unchecked += (_, _) => { w.prefs.TaskManagerTrayCpu = false; w.Save(); w.UpdateCpuMeter(); };
             card.Children.Add(trayCpu);
+            var readout = new CheckBox { Content = "Show CPU, memory and network on the taskbar, next to the notification area", IsChecked = w.prefs.TaskManagerTaskbarReadout, Margin = new Thickness(0, 0, 0, 14) };
+            readout.Checked += (_, _) => { w.prefs.TaskManagerTaskbarReadout = true; w.Save(); w.UpdateTaskbarReadout(); };
+            readout.Unchecked += (_, _) => { w.prefs.TaskManagerTaskbarReadout = false; w.Save(); w.UpdateTaskbarReadout(); };
+            card.Children.Add(readout);
             var debuggerInfo = Text("Debugger used by Debug: " + (debuggerCommand.Value ?? "none registered (Visual Studio or WinDbg register one with Windows)"), 12, muted);
             debuggerInfo.TextWrapping = TextWrapping.Wrap;
             debuggerInfo.Margin = new Thickness(0, 0, 0, 14);

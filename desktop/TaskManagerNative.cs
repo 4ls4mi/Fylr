@@ -11,7 +11,7 @@ internal static class TaskManagerNative
 {
     const string Library = "fylrtm";
 
-    internal const uint Processes = 1, System = 2, Disks = 3, Gpu = 4, Network = 5, Connections = 6, Services = 7, Sessions = 8, Startup = 9, Adapters = 10;
+    internal const uint Processes = 1, System = 2, Disks = 3, Gpu = 4, Network = 5, Connections = 6, Services = 7, Sessions = 8, Startup = 9, Adapters = 10, Vitals = 11;
 
     [DllImport(Library)] static extern IntPtr fylrtm_open();
     [DllImport(Library)] static extern int fylrtm_query(IntPtr engine, uint section, uint flags, [Out] byte[] buffer, int capacity);

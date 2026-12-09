@@ -156,6 +156,7 @@ sealed class Preferences
     public List<string>? TaskManagerDetailsColumns { get; set; }
     public bool TaskManagerHideWindowsProcesses { get; set; }
     public List<string>? TaskManagerWatched { get; set; }
+    public bool TaskManagerTaskbarReadout { get; set; }
     public bool TaskManagerCompact { get; set; }
     public bool TaskManagerDefaultSizeApplied { get; set; }
     public bool TaskManagerFullAccount { get; set; }

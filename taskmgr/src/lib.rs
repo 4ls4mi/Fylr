@@ -33,6 +33,8 @@ pub const SERVICES: u32 = 7;
 pub const SESSIONS: u32 = 8;
 pub const STARTUP: u32 = 9;
 pub const ADAPTERS: u32 = 10;
+/// CPU, memory and total network for the tray and taskbar readouts, from samplers of their own.
+pub const VITALS: u32 = 11;
 
 pub struct Engine {
     processes: Mutex<procs::Processes>,
@@ -41,6 +43,7 @@ pub struct Engine {
     gpu: Mutex<counters::Gpu>,
     nics: Mutex<net::Nics>,
     meter: Mutex<system::System>,
+    meter_nics: Mutex<net::Nics>,
 }
 
 impl Engine {
@@ -52,6 +55,7 @@ impl Engine {
             gpu: Mutex::new(counters::Gpu::new()),
             nics: Mutex::new(net::Nics::new()),
             meter: Mutex::new(system::System::new()),
+            meter_nics: Mutex::new(net::Nics::new()),
         }
     }
 
@@ -91,6 +95,30 @@ impl Engine {
                 }
             }
             CONNECTIONS => net::connections(&mut json),
+            VITALS => {
+                if let Ok(mut meter) = self.meter.lock() {
+                    json.num("cpu", meter.cpu());
+                }
+                let mut status = windows::Win32::System::SystemInformation::MEMORYSTATUSEX {
+                    dwLength: std::mem::size_of::<windows::Win32::System::SystemInformation::MEMORYSTATUSEX>() as u32,
+                    ..Default::default()
+                };
+                if unsafe { windows::Win32::System::SystemInformation::GlobalMemoryStatusEx(&mut status) }.is_ok() {
+                    json.num("mem", status.dwMemoryLoad as f64);
+                    json.int("mu", (status.ullTotalPhys - status.ullAvailPhys) as i64);
+                }
+                if let Ok(mut nics) = self.meter_nics.lock() {
+                    let mut inner = Json::new();
+                    inner.begin_object();
+                    nics.sample(&mut inner, false);
+                    inner.end_object();
+                    let total = |key: &str| -> f64 {
+                        inner.out.split(&format!("\"{key}\":")).skip(1).filter_map(|rest| rest.split([',', '}']).next()?.parse::<f64>().ok()).sum()
+                    };
+                    json.num("down", total("r"));
+                    json.num("up", total("s"));
+                }
+            }
             SERVICES => lists::services(&mut json),
             SESSIONS => lists::sessions(&mut json),
             STARTUP => lists::startup(&mut json),

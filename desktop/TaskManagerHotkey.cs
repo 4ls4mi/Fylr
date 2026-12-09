@@ -39,7 +39,7 @@ sealed partial class FylrWindow
                 taskManagerHotkeyOwned = false;
             };
         };
-        Loaded += (_, _) => UpdateCpuMeter();
+        Loaded += (_, _) => { UpdateCpuMeter(); UpdateTaskbarReadout(); };
     }
 
     IntPtr HandleTaskManagerHotkey(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -75,11 +75,12 @@ sealed partial class FylrWindow
         }
         if (cpuMeter != null) return;
         cpuMeter = new Forms.NotifyIcon { Text = "CPU", Visible = true };
-        cpuMeter.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) ToggleTaskManagerFromHotkey(); };
+        cpuMeter.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) ShowQuickPanel(); };
+        cpuMeter.MouseDoubleClick += (_, _) => ToggleTaskManagerFromHotkey();
         cpuMeterTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
-        cpuMeterTimer.Tick += (_, _) => PaintCpuMeter(TaskManagerNative.Cpu());
+        cpuMeterTimer.Tick += (_, _) => { var vitals = ReadVitals(); PaintCpuMeter(vitals.Cpu); if (cpuMeter != null) cpuMeter.Text = HoverText(vitals); };
         cpuMeterTimer.Start();
-        PaintCpuMeter(TaskManagerNative.Cpu());
+        PaintCpuMeter(ReadVitals().Cpu);
     }
 
     static void PaintCpuMeter(double cpu)
@@ -105,7 +106,6 @@ sealed partial class FylrWindow
         }
         var handle = bitmap.GetHicon();
         cpuMeter.Icon = System.Drawing.Icon.FromHandle(handle);
-        cpuMeter.Text = $"CPU {percent}%";
         if (cpuMeterIcon != IntPtr.Zero) DestroyIcon(cpuMeterIcon);
         cpuMeterIcon = handle;
     }
