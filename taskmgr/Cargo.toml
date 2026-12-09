@@ -1,6 +1,6 @@
 [package]
 name = "fylr-taskmgr"
-version = "0.3.80"
+version = "0.3.81"
 edition = "2021"
 publish = false
 

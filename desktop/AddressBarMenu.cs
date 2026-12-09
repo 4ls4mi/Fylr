@@ -58,6 +58,14 @@ sealed partial class FylrWindow
             else { ResetAddress(); RefreshAddressCapacityLayout(); }
         }, System.Windows.Threading.DispatcherPriority.Input);
         address.ContextMenu = editMenu;
+        // WPF moves the caret (dropping the selection) on a right-click outside the selection; Windows edit fields
+        // don't. Swallow the press so the selection stays; the menu still opens on button release.
+        address.PreviewMouseRightButtonDown += (_, e) =>
+        {
+            if (address.IsReadOnly || address.Visibility != Visibility.Visible) return;
+            if (!address.IsKeyboardFocusWithin) address.Focus();
+            e.Handled = true;
+        };
         // Keep the recent-paths list from covering the menu while it is open.
         address.ContextMenuOpening += (_, _) => addressHistory?.Close();
 
