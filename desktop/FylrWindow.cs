@@ -909,8 +909,10 @@ sealed partial class FylrWindow : Window
             }
             addressHistory.Show();
         };
-        address.LostKeyboardFocus += (_, _) =>
+        address.LostKeyboardFocus += (_, e) =>
         {
+            // Focus moving into the field's own right-click menu must not end editing or drop the selection.
+            if (address.ContextMenu?.IsOpen == true || e.NewFocus is MenuItem or System.Windows.Controls.ContextMenu) return;
             ResetAddress();
             RefreshAddressCapacityLayout();
         };

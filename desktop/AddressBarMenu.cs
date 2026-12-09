@@ -48,6 +48,15 @@ sealed partial class FylrWindow
             pasteGo.IsEnabled = hasClip;
             selectAll.IsEnabled = address.Text.Length > 0;
         };
+        // When the menu closes (command picked or Esc), go back to editing with the selection intact; if the user
+        // clicked somewhere else instead, that click takes focus and the field returns to the breadcrumb path.
+        editMenu.Closed += (_, _) => Dispatcher.BeginInvoke(() =>
+        {
+            if (address.IsReadOnly || address.Visibility != Visibility.Visible) return;
+            var focused = Keyboard.FocusedElement as DependencyObject;
+            if (focused == null || focused is MenuItem or System.Windows.Controls.ContextMenu || focused == address) address.Focus();
+            else { ResetAddress(); RefreshAddressCapacityLayout(); }
+        }, System.Windows.Threading.DispatcherPriority.Input);
         address.ContextMenu = editMenu;
         // Keep the recent-paths list from covering the menu while it is open.
         address.ContextMenuOpening += (_, _) => addressHistory?.Close();
