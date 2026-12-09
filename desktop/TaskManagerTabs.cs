@@ -634,7 +634,11 @@ sealed partial class FylrWindow
             if (!startupLoading && (DateTime.UtcNow - startupReadAt).TotalSeconds > 30) _ = LoadStartupItems();
             var query = search.Text.Trim();
             var column = startupTable.SortColumn;
-            var rows = startupItems.Where(item => query.Length == 0 || item.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            var rows = startupItems.Where(item => startupFilter switch
+                {
+                    "Enabled" => item.Enabled, "Disabled" => !item.Enabled, "Registry" => item.Kind == "Registry", "Startup folder" => item.Kind == "Folder",
+                    "Scheduled tasks" => item.Kind == "Scheduled task", _ => true
+                }).Where(item => query.Length == 0 || item.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                 item.Publisher.Contains(query, StringComparison.OrdinalIgnoreCase) || item.Location.Contains(query, StringComparison.OrdinalIgnoreCase)).Select(item => new TmRow
             {
                 Key = "st:" + item.Hive + item.ApprovalKey + item.ApprovalName, Tag = item,
@@ -928,10 +932,10 @@ sealed partial class FylrWindow
             if (servicesTable == null) return;
             var query = search.Text.Trim();
             var column = servicesTable.SortColumn;
-            var signature = (services, query, column, servicesTable.SortDescending);
+            var signature = (services, query + "\u0001" + serviceFilter, column, servicesTable.SortDescending);
             if (renderedServices == signature) return;
             renderedServices = signature;
-            var rows = services.Where(item => query.Length == 0 || item.Display.Contains(query, StringComparison.OrdinalIgnoreCase) || item.Name.Contains(query, StringComparison.OrdinalIgnoreCase) || item.Description.Contains(query, StringComparison.OrdinalIgnoreCase)).Select(item => new TmRow
+            var rows = services.Where(item => serviceFilter switch { "Running" => item.State == "Running", "Stopped" => item.State != "Running", _ => true }).Where(item => query.Length == 0 || item.Display.Contains(query, StringComparison.OrdinalIgnoreCase) || item.Name.Contains(query, StringComparison.OrdinalIgnoreCase) || item.Description.Contains(query, StringComparison.OrdinalIgnoreCase)).Select(item => new TmRow
             {
                 Key = "s:" + item.Name, Tag = item,
                 Cells = [item.Display, item.Pid > 0 ? item.Pid.ToString() : "", item.State, item.StartType, item.Description],
@@ -1048,6 +1052,10 @@ sealed partial class FylrWindow
             trayCpu.Checked += (_, _) => { w.prefs.TaskManagerTrayCpu = true; w.Save(); w.UpdateCpuMeter(); };
             trayCpu.Unchecked += (_, _) => { w.prefs.TaskManagerTrayCpu = false; w.Save(); w.UpdateCpuMeter(); };
             card.Children.Add(trayCpu);
+            var debuggerInfo = Text("Debugger used by Debug: " + (debuggerCommand.Value ?? "none registered (Visual Studio or WinDbg register one with Windows)"), 12, muted);
+            debuggerInfo.TextWrapping = TextWrapping.Wrap;
+            debuggerInfo.Margin = new Thickness(0, 0, 0, 14);
+            card.Children.Add(debuggerInfo);
 
             var networkApproval = new CheckBox
             {

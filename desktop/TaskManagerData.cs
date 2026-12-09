@@ -31,7 +31,8 @@ internal sealed class TaskProcess
     public int? IoPriority;       // 0 very low, 1 low, 2 normal, 3 high
     public long WorkingSet, PeakWorkingSet, PeakCommitBytes, VirtualBytes, PeakVirtualBytes, PageFaults, ContextSwitches;
     public TimeSpan KernelTime, UserTime;
-    public bool PossibleLeak;     // the handle count kept climbing for five minutes    // the file the row icon comes from (a packaged app's logo, the program, or null for kernel processes)
+    public bool PossibleLeak => LeakKind.Length > 0;
+    public string LeakKind = "";  // "handles" (count kept climbing), "children" (child processes pile up) or "leftover" (orphaned copies)    // the file the row icon comes from (a packaged app's logo, the program, or null for kernel processes)
 }
 
 internal sealed record TaskSystem(
@@ -95,7 +96,7 @@ internal static class TaskManagerData
                 item.VirtualBytes = row.Long("vm"); item.PeakVirtualBytes = row.Long("pvm"); item.PageFaults = row.Long("pf");
                 item.ContextSwitches = row.Long("cs");
                 item.KernelTime = TimeSpan.FromTicks(row.Long("kt")); item.UserTime = TimeSpan.FromTicks(row.Long("ut"));
-                item.PossibleLeak = row.Flag("leak");
+                item.LeakKind = row.Text("leak");
                 if (started > 0)
                     try { item.Started = DateTime.FromFileTimeUtc(started).ToLocalTime(); } catch (ArgumentOutOfRangeException) { }
                 if (gpuByProcess != null && gpuByProcess.TryGetValue(item.Pid, out var gpu)) item.Gpu = gpu.Utilization;

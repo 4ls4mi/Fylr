@@ -105,3 +105,33 @@ mod tests {
         assert_eq!(super::attribute(" XExecutable=\"no\"", "Executable"), None);
     }
 }
+
+/// What Start calls a packaged app (Windows Terminal is "Terminal"), for the app's own executable only; helpers
+/// that run inside the package keep their file descriptions.
+pub fn package_app_name(path: &str) -> Option<String> {
+    use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_MULTITHREADED};
+    use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName, SIGDN_NORMALDISPLAY};
+    let (root, relative) = package_root(path)?;
+    let folder = Path::new(&root).file_name()?.to_string_lossy().into_owned();
+    // Name_Version_Architecture_ResourceId_PublisherId -> family Name_PublisherId
+    let parts: Vec<&str> = folder.split('_').collect();
+    if parts.len() < 5 {
+        return None;
+    }
+    let family = format!("{}_{}", parts[0], parts[parts.len() - 1]);
+    let manifest = std::fs::read_to_string(Path::new(&root).join("AppxManifest.xml")).ok()?;
+    let id = manifest.split("<Application ").skip(1).find_map(|text| {
+        let tag = format!(" {}", &text[..text.find('>').unwrap_or(text.len())]);
+        attribute(&tag, "Executable").filter(|exe| exe.eq_ignore_ascii_case(&relative)).and_then(|_| attribute(&tag, "Id"))
+    })?;
+    let parsing = crate::util::wide(&format!("shell:AppsFolder\\{family}!{id}"));
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let item: IShellItem = SHCreateItemFromParsingName(windows_core::PCWSTR(parsing.as_ptr()), None).ok()?;
+        let raw = item.GetDisplayName(SIGDN_NORMALDISPLAY).ok()?;
+        let name = crate::util::from_pwstr(raw.0);
+        CoTaskMemFree(Some(raw.0.cast_const().cast()));
+        let name = name.trim().to_owned();
+        (!name.is_empty() && !name.contains('!')).then_some(name)
+    }
+}

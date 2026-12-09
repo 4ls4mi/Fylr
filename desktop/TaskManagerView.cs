@@ -267,10 +267,17 @@ sealed partial class FylrWindow
                 case "Performance":
                     actions.Children.Add(HeaderButton("\uE950", "Mini monitor", ShowMiniMonitor));
                     break;
+                case "Connections":
+                    actions.Children.Add(FilterButton("Protocol", connectionProtocol, ["All", "TCP", "UDP"], value => connectionProtocol = value));
+                    actions.Children.Add(FilterButton("State", connectionState, ["All", "Established", "Listening", "Time wait", "Close wait", "SYN sent"], value => connectionState = value));
+                    actions.Children.Add(FilterButton("System", connectionHideSystem ? "Hidden" : "Shown", ["Shown", "Hidden"], value => connectionHideSystem = value == "Hidden"));
+                    break;
                 case "Startup":
+                    actions.Children.Add(FilterButton("Show", startupFilter, ["All", "Enabled", "Disabled", "Registry", "Startup folder", "Scheduled tasks"], value => startupFilter = value));
                     actions.Children.Add(HeaderButton("", "Enable or disable", ToggleStartup, primary: true));
                     break;
                 case "Services":
+                    actions.Children.Add(FilterButton("Show", serviceFilter, ["All", "Running", "Stopped"], value => serviceFilter = value));
                     actions.Children.Add(HeaderButton("", "Start", () => ServiceAction("Start")));
                     actions.Children.Add(HeaderButton("", "Stop", () => ServiceAction("Stop")));
                     actions.Children.Add(HeaderButton("", "Restart", () => ServiceAction("Restart")));
@@ -551,6 +558,19 @@ sealed partial class FylrWindow
                 modes.Children.Add(button);
             }
             modes.Children.Add(BuildWindowPicker());
+            var hide = w.Capsule("\uE8F2", "Hide Windows processes", () => { });
+            hide.Margin = new Thickness(5, 0, 0, 0);
+            hide.Padding = new Thickness(9, 4, 9, 4);
+            hide.ToolTip = "Show only apps and background programs. A search still finds Windows processes.";
+            NeonChrome.SetSelected(hide, w.prefs.TaskManagerHideWindowsProcesses);
+            hide.Click += (_, _) =>
+            {
+                w.prefs.TaskManagerHideWindowsProcesses = !w.prefs.TaskManagerHideWindowsProcesses;
+                w.Save();
+                NeonChrome.SetSelected(hide, w.prefs.TaskManagerHideWindowsProcesses);
+                RefreshProcesses();
+            };
+            modes.Children.Add(hide);
             return BuildProcessDashboard(modes);
         }
 
@@ -598,7 +618,9 @@ sealed partial class FylrWindow
             var rows = new List<TmRow>();
             var column = processTable.SortColumn;
             var descending = processTable.SortDescending;
-            var visible = procs.Where(item => item.Pid != 0 && Matches(item, query)).ToList();
+            // "Hide Windows processes" keeps the list to apps and background programs; a search still finds everything.
+            var hideWindows = w.prefs.TaskManagerHideWindowsProcesses && query.Length == 0;
+            var visible = procs.Where(item => item.Pid != 0 && Matches(item, query) && !(hideWindows && item.Group == "Windows processes")).ToList();
             IEnumerable<TmRow> Sort(IEnumerable<TmRow> source)
             {
                 var comparer = Comparer<IComparable>.Create(Compare);
@@ -689,7 +711,7 @@ sealed partial class FylrWindow
         static string ProcessKey(string prefix, TaskProcess item) => $"{prefix}:{item.Pid}:{item.Started.ToBinary()}";
 
         static string ProcessStatus(TaskProcess item, bool includeRunning = false) => item.NotResponding ? "Not responding" :
-            item.Suspended ? "Suspended" : item.PossibleLeak ? "Possible handle leak" : item.Efficient ? "Efficiency mode" : includeRunning ? "Running" : "";
+            item.Suspended ? "Suspended" : item.LeakKind switch { "handles" => "Possible handle leak ", "children" => "Child processes piling up ", "leftover" => "Leftover process ", _ => "" } is { Length: > 0 } leak ? leak.TrimEnd() : item.Efficient ? "Efficiency mode" : includeRunning ? "Running" : "";
 
         TmRow ChildRow(TaskProcess item, int depth)
         {
@@ -707,28 +729,11 @@ sealed partial class FylrWindow
         FrameworkElement BuildDetailsTab()
         {
             detailsTable = NewTable(multiple: true);
-            detailsTable.Columns.AddRange(
-            [
-                new TmColumn { Id = "name", Header = "Name", Width = 230, Sort = row => row.Sorts[0] },
-                new TmColumn { Id = "pid", Header = "PID", Width = 70, Right = true, Sort = row => row.Sorts[1] },
-                new TmColumn { Id = "status", Header = "Status", Width = 110, Sort = row => row.Sorts[2] },
-                new TmColumn { Id = "user", Header = "User name", Width = 150, Sort = row => row.Sorts[3] },
-                new TmColumn { Id = "cpu", Header = "CPU", Width = 70, Right = true, Heat = true, Sort = row => row.Sorts[4] },
-                new TmColumn { Id = "memory", Header = "Memory", Width = 100, Right = true, Heat = true, Sort = row => row.Sorts[5] },
-                new TmColumn { Id = "io", Header = "I/O", Width = 100, Right = true, Heat = true, Sort = row => row.Sorts[6] },
-                new TmColumn { Id = "gpu", Header = "GPU", Width = 70, Right = true, Heat = true, Sort = row => row.Sorts[7] },
-                new TmColumn { Id = "priority", Header = "Priority", Width = 110, Sort = row => row.Sorts[8] },
-                new TmColumn { Id = "threads", Header = "Threads", Width = 80, Right = true, Sort = row => row.Sorts[9] },
-                new TmColumn { Id = "handles", Header = "Handles", Width = 80, Right = true, Sort = row => row.Sorts[10] },
-                new TmColumn { Id = "started", Header = "Started", Width = 150, Sort = row => row.Sorts[11] },
-                new TmColumn { Id = "description", Header = "Description", Width = 260, Sort = row => row.Sorts[12] },
-                new TmColumn { Id = "path", Header = "Path", Width = 520, Sort = row => row.Sorts[13] },
-                new TmColumn { Id = "connections", Header = "Connections", Width = 120, Right = true, Sort = row => row.Sorts[14] },
-                new TmColumn { Id = "memory-priority", Header = "Memory priority", Width = 130, Sort = row => row.Sorts[15] }
-            ]);
             detailsTable.SortColumn = 0;
             EnableTableColumnResize(detailsTable, "Details");
-            detailsTable.BuildHeader();
+            ApplyDetailColumns();
+            detailsTable.HeaderMenu = ShowDetailColumnMenu;
+            detailsTable.ColumnMoved = MoveDetailColumn;
             detailsTable.SortChanged = Refresh;
             detailsTable.MenuFor = row => row.Tag is TaskProcess ? ProcessMenu(row) : null;
             detailsTable.Activated += row => { if (row.Tag is TaskProcess item) OpenFileLocation(item); };
@@ -741,19 +746,10 @@ sealed partial class FylrWindow
             var query = search.Text.Trim();
             var column = detailsTable.SortColumn;
             var descending = detailsTable.SortDescending;
-            var rows = procs.Where(item => Matches(item, query)).Select(item => new TmRow
-            {
-                Key = ProcessKey("d", item), Tag = item,
-                Cells =
-                [
-                    item.Name, item.Pid.ToString(), ProcessStatus(item, includeRunning: true), item.User ?? "", Percent(item.Cpu).Replace("%", ""),
-                    Megabytes(item.PrivateBytes), Rate(item.IoBytesPerSecond), item.Gpu < 0.05 ? "0" : Math.Round(item.Gpu).ToString(), item.Priority,
-                    item.Threads.ToString(), item.Handles.ToString(), item.Started == default ? "" : item.Started.ToString("g"), item.Description ?? "", item.Path ?? "", Connections(connectionCount.GetValueOrDefault(item.Pid)), MemoryPriorityName(item.MemoryPriority)
-                ],
-                Heat = [0, 0, 0, 0, Math.Clamp(item.Cpu / 40, 0, 1), Math.Clamp(item.PrivateBytes / (double)Math.Max(1, sys!.MemoryTotal * 0.08), 0, 1), Math.Clamp(item.IoBytesPerSecond / (20 << 20), 0, 1), Math.Clamp(item.Gpu / 40, 0, 1)],
-                Sorts = [item.Name, item.Pid, ProcessStatus(item, includeRunning: true), item.User ?? "", item.Cpu, item.PrivateBytes, item.IoBytesPerSecond, item.Gpu, item.Priority, item.Threads, item.Handles, item.Started, item.Description ?? "", item.Path ?? "", connectionCount.GetValueOrDefault(item.Pid), item.MemoryPriority],
-                IconPath = TaskIcons.For(item), Tip = item.Path ?? item.Name
-            }).ToList();
+            var visible = VisibleDetailColumns();
+            if (detailsTable.Columns.Count != visible.Length) ApplyDetailColumns();
+            column = Math.Min(detailsTable.SortColumn, visible.Length - 1);
+            var rows = procs.Where(item => Matches(item, query)).Select(item => DetailRow(item, visible)).ToList();
             var ordered = descending ? rows.OrderByDescending(row => row.Sorts[column] ?? "", Comparer<IComparable>.Create(Compare)) : rows.OrderBy(row => row.Sorts[column] ?? "", Comparer<IComparable>.Create(Compare));
             detailsTable.SetRows(ordered.ThenBy(row => row.Key, StringComparer.Ordinal).ToList());
         }
@@ -829,6 +825,10 @@ sealed partial class FylrWindow
             if (!batch)
             {
                 control.Items.Add(MenuAction("Create memory dump file…", () => CreateDump(lead), null, "\uE74E"));
+                var debug = MenuAction("Debug", () => DebugProcess(lead), null, "\uEBE8");
+                debug.IsEnabled = debuggerCommand.Value != null;
+                debug.ToolTip = debuggerCommand.Value ?? "No just-in-time debugger is registered with Windows.";
+                control.Items.Add(debug);
                 control.Items.Add(MenuAction("Show network connections…", () => ShowConnections(items), null, "\uE968"));
                 control.Items.Add(MenuAction("Show loaded modules…", () => ShowModules(lead), null, "\uE74C"));
                 control.Items.Add(MenuAction("End all with this name", () => EndAllNamed(lead), null, "\uE74D"));
@@ -986,6 +986,16 @@ sealed partial class FylrWindow
             Tick();
         }
 
+        static readonly Lazy<string?> debuggerCommand = new(TaskManagerNative.Debugger);
+
+        void DebugProcess(TaskProcess item)
+        {
+            if (!w.ConfirmAction("Debug", "Attach the debugger to " + ProcessLabel(item) + "?",
+                "The registered debugger takes control of the program. Ending the debugger may end the program too.", "Debug", "\uEBE8")) return;
+            var result = TaskManagerNative.fylrtm_debug((uint)item.Pid);
+            w.Notify(result switch { 0 => "Debugger started.", 2 => "No just-in-time debugger is registered with Windows.", _ => "Windows could not start the debugger." });
+        }
+
         void SetIoPriority(TaskProcess[] items, int level)
         {
             var ok = items.Count(item => TaskManagerData.SetCurrentIoPriority(item, level));
@@ -1071,7 +1081,19 @@ sealed partial class FylrWindow
                 if (ProtectedFiles.IsLocked(path)) { w.OpenPath(path); return; }
                 if (!w.AuthorizeAppLaunch(path)) return;
             }
-            var admin = w.ConfirmAction("Run new task", "Run with administrator rights?", "Choose Yes to run it elevated. Windows asks you to approve it.", "Run elevated", "");
+            var elevated = TaskManagerNative.fylrtm_is_elevated() != 0;
+            var admin = w.ConfirmAction("Run new task", "Run with administrator rights?", elevated
+                ? "Fylr runs as administrator. Choose Run elevated to keep that; otherwise the task runs as you, without administrator rights."
+                : "Choose Yes to run it elevated. Windows asks you to approve it.", "Run elevated", "");
+            // From an elevated Fylr, "not elevated" really means the standard user: the engine starts it under the desktop shell.
+            if (elevated && !admin)
+            {
+                var line = Path.IsPathFullyQualified(path) && !command.StartsWith('"') ? "\"" + path + "\"" : command;
+                if (TaskManagerNative.fylrtm_run_unelevated(line) == 0) return;
+                if (TaskManagerNative.fylrtm_run_unelevated("cmd.exe /c " + text.Trim()) == 0) return;
+                w.Notify("Windows cannot find “" + text.Trim() + "”.");
+                return;
+            }
             try
             {
                 var info = new ProcessStartInfo(command) { UseShellExecute = true };

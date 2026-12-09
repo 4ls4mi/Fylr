@@ -38,6 +38,11 @@ internal static class TaskManagerNative
     [DllImport(Library)] internal static extern int fylrtm_session(uint id, uint action);
     [DllImport(Library)] static extern double fylrtm_cpu(IntPtr engine);
 
+    [DllImport(Library)] internal static extern int fylrtm_debug(uint pid);
+    [DllImport(Library)] static extern int fylrtm_debugger([Out] byte[] buffer, int capacity);
+    [DllImport(Library, CharSet = CharSet.Unicode)] internal static extern int fylrtm_run_unelevated(string command);
+    [DllImport(Library)] internal static extern int fylrtm_is_elevated();
+
     [DllImport(Library)] internal static extern IntPtr fylrtm_net_start();
     [DllImport(Library)] internal static extern void fylrtm_net_stop(IntPtr network);
     [DllImport(Library)] internal static extern int fylrtm_net_sample(IntPtr network, uint[] pids, long[] created, int count, [Out] double[] down, [Out] double[] up);
@@ -78,6 +83,14 @@ internal static class TaskManagerNative
         if (length <= 0) return (null, null);
         using var document = JsonDocument.Parse(buffer.AsMemory(0, length));
         return (document.RootElement.OptionalText("cmd"), document.RootElement.OptionalText("arch"));
+    }
+
+    // The just-in-time debugger Windows has registered (AeDebug), or null.
+    internal static string? Debugger()
+    {
+        var buffer = new byte[4096];
+        var length = fylrtm_debugger(buffer, buffer.Length);
+        return length > 0 ? global::System.Text.Encoding.UTF8.GetString(buffer, 0, length) : null;
     }
 
     // Whole-machine CPU percent from the engine's separate meter sampler (tray icon).

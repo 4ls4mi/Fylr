@@ -151,6 +151,12 @@ internal sealed class TmTable
     public event Action<TmRow>? ToggleRequested;
     public Func<TmRow, ContextMenu?>? MenuFor;
     public Action? SortChanged;
+    // Right-click on a column header (column index), and a header dragged onto another one (from, to).
+    public Action<int>? HeaderMenu;
+    public Action<int, int>? ColumnMoved;
+    int dragColumn = -1;
+    Point dragStart;
+    bool draggingColumn;
 
     sealed class RowView
     {
@@ -601,8 +607,23 @@ internal sealed class TmTable
                     _ => column.Header
                 };
             }
+            cell.MouseLeftButtonDown += (_, e) => { dragColumn = at; dragStart = e.GetPosition(header); draggingColumn = false; };
+            cell.MouseMove += (_, e) =>
+            {
+                if (ColumnMoved == null || dragColumn < 0 || e.LeftButton != MouseButtonState.Pressed) return;
+                if (Math.Abs(e.GetPosition(header).X - dragStart.X) > 12) { draggingColumn = true; header.Cursor = Cursors.SizeWE; }
+            };
+            cell.MouseRightButtonUp += (_, e) => { if (HeaderMenu != null) { e.Handled = true; HeaderMenu(at); } };
             cell.MouseLeftButtonUp += (_, _) =>
             {
+                var from = dragColumn;
+                var dragged = draggingColumn;
+                dragColumn = -1; draggingColumn = false; header.Cursor = null;
+                if (dragged)
+                {
+                    if (from >= 0 && from != at) ColumnMoved?.Invoke(from, at);
+                    return;
+                }
                 if (column.Sort == null) return;
                 if (SortColumn == at) SortDescending = !SortDescending; else { SortColumn = at; SortDescending = at != 0; }
                 BuildHeader();

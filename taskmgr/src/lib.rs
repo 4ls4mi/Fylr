@@ -291,6 +291,36 @@ pub extern "C" fn fylrtm_session(id: u32, action: u32) -> i32 {
     lists::session_action(id, action) as i32
 }
 
+/// Attaches the registered just-in-time debugger: 0 started, 2 none registered, else the Windows error.
+#[no_mangle]
+pub extern "C" fn fylrtm_debug(pid: u32) -> i32 {
+    lists::debug(pid)
+}
+
+/// The registered debugger command (AeDebug), or 0 bytes when none; same size protocol as fylrtm_query.
+/// # Safety
+/// `buffer` writable for `capacity` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn fylrtm_debugger(buffer: *mut u8, capacity: i32) -> i32 {
+    deliver(lists::debugger().unwrap_or_default().as_bytes(), buffer, capacity)
+}
+
+/// Runs a command line without administrator rights (as the desktop shell's user): 0, or the Windows error.
+/// # Safety
+/// `command` must be a NUL-terminated UTF-16 string.
+#[no_mangle]
+pub unsafe extern "C" fn fylrtm_run_unelevated(command: *const u16) -> i32 {
+    if command.is_null() {
+        return 87;
+    }
+    actions::run_unelevated(&util::from_pwstr(command))
+}
+
+#[no_mangle]
+pub extern "C" fn fylrtm_is_elevated() -> i32 {
+    actions::elevated() as i32
+}
+
 // ---- Per-process network rates (ETW) ----
 
 pub struct Network(Arc<etw::Tracker>, Mutex<util::Aligned>);

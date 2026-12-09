@@ -98,7 +98,8 @@ sealed partial class FylrWindow
             var column = connectionsTable.SortColumn;
             var query = search.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             var processes = procs.ToDictionary(item => item.Pid);
-            var rows = conns.Select(item =>
+            var rows = conns.Where(item => (connectionProtocol == "All" || item.Protocol.StartsWith(connectionProtocol, StringComparison.Ordinal)) &&
+                (connectionState == "All" || item.State == connectionState) && !(connectionHideSystem && item.Pid <= 4)).Select(item =>
             {
                 processes.TryGetValue(item.Pid, out var app);
                 var name = app == null ? "PID " + item.Pid : ProcessLabel(app);

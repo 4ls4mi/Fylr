@@ -380,3 +380,52 @@ pub fn session_action(id: u32, action: u32) -> bool {
         }
     }
 }
+
+const AE_DEBUG: &str = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AeDebug";
+
+/// The just-in-time debugger Windows has registered (AeDebug), if any.
+pub fn debugger() -> Option<String> {
+    registry_value(HKEY_LOCAL_MACHINE, AE_DEBUG, "Debugger", REG_ROUTINE_FLAGS(0)).map(|(_, data)| text_of(&data)).filter(|text| !text.trim().is_empty())
+}
+
+/// Attaches the registered debugger to `pid`, the way Windows' own Task Manager does ("Debug").
+/// 0 started, 2 no debugger registered, otherwise the Windows error.
+pub fn debug(pid: u32) -> i32 {
+    use windows::Win32::System::Threading::{CreateProcessW, PROCESS_INFORMATION, STARTUPINFOW, PROCESS_CREATION_FLAGS};
+    let Some(template) = debugger() else { return 2 };
+    // The template uses printf-style placeholders: the first %ld is the process id, the second the event handle.
+    let mut command = String::new();
+    let mut numbers = 0;
+    let mut rest = template.as_str();
+    while let Some(at) = rest.find('%') {
+        command.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        let (token, value) = if tail.starts_with("%ld") {
+            numbers += 1;
+            ("%ld", if numbers == 1 { pid.to_string() } else { "0".into() })
+        } else if tail.starts_with("%d") {
+            numbers += 1;
+            ("%d", if numbers == 1 { pid.to_string() } else { "0".into() })
+        } else if tail.starts_with("%p") {
+            ("%p", "0".into())
+        } else {
+            ("%", "%".into())
+        };
+        command.push_str(&value);
+        rest = &tail[token.len()..];
+    }
+    command.push_str(rest);
+    let mut line = wide(&expand_environment(&command));
+    let startup = STARTUPINFOW { cb: std::mem::size_of::<STARTUPINFOW>() as u32, ..Default::default() };
+    let mut info = PROCESS_INFORMATION::default();
+    match unsafe { CreateProcessW(PCWSTR::null(), Some(windows_core::PWSTR(line.as_mut_ptr())), None, None, false, PROCESS_CREATION_FLAGS(0), None, PCWSTR::null(), &startup, &mut info) } {
+        Ok(()) => {
+            unsafe {
+                let _ = windows::Win32::Foundation::CloseHandle(info.hThread);
+                let _ = windows::Win32::Foundation::CloseHandle(info.hProcess);
+            }
+            0
+        }
+        Err(error) => (error.code().0 & 0xFFFF) as i32,
+    }
+}

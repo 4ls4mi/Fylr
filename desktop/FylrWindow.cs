@@ -153,6 +153,8 @@ sealed class Preferences
     public bool TaskManagerAutoNetworkApproval { get; set; } = true;
     public bool TaskManagerHotkey { get; set; } = true;
     public bool TaskManagerTrayCpu { get; set; }
+    public List<string>? TaskManagerDetailsColumns { get; set; }
+    public bool TaskManagerHideWindowsProcesses { get; set; }
     public bool TaskManagerCompact { get; set; }
     public bool TaskManagerDefaultSizeApplied { get; set; }
     public bool TaskManagerFullAccount { get; set; }
