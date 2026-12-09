@@ -11,6 +11,10 @@ publish = false
 name = "fylrtm"
 crate-type = ["cdylib", "rlib"]
 
+[[bin]]
+name = "fylrtm-svc"
+path = "src/bin/fylrtm-svc.rs"
+
 [dependencies]
 windows-core = "0.61"
 windows-link = "0.1"
@@ -20,20 +24,24 @@ version = "0.61"
 features = [
   "Wdk_System_SystemInformation",
   "Win32_Foundation",
+  "Win32_Graphics_DXCore",
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Dxgi",
   "Win32_NetworkManagement_IpHelper",
   "Win32_NetworkManagement_Ndis",
   "Win32_Networking_WinSock",
   "Win32_Security",
+  "Win32_Security_Authorization",
   "Win32_Storage_FileSystem",
   "Win32_System_Com",
   "Win32_System_Diagnostics_Debug",
   "Win32_System_Diagnostics_Etw",
+  "Win32_System_IO",
   "Win32_System_Environment",
   "Win32_System_Kernel",
   "Win32_System_Memory",
   "Win32_System_Performance",
+  "Win32_System_Pipes",
   "Win32_System_Power",
   "Win32_System_ProcessStatus",
   "Win32_System_Registry",

@@ -11,7 +11,7 @@ internal static class TaskManagerNative
 {
     const string Library = "fylrtm";
 
-    internal const uint Processes = 1, System = 2, Disks = 3, Gpu = 4, Network = 5, Connections = 6, Services = 7, Sessions = 8, Startup = 9, Adapters = 10;
+    internal const uint Processes = 1, System = 2, Disks = 3, Gpu = 4, Network = 5, Connections = 6, Services = 7, Sessions = 8, Startup = 9, Adapters = 10, Vitals = 11;
 
     [DllImport(Library)] static extern IntPtr fylrtm_open();
     [DllImport(Library)] static extern int fylrtm_query(IntPtr engine, uint section, uint flags, [Out] byte[] buffer, int capacity);
@@ -37,6 +37,11 @@ internal static class TaskManagerNative
     [DllImport(Library)] internal static extern int fylrtm_close_tcp(uint localAddress, ushort localPort, uint remoteAddress, ushort remotePort);
     [DllImport(Library)] internal static extern int fylrtm_session(uint id, uint action);
     [DllImport(Library)] static extern double fylrtm_cpu(IntPtr engine);
+
+    [DllImport(Library)] internal static extern int fylrtm_debug(uint pid);
+    [DllImport(Library)] static extern int fylrtm_debugger([Out] byte[] buffer, int capacity);
+    [DllImport(Library, CharSet = CharSet.Unicode)] internal static extern int fylrtm_run_unelevated(string command);
+    [DllImport(Library)] internal static extern int fylrtm_is_elevated();
 
     [DllImport(Library)] internal static extern IntPtr fylrtm_net_start();
     [DllImport(Library)] internal static extern void fylrtm_net_stop(IntPtr network);
@@ -78,6 +83,14 @@ internal static class TaskManagerNative
         if (length <= 0) return (null, null);
         using var document = JsonDocument.Parse(buffer.AsMemory(0, length));
         return (document.RootElement.OptionalText("cmd"), document.RootElement.OptionalText("arch"));
+    }
+
+    // The just-in-time debugger Windows has registered (AeDebug), or null.
+    internal static string? Debugger()
+    {
+        var buffer = new byte[4096];
+        var length = fylrtm_debugger(buffer, buffer.Length);
+        return length > 0 ? global::System.Text.Encoding.UTF8.GetString(buffer, 0, length) : null;
     }
 
     // Whole-machine CPU percent from the engine's separate meter sampler (tray icon).

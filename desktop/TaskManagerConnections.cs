@@ -98,7 +98,8 @@ sealed partial class FylrWindow
             var column = connectionsTable.SortColumn;
             var query = search.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             var processes = procs.ToDictionary(item => item.Pid);
-            var rows = conns.Select(item =>
+            var rows = conns.Where(item => (connectionProtocol == "All" || item.Protocol.StartsWith(connectionProtocol, StringComparison.Ordinal)) &&
+                (connectionState == "All" || item.State == connectionState) && !(connectionHideSystem && item.Pid <= 4)).Select(item =>
             {
                 processes.TryGetValue(item.Pid, out var app);
                 var name = app == null ? "PID " + item.Pid : ProcessLabel(app);
@@ -124,6 +125,14 @@ sealed partial class FylrWindow
             if (TaskManagerConnections.TryEndpoints(connection, out var from, out var to) &&
                 TaskManagerNative.fylrtm_close_tcp(System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(from!.Address.GetAddressBytes()), (ushort)from.Port,
                     System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(to!.Address.GetAddressBytes()), (ushort)to.Port) == 0)
+            {
+                w.Notify("Connection closed.");
+                Tick();
+                return;
+            }
+            if (TaskManagerService.Available && from != null && to != null && TaskManagerService.Send("close-tcp",
+                    System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(from.Address.GetAddressBytes()), from.Port,
+                    System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(to.Address.GetAddressBytes()), to.Port).Code == 0)
             {
                 w.Notify("Connection closed.");
                 Tick();

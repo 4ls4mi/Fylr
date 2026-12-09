@@ -31,7 +31,8 @@ internal sealed class TaskProcess
     public int? IoPriority;       // 0 very low, 1 low, 2 normal, 3 high
     public long WorkingSet, PeakWorkingSet, PeakCommitBytes, VirtualBytes, PeakVirtualBytes, PageFaults, ContextSwitches;
     public TimeSpan KernelTime, UserTime;
-    public bool PossibleLeak;     // the handle count kept climbing for five minutes    // the file the row icon comes from (a packaged app's logo, the program, or null for kernel processes)
+    public bool PossibleLeak => LeakKind.Length > 0;
+    public string LeakKind = "";  // "handles" (count kept climbing), "children" (child processes pile up) or "leftover" (orphaned copies)    // the file the row icon comes from (a packaged app's logo, the program, or null for kernel processes)
 }
 
 internal sealed record TaskSystem(
@@ -95,7 +96,7 @@ internal static class TaskManagerData
                 item.VirtualBytes = row.Long("vm"); item.PeakVirtualBytes = row.Long("pvm"); item.PageFaults = row.Long("pf");
                 item.ContextSwitches = row.Long("cs");
                 item.KernelTime = TimeSpan.FromTicks(row.Long("kt")); item.UserTime = TimeSpan.FromTicks(row.Long("ut"));
-                item.PossibleLeak = row.Flag("leak");
+                item.LeakKind = row.Text("leak");
                 if (started > 0)
                     try { item.Started = DateTime.FromFileTimeUtc(started).ToLocalTime(); } catch (ArgumentOutOfRangeException) { }
                 if (gpuByProcess != null && gpuByProcess.TryGetValue(item.Pid, out var gpu)) item.Gpu = gpu.Utilization;
@@ -114,34 +115,43 @@ internal static class TaskManagerData
         "Low" => 0, "Below normal" => 1, "Above normal" => 3, "High" => 4, "Realtime" => 5, _ => 2
     };
 
-    // A known process identity is required, so a reused PID is never changed by mistake.
-    static TaskProcessChange Current(TaskProcess item, Func<uint, long, int> change)
+    // A known process identity is required, so a reused PID is never changed by mistake. When Windows denies the
+    // change and Fylr's background service is installed, the service (which runs as SYSTEM) is asked instead.
+    static TaskProcessChange Current(TaskProcess item, Func<uint, long, int> change, string? serviceVerb = null, params object[] serviceArguments)
     {
         var started = StartIdentity(item);
-        return item.Pid <= 4 || started <= 0 ? TaskProcessChange.Denied : TaskManagerNative.Change(change((uint)item.Pid, started));
+        if (item.Pid <= 4 || started <= 0) return TaskProcessChange.Denied;
+        var result = TaskManagerNative.Change(change((uint)item.Pid, started));
+        if (result == TaskProcessChange.Denied && serviceVerb != null && TaskManagerService.Change(serviceVerb, item.Pid, started, serviceArguments) is { } viaService)
+            return viaService;
+        return result;
     }
 
-    internal static TaskProcessChange EndCurrentProcess(int pid, long created) =>
-        pid <= 4 || created <= 0 ? TaskProcessChange.Denied : TaskManagerNative.Change(TaskManagerNative.fylrtm_end((uint)pid, created));
+    internal static TaskProcessChange EndCurrentProcess(int pid, long created)
+    {
+        if (pid <= 4 || created <= 0) return TaskProcessChange.Denied;
+        var result = TaskManagerNative.Change(TaskManagerNative.fylrtm_end((uint)pid, created));
+        return result == TaskProcessChange.Denied && TaskManagerService.Change("end", pid, created) is { } viaService ? viaService : result;
+    }
 
-    internal static TaskProcessChange EndCurrentTree(TaskProcess item) => Current(item, TaskManagerNative.fylrtm_end_tree);
+    internal static TaskProcessChange EndCurrentTree(TaskProcess item) => Current(item, TaskManagerNative.fylrtm_end_tree, "end-tree");
 
     internal static bool SetCurrentPriority(TaskProcess item, string priority) =>
-        Current(item, (pid, started) => TaskManagerNative.fylrtm_set_priority(pid, started, PriorityLevel(priority))) == TaskProcessChange.Changed;
+        Current(item, (pid, started) => TaskManagerNative.fylrtm_set_priority(pid, started, PriorityLevel(priority)), "priority", PriorityLevel(priority)) == TaskProcessChange.Changed;
 
     internal static bool SetCurrentEfficiency(TaskProcess item, bool on, bool changePriority = true) =>
-        Current(item, (pid, started) => TaskManagerNative.fylrtm_set_efficiency(pid, started, on ? 1 : 0, changePriority ? 1 : 0)) == TaskProcessChange.Changed;
+        Current(item, (pid, started) => TaskManagerNative.fylrtm_set_efficiency(pid, started, on ? 1 : 0, changePriority ? 1 : 0), "efficiency", on ? 1 : 0) == TaskProcessChange.Changed;
 
     internal static bool SuspendCurrent(TaskProcess item, bool suspend) =>
-        Current(item, (pid, started) => TaskManagerNative.fylrtm_suspend(pid, started, suspend ? 1 : 0)) == TaskProcessChange.Changed;
+        Current(item, (pid, started) => TaskManagerNative.fylrtm_suspend(pid, started, suspend ? 1 : 0), "suspend", suspend ? 1 : 0) == TaskProcessChange.Changed;
 
     internal static bool SetCurrentMemoryPriority(TaskProcess item, uint priority) => priority is >= 1 and <= 5 &&
-        Current(item, (pid, started) => TaskManagerNative.fylrtm_set_memory_priority(pid, started, priority)) == TaskProcessChange.Changed;
+        Current(item, (pid, started) => TaskManagerNative.fylrtm_set_memory_priority(pid, started, priority), "memory-priority", priority) == TaskProcessChange.Changed;
 
     internal static readonly string[] IoPriorities = ["Very low", "Low", "Normal"];
 
     internal static bool SetCurrentIoPriority(TaskProcess item, int level) => level is >= 0 and <= 2 &&
-        Current(item, (pid, started) => TaskManagerNative.fylrtm_set_io_priority(pid, started, (uint)level)) == TaskProcessChange.Changed;
+        Current(item, (pid, started) => TaskManagerNative.fylrtm_set_io_priority(pid, started, (uint)level), "io-priority", level) == TaskProcessChange.Changed;
 
     // Ends the desktop shell and starts it again.
     internal static bool RestartExplorer() => TaskManagerNative.fylrtm_restart_explorer() == 0;
@@ -233,6 +243,8 @@ internal static class TaskManagerData
         using (document)
         {
             var cards = document.Items("g").Select(card => new TaskGpu(card.Text("id"), card.Number("u"), card.Number("e3"), card.Number("m"), card.Text("n"), card.Long("tm"))).ToList();
+            // Neural processors (NPUs) show as their own accelerator tiles.
+            cards.AddRange(document.Items("npu").Select(npu => new TaskGpu("NPU" + npu.Text("id"), npu.Number("u"), npu.Number("u"), 0, "NPU · " + npu.Text("n"), 0)));
             var byProcess = new Dictionary<int, GpuShare>();
             foreach (var pair in document.Items("gp"))
                 if (pair.GetArrayLength() == 2) byProcess[pair[0].GetInt32()] = new GpuShare(pair[1].GetDouble());

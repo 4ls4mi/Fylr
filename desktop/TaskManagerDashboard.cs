@@ -276,7 +276,7 @@ sealed partial class FylrWindow
             inspectorEndTask.Visibility = selection.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             if (selection.Length == 0)
             {
-                inspectorTitle.Text = "This PC";
+                inspectorTitle.Text = L("This PC");
                 inspectorSubtitle.Text = Environment.MachineName;
                 inspectorCpu.Text = sys is { } readings ? Percent(readings.Cpu) : "—";
                 inspectorMemory.Text = sys is { MemoryTotal: > 0 } memory ? Megabytes(memory.MemoryTotal - memory.MemoryAvailable) : "—";
@@ -318,7 +318,12 @@ sealed partial class FylrWindow
                     $"\nCommit · {Megabytes(lead.CommitBytes)} (peak {Megabytes(lead.PeakCommitBytes)})" +
                     $"\nPage faults · {lead.PageFaults:N0}\nCPU time · {lead.KernelTime + lead.UserTime:h\\:mm\\:ss} (kernel {lead.KernelTime:h\\:mm\\:ss})" +
                     $"\nContext switches · {lead.ContextSwitches:N0}";
-                if (lead.PossibleLeak) facts += "\n\nThe handle count has kept climbing for five minutes: this program may be leaking handles.";
+                if (lead.PossibleLeak) facts += "\n\n" + lead.LeakKind switch
+                {
+                    "handles" => "The handle count has kept climbing for five minutes: this program may be leaking handles.",
+                    "children" => "This program keeps starting child processes that do not end.",
+                    _ => "A leftover copy: its parent program has exited, and several copies keep running."
+                };
                 if (lead.Path is { Length: > 0 } path) facts += "\n\n" + path;
                 if (commandLine is { Length: > 0 }) facts += "\n" + commandLine;
             }

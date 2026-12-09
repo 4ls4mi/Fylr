@@ -16,6 +16,7 @@ mod icons;
 mod lists;
 mod net;
 mod procs;
+pub mod service;
 mod system;
 mod util;
 
@@ -33,6 +34,8 @@ pub const SERVICES: u32 = 7;
 pub const SESSIONS: u32 = 8;
 pub const STARTUP: u32 = 9;
 pub const ADAPTERS: u32 = 10;
+/// CPU, memory and total network for the tray and taskbar readouts, from samplers of their own.
+pub const VITALS: u32 = 11;
 
 pub struct Engine {
     processes: Mutex<procs::Processes>,
@@ -41,6 +44,7 @@ pub struct Engine {
     gpu: Mutex<counters::Gpu>,
     nics: Mutex<net::Nics>,
     meter: Mutex<system::System>,
+    meter_nics: Mutex<net::Nics>,
 }
 
 impl Engine {
@@ -52,6 +56,7 @@ impl Engine {
             gpu: Mutex::new(counters::Gpu::new()),
             nics: Mutex::new(net::Nics::new()),
             meter: Mutex::new(system::System::new()),
+            meter_nics: Mutex::new(net::Nics::new()),
         }
     }
 
@@ -91,6 +96,30 @@ impl Engine {
                 }
             }
             CONNECTIONS => net::connections(&mut json),
+            VITALS => {
+                if let Ok(mut meter) = self.meter.lock() {
+                    json.num("cpu", meter.cpu());
+                }
+                let mut status = windows::Win32::System::SystemInformation::MEMORYSTATUSEX {
+                    dwLength: std::mem::size_of::<windows::Win32::System::SystemInformation::MEMORYSTATUSEX>() as u32,
+                    ..Default::default()
+                };
+                if unsafe { windows::Win32::System::SystemInformation::GlobalMemoryStatusEx(&mut status) }.is_ok() {
+                    json.num("mem", status.dwMemoryLoad as f64);
+                    json.int("mu", (status.ullTotalPhys - status.ullAvailPhys) as i64);
+                }
+                if let Ok(mut nics) = self.meter_nics.lock() {
+                    let mut inner = Json::new();
+                    inner.begin_object();
+                    nics.sample(&mut inner, false);
+                    inner.end_object();
+                    let total = |key: &str| -> f64 {
+                        inner.out.split(&format!("\"{key}\":")).skip(1).filter_map(|rest| rest.split([',', '}']).next()?.parse::<f64>().ok()).sum()
+                    };
+                    json.num("down", total("r"));
+                    json.num("up", total("s"));
+                }
+            }
             SERVICES => lists::services(&mut json),
             SESSIONS => lists::sessions(&mut json),
             STARTUP => lists::startup(&mut json),
@@ -289,6 +318,36 @@ pub extern "C" fn fylrtm_close_tcp(local_address: u32, local_port: u16, remote_a
 #[no_mangle]
 pub extern "C" fn fylrtm_session(id: u32, action: u32) -> i32 {
     lists::session_action(id, action) as i32
+}
+
+/// Attaches the registered just-in-time debugger: 0 started, 2 none registered, else the Windows error.
+#[no_mangle]
+pub extern "C" fn fylrtm_debug(pid: u32) -> i32 {
+    lists::debug(pid)
+}
+
+/// The registered debugger command (AeDebug), or 0 bytes when none; same size protocol as fylrtm_query.
+/// # Safety
+/// `buffer` writable for `capacity` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn fylrtm_debugger(buffer: *mut u8, capacity: i32) -> i32 {
+    deliver(lists::debugger().unwrap_or_default().as_bytes(), buffer, capacity)
+}
+
+/// Runs a command line without administrator rights (as the desktop shell's user): 0, or the Windows error.
+/// # Safety
+/// `command` must be a NUL-terminated UTF-16 string.
+#[no_mangle]
+pub unsafe extern "C" fn fylrtm_run_unelevated(command: *const u16) -> i32 {
+    if command.is_null() {
+        return 87;
+    }
+    actions::run_unelevated(&util::from_pwstr(command))
+}
+
+#[no_mangle]
+pub extern "C" fn fylrtm_is_elevated() -> i32 {
+    actions::elevated() as i32
 }
 
 // ---- Per-process network rates (ETW) ----

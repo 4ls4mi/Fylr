@@ -380,3 +380,164 @@ pub fn session_action(id: u32, action: u32) -> bool {
         }
     }
 }
+
+const AE_DEBUG: &str = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AeDebug";
+
+/// The just-in-time debugger Windows has registered (AeDebug), if any.
+pub fn debugger() -> Option<String> {
+    registry_value(HKEY_LOCAL_MACHINE, AE_DEBUG, "Debugger", REG_ROUTINE_FLAGS(0)).map(|(_, data)| text_of(&data)).filter(|text| !text.trim().is_empty())
+}
+
+/// Attaches the registered debugger to `pid`, the way Windows' own Task Manager does ("Debug").
+/// 0 started, 2 no debugger registered, otherwise the Windows error.
+pub fn debug(pid: u32) -> i32 {
+    use windows::Win32::System::Threading::{CreateProcessW, PROCESS_INFORMATION, STARTUPINFOW, PROCESS_CREATION_FLAGS};
+    let Some(template) = debugger() else { return 2 };
+    // The template uses printf-style placeholders: the first %ld is the process id, the second the event handle.
+    let mut command = String::new();
+    let mut numbers = 0;
+    let mut rest = template.as_str();
+    while let Some(at) = rest.find('%') {
+        command.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        let (token, value) = if tail.starts_with("%ld") {
+            numbers += 1;
+            ("%ld", if numbers == 1 { pid.to_string() } else { "0".into() })
+        } else if tail.starts_with("%d") {
+            numbers += 1;
+            ("%d", if numbers == 1 { pid.to_string() } else { "0".into() })
+        } else if tail.starts_with("%p") {
+            ("%p", "0".into())
+        } else {
+            ("%", "%".into())
+        };
+        command.push_str(&value);
+        rest = &tail[token.len()..];
+    }
+    command.push_str(rest);
+    let mut line = wide(&expand_environment(&command));
+    let startup = STARTUPINFOW { cb: std::mem::size_of::<STARTUPINFOW>() as u32, ..Default::default() };
+    let mut info = PROCESS_INFORMATION::default();
+    match unsafe { CreateProcessW(PCWSTR::null(), Some(windows_core::PWSTR(line.as_mut_ptr())), None, None, false, PROCESS_CREATION_FLAGS(0), None, PCWSTR::null(), &startup, &mut info) } {
+        Ok(()) => {
+            unsafe {
+                let _ = windows::Win32::Foundation::CloseHandle(info.hThread);
+                let _ = windows::Win32::Foundation::CloseHandle(info.hProcess);
+            }
+            0
+        }
+        Err(error) => (error.code().0 & 0xFFFF) as i32,
+    }
+}
+
+/// A REG_SZ value under HKLM, or None.
+pub fn registry_text(key: &str, name: &str) -> Option<String> {
+    registry_value(HKEY_LOCAL_MACHINE, key, name, RRF_NOEXPAND).map(|(_, data)| text_of(&data)).filter(|text| !text.is_empty())
+}
+
+/// A service's program (ImagePath), unexpanded.
+pub fn service_image(name: &str) -> Option<String> {
+    registry_text(&format!("SYSTEM\\CurrentControlSet\\Services\\{name}"), "ImagePath")
+}
+
+fn with_service(name: &str, access: u32, work: impl FnOnce(windows::Win32::System::Services::SC_HANDLE) -> windows_core::Result<()>) -> i32 {
+    let code = |error: windows_core::Error| (error.code().0 & 0xFFFF) as i32;
+    let manager = match unsafe { OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CONNECT) } {
+        Ok(manager) => manager,
+        Err(error) => return code(error),
+    };
+    let text = wide(name);
+    let result = match unsafe { OpenServiceW(manager, PCWSTR(text.as_ptr()), access) } {
+        Ok(service) => {
+            let result = work(service).map_or_else(code, |_| 0);
+            let _ = unsafe { CloseServiceHandle(service) };
+            result
+        }
+        Err(error) => code(error),
+    };
+    let _ = unsafe { CloseServiceHandle(manager) };
+    result
+}
+
+/// Deletes a service (it is removed once it stops). 0, or the Windows error.
+pub fn delete_service(name: &str) -> i32 {
+    const DELETE: u32 = 0x10000;
+    with_service(name, DELETE, |service| unsafe { windows::Win32::System::Services::DeleteService(service) })
+}
+
+/// Sets a service's startup type: auto, delayed-auto, demand or disabled. 0, or the Windows error.
+pub fn set_service_startup(name: &str, mode: &str) -> i32 {
+    use windows::Win32::System::Services::{
+        ChangeServiceConfig2W, ChangeServiceConfigW, ENUM_SERVICE_TYPE, SERVICE_AUTO_START, SERVICE_CHANGE_CONFIG, SERVICE_CONFIG_DELAYED_AUTO_START_INFO,
+        SERVICE_DELAYED_AUTO_START_INFO, SERVICE_DEMAND_START, SERVICE_DISABLED, SERVICE_ERROR, SERVICE_NO_CHANGE,
+    };
+    let start = match mode {
+        "auto" | "delayed-auto" => SERVICE_AUTO_START,
+        "demand" => SERVICE_DEMAND_START,
+        "disabled" => SERVICE_DISABLED,
+        _ => return 87,
+    };
+    with_service(name, SERVICE_CHANGE_CONFIG, |service| unsafe {
+        ChangeServiceConfigW(service, ENUM_SERVICE_TYPE(SERVICE_NO_CHANGE), start, SERVICE_ERROR(SERVICE_NO_CHANGE), PCWSTR::null(), PCWSTR::null(), None, PCWSTR::null(), PCWSTR::null(), PCWSTR::null(), PCWSTR::null())?;
+        if mode == "auto" || mode == "delayed-auto" {
+            let info = SERVICE_DELAYED_AUTO_START_INFO { fDelayedAutostart: (mode == "delayed-auto").into() };
+            ChangeServiceConfig2W(service, SERVICE_CONFIG_DELAYED_AUTO_START_INFO, Some((&info as *const SERVICE_DELAYED_AUTO_START_INFO).cast()))?;
+        }
+        Ok(())
+    })
+}
+
+/// Registers and starts the background service, recording who may use it. 0, or the Windows error.
+pub fn install_service(name: &str, display: &str, command: &str, parameters: &str, user: &str, folder: &str) -> i32 {
+    use windows::Win32::System::Registry::{RegCreateKeyExW, RegSetValueExW, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ};
+    use windows::Win32::System::Services::{CreateServiceW, SC_MANAGER_CREATE_SERVICE, SERVICE_ALL_ACCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL, SERVICE_WIN32_OWN_PROCESS};
+    let code = |error: windows_core::Error| (error.code().0 & 0xFFFF) as i32;
+    let manager = match unsafe { OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CREATE_SERVICE) } {
+        Ok(manager) => manager,
+        Err(error) => return code(error),
+    };
+    let (name_w, display_w, command_w) = (wide(name), wide(display), wide(command));
+    let service = unsafe {
+        CreateServiceW(manager, PCWSTR(name_w.as_ptr()), PCWSTR(display_w.as_ptr()), SERVICE_ALL_ACCESS, SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START,
+            SERVICE_ERROR_NORMAL, PCWSTR(command_w.as_ptr()), PCWSTR::null(), None, PCWSTR::null(), PCWSTR::null(), PCWSTR::null())
+    };
+    let service = match service {
+        Ok(service) => service,
+        Err(error) => {
+            let _ = unsafe { CloseServiceHandle(manager) };
+            return code(error);
+        }
+    };
+    let mut key = HKEY::default();
+    let path = wide(parameters);
+    let mut result = 0;
+    if unsafe { RegCreateKeyExW(HKEY_LOCAL_MACHINE, PCWSTR(path.as_ptr()), None, PCWSTR::null(), REG_OPTION_NON_VOLATILE, KEY_WRITE, None, &mut key, None) }.is_ok() {
+        for (value, text) in [("AllowedUser", user), ("ClientFolder", folder)] {
+            let (value_w, data) = (wide(value), wide(text));
+            let bytes = unsafe { std::slice::from_raw_parts(data.as_ptr().cast::<u8>(), data.len() * 2) };
+            if unsafe { RegSetValueExW(key, PCWSTR(value_w.as_ptr()), None, REG_SZ, Some(bytes)) }.is_err() {
+                result = 5;
+            }
+        }
+        let _ = unsafe { RegCloseKey(key) };
+    } else {
+        result = 5;
+    }
+    if result == 0 {
+        result = unsafe { StartServiceW(service, None) }.map_or_else(code, |_| 0);
+    }
+    let _ = unsafe { CloseServiceHandle(service) };
+    let _ = unsafe { CloseServiceHandle(manager) };
+    result
+}
+
+/// Stops and deletes the background service. 0 (also when it was not installed), or the Windows error.
+pub fn remove_service(name: &str) -> i32 {
+    const DELETE: u32 = 0x10000;
+    let result = with_service(name, SERVICE_STOP | DELETE, |service| unsafe {
+        let mut status = SERVICE_STATUS::default();
+        let _ = ControlService(service, SERVICE_CONTROL_STOP, &mut status);
+        windows::Win32::System::Services::DeleteService(service)
+    });
+    if result == 1060 { 0 } else { result } // ERROR_SERVICE_DOES_NOT_EXIST
+}

@@ -153,6 +153,11 @@ sealed class Preferences
     public bool TaskManagerAutoNetworkApproval { get; set; } = true;
     public bool TaskManagerHotkey { get; set; } = true;
     public bool TaskManagerTrayCpu { get; set; }
+    public List<string>? TaskManagerDetailsColumns { get; set; }
+    public bool TaskManagerHideWindowsProcesses { get; set; }
+    public List<string>? TaskManagerWatched { get; set; }
+    public bool TaskManagerTaskbarReadout { get; set; }
+    public string? TaskManagerLanguage { get; set; }
     public bool TaskManagerCompact { get; set; }
     public bool TaskManagerDefaultSizeApplied { get; set; }
     public bool TaskManagerFullAccount { get; set; }
@@ -300,6 +305,7 @@ sealed partial class FylrWindow : Window
     {
         if (args.Length > 0 && args[0] == ElevatedProcessNetwork.Argument)
             return ElevatedProcessNetwork.RunHelper(args).GetAwaiter().GetResult();
+        if (args is ["--task-service-ping"]) return TaskManagerService.Ping();
         if (args is ["--property-share-update", var shareRequest])
             return PropertyShareUpdate.RunWorker(shareRequest);
         // Never run from the install folder. A process's working directory keeps that folder in use, which stops

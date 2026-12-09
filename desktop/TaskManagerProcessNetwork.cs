@@ -42,6 +42,16 @@ internal sealed class TaskManagerProcessNetwork : IDisposable
             if (trace == IntPtr.Zero) return ProcessNetworkStatus.Unavailable;
             status = TaskManagerNative.fylrtm_net_sample(trace, pids, started, count, down, up);
         }
+        // Without administrator rights the trace is denied; Fylr's background service, when installed, runs it instead.
+        if (status is 2 or 3 && TaskManagerService.NetworkRates() is { } service)
+        {
+            var byPid = new Dictionary<int, ProcessNetworkRate>();
+            foreach (var rate in service.Rates) byPid[rate.Pid] = rate;
+            foreach (var process in processes)
+                (process.DownloadBytesPerSecond, process.UploadBytesPerSecond) = service.Status == ProcessNetworkStatus.Ready &&
+                    byPid.TryGetValue(process.Pid, out var rate) && rate.Started == TaskManagerData.StartIdentity(process) ? ((double?)rate.Download, (double?)rate.Upload) : (null, null);
+            return service.Status;
+        }
         for (var index = 0; index < count; index++)
             (processes[index].DownloadBytesPerSecond, processes[index].UploadBytesPerSecond) =
                 double.IsNaN(down[index]) ? ((double?)null, (double?)null) : (down[index], up[index]);

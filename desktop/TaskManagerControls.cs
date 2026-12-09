@@ -26,11 +26,53 @@ internal sealed class TmGraph : FrameworkElement
     public Brush BackBrush { get; set; } = new SolidColorBrush(Color.FromArgb(24, 255, 255, 255));
     public bool Compact { get; set; }
 
+    // Graphs glide: each new sample slides in from the right over one refresh interval (set from the page's speed),
+    // instead of the curve jumping a step. Off when Windows animations are off.
+    public static TimeSpan StepDuration { get; set; } = TimeSpan.FromSeconds(1);
+    (int Count, double Last) seen = (-1, double.NaN);
+    DateTime slideStart;
+    bool sliding;
+
+    void Rendering(object? sender, EventArgs e)
+    {
+        if (!sliding || DateTime.UtcNow - slideStart >= StepDuration || !IsVisible)
+        {
+            sliding = false;
+            System.Windows.Media.CompositionTarget.Rendering -= Rendering;
+        }
+        InvalidateVisual();
+    }
+
+    double SlideOffset(double step)
+    {
+        var values = Primary;
+        var marker = (values.Count, values.Count > 0 ? values[^1] : double.NaN);
+        if (marker != seen)
+        {
+            var fresh = seen.Count >= 0 && values.Count >= 2;
+            seen = marker;
+            if (fresh && SystemParameters.ClientAreaAnimation && StepDuration > TimeSpan.FromMilliseconds(100))
+            {
+                slideStart = DateTime.UtcNow;
+                if (!sliding) System.Windows.Media.CompositionTarget.Rendering += Rendering;
+                sliding = true;
+            }
+        }
+        if (!sliding) return 0;
+        var progress = Math.Clamp((DateTime.UtcNow - slideStart).TotalMilliseconds / StepDuration.TotalMilliseconds, 0, 1);
+        var eased = 1 - Math.Pow(1 - progress, 2);
+        return (1 - eased) * step;
+    }
+
+    double slide;
+
     protected override void OnRender(DrawingContext dc)
     {
         base.OnRender(dc);
         double width = ActualWidth, height = ActualHeight;
         if (width < 4 || height < 4) return;
+        slide = SlideOffset(width / Math.Max(1, Capacity - 1));
+        dc.PushClip(new RectangleGeometry(new Rect(0, 0, width, height), Compact ? 4 : 8, Compact ? 4 : 8));
         dc.DrawRoundedRectangle(BackBrush, null, new Rect(0, 0, width, height), Compact ? 4 : 8, Compact ? 4 : 8);
         var gridPen = new Pen(GridBrush, 1);
         if (gridPen.CanFreeze) gridPen.Freeze();
@@ -41,6 +83,7 @@ internal sealed class TmGraph : FrameworkElement
         }
         Draw(dc, Secondary, SecondLineBrush, SecondFillBrush, width, height);
         Draw(dc, Primary, LineBrush, FillBrush, width, height);
+        dc.Pop();
     }
 
     void Draw(DrawingContext dc, IReadOnlyList<double>? values, Brush? line, Brush? fill, double width, double height)
@@ -49,7 +92,7 @@ internal sealed class TmGraph : FrameworkElement
         var max = Math.Max(Max, 0.0001);
         var step = width / Math.Max(1, Capacity - 1);
         var count = values.Count;
-        Point At(int index) => new(width - (count - 1 - index) * step, height - Math.Clamp(values[index] / max, 0, 1) * (height - 2) - 1);
+        Point At(int index) => new(width - (count - 1 - index) * step + slide, height - Math.Clamp(values[index] / max, 0, 1) * (height - 2) - 1);
         var geometry = new StreamGeometry();
         using (var context = geometry.Open())
         {
@@ -57,7 +100,7 @@ internal sealed class TmGraph : FrameworkElement
             context.BeginFigure(new Point(first.X, height), true, true);
             context.LineTo(first, true, false);
             for (var index = 1; index < count; index++) context.LineTo(At(index), true, false);
-            context.LineTo(new Point(width, height), true, false);
+            context.LineTo(new Point(width + slide, height), true, false);
         }
         geometry.Freeze();
         if (fill != null) dc.DrawGeometry(fill, null, geometry);
@@ -151,6 +194,12 @@ internal sealed class TmTable
     public event Action<TmRow>? ToggleRequested;
     public Func<TmRow, ContextMenu?>? MenuFor;
     public Action? SortChanged;
+    // Right-click on a column header (column index), and a header dragged onto another one (from, to).
+    public Action<int>? HeaderMenu;
+    public Action<int, int>? ColumnMoved;
+    int dragColumn = -1;
+    Point dragStart;
+    bool draggingColumn;
 
     sealed class RowView
     {
@@ -263,6 +312,7 @@ internal sealed class TmTable
         body.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, e) =>
         {
             if (e.OriginalSource != body.Scroller || e.ViewportWidth <= 0) return;
+            if (e.VerticalChange != 0 || e.ExtentHeightChange != 0) UpdateStickyHeader();
             var gutter = Math.Max(0, body.ActualWidth - e.ViewportWidth);
             if (ProcessLayout)
             {
@@ -351,6 +401,56 @@ internal sealed class TmTable
         var width = ColumnLength(index);
         return width.IsAbsolute ? width.Value : DefaultFlexibleWidth;
     });
+
+    // Sticky group header: while a group's rows scroll under the column header, that group's header stays pinned on
+    // top (with its totals), and clicking it collapses the group like the real header.
+    Border? stickyHost;
+    RowView? stickyView;
+    string? stickyKey;
+
+    void UpdateStickyHeader()
+    {
+        if (!ProcessLayout || rows.Count == 0 || !rows.Any(row => row.IsHeader)) { HideSticky(); return; }
+        var generator = body.ItemContainerGenerator;
+        var first = -1;
+        for (var index = 0; index < body.Items.Count; index++)
+        {
+            if (generator.ContainerFromIndex(index) is not FrameworkElement container || !container.IsVisible) continue;
+            var top = container.TranslatePoint(new Point(0, 0), body).Y;
+            if (top + container.ActualHeight > 1) { first = index; if (top >= -1) break; break; }
+        }
+        if (first <= 0 || first >= rows.Count) { HideSticky(); return; }
+        if (rows[first].IsHeader && generator.ContainerFromIndex(first) is FrameworkElement firstContainer &&
+            firstContainer.TranslatePoint(new Point(0, 0), body).Y >= -1) { HideSticky(); return; }
+        var group = rows.Take(first + 1).LastOrDefault(row => row.IsHeader);
+        if (group == null) { HideSticky(); return; }
+        if (stickyHost == null)
+        {
+            stickyHost = new Border { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(ProcessFrameInset, 0, ProcessFrameInset + processGutter, 0) };
+            stickyHost.SetResourceReference(Border.BackgroundProperty, "FylrThemeMenuFill");
+            stickyHost.MouseLeftButtonUp += (_, e) => { if (stickyKey != null && rowsByKey.TryGetValue(stickyKey, out var row)) { ToggleRequested?.Invoke(row); e.Handled = true; } };
+            Grid.SetRow(stickyHost, 1);
+            Root.Children.Add(stickyHost);
+        }
+        stickyHost.Margin = new Thickness(ProcessFrameInset, 0, ProcessFrameInset + processGutter, 0);
+        if (stickyView == null || stickyKey != group.Key)
+        {
+            stickyView = Create(group);
+            stickyHost.Child = stickyView.Frame;
+        }
+        stickyKey = group.Key;
+        ApplyColumns(stickyView.Grid);
+        if (stickyView.Grid.ColumnDefinitions.Count == header.ColumnDefinitions.Count)
+            for (var index = 0; index < header.ColumnDefinitions.Count; index++)
+                stickyView.Grid.ColumnDefinitions[index].Width = header.ColumnDefinitions[index].Width;
+        Update(stickyView, group);
+        stickyHost.Visibility = Visibility.Visible;
+    }
+
+    void HideSticky()
+    {
+        if (stickyHost != null) stickyHost.Visibility = Visibility.Collapsed;
+    }
 
     // Wide tables scroll sideways inside the row list, so the vertical scroll bar always stays in view and
     // resizing a column only moves that column; the header is kept in step with the rows.
@@ -601,8 +701,23 @@ internal sealed class TmTable
                     _ => column.Header
                 };
             }
+            cell.MouseLeftButtonDown += (_, e) => { dragColumn = at; dragStart = e.GetPosition(header); draggingColumn = false; };
+            cell.MouseMove += (_, e) =>
+            {
+                if (ColumnMoved == null || dragColumn < 0 || e.LeftButton != MouseButtonState.Pressed) return;
+                if (Math.Abs(e.GetPosition(header).X - dragStart.X) > 12) { draggingColumn = true; header.Cursor = Cursors.SizeWE; }
+            };
+            cell.MouseRightButtonUp += (_, e) => { if (HeaderMenu != null) { e.Handled = true; HeaderMenu(at); } };
             cell.MouseLeftButtonUp += (_, _) =>
             {
+                var from = dragColumn;
+                var dragged = draggingColumn;
+                dragColumn = -1; draggingColumn = false; header.Cursor = null;
+                if (dragged)
+                {
+                    if (from >= 0 && from != at) ColumnMoved?.Invoke(from, at);
+                    return;
+                }
                 if (column.Sort == null) return;
                 if (SortColumn == at) SortDescending = !SortDescending; else { SortColumn = at; SortDescending = at != 0; }
                 BuildHeader();
@@ -625,7 +740,7 @@ internal sealed class TmTable
     string HeaderText(int index)
     {
         var column = Columns[index];
-        var name = column.Header;
+        var name = TaskManagerLanguage.L(column.Header);
         if (ProcessLayout && processWidths is { } widths && widths[index] < column.Width - 4)
         {
             name = column.Id switch
@@ -672,6 +787,8 @@ internal sealed class TmTable
         }
         foreach (var (key, view) in views)
             if (rowsByKey.TryGetValue(key, out var row)) Update(view, row);
+        if (stickyHost is { Visibility: Visibility.Visible })
+            body.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(UpdateStickyHeader));
         if (selectionChanged) NotifySelectionChanged();
     }
 
@@ -766,6 +883,14 @@ internal sealed class TmTable
                 Margin = new Thickness(column.Right ? (ProcessLayout ? 3 : 6) : 12, ProcessLayout ? 3 : 5,
                     ProcessLayout ? ProcessValueInset - ProcessHeatInset : 12, ProcessLayout ? 3 : 5)
             };
+            if (TaskManagerLanguage.RightToLeft)
+            {
+                // Values and program names are left-to-right text inside a right-to-left page: lay the cell out LTR
+                // (so "125 MB" and "Notepad (2)" read correctly) and mirror its alignment to match the page.
+                text.FlowDirection = FlowDirection.LeftToRight;
+                text.TextAlignment = column.Right ? TextAlignment.Left : TextAlignment.Right;
+                text.Margin = new Thickness(text.Margin.Right, text.Margin.Top, text.Margin.Left, text.Margin.Bottom);
+            }
             if (index == 0)
             {
                 var panel = new DockPanel();
@@ -918,6 +1043,11 @@ internal sealed class TmTable
                 view.Heats[index].Background = Brushes.Transparent;
             }
             view.Cells[0].FontWeight = FontWeights.SemiBold;
+            if (TaskManagerLanguage.RightToLeft && TaskManagerLanguage.HasArabic(view.Cells[0].Text))
+            {
+                view.Cells[0].FlowDirection = FlowDirection.RightToLeft;
+                view.Cells[0].TextAlignment = TextAlignment.Left;
+            }
             if (!ProcessLayout) view.Cells[0].FontSize = 12;
             view.Frame.Margin = new Thickness(0, ProcessLayout ? 3 : 10, 0, 2);
         }

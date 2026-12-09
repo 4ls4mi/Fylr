@@ -155,14 +155,41 @@ pub fn adapters() -> Vec<Adapter> {
     list
 }
 
+/// Neural processors (NPUs) Windows knows through DXCore; their load comes from the same GPU Engine counters.
+pub fn npus() -> Vec<Adapter> {
+    use windows::Win32::Graphics::DXCore::{DXCoreCreateAdapterFactory, DriverDescription, IDXCoreAdapter, IDXCoreAdapterFactory, IDXCoreAdapterList, InstanceLuid};
+    const NPU: windows_core::GUID = windows_core::GUID::from_u128(0xd46140c4_add7_451b_9e56_06fe8c3b58ed);
+    let mut list = Vec::new();
+    let Ok(factory) = (unsafe { DXCoreCreateAdapterFactory::<IDXCoreAdapterFactory>() }) else { return list };
+    let Ok(adapters) = (unsafe { factory.CreateAdapterList::<IDXCoreAdapterList>(&[NPU]) }) else { return list };
+    for index in 0..unsafe { adapters.GetAdapterCount() }.min(16) {
+        let Ok(adapter) = (unsafe { adapters.GetAdapter::<IDXCoreAdapter>(index) }) else { continue };
+        let mut luid = [0u32; 2];
+        if unsafe { adapter.GetProperty(InstanceLuid, 8, luid.as_mut_ptr().cast()) }.is_err() {
+            continue;
+        }
+        let size = unsafe { adapter.GetPropertySize(DriverDescription) }.unwrap_or(0).min(1024);
+        let mut name = vec![0u8; size.max(1)];
+        let _ = unsafe { adapter.GetProperty(DriverDescription, name.len(), name.as_mut_ptr().cast()) };
+        let end = name.iter().position(|&byte| byte == 0).unwrap_or(name.len());
+        list.push(Adapter {
+            key: format!("0x{:08X}0x{:08X}", luid[1], luid[0]),
+            name: String::from_utf8_lossy(&name[..end]).trim().to_owned(),
+            dedicated: 0,
+        });
+    }
+    list
+}
+
 pub struct Gpu {
     query: Option<Query>,
     adapters: Option<Vec<Adapter>>,
+    npus: Option<Vec<Adapter>>,
 }
 
 impl Gpu {
     pub fn new() -> Self {
-        Self { query: None, adapters: None }
+        Self { query: None, adapters: None, npus: None }
     }
 
     pub fn adapters(&mut self) -> Vec<Adapter> {
@@ -256,6 +283,16 @@ impl Gpu {
                 json.num("m", used(&luid));
                 json.end_object();
             }
+        }
+        json.end_array();
+        json.array("npu");
+        for npu in self.npus.get_or_insert_with(npus).clone() {
+            let (utilization, _) = summarize(&npu.key);
+            json.begin_object();
+            json.str("id", &npu.key);
+            json.str("n", &npu.name);
+            json.num("u", utilization);
+            json.end_object();
         }
         json.end_array();
         json.array("gp");

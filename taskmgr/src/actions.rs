@@ -304,3 +304,112 @@ pub fn restart_explorer() -> i32 {
     };
     if started.0 as isize > 32 { CHANGED } else { DENIED }
 }
+
+/// Starts `command` as the signed-in user without administrator rights, even when Fylr itself runs elevated: the
+/// desktop shell becomes the new process's parent, so it inherits the shell's standard token.
+/// 0 started, otherwise the Windows error.
+pub fn run_unelevated(command: &str) -> i32 {
+    use windows::Win32::System::Threading::{
+        CreateProcessW, DeleteProcThreadAttributeList, InitializeProcThreadAttributeList, UpdateProcThreadAttribute,
+        EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_CREATE_PROCESS, PROCESS_INFORMATION,
+        PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, STARTUPINFOEXW,
+    };
+    let code = |error: windows_core::Error| (error.code().0 & 0xFFFF) as i32;
+    let shell = shell_pid();
+    if shell == 0 {
+        return 1168; // ERROR_NOT_FOUND
+    }
+    let parent = match unsafe { OpenProcess(PROCESS_CREATE_PROCESS, false, shell) } {
+        Ok(handle) => handle,
+        Err(error) => return code(error),
+    };
+    let Some(parent) = Owned::new(parent) else { return 6 };
+    let mut size = 0usize;
+    let _ = unsafe { InitializeProcThreadAttributeList(None, 1, None, &mut size) };
+    let mut storage = vec![0u8; size.max(64)];
+    let list = LPPROC_THREAD_ATTRIBUTE_LIST(storage.as_mut_ptr().cast());
+    if let Err(error) = unsafe { InitializeProcThreadAttributeList(Some(list), 1, None, &mut size) } {
+        return code(error);
+    }
+    let parent_handle = parent.0;
+    let result = (|| unsafe {
+        UpdateProcThreadAttribute(
+            list,
+            0,
+            PROC_THREAD_ATTRIBUTE_PARENT_PROCESS as usize,
+            Some((&parent_handle as *const HANDLE).cast()),
+            std::mem::size_of::<HANDLE>(),
+            None,
+            None,
+        )?;
+        let mut startup = STARTUPINFOEXW::default();
+        startup.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
+        startup.lpAttributeList = list;
+        let mut line = wide(command);
+        let mut info = PROCESS_INFORMATION::default();
+        CreateProcessW(PCWSTR::null(), Some(windows_core::PWSTR(line.as_mut_ptr())), None, None, false, EXTENDED_STARTUPINFO_PRESENT, None, PCWSTR::null(), &startup.StartupInfo, &mut info)?;
+        let _ = windows::Win32::Foundation::CloseHandle(info.hThread);
+        let _ = windows::Win32::Foundation::CloseHandle(info.hProcess);
+        Ok::<(), windows_core::Error>(())
+    })();
+    unsafe { DeleteProcThreadAttributeList(list) };
+    result.map_or_else(code, |_| 0)
+}
+
+/// 1 when Fylr runs with an elevated (administrator) token.
+pub fn elevated() -> bool {
+    use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    let mut token = HANDLE::default();
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }.is_err() {
+        return false;
+    }
+    let Some(token) = Owned::new(token) else { return false };
+    let mut elevation = TOKEN_ELEVATION::default();
+    let mut length = 0u32;
+    unsafe { GetTokenInformation(token.0, TokenElevation, Some((&mut elevation as *mut TOKEN_ELEVATION).cast()), 4, &mut length) }.is_ok()
+        && elevation.TokenIsElevated != 0
+}
+
+/// Restart Explorer from the background service (session 0, where there is no shell window): ends the oldest
+/// Explorer of the active console session (the shell) and, if Windows does not bring it back, starts it as that user.
+pub fn restart_explorer_for_user() -> i32 {
+    use windows::Win32::System::RemoteDesktop::{WTSGetActiveConsoleSessionId, WTSQueryUserToken};
+    use windows::Win32::System::Threading::{CreateProcessAsUserW, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, STARTUPINFOW};
+    let session = unsafe { WTSGetActiveConsoleSessionId() };
+    if session == u32::MAX {
+        return 1168;
+    }
+    let mut buffer = crate::util::Aligned::new(1024 * 1024);
+    let shell = crate::procs::named(&mut buffer, "explorer.exe").into_iter().filter(|row| row.1 == session).min_by_key(|row| row.2);
+    if let Some((pid, _, created)) = shell {
+        if end(pid, created) == DENIED {
+            return DENIED;
+        }
+    }
+    for _ in 0..30 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        if crate::procs::named(&mut buffer, "explorer.exe").iter().any(|row| row.1 == session) {
+            return CHANGED;
+        }
+    }
+    let mut token = HANDLE::default();
+    if unsafe { WTSQueryUserToken(session, &mut token) }.is_err() {
+        return DENIED;
+    }
+    let Some(token) = Owned::new(token) else { return DENIED };
+    let mut line = wide(&format!("{}\\explorer.exe", crate::util::expand_environment("%SystemRoot%")));
+    let mut desktop = wide("winsta0\\default");
+    let startup = STARTUPINFOW { cb: std::mem::size_of::<STARTUPINFOW>() as u32, lpDesktop: windows_core::PWSTR(desktop.as_mut_ptr()), ..Default::default() };
+    let mut info = PROCESS_INFORMATION::default();
+    match unsafe { CreateProcessAsUserW(Some(token.0), PCWSTR::null(), Some(windows_core::PWSTR(line.as_mut_ptr())), None, None, false, PROCESS_CREATION_FLAGS(0), None, PCWSTR::null(), &startup, &mut info) } {
+        Ok(()) => {
+            unsafe {
+                let _ = windows::Win32::Foundation::CloseHandle(info.hThread);
+                let _ = windows::Win32::Foundation::CloseHandle(info.hProcess);
+            }
+            CHANGED
+        }
+        Err(_) => DENIED,
+    }
+}

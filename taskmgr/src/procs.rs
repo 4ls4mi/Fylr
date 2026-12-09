@@ -89,6 +89,7 @@ struct Window {
 struct Trend {
     created: i64,
     handles: Vec<u32>,
+    children: Vec<u32>,
     at: Instant,
 }
 
@@ -189,6 +190,7 @@ impl Processes {
         self.trends.retain(|pid, _| seen.contains(pid));
         self.known.retain(|pid, _| seen.contains(pid));
         classify(&mut rows, &self.windows_directory);
+        self.flag_children_and_leftovers(&mut rows);
         json.array("p");
         for row in &rows {
             row.write(json);
@@ -253,7 +255,7 @@ impl Processes {
             context_switches: (0..threads as usize).map(|index| read::<u32>(entry, P_SIZE + index * T_SIZE + T_CONTEXT_SWITCHES) as u64).sum(),
             ..Process::default()
         };
-        item.leak = self.leak(pid, created, item.handles, now);
+        item.leak = if self.leak(pid, created, item.handles, now) { "handles" } else { "" };
         if item.private == 0 {
             item.private = read::<usize>(entry, P_WORKING_SET) as u64;
         }
@@ -336,7 +338,8 @@ impl Processes {
         }
         if let Some(path) = &item.path {
             if !self.descriptions.contains_key(path) && !quick {
-                self.descriptions.insert(path.clone(), util::version_string(path, "FileDescription"));
+                let text = crate::icons::package_app_name(path).or_else(|| util::version_string(path, "FileDescription"));
+                self.descriptions.insert(path.clone(), text);
             }
             item.description = self.descriptions.get(path).cloned().flatten();
             if item.name.is_empty() {
@@ -363,9 +366,9 @@ impl Processes {
         if pid <= 4 {
             return false;
         }
-        let trend = self.trends.entry(pid).or_insert_with(|| Trend { created, handles: vec![handles], at: now });
+        let trend = self.trends.entry(pid).or_insert_with(|| Trend { created, handles: vec![handles], children: Vec::new(), at: now });
         if trend.created != created {
-            *trend = Trend { created, handles: vec![handles], at: now };
+            *trend = Trend { created, handles: vec![handles], children: Vec::new(), at: now };
         } else if now.duration_since(trend.at).as_secs() >= LEAK_SPACING_SECONDS {
             trend.handles.push(handles);
             trend.at = now;
@@ -374,6 +377,56 @@ impl Processes {
             }
         }
         leaking(&trend.handles)
+    }
+
+    /// Two more leak signatures besides handles: a process whose child count keeps growing (children it never
+    /// cleans up), and leftovers: three or more copies of one background program whose parent has exited and that
+    /// have been running for ten minutes or more.
+    fn flag_children_and_leftovers(&mut self, rows: &mut [Process]) {
+        let born: HashMap<u32, i64> = rows.iter().map(|row| (row.pid, row.created)).collect();
+        let mut children: HashMap<u32, u32> = HashMap::new();
+        for row in rows.iter() {
+            if born.get(&row.parent).is_some_and(|parent| *parent <= row.created) {
+                *children.entry(row.parent).or_default() += 1;
+            }
+        }
+        for row in rows.iter_mut() {
+            let count = children.get(&row.pid).copied().unwrap_or(0);
+            if let Some(trend) = self.trends.get_mut(&row.pid) {
+                // Sampled at the same 30 s spacing as handles (the handle sample just advanced `at` when due).
+                if trend.children.len() < trend.handles.len() {
+                    trend.children.push(count);
+                    if trend.children.len() > LEAK_SAMPLES {
+                        trend.children.remove(0);
+                    }
+                }
+                let samples = &trend.children;
+                if row.leak.is_empty() && samples.len() >= 10 && row.pid > 4 {
+                    let rising = samples.windows(2).filter(|pair| pair[1] > pair[0]).count();
+                    if samples[samples.len() - 1] >= samples[0] + 10 && rising * 2 >= samples.len() - 1 {
+                        row.leak = "children";
+                    }
+                }
+            }
+        }
+        let now = crate::util::now_filetime();
+        let mut orphans: HashMap<String, Vec<usize>> = HashMap::new();
+        for (index, row) in rows.iter().enumerate() {
+            let parent_alive = born.get(&row.parent).is_some_and(|parent| *parent <= row.created);
+            let old_enough = row.created > 0 && now - row.created > 10 * 60 * 10_000_000;
+            if !parent_alive && old_enough && row.group == "Background processes" && row.pid > 4 {
+                if let Some(path) = &row.path {
+                    orphans.entry(path.to_lowercase()).or_default().push(index);
+                }
+            }
+        }
+        for indexes in orphans.values().filter(|list| list.len() >= 3) {
+            for &index in indexes {
+                if rows[index].leak.is_empty() {
+                    rows[index].leak = "leftover";
+                }
+            }
+        }
     }
 
     /// The image of a process that cannot be opened, from its process id alone (NT path turned into a drive path).
@@ -448,6 +501,33 @@ pub fn identities(buffer: &mut Aligned) -> Vec<Row> {
     while offset + P_SIZE <= bytes.len() {
         let entry = &bytes[offset..];
         rows.push(Row { pid: read::<usize>(entry, P_PID) as u32, created: read::<i64>(entry, P_CREATE) });
+        let next = read::<u32>(entry, P_NEXT) as usize;
+        if next == 0 {
+            break;
+        }
+        offset += next;
+    }
+    rows
+}
+
+/// Processes whose image name is `name` (case-insensitive), as (pid, session, creation time).
+pub fn named(buffer: &mut Aligned, name: &str) -> Vec<(u32, u32, i64)> {
+    let mut rows = Vec::new();
+    let Some(valid) = query_processes(buffer) else { return rows };
+    let base = buffer.bytes().as_ptr() as usize;
+    let length = buffer.len();
+    let bytes = &buffer.bytes()[..valid];
+    let mut offset = 0usize;
+    while offset + P_SIZE <= bytes.len() {
+        let entry = &bytes[offset..];
+        let units = read::<u16>(entry, P_NAME_LENGTH) as usize / 2;
+        let pointer = read::<usize>(entry, P_NAME_BUFFER);
+        if units > 0 && pointer >= base && pointer + units * 2 <= base + length {
+            let image = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(pointer as *const u16, units) });
+            if image.eq_ignore_ascii_case(name) {
+                rows.push((read::<usize>(entry, P_PID) as u32, read::<u32>(entry, P_HANDLES + 4), read::<i64>(entry, P_CREATE)));
+            }
+        }
         let next = read::<u32>(entry, P_NEXT) as usize;
         if next == 0 {
             break;
@@ -669,7 +749,7 @@ struct Process {
     kernel_time: i64,
     user_time: i64,
     context_switches: u64,
-    leak: bool,
+    leak: &'static str,
 }
 
 impl Process {
@@ -718,7 +798,9 @@ impl Process {
         json.int("kt", self.kernel_time);
         json.int("ut", self.user_time);
         json.int("cs", self.context_switches as i64);
-        json.bool("leak", self.leak);
+        if !self.leak.is_empty() {
+            json.str("leak", self.leak);
+        }
         json.end_object();
     }
 }

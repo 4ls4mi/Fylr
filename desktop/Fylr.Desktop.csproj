@@ -42,6 +42,7 @@
     <Error Condition="!Exists('$(_TaskManagerEngine)')" Text="The Task Manager engine was not built: $(_TaskManagerEngine)" />
     <ItemGroup>
       <None Include="$(_TaskManagerEngine)" Link="fylrtm.dll" CopyToOutputDirectory="PreserveNewest" />
+      <None Include="$(_TaskManagerEngineFolder)\target\release\fylrtm-svc.exe" Link="fylrtm-svc.exe" CopyToOutputDirectory="PreserveNewest" Condition="Exists('$(_TaskManagerEngineFolder)\target\release\fylrtm-svc.exe')" />
     </ItemGroup>
   </Target>
 </Project>
