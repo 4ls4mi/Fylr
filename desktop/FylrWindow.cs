@@ -372,6 +372,7 @@ sealed partial class FylrWindow : Window
         if (instance?.Redirect(activation) is int exitCode) return exitCode;
 
         var application = new Application();
+        CrashGuard.Install(application, DataDirectory);
         application.Resources.MergedDictionaries.Add(new ResourceDictionary
         {
             Source = new Uri("pack://application:,,,/Fylr.Desktop;component/Theme.xaml")
@@ -782,6 +783,7 @@ sealed partial class FylrWindow : Window
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, PanningMode = PanningMode.VerticalOnly
         };
         EnableSidebarWheelScrolling(navScroll);
+        TrackSidebarViewport(navScroll);
         var navigationPanel = new DockPanel();
         Put(navigationPanel, BuildNavigationPanelDisplayButton(), Dock.Top);
         Put(navigationPanel, navScroll);

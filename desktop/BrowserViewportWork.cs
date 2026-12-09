@@ -17,6 +17,7 @@ sealed partial class FylrWindow
     readonly Queue<ViewportRequest> viewportWork = new();
     readonly List<ViewportRequest> outsideViewport = [];
     DispatcherOperation? viewportWorkDispatch;
+    ScrollViewer? sidebarViewport;
     int viewportWorkActive;
     string? captureWorkFailure;
 
@@ -27,6 +28,15 @@ sealed partial class FylrWindow
         scroll.IsVisibleChanged += (_, _) => ViewportChanged();
         preview.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(ViewportScrolled));
         preview.SizeChanged += (_, _) => ViewportChanged();
+    }
+
+    // Navigation panel icons load when they scroll into the panel's own view, like file icons do in the file area.
+    void TrackSidebarViewport(ScrollViewer viewer)
+    {
+        sidebarViewport = viewer;
+        viewer.ScrollChanged += (_, args) => { if (args.VerticalChange != 0 || args.ViewportHeightChange != 0) ViewportChanged(); };
+        viewer.SizeChanged += (_, _) => ViewportChanged();
+        viewer.IsVisibleChanged += (_, _) => ViewportChanged();
     }
 
     void ViewportScrolled(object sender, ScrollChangedEventArgs args)
@@ -95,6 +105,8 @@ sealed partial class FylrWindow
             if (candidate is PickerListBox picker && viewport != null) return (picker, viewport);
             if (candidate == preview)
                 return (null, viewport ?? previewBorder?.Child as ScrollViewer);
+            // The folder tree has its own inner scroll viewer; the panel's viewer is the one that moves.
+            if (candidate == sidebarViewport) return (null, sidebarViewport);
             if (candidate is ScrollViewer scrolling) viewport ??= scrolling;
         }
         return (null, null);
