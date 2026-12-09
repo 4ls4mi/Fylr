@@ -39,6 +39,12 @@ sealed partial class FylrWindow
 
     static (string Glyph, string? Tone) MenuActionAppearance(string label) => label.ToLowerInvariant() switch
         {
+            "cut" => ("\uE8C6", "#84DCCE"),
+            "undo" => ("\uE7A7", "#A9C6FF"),
+            "redo" => ("\uE7A6", "#A9C6FF"),
+            "refresh" => ("\uE72C", "#97E8B9"),
+            "select all" => ("\uE8B3", "#DDB1FF"),
+            "paste" => ("\uE77F", "#A9C6FF"),
             var s when s.StartsWith("move to trash", StringComparison.Ordinal) => ("\uE74D", "#FFBC89"),
             var s when s.StartsWith("delete permanently", StringComparison.Ordinal) => ("\uEA39", "#FFA8BE"),
             var s when s.Contains("delete") || s.Contains("trash") || s.Contains("remove") => ("\uE74D", "#FFA5B8"),
@@ -82,88 +88,132 @@ sealed partial class FylrWindow
             var paths = selectedPaths?.Invoke(path) ?? (selection.Contains(path) ? selection.ToArray() : [path]);
             var rootDrive = Path.GetPathRoot(path)?.Equals(path, StringComparison.OrdinalIgnoreCase) == true;
             var isFile = File.Exists(path);
+            var isFolder = Directory.Exists(path);
             var locked = isFile && ProtectedFiles.IsLocked(path);
+            // Windows 11 layout in Fylr's style: an icon row for the everyday actions, a short list of frequent commands,
+            // grouped submenus, and "More options" with everything else, Windows' own entries included.
+            // Shift+right-click (or Shift+F10) shows the full list flat, like Explorer's extended menu.
+            var extended = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
             if (!rootDrive)
             {
                 var actions = new UniformActionRow();
-                // File Explorer's order: Cut (Move), Copy, Rename, then Fylr's extra quick actions.
-                actions.Add(ActionButton("Move", () => Stage(paths, true), menu));
-                actions.Add(ActionButton("Copy", () => Stage(paths, false), menu));
-                actions.Add(ActionButton("Rename", () => Rename(path, refreshPicker), menu));
-                if (isFile) actions.Add(ActionButton("Copy path", () => CopyText(path), menu));
-                actions.Add(ActionButton("Create link", () => CreateLink(path), menu));
+                actions.Add(ActionButton("Cut", () => Stage(paths, true), menu, "Cut (Ctrl+X) — move on paste"));
+                actions.Add(ActionButton("Copy", () => Stage(paths, false), menu, "Copy (Ctrl+C)"));
+                var renameHost = menu.PlacementTarget as FrameworkElement;
+                // In the file area the tile is found by path; elsewhere (picker, tree, sidebar) the clicked element holds the name.
+                actions.Add(ActionButton("Rename", () => Rename(path, refreshPicker,
+                    renameHost != null && drawnItems.ContainsKey(path) && drawnItems[path] == renameHost ? null : renameHost), menu, "Rename (F2)"));
+                actions.Add(ActionButton("Copy path", () => CopyText(string.Join(Environment.NewLine, paths)), menu, "Copy path"));
+                actions.Add(ActionButton("Delete", () => Remove(paths, true, refreshPicker), menu, "Move to Trash (Del)"));
                 menu.Items.Add(actions);
-                menu.Items.Add(DestructiveAction("Move to Trash", () => Remove(paths, true, refreshPicker)));
-                menu.Items.Add(DestructiveAction("Delete permanently", () => Remove(paths, false, refreshPicker)));
-                menu.Items.Add(new Separator());
             }
-            // Same order as File Explorer: Open, Open file location, Open in new tab / window, Pin, Compress to,
-            // Copy as path, Properties; Fylr's Hide sits just above Properties.
-            menu.Items.Add(MenuAction("Open", () => { if (openAction != null) openAction(path); else OpenPath(path); }, "Enter", "\uE8E5"));
+            var openItem = MenuAction("Open", () => { if (openAction != null) openAction(path); else OpenPath(path); }, "Enter", "\uE8E5");
+            menu.Items.Add(openItem);
+            if (isFolder) menu.Items.Add(MenuAction("Open in new tab", () => OpenFolderInBackgroundTab(path), null, "\uE8F6"));
+
+            var more = MenuEntry("More options", "\uE712");
+            ItemsControl overflow = extended ? menu : more;
+            void Group(MenuItem group) { if (group.Items.Count == 0) return; if (extended) foreach (var item in group.Items.OfType<object>().ToList()) { group.Items.Remove(item); menu.Items.Add(item); } else menu.Items.Add(group); }
+
+            // Open ▸ new window, file location, Terminal, Quick view.
+            var openIn = MenuEntry("Open in", "\uE8A7");
+            if (isFolder) openIn.Items.Add(MenuAction("New window", () => OpenBrowserWindow(path), null, "\uE8A7"));
             // Search, Recent, Favourites and Tags list items from many folders; jump to the real folder with the item selected.
             if (openAction == null && !rootDrive && !string.Equals(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(path)),
                 Path.TrimEndingDirectorySeparator(Location), StringComparison.OrdinalIgnoreCase))
-                menu.Items.Add(MenuAction("Open file location", () => OpenFileLocation(path), null, "\uE838"));
-            if (Directory.Exists(path))
-            {
-                menu.Items.Add(MenuAction("Open in new tab", () => OpenFolderInBackgroundTab(path), null, "\uE8F6"));
-                menu.Items.Add(MenuAction("Open in new window", () => OpenBrowserWindow(path), null, "\uE8A7"));
-                var pasteInto = MenuAction("Paste into folder", () => Paste(path, refreshPicker), "Ctrl+V", "\uE77F");
-                pasteInto.IsEnabled = HasFileClipboard();
-                menu.Items.Add(pasteInto);
-            }
-            if (Directory.Exists(path) || IsQuickAccessFolder(path))
+                openIn.Items.Add(MenuAction("File location", () => OpenFileLocation(path), null, "\uE838"));
+            if (isFolder) openIn.Items.Add(MenuAction("Terminal", () => OpenTerminal(path), null, "\uE756"));
+            openIn.Items.Add(MenuAction("Quick view", () => QuickView(path), "Space", "\uE8A7"));
+            Group(openIn);
+            if (isFolder && HasFileClipboard()) menu.Items.Add(MenuAction("Paste into folder", () => Paste(path, refreshPicker), "Ctrl+V", "\uE77F"));
+            if (isFolder || IsQuickAccessFolder(path))
                 menu.Items.Add(MenuAction(IsQuickAccessFolder(path) ? "Unpin from Quick access" : "Pin to Quick access",
                     () => ToggleQuickAccessFolder(path), null, "\uE718"));
-            if (!rootDrive && shellOwner == null) menu.Items.Add(CompressToMenu(paths));
-            menu.Items.Add(MenuAction("Copy as path", () => CopyText(string.Join(Environment.NewLine, paths.Select(item => "\"" + item + "\""))),
+
+            if (!rootDrive && shellOwner == null)
+            {
+                var compress = CompressToMenu(paths);
+                if (isFile && (IsZip(path) || IsTar(path) || IsSystemTarArchive(path)))
+                {
+                    compress.Items.Add(new Separator());
+                    compress.Items.Add(MenuAction("Extract all…", () => Extract(path), null, "\uE8B5"));
+                }
+                compress.Items.Add(MenuAction("ZIP archive in another folder…", () => Compress(path), null, "\uE7B8"));
+                menu.Items.Add(compress);
+            }
+
+            // Copy as ▸ path with quotes, plain path, shortcut.
+            var copyAs = MenuEntry("Copy as", "\uE8C8");
+            copyAs.Items.Add(MenuAction("Path in quotes", () => CopyText(string.Join(Environment.NewLine, paths.Select(item => "\"" + item + "\""))),
                 shellOwner == null ? "Ctrl+Shift+C" : null, "\uE8C8"));
+            copyAs.Items.Add(MenuAction("Plain path", () => CopyText(string.Join(Environment.NewLine, paths)), null, "\uE8C8"));
+            if (!rootDrive) copyAs.Items.Add(MenuAction("Create link…", () => CreateLink(path), null, "\uE71B"));
+            Group(copyAs);
+
+            // Hide & Lock ▸ visibility and Fylr's password protection.
+            var hideLock = MenuEntry("Hide & lock", "\uE72E");
             if (!rootDrive && CanEditItemAttributes(path) && ReadItemAttributes(path) is { } attributes)
             {
                 var hide = !attributes.HasFlag(FileAttributes.Hidden);
-                menu.Items.Add(MenuAction(hide ? "Hide" : "Unhide", () => ChangeItemVisibility(paths, hide, refreshPicker),
+                hideLock.Items.Add(MenuAction(hide ? "Hide" : "Unhide", () => ChangeItemVisibility(paths, hide, refreshPicker),
                     null, hide ? "\uED1A" : "\uE7B3"));
             }
+            AddPasswordFileAction(hideLock, path, isFile, rootDrive, locked, refreshPicker);
+            if (isFile && !locked) AddAppPasswordAction(hideLock, path);
+            Group(hideLock);
             menu.Items.Add(MenuAction("Properties", () => ShowItemProperties(path, shellOwner, refreshPicker), shellOwner == null ? "Alt+Enter" : null, "\uE946"));
-            AddPasswordFileAction(menu, path, isFile, rootDrive, locked, refreshPicker);
-            if (isFile && !locked) AddAppPasswordAction(menu, path);
+
+            // More options ▸ the rest of Fylr's commands, then every Windows and app entry.
+            if (!rootDrive) overflow.Items.Add(DestructiveAction("Delete permanently", () => Remove(paths, false, refreshPicker)));
+            var print = MenuAction("Print…", () => Print(path), null, "\uE749");
+            print.IsEnabled = isFile;
+            overflow.Items.Add(print);
+            overflow.Items.Add(MenuAction("Share over LAN…", () => Share(path), null, "\uE72D"));
+            var pinned = prefs.Favorites.Contains(path, StringComparer.OrdinalIgnoreCase);
+            overflow.Items.Add(MenuAction(pinned ? "Remove from favourites" : "Add to favourites", () => ToggleFavorite(path), null, "\uE734"));
+            overflow.Items.Add(MenuAction("Tags…", () => EditTag(path), null, "\uE8EC"));
+            overflow.Items.Add(MenuAction("Change icon…", () => { ChangeIcon(path); refreshPicker?.Invoke(); }, null, "\uE790"));
+            if (isFile && Path.HasExtension(path))
+                overflow.Items.Add(MenuAction("Change icon for this file type…", () => { ChangeIcon(path, true); refreshPicker?.Invoke(); }));
+            if (prefs.Icons.ContainsKey(path))
+                overflow.Items.Add(MenuAction("Reset icon", () => { prefs.Icons.Remove(path); Save(); ApplyToBrowsers(window => window.RenderAll()); }));
+            var typeIcon = "ext:" + Path.GetExtension(path).ToLowerInvariant();
+            if (isFile && prefs.Icons.ContainsKey(typeIcon))
+                overflow.Items.Add(MenuAction("Reset file type icon", () => { prefs.Icons.Remove(typeIcon); Save(); ApplyToBrowsers(window => window.RenderAll()); }));
             if (!visualTest)
             {
-                shellMenu = ShellMenu.Open(new WindowInteropHelper(shellOwner ?? BrowserOwner).Handle, path,
-                    Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
+                shellMenu = ShellMenu.Open(new WindowInteropHelper(shellOwner ?? BrowserOwner).Handle, path, extended);
+                var shellItems = new List<MenuItem>();
                 if (shellMenu?.Actions.Count > 0)
                 {
                     foreach (var command in shellMenu.Actions.Where(command => !DuplicatesFylrAction(command.Label)))
-                        menu.Items.Add(ShellAction(shellMenu, command, path, refreshPicker));
+                    {
+                        var entry = ShellAction(shellMenu, command, path, refreshPicker);
+                        // Windows' "Open with" sits right under Open, as in File Explorer.
+                        if (command.Label.Replace("&", "").TrimEnd('.', '…', ' ').Equals("Open with", StringComparison.CurrentCultureIgnoreCase))
+                            menu.Items.Insert(menu.Items.IndexOf(openItem) + 1, entry);
+                        else shellItems.Add(entry);
+                    }
                 }
-                else AddShellVerbs(menu, path, refreshPicker);
+                else
+                {
+                    var verbs = new ContextMenu();
+                    AddShellVerbs(verbs, path, refreshPicker);
+                    shellItems.AddRange(verbs.Items.OfType<MenuItem>().ToList());
+                    verbs.Items.Clear();
+                }
+                if (shellItems.Count > 0)
+                {
+                    overflow.Items.Add(new Separator());
+                    foreach (var entry in shellItems) overflow.Items.Add(entry);
+                }
             }
-            menu.Items.Add(new Separator());
-            menu.Items.Add(MenuAction("Change icon…", () => { ChangeIcon(path); refreshPicker?.Invoke(); }, null, "\uE790"));
-            if (isFile && Path.HasExtension(path))
-                menu.Items.Add(MenuAction("Change icon for this file type…", () => { ChangeIcon(path, true); refreshPicker?.Invoke(); }));
-            if (prefs.Icons.ContainsKey(path))
-                menu.Items.Add(MenuAction("Reset icon", () => { prefs.Icons.Remove(path); Save(); ApplyToBrowsers(window => window.RenderAll()); }));
-            var typeIcon = "ext:" + Path.GetExtension(path).ToLowerInvariant();
-            if (isFile && prefs.Icons.ContainsKey(typeIcon))
-                menu.Items.Add(MenuAction("Reset file type icon", () => { prefs.Icons.Remove(typeIcon); Save(); ApplyToBrowsers(window => window.RenderAll()); }));
-            var more = MenuEntry("More options");
-            var extract = MenuAction("Extract…", () => Extract(path), null, "\uE8B5");
-            extract.IsEnabled = IsZip(path) || IsTar(path);
-            more.Items.Add(extract);
-            more.Items.Add(MenuAction("Quick view", () => QuickView(path), "Space", "\uE8A7"));
-            var print = MenuAction("Print…", () => Print(path), null, "\uE749");
-            print.IsEnabled = isFile;
-            more.Items.Add(print);
-            more.Items.Add(MenuAction("Share over LAN…", () => Share(path), null, "\uE72D"));
-            var pinned = prefs.Favorites.Contains(path, StringComparer.OrdinalIgnoreCase);
-            more.Items.Add(MenuAction(pinned ? "Remove from favourites" : "Add to favourites", () => ToggleFavorite(path), null, "\uE734"));
-            more.Items.Add(MenuAction("Tags…", () => EditTag(path), null, "\uE8EC"));
-            more.Items.Add(new Separator());
-            if (!rootDrive) more.Items.Add(MenuAction("Create ZIP archive…", () => Compress(path), null, "\uE7B8"));
-            if (!isFile) more.Items.Add(MenuAction("Copy path", () => CopyText(path), null, "\uE8C8"));
-            if (Directory.Exists(path)) more.Items.Add(MenuAction("Open in Terminal", () => OpenTerminal(path), null, "\uE756"));
-            menu.Items.Add(more);
+            if (!extended)
+            {
+                menu.Items.Add(new Separator());
+                more.InputGestureText = "Shift+F10";
+                menu.Items.Add(more);
+            }
             if (menu.Template.FindName("ContextMenuScroll", menu) is ScrollViewer scroll) scroll.ScrollToTop();
         };
         return menu;
@@ -194,7 +244,7 @@ sealed partial class FylrWindow
         public void Add(UIElement child) => Children.Add(child);
     }
 
-    Button ActionButton(string label, Action click, ContextMenu menu)
+    Button ActionButton(string label, Action click, ContextMenu menu, string? tooltip = null)
     {
         var (glyph, tone) = MenuActionAppearance(label);
         var accent = tone == null ? Ink : BrushOf(tone);
@@ -211,8 +261,9 @@ sealed partial class FylrWindow
         button.Foreground = accent;
         button.Background = ColoredWash(accent, 39);
         button.BorderBrush = ColoredWash(accent, 90);
-        button.Padding = Box(6, 6);
+        button.Padding = Box(6, 4);
         button.Margin = new Thickness(2, 0, 2, 0);
+        if (tooltip != null) button.ToolTip = tooltip;
         return button;
     }
 
@@ -437,11 +488,22 @@ sealed partial class FylrWindow
         return dialog.ShowDialog() == true ? box.Text : null;
     }
 
-    void Rename(string path, Action? completed = null)
+    void Rename(string path, Action? completed = null, FrameworkElement? host = null)
     {
-        // The name under the item becomes editable in place; the dialog is only the fallback for items that are not on screen.
-        if (selection.Count > 1 && selection.Contains(path)) { RenameMany(selection.ToArray()); return; }
-        if (BeginInlineRename(path, typed => RenameTo(path, typed, completed))) return;
+        // The item's own name becomes editable in place (file area, picker rows, tree and sidebar); the dialog is only
+        // the fallback for items that are not on screen.
+        if (selection.Count > 1 && selection.Contains(path) && host == null) { RenameMany(selection.ToArray()); return; }
+        if (host == null && BeginInlineRename(path, (typed, after) => RenameTo(path, typed, () => { completed?.Invoke(); after?.Invoke(); })))
+            return;
+        if (BeginHostRename(host, path, (typed, after) => RenameTo(path, typed, () =>
+            {
+                completed?.Invoke();
+                after?.Invoke();
+                ApplyToBrowsers(window => window.RenderSidebar());
+            })))
+            return;
+        if (host != null && BeginInlineRename(path, (typed, after) => RenameTo(path, typed, () => { completed?.Invoke(); after?.Invoke(); })))
+            return;
         PromptToRename(path, completed);
     }
 
@@ -916,6 +978,7 @@ sealed partial class FylrWindow
         {
             Directory.CreateDirectory(target);
             if (IsZip(path)) ZipFile.ExtractToDirectory(path, target, false);
+            else if (IsSystemTarArchive(path)) RunSystemTar(["-xf", path, "-C", target]);
             else
             {
                 using var file = File.OpenRead(path);
@@ -990,8 +1053,7 @@ sealed partial class FylrWindow
         var menu = AcrylicMenu();
         menu.PlacementTarget = anchor;
         menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
-        menu.Items.Add(MenuAction("Folder", () => CreateItem(path, true), "Ctrl+Shift+N", "\uE8F4"));
-        menu.Items.Add(MenuAction("Text document", () => CreateItem(path, false), null, "\uE7C3"));
+        FillNewMenu(menu, path);
         menu.IsOpen = true;
     }
 

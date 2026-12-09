@@ -500,14 +500,14 @@
         <Setter Property="Foreground" Value="{DynamicResource FylrThemeText}"/>
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="BorderBrush" Value="{DynamicResource FylrThemeMenuAccent}"/>
-        <Setter Property="Padding" Value="8,5"/>
+        <Setter Property="Padding" Value="8,4"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="MenuItem">
                     <Grid>
                         <Border x:Name="MenuWash" Style="{StaticResource FylrHighlightWash}" Opacity="1" Visibility="Hidden"/>
                         <Border x:Name="MenuHighlight" Style="{StaticResource FylrHighlightSurface}" Background="{TemplateBinding Background}"
-                                BorderBrush="Transparent" BorderThickness="1" Padding="{TemplateBinding Padding}" MinHeight="31">
+                                BorderBrush="Transparent" BorderThickness="1" Padding="{TemplateBinding Padding}" MinHeight="28">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="22"/>

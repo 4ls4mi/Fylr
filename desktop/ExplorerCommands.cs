@@ -19,6 +19,7 @@ sealed partial class FylrWindow
     {
         if (!afterPaste)
         {
+            _ = ShellNewTypes();
             AddSelectionCommand("", "Cut", () => browser.Stage(browser.selection.ToArray(), true));
             AddSelectionCommand("", "Copy", () => browser.Stage(browser.selection.ToArray(), false));
             return;
@@ -118,7 +119,7 @@ sealed partial class FylrWindow
     }
 
     // Explorer's "Compress to > ZIP file / TAR file": all selected items go into one archive next to them.
-    void CompressItems(string[] paths, bool tar)
+    void CompressItems(string[] paths, bool tar, bool sevenZip = false)
     {
         paths = paths.Where(path => File.Exists(path) || Directory.Exists(path)).ToArray();
         if (paths.Length == 0) return;
@@ -126,13 +127,14 @@ sealed partial class FylrWindow
         var folder = Path.GetDirectoryName(first);
         if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) return;
         var name = Directory.Exists(first) ? Path.GetFileName(first) : Path.GetFileNameWithoutExtension(first);
-        var target = UniqueTarget(folder, name + (tar ? ".tar" : ".zip"), false);
-        RunFileAction(tar ? "TAR archive created." : "ZIP archive created.", () =>
+        var target = UniqueTarget(folder, name + (sevenZip ? ".7z" : tar ? ".tar" : ".zip"), false);
+        RunFileAction(sevenZip ? "7z archive created." : tar ? "TAR archive created." : "ZIP archive created.", () =>
         {
             var pending = Path.Combine(folder, ".fylr-" + Guid.NewGuid().ToString("N"));
             try
             {
-                if (tar) WriteTar(pending, paths);
+                if (sevenZip) Write7z(pending, paths);
+                else if (tar) WriteTar(pending, paths);
                 else
                 {
                     using var zip = ZipFile.Open(pending, ZipArchiveMode.Create);
@@ -178,11 +180,47 @@ sealed partial class FylrWindow
         }
     }
 
+    // Windows 11 ships bsdtar (libarchive) as tar.exe: it writes 7z and reads 7z and RAR, so no extra download is needed.
+    static string SystemTar => Path.Combine(Environment.SystemDirectory, "tar.exe");
+
+    static bool IsSystemTarArchive(string path) =>
+        Path.GetExtension(path).ToLowerInvariant() is ".7z" or ".rar" or ".xz" or ".bz2" or ".tbz2" or ".txz" or ".zst" && File.Exists(SystemTar);
+
+    static void Write7z(string archive, string[] paths)
+    {
+        List<string> arguments = ["--format", "7zip", "-cf", archive];
+        foreach (var path in paths)
+        {
+            var root = Path.TrimEndingDirectorySeparator(path);
+            arguments.AddRange(["-C", Path.GetDirectoryName(root) ?? root, Path.GetFileName(root)]);
+        }
+        RunSystemTar(arguments);
+    }
+
+    static void RunSystemTar(IEnumerable<string> arguments)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo(SystemTar)
+        {
+            CreateNoWindow = true, UseShellExecute = false, RedirectStandardError = true, RedirectStandardOutput = true
+        };
+        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        using var process = System.Diagnostics.Process.Start(start) ?? throw new IOException("Windows could not start tar.exe.");
+        var output = process.StandardOutput.ReadToEndAsync();
+        var errors = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        _ = output.Result;
+        if (process.ExitCode != 0)
+            throw new IOException(string.IsNullOrWhiteSpace(errors) ? "The archive tool reported an error." : errors.Trim().Split('\n')[^1].Trim());
+    }
+
     MenuItem CompressToMenu(string[] paths)
     {
         var compress = MenuEntry("Compress to", "");
         compress.Items.Add(MenuAction("ZIP file", () => CompressItems(paths, tar: false), null, ""));
-        compress.Items.Add(MenuAction("TAR file", () => CompressItems(paths, tar: true), null, ""));
+        var sevenZip = MenuAction("7z file", () => CompressItems(paths, tar: false, sevenZip: true), null, "\uE7B8");
+        sevenZip.IsEnabled = File.Exists(SystemTar);
+        compress.Items.Add(sevenZip);
+        compress.Items.Add(MenuAction("TAR file", () => CompressItems(paths, tar: true), null, "\uE7B8"));
         return compress;
     }
 }
