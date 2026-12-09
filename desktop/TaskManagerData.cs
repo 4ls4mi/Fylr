@@ -234,6 +234,8 @@ internal static class TaskManagerData
         using (document)
         {
             var cards = document.Items("g").Select(card => new TaskGpu(card.Text("id"), card.Number("u"), card.Number("e3"), card.Number("m"), card.Text("n"), card.Long("tm"))).ToList();
+            // Neural processors (NPUs) show as their own accelerator tiles.
+            cards.AddRange(document.Items("npu").Select(npu => new TaskGpu("NPU" + npu.Text("id"), npu.Number("u"), npu.Number("u"), 0, "NPU · " + npu.Text("n"), 0)));
             var byProcess = new Dictionary<int, GpuShare>();
             foreach (var pair in document.Items("gp"))
                 if (pair.GetArrayLength() == 2) byProcess[pair[0].GetInt32()] = new GpuShare(pair[1].GetDouble());

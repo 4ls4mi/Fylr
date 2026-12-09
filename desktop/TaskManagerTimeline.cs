@@ -15,9 +15,16 @@ namespace Fylr;
 
 internal enum TaskHistoryMetric { Cpu, Memory, Disk, Network, Gpu }
 
-internal sealed record TaskHistoryApp(string Name, double Cpu, long Memory, double Io, double Gpu);
+internal sealed record TaskHistoryApp(string Name, double Cpu, long Memory, double Io, double Gpu)
+{
+    public string? Key { get; init; }      // the program path (lowercase) for watched programs
+    public int Instances { get; init; }
+}
 internal sealed record TaskHistorySample(DateTimeOffset Time, double Cpu, double Memory, double Disk, double Network, double Gpu, TaskHistoryApp[] Apps)
 {
+    // Watched programs are recorded every sample whether or not they are among the busiest.
+    public TaskHistoryApp[]? Watched { get; init; }
+
     public double Value(TaskHistoryMetric metric) => metric switch
     {
         TaskHistoryMetric.Cpu => Cpu,
@@ -37,8 +44,16 @@ internal sealed record TaskHistorySample(DateTimeOffset Time, double Cpu, double
     };
 
     public static TaskHistorySample Capture(DateTimeOffset now, TaskSystem system, IReadOnlyList<TaskProcess> processes,
-        IReadOnlyList<TaskDisk> disks, IReadOnlyList<TaskNetwork> network, IReadOnlyList<TaskGpu> gpus)
+        IReadOnlyList<TaskDisk> disks, IReadOnlyList<TaskNetwork> network, IReadOnlyList<TaskGpu> gpus, IReadOnlyCollection<string>? watched = null)
     {
+        TaskHistoryApp[]? watchedApps = null;
+        if (watched is { Count: > 0 })
+            watchedApps = watched.Select(key =>
+            {
+                var running = processes.Where(item => item.Path != null && string.Equals(item.Path, key, StringComparison.OrdinalIgnoreCase)).ToArray();
+                return new TaskHistoryApp(Path.GetFileName(key), running.Sum(item => item.Cpu), running.Sum(item => item.PrivateBytes),
+                    running.Sum(item => item.IoBytesPerSecond), running.Select(item => item.Gpu).DefaultIfEmpty().Max()) { Key = key.ToLowerInvariant(), Instances = running.Length };
+            }).ToArray();
         var apps = processes.Where(item => item.Pid > 0).GroupBy(item => item.GroupKey.Length == 0 ? item.Name : item.GroupKey)
             .Select(group =>
             {
@@ -52,7 +67,7 @@ internal sealed record TaskHistorySample(DateTimeOffset Time, double Cpu, double
         return new(now, system.Cpu, system.MemoryTotal <= 0 ? 0 : 100d * (system.MemoryTotal - system.MemoryAvailable) / system.MemoryTotal,
             disks.Sum(disk => disk.ReadBytesPerSecond + disk.WriteBytesPerSecond),
             network.Sum(adapter => adapter.ReceiveBitsPerSecond + adapter.SendBitsPerSecond) / 8,
-            gpus.Select(gpu => gpu.Utilization).DefaultIfEmpty().Max(), leaders);
+            gpus.Select(gpu => gpu.Utilization).DefaultIfEmpty().Max(), leaders) { Watched = watchedApps };
     }
 }
 
@@ -132,7 +147,7 @@ sealed partial class FylrWindow
             var now = DateTimeOffset.UtcNow;
             if (now - lastTimelineSample < TaskHistoryStore.Interval && lastTimelineSample <= now) return;
             lastTimelineSample = now;
-            var sample = TaskHistorySample.Capture(now, sys, procs, disks, nets, gpus);
+            var sample = TaskHistorySample.Capture(now, sys, procs, disks, nets, gpus, w.prefs.TaskManagerWatched);
             if (timelineGraph != null)
             {
                 timeline.RemoveAll(item => item.Time < now - timelineRange);
@@ -184,6 +199,7 @@ sealed partial class FylrWindow
             AutomationProperties.SetName(timelineGraph, "Resource timeline. Click a point or use the Left and Right arrow keys.");
             DockPanel.SetDock(timelineGraph, Dock.Top);
             root.Children.Add(timelineGraph);
+            BuildHistoryViews(controls, root);
             timelineNote = Text("", 12, muted);
             timelineNote.Margin = new Thickness(0, 8, 0, 6);
             timelineNote.TextWrapping = TextWrapping.Wrap;
@@ -246,8 +262,9 @@ sealed partial class FylrWindow
                 TaskHistoryMetric.Cpu => CpuColor, TaskHistoryMetric.Memory => MemoryColor, TaskHistoryMetric.Disk => DiskColor,
                 TaskHistoryMetric.Network => NetColor, _ => GpuColor
             };
-            timelineGraph.Update(timeline.Where(item => item.Time >= timelineStart).ToArray(), timelineStart, timelineEnd,
-                timelineMetric, sample, color, edge);
+            var points = timeline.Where(item => item.Time >= timelineStart).ToArray();
+            timelineGraph.Update(points, timelineStart, timelineEnd, timelineMetric, sample, color, edge, ProgramReading(timelineMetric));
+            PaintHistoryViews(points, sample);
             timelineNote.Text = timelineLoading ? "Loading resource history…"
                 : timelineStorageError ? "Windows could not read or save resource history."
                 : sample == null ? "Resource history records every 30 seconds while Task Manager is open."
@@ -276,12 +293,16 @@ internal sealed class TaskHistoryGraph : FrameworkElement
     double maximum = 100;
     public event Action<TaskHistorySample>? Chosen;
 
+    Func<TaskHistorySample, double>? selector;
+    double Value(TaskHistorySample sample) => selector?.Invoke(sample) ?? sample.Value(metric);
+
+    // selector: an alternative reading per sample (a watched program); absolute readings scale to their own maximum.
     public void Update(TaskHistorySample[] points, DateTimeOffset first, DateTimeOffset last, TaskHistoryMetric measure,
-        TaskHistorySample? selection, Brush series, Brush lines)
+        TaskHistorySample? selection, Brush series, Brush lines, Func<TaskHistorySample, double>? reading = null)
     {
-        (samples, start, end, metric, selected, line, grid) = (points, first, last, measure, selection, series, lines);
-        maximum = metric is TaskHistoryMetric.Disk or TaskHistoryMetric.Network
-            ? Math.Max(1, points.Select(point => point.Value(metric)).DefaultIfEmpty().Max()) : 100;
+        (samples, start, end, metric, selected, line, grid, selector) = (points, first, last, measure, selection, series, lines, reading);
+        maximum = metric is TaskHistoryMetric.Disk or TaskHistoryMetric.Network || (reading != null && metric == TaskHistoryMetric.Memory)
+            ? Math.Max(1, points.Select(Value).DefaultIfEmpty().Max()) : 100;
         InvalidateVisual();
     }
 
@@ -304,7 +325,7 @@ internal sealed class TaskHistoryGraph : FrameworkElement
         var stroke = new Pen(line, 1.5);
         foreach (var sample in samples)
         {
-            var point = new Point(X(sample.Time), bounds.Height - Math.Clamp(sample.Value(metric) / maximum, 0, 1) * (bounds.Height - 4) - 2);
+            var point = new Point(X(sample.Time), bounds.Height - Math.Clamp(Value(sample) / maximum, 0, 1) * (bounds.Height - 4) - 2);
             if (previous is { } prior && sample.Time - previousTime <= 3 * TaskHistoryStore.Interval) context.DrawLine(stroke, prior, point);
             else context.DrawEllipse(line, null, point, 2.2, 2.2);
             previous = point;

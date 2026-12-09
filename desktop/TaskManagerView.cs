@@ -825,6 +825,8 @@ sealed partial class FylrWindow
             if (!batch)
             {
                 control.Items.Add(MenuAction("Create memory dump file…", () => CreateDump(lead), null, "\uE74E"));
+                if (lead.Path != null)
+                    control.Items.Add(CheckedMenu("Watch this program", w.prefs.TaskManagerWatched?.Contains(lead.Path, StringComparer.OrdinalIgnoreCase) == true, () => ToggleWatch(lead)));
                 var debug = MenuAction("Debug", () => DebugProcess(lead), null, "\uEBE8");
                 debug.IsEnabled = debuggerCommand.Value != null;
                 debug.ToolTip = debuggerCommand.Value ?? "No just-in-time debugger is registered with Windows.";
