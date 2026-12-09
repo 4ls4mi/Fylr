@@ -118,7 +118,7 @@ sealed partial class FylrWindow
             search.ToolTip = "Search by name, PID or publisher";
             AutomationProperties.SetName(search, "Search the Task Manager");
             search.TextChanged += (_, _) => Refresh();
-            var hint = Text("Search", 12.5, faint);
+            var hint = Text(L("Search"), 12.5, faint);
             hint.IsHitTestVisible = false;
             hint.Margin = new Thickness(12, 0, 0, 0);
             hint.VerticalAlignment = VerticalAlignment.Center;
@@ -889,12 +889,12 @@ sealed partial class FylrWindow
                 servicesTable?.Select("s:" + match.Name);
                 servicesTable?.ShowSelection();
             }
-            else w.Notify("This process does not host a Windows service.");
+            else Say("This process does not host a Windows service.");
         }
 
         void OpenFileLocation(TaskProcess item)
         {
-            if (item.Path == null || !File.Exists(item.Path)) { w.Notify("Windows did not give Fylr this process's location."); return; }
+            if (item.Path == null || !File.Exists(item.Path)) { Say("Windows did not give Fylr this process's location."); return; }
             w.OpenFileLocation(item.Path);
         }
 
@@ -907,13 +907,13 @@ sealed partial class FylrWindow
 
         void ChangeWindow(TaskProcess item, TaskWindowAction action)
         {
-            if (!TaskManagerData.ChangeWindow(item, action)) w.Notify("Windows could not change this app's window.");
+            if (!TaskManagerData.ChangeWindow(item, action)) Say("Windows could not change this app's window.");
         }
 
         void EndSelected(bool tree, bool confirmBatch = true)
         {
             var items = SelectedList();
-            if (items.Length == 0) { w.Notify("Select a process first."); return; }
+            if (items.Length == 0) { Say("Select a process first."); return; }
             EndTask(items, tree, confirmBatch);
         }
 
@@ -923,7 +923,7 @@ sealed partial class FylrWindow
             // Ending the desktop shell would leave no taskbar: offer what is almost always meant, a restart.
             if (!tree && items.Length == 1 && TaskManagerData.IsShellExplorer(items[0]))
             {
-                if (w.ConfirmAction("Windows Explorer", "Restart Windows Explorer?", "The taskbar and desktop disappear for a moment and come back. Open folder windows close.",
+                if (Confirm("Windows Explorer", "Restart Windows Explorer?", "The taskbar and desktop disappear for a moment and come back. Open folder windows close.",
                     "Restart", "")) RestartExplorer();
                 return;
             }
@@ -931,7 +931,7 @@ sealed partial class FylrWindow
             var targets = (hierarchy == null ? items : items.SelectMany(hierarchy.ChildrenFirst)).DistinctBy(item => (item.Pid, item.Started)).ToArray();
             var windows = targets.Any(item => item.Group == "Windows processes" || item.Pid <= 4);
             var name = targets.Length == 1 ? ProcessLabel(targets[0]) : $"{targets.Length} processes";
-            if ((windows || confirmBatch && targets.Length > 1) && !w.ConfirmAction("End task", $"End {name}?",
+            if ((windows || confirmBatch && targets.Length > 1) && !Confirm("End task", $"End {name}?",
                 windows ? "Ending a Windows process can make Windows unstable or restart it. Unsaved data is lost." : "The selected processes may lose unsaved data.",
                 "End task", "", destructive: true)) return;
             var closing = !tree && targets.Where(item => item.HasWindow && item.Pid != Environment.ProcessId)
@@ -950,7 +950,7 @@ sealed partial class FylrWindow
                     var launcher = Environment.ProcessPath;
                     if (elevatedTargets.Length == 0 || launcher == null || !Path.GetFileName(launcher).StartsWith("Fylr", StringComparison.OrdinalIgnoreCase))
                     {
-                        w.Notify("Windows could not end every selected process.");
+                        Say("Windows could not end every selected process.");
                     }
                     else
                     {
@@ -959,12 +959,12 @@ sealed partial class FylrWindow
                             item.Pid.ToString(CultureInfo.InvariantCulture), TaskManagerData.StartIdentity(item).ToString(CultureInfo.InvariantCulture)
                         })).ToArray();
                         var exit = await WindowsManagementQuery.RunApprovedTool(launcher, arguments);
-                        w.Notify(exit == 0 && elevatedTargets.Length == denied.Count ? "Ended " + name + "." : "Windows could not end every selected process.");
+                        Say(exit == 0 && elevatedTargets.Length == denied.Count ? "Ended " + name + "." : "Windows could not end every selected process.");
                     }
                 }
-                catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error)) { w.Notify("Windows could not end " + name + "."); }
+                catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error)) { Say("Windows could not end " + name + "."); }
             }
-            else w.Notify("Ended " + name + ".");
+            else Say("Ended " + name + ".");
             if (targets.FirstOrDefault(item => item.Pid == Environment.ProcessId) is { } ownProcess)
                 TaskManagerData.EndCurrentProcess(ownProcess.Pid, TaskManagerData.StartIdentity(ownProcess));
             Tick();
@@ -979,7 +979,7 @@ sealed partial class FylrWindow
         void ToggleEfficiency(TaskProcess[]? chosen = null)
         {
             var items = chosen ?? SelectedList();
-            if (items.Length == 0) { w.Notify("Select a process first."); return; }
+            if (items.Length == 0) { Say("Select a process first."); return; }
             var on = !items.All(item => item.Efficient);
             var ok = items.Count(item => TaskManagerData.SetCurrentEfficiency(item, on));
             ReportProcessChange(on ? "Enabled efficiency mode" : "Disabled efficiency mode", ok, items.Length);
@@ -994,7 +994,7 @@ sealed partial class FylrWindow
 
         void SetPriority(TaskProcess[] items, string level)
         {
-            if (level == "Realtime" && !w.ConfirmAction("Set priority", "Run at realtime priority?",
+            if (level == "Realtime" && !Confirm("Set priority", "Run at realtime priority?",
                 "A realtime process can take the processor from Windows itself and make the PC stop responding.", "Set realtime", "")) return;
             var ok = items.Count(item => TaskManagerData.SetCurrentPriority(item, level));
             ReportProcessChange("Changed priority", ok, items.Length);
@@ -1005,10 +1005,10 @@ sealed partial class FylrWindow
 
         void DebugProcess(TaskProcess item)
         {
-            if (!w.ConfirmAction("Debug", "Attach the debugger to " + ProcessLabel(item) + "?",
+            if (!Confirm("Debug", "Attach the debugger to " + ProcessLabel(item) + "?",
                 "The registered debugger takes control of the program. Ending the debugger may end the program too.", "Debug", "\uEBE8")) return;
             var result = TaskManagerNative.fylrtm_debug((uint)item.Pid);
-            w.Notify(result switch { 0 => "Debugger started.", 2 => "No just-in-time debugger is registered with Windows.", _ => "Windows could not start the debugger." });
+            Say(result switch { 0 => "Debugger started.", 2 => "No just-in-time debugger is registered with Windows.", _ => "Windows could not start the debugger." });
         }
 
         void SetIoPriority(TaskProcess[] items, int level)
@@ -1021,7 +1021,7 @@ sealed partial class FylrWindow
         async void RestartExplorer()
         {
             var ok = await Task.Run(TaskManagerData.RestartExplorer);
-            w.Notify(ok ? "Restarted Windows Explorer." : "Windows could not restart Explorer.");
+            Say(ok ? "Restarted Windows Explorer." : "Windows could not restart Explorer.");
             Tick();
         }
 
@@ -1031,7 +1031,7 @@ sealed partial class FylrWindow
             ReportProcessChange(suspend ? "Suspended" : "Resumed", ok, items.Length);
         }
 
-        void ReportProcessChange(string action, int succeeded, int total) => w.Notify(succeeded == 0
+        void ReportProcessChange(string action, int succeeded, int total) => Say(succeeded == 0
             ? "Windows could not change the selected processes." : $"{action} for {succeeded} of {total} {(total == 1 ? "process" : "processes")}.");
 
         void CreateDump(TaskProcess item)
@@ -1040,14 +1040,14 @@ sealed partial class FylrWindow
                 Path.GetFileNameWithoutExtension(item.Name) + ".DMP", allowExistingFile: true);
             if (path == null) return;
             if (!Path.HasExtension(path)) path += ".DMP";
-            if (File.Exists(path) && !w.ConfirmAction("Replace memory dump", "Replace " + Path.GetFileName(path) + "?",
+            if (File.Exists(path) && !Confirm("Replace memory dump", "Replace " + Path.GetFileName(path) + "?",
                     "The existing dump file will be overwritten.", "Replace", "\uE74E", destructive: true)) return;
-            w.Notify(TaskManagerData.WriteDump(item.Pid, path) ? "Dump file saved." : "Windows could not create the dump file.");
+            Say(TaskManagerData.WriteDump(item.Pid, path) ? "Dump file saved." : "Windows could not create the dump file.");
         }
 
         void SetAffinity(TaskProcess item)
         {
-            if (TaskManagerData.ReadAffinity(item.Pid) is not { } masks) { w.Notify("Windows would not show this process's processor affinity."); return; }
+            if (TaskManagerData.ReadAffinity(item.Pid) is not { } masks) { Say("Windows would not show this process's processor affinity."); return; }
             var boxes = new List<CheckBox>();
             var wrap = new WrapPanel { Margin = new Thickness(18, 14, 18, 8) };
             var all = new CheckBox { Content = "All processors", Margin = new Thickness(0, 0, 0, 10), IsChecked = masks.Process == masks.System };
@@ -1072,8 +1072,8 @@ sealed partial class FylrWindow
             {
                 ulong mask = 0;
                 for (var core = 0; core < boxes.Count; core++) if (boxes[core].IsChecked == true) mask |= 1UL << int.Parse(((string)boxes[core].Content)[4..]);
-                if (mask == 0) { w.Notify("Choose at least one processor."); return; }
-                w.Notify(TaskManagerData.SetAffinity(item.Pid, mask) ? "Processor affinity set." : "Windows would not change the processor affinity.");
+                if (mask == 0) { Say("Choose at least one processor."); return; }
+                Say(TaskManagerData.SetAffinity(item.Pid, mask) ? "Processor affinity set." : "Windows would not change the processor affinity.");
                 dialog!.Close();
             });
             buttons.Children.Add(cancel);
@@ -1097,7 +1097,7 @@ sealed partial class FylrWindow
                 if (!w.AuthorizeAppLaunch(path)) return;
             }
             var elevated = TaskManagerNative.fylrtm_is_elevated() != 0;
-            var admin = w.ConfirmAction("Run new task", "Run with administrator rights?", elevated
+            var admin = Confirm("Run new task", "Run with administrator rights?", elevated
                 ? "Fylr runs as administrator. Choose Run elevated to keep that; otherwise the task runs as you, without administrator rights."
                 : "Choose Yes to run it elevated. Windows asks you to approve it.", "Run elevated", "");
             // From an elevated Fylr, "not elevated" really means the standard user: the engine starts it under the desktop shell.
@@ -1106,7 +1106,7 @@ sealed partial class FylrWindow
                 var line = Path.IsPathFullyQualified(path) && !command.StartsWith('"') ? "\"" + path + "\"" : command;
                 if (TaskManagerNative.fylrtm_run_unelevated(line) == 0) return;
                 if (TaskManagerNative.fylrtm_run_unelevated("cmd.exe /c " + text.Trim()) == 0) return;
-                w.Notify("Windows cannot find “" + text.Trim() + "”.");
+                Say("Windows cannot find “" + text.Trim() + "”.");
                 return;
             }
             try
@@ -1118,7 +1118,7 @@ sealed partial class FylrWindow
             catch (Exception error) when (error is Win32Exception or InvalidOperationException or FileNotFoundException)
             {
                 try { Process.Start(new ProcessStartInfo("cmd.exe", "/c " + text.Trim()) { UseShellExecute = true, Verb = admin ? "runas" : "" })?.Dispose(); }
-                catch (Exception inner) when (inner is Win32Exception or InvalidOperationException) { w.Notify("Windows cannot find “" + text.Trim() + "”."); }
+                catch (Exception inner) when (inner is Win32Exception or InvalidOperationException) { Say("Windows cannot find “" + text.Trim() + "”."); }
             }
         }
     }

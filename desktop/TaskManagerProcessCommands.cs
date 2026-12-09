@@ -19,18 +19,18 @@ sealed partial class FylrWindow
         Button BuildWindowPicker()
         {
             Button? button = null;
-            button = w.Capsule("\uE7C2", "Find window", () =>
+            button = Localized(w.Capsule("\uE7C2", "Find window", () =>
             {
                 var choices = procs.Where(item => item.HasWindow && item.Title is { Length: > 0 })
                     .OrderBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase).ToArray();
-                if (choices.Length == 0) { w.Notify("There are no app windows in the current snapshot."); return; }
+                if (choices.Length == 0) { Say("There are no app windows in the current snapshot."); return; }
                 var menu = w.AcrylicMenu();
                 foreach (var item in choices)
                     menu.Items.Add(MenuAction($"{item.Title} ({item.Pid})", () => RevealWindowProcess(item.Pid), null, null));
                 menu.PlacementTarget = button;
                 menu.Placement = PlacementMode.Bottom;
                 menu.IsOpen = true;
-            });
+            }));
             button.ToolTip = "Drag to a window to locate its process. Click to choose from open windows.";
             button.Margin = new Thickness(0);
             Point? origin = null;
@@ -74,7 +74,7 @@ sealed partial class FylrWindow
         void RevealWindowProcess(int pid)
         {
             var item = procs.FirstOrDefault(process => process.Pid == pid);
-            if (item == null) { w.Notify("That window's process is no longer in the current snapshot."); return; }
+            if (item == null) { Say("That window's process is no longer in the current snapshot."); return; }
             if (tab != "Processes") Select("Processes");
             search.Clear();
             var key = ProcessKey("p", item);
@@ -150,8 +150,8 @@ sealed partial class FylrWindow
             static string SingleLine(string text) => text.Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ');
             var text = string.Join(Environment.NewLine, rows.Select(row => string.Join("\t", row.Cells.Select(SingleLine))));
             if (text.Length == 0) return;
-            try { Clipboard.SetText(text); w.Notify("Process rows copied."); }
-            catch (ExternalException) { w.Notify("Windows could not open the clipboard."); }
+            try { Clipboard.SetText(text); Say("Process rows copied."); }
+            catch (ExternalException) { Say("Windows could not open the clipboard."); }
         }
 
         void SetEfficiencyRule(TaskProcess item)
@@ -160,14 +160,14 @@ sealed partial class FylrWindow
             var rules = w.prefs.TaskManagerEfficiencyRules;
             if (rules.Remove(item.Path))
             {
-                w.Notify($"Fylr will stop applying the efficiency rule for {item.Name}.");
+                Say($"Fylr will stop applying the efficiency rule for {item.Name}.");
             }
             else
             {
                 rules.Add(item.Path);
                 processedEfficiencyRules.Clear();
                 ApplyRememberedEfficiencyRules();
-                w.Notify($"Fylr will apply efficiency mode to {item.Name} while Task Manager is monitoring processes.");
+                Say($"Fylr will apply efficiency mode to {item.Name} while Task Manager is monitoring processes.");
             }
             w.Save();
         }

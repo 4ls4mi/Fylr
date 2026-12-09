@@ -119,14 +119,14 @@ sealed partial class FylrWindow
         async Task CloseConnection(NetConnection connection)
         {
             if (!TaskManagerConnections.TryEndpoints(connection, out _, out _) ||
-                !w.ConfirmAction("Close network connection", $"Close the connection from {connection.Local} to {connection.Remote}?",
+                !Confirm("Close network connection", $"Close the connection from {connection.Local} to {connection.Remote}?",
                     "This may interrupt the app’s current transfer. Windows may ask for administrator approval.", "Close connection", "\uE711", destructive: true)) return;
             // The engine closes it directly when Fylr already runs elevated; otherwise an approved elevated script does.
             if (TaskManagerConnections.TryEndpoints(connection, out var from, out var to) &&
                 TaskManagerNative.fylrtm_close_tcp(System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(from!.Address.GetAddressBytes()), (ushort)from.Port,
                     System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(to!.Address.GetAddressBytes()), (ushort)to.Port) == 0)
             {
-                w.Notify("Connection closed.");
+                Say("Connection closed.");
                 Tick();
                 return;
             }
@@ -134,19 +134,19 @@ sealed partial class FylrWindow
                     System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(from.Address.GetAddressBytes()), from.Port,
                     System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(to.Address.GetAddressBytes()), to.Port).Code == 0)
             {
-                w.Notify("Connection closed.");
+                Say("Connection closed.");
                 Tick();
                 return;
             }
             try
             {
                 var result = await RunNetworkPowerShell(TaskManagerConnections.CloseScript(connection));
-                w.Notify(result switch { 0 => "Connection closed.", 20 => "This connection is no longer open.", _ => "Windows could not close this connection." });
+                Say(result switch { 0 => "Connection closed.", 20 => "This connection is no longer open.", _ => "Windows could not close this connection." });
                 if (result == 0) Tick();
             }
-            catch (Win32Exception error) when (error.NativeErrorCode == 1223) { w.Notify("Closing the connection was canceled."); }
+            catch (Win32Exception error) when (error.NativeErrorCode == 1223) { Say("Closing the connection was canceled."); }
             catch (Exception error) when (WindowsManagementQuery.ExpectedFailure(error))
-            { w.Notify("Windows could not close this connection. " + error.Message); }
+            { Say("Windows could not close this connection. " + error.Message); }
         }
     }
 }

@@ -10,7 +10,11 @@ namespace Fylr;
 // Arabic also turns the page right-to-left. Add a language by adding a table here.
 internal static class TaskManagerLanguage
 {
-    internal static readonly (string Id, string Name)[] Available = [("System", "Windows display language"), ("en", "English"), ("ar", "العربية")];
+    internal static readonly (string Id, string Name)[] Available =
+    [
+        ("System", "Windows display language"), ("en", "English"), ("ar", "العربية"),
+        .. Array.ConvertAll(TaskManagerTranslations.Languages, language => (language.Id, language.Name + " · machine translation"))
+    ];
 
     static string current = "en";
     internal static string Current => current;
@@ -19,7 +23,12 @@ internal static class TaskManagerLanguage
 
     internal static void Apply(string? choice)
     {
-        var id = choice is null or "" or "System" ? CultureInfo.CurrentUICulture.TwoLetterISOLanguageName : choice;
+        var culture = CultureInfo.CurrentUICulture;
+        var id = choice is null or "" or "System"
+            ? culture.TwoLetterISOLanguageName == "zh"
+                ? culture.Name is "zh-TW" or "zh-HK" or "zh-MO" || culture.Name.Contains("Hant", StringComparison.Ordinal) ? "zh-Hant" : "zh-Hans"
+                : culture.TwoLetterISOLanguageName
+            : choice;
         current = tables.ContainsKey(id) ? id : "en";
     }
 
@@ -35,7 +44,18 @@ internal static class TaskManagerLanguage
         return tables.TryGetValue(current, out var table) && table.TryGetValue(english, out var text) ? text : english;
     }
 
-    static readonly Dictionary<string, Dictionary<string, string>> tables = new(StringComparer.Ordinal)
+    // Built on first use, after every table below is initialised.
+    static Dictionary<string, Dictionary<string, string>>? builtTables;
+    static Dictionary<string, Dictionary<string, string>> tables => builtTables ??= BuildTables();
+
+    static Dictionary<string, Dictionary<string, string>> BuildTables()
+    {
+        var all = new Dictionary<string, Dictionary<string, string>>(arabic, StringComparer.Ordinal);
+        foreach (var (id, _, text) in TaskManagerTranslations.Languages) all[id] = TaskManagerTranslations.Table(text);
+        return all;
+    }
+
+    static readonly Dictionary<string, Dictionary<string, string>> arabic = new(StringComparer.Ordinal)
     {
         ["ar"] = new(StringComparer.Ordinal)
         {
@@ -86,6 +106,31 @@ internal static class TaskManagerLanguage
             ["Copy command"] = "نسخ الأمر", ["Automatic"] = "تلقائي", ["Automatic (delayed)"] = "تلقائي (مؤجل)", ["Manual"] = "يدوي",
             // Settings
             ["Language"] = "اللغة", ["Windows display language"] = "لغة عرض Windows",
+            ["Search settings"] = "البحث في الإعدادات", ["Appearance"] = "المظهر", ["Interface scale"] = "حجم الواجهة", ["Font"] = "الخط",
+            ["Animations"] = "الحركات", ["Off"] = "إيقاف", ["Subtle"] = "خفيفة", ["Smooth"] = "سلسة", ["Lists"] = "القوائم", ["Edit"] = "تحرير",
+            ["(none)"] = "(لا شيء)", ["Save"] = "حفظ", ["About"] = "حول", ["Fylr default"] = "خط Fylr الافتراضي",
+            ["Background service (no UAC prompts)"] = "خدمة الخلفية (بدون مطالبات التحكم بحساب المستخدم)", ["Show the tips again"] = "إظهار التلميحات مرة أخرى",
+            ["Next"] = "التالي", ["Skip"] = "تخطي", ["Done"] = "تم", ["Fylr Task Manager"] = "مدير مهام Fylr",
+            ["Always show (even when Windows processes are hidden)"] = "إظهار دائمًا (حتى عند إخفاء عمليات Windows)",
+            ["Also hide (programs to keep out of the Processes list)"] = "إخفاء أيضًا (برامج لا تظهر في قائمة العمليات)",
+            ["Ignore leak warnings for"] = "تجاهل تحذيرات التسرب لـ", ["Hide this program"] = "إخفاء هذا البرنامج", ["Always show this program"] = "إظهار هذا البرنامج دائمًا",
+            ["Ignore leak warnings for this program"] = "تجاهل تحذيرات التسرب لهذا البرنامج", ["Drag a header to move its column"] = "اسحب رأس العمود لنقله",
+            ["Welcome to Fylr Task Manager"] = "مرحبًا بك في مدير مهام Fylr", ["Right-click anything"] = "انقر بزر الماوس الأيمن على أي شيء",
+            ["Choose your columns"] = "اختر أعمدتك", ["Hold Ctrl to freeze"] = "اضغط مع الاستمرار على Ctrl للتجميد", ["No more prompts"] = "لا مزيد من المطالبات",
+            // Disk health and sensors
+            ["Health"] = "الحالة الصحية", ["Temperature"] = "درجة الحرارة", ["Life used"] = "العمر المستهلك", ["Power-on hours"] = "ساعات التشغيل",
+            ["Data written"] = "البيانات المكتوبة", ["Data read"] = "البيانات المقروءة", ["Media errors"] = "أخطاء الوسائط", ["Health source"] = "مصدر الحالة",
+            ["Good"] = "جيدة", ["Warning"] = "تحذير", ["Bad"] = "سيئة", ["Unknown"] = "غير معروفة", ["Thermal zone"] = "منطقة حرارية", ["fan"] = "المروحة",
+            ["Battery health"] = "صحة البطارية", ["cycles"] = "دورات", ["charging"] = "شحن", ["discharging"] = "تفريغ", ["Battery"] = "البطارية",
+            ["Turn on the background service to read SMART from this drive"] = "شغّل خدمة الخلفية لقراءة SMART من هذا القرص",
+            // Side panel, tiles and notifications
+            ["Installed memory"] = "الذاكرة المثبتة", ["Disk"] = "القرص", ["Network"] = "الشبكة", ["Uptime"] = "مدة التشغيل", ["User"] = "المستخدم",
+            ["TCP connections"] = "اتصالات TCP", ["Commit"] = "الالتزام", ["Select a process first."] = "حدد عملية أولاً.", ["Path copied."] = "تم نسخ المسار.",
+            ["Restarted Windows Explorer."] = "تمت إعادة تشغيل مستكشف Windows.", ["Windows could not restart Explorer."] = "تعذر على Windows إعادة تشغيل المستكشف.",
+            ["Windows could not change the selected processes."] = "تعذر على Windows تغيير العمليات المحددة.", ["Connection closed."] = "تم إغلاق الاتصال.",
+            ["Debugger started."] = "بدأ مصحح الأخطاء.", ["End task"] = "إنهاء المهمة", ["Set priority"] = "تعيين الأولوية", ["Run new task"] = "تشغيل مهمة جديدة",
+            ["Run with administrator rights?"] = "هل تريد التشغيل بصلاحيات المسؤول؟", ["Run elevated"] = "تشغيل بصلاحيات مرتفعة",
+            ["Windows Explorer"] = "مستكشف Windows", ["Search"] = "بحث", ["Restart Windows Explorer?"] = "هل تريد إعادة تشغيل مستكشف Windows؟",
         }
     };
 }
@@ -95,6 +140,15 @@ sealed partial class FylrWindow
     sealed partial class TaskManagerPage
     {
         static string L(string english) => TaskManagerLanguage.L(english);
+
+        // Notifications and confirmations shown by the Task Manager, translated where the text is known.
+        void Say(string text) => w.Notify(L(text));
+
+        bool Confirm(string title, string subject, string detail, string action, string glyph, bool destructive = false) =>
+            w.ConfirmAction(L(title), L(subject), L(detail), L(action), glyph, destructive);
+
+        bool ConfirmChange(string artwork, string title, string subject, string explanation, string action, bool requiresElevation = true) =>
+            w.ConfirmWindowsChange(artwork, L(title), subject, L(explanation), L(action), requiresElevation);
 
         // A capsule built with its English label (which picks its icon colour) shows the translated caption.
         static T Localized<T>(T button) where T : System.Windows.Controls.ContentControl

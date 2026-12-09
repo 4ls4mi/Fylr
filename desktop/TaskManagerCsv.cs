@@ -53,10 +53,10 @@ sealed partial class FylrWindow
             try
             {
                 await File.WriteAllTextAsync(path, payload, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
-                w.Notify("Task Manager list exported.");
+                Say("Task Manager list exported.");
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-            { w.Notify("Windows could not save the Task Manager list. " + error.Message); }
+            { Say("Windows could not save the Task Manager list. " + error.Message); }
         }
     }
 }
