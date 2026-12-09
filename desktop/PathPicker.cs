@@ -404,8 +404,18 @@ sealed partial class FylrWindow
             BeginPickerPathEdit(selectAll: true);
             e.Handled = true;
         };
-        path.LostKeyboardFocus += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Background,
-            new Action(() => { if (!path.IsKeyboardFocusWithin) RefreshPickerBreadcrumbs(); }));
+        path.LostKeyboardFocus += (_, e) =>
+        {
+            if (FocusInPathMenu(path, e.NewFocus)) return;
+            Dispatcher.BeginInvoke(DispatcherPriority.Background,
+                new Action(() => { if (!path.IsKeyboardFocusWithin && path.ContextMenu?.IsOpen != true) RefreshPickerBreadcrumbs(); }));
+        };
+        AttachPathFieldMenus(path, pathView,
+            currentPath: () => folder ?? "",
+            go: destination => _ = Browse(destination),
+            beginEdit: () => BeginPickerPathEdit(selectAll: true),
+            endEdit: RefreshPickerBreadcrumbs,
+            closeHistory: pickerHistory.Close);
         items.ContextMenu = AcrylicMenu();
         items.ContextMenu.Opened += (_, _) =>
         {

@@ -5,12 +5,24 @@ using System.Windows.Input;
 
 namespace Fylr;
 
-// Right-click menus for the address bar, like File Explorer: the edit field gets Cut/Copy/Paste/Delete/Select all
-// plus "Paste and go"; the clickable breadcrumb path gets Copy address, Copy address as text and Edit address.
+// Right-click menus for path fields (the main window's address bar and the file picker's path), like File Explorer:
+// the edit field gets Cut/Copy/Paste/Paste and go/Delete/Select all; the clickable breadcrumb path gets
+// Copy address, Copy address as text, Edit address and Paste and go.
 sealed partial class FylrWindow
 {
-    void AttachAddressMenus()
+    void AttachAddressMenus() => AttachPathFieldMenus(
+        address, addressBreadcrumbView,
+        currentPath: () => WindowsLocationPath(Location) ?? (Location.StartsWith('@') ? "" : Location),
+        go: CommitEditorAddress,
+        beginEdit: () => BeginAddressEdit(selectAll: true),
+        endEdit: () => { ResetAddress(); RefreshAddressCapacityLayout(); },
+        closeHistory: () => addressHistory?.Close());
+
+    void AttachPathFieldMenus(TextBox field, FrameworkElement? crumbView, Func<string> currentPath, Action<string> go,
+        Action beginEdit, Action endEdit, Action closeHistory)
     {
+        bool Editing() => !field.IsReadOnly && field.Visibility == Visibility.Visible;
+
         var editMenu = new ContextMenu();
         var cut = MenuEntry("Cut");
         var copy = MenuEntry("Copy", "", "#A9C6FF");
@@ -18,18 +30,18 @@ sealed partial class FylrWindow
         var pasteGo = MenuEntry("Paste and go", "", "#97E8B9");
         var delete = MenuEntry("Delete", "", "#FFBC89");
         var selectAll = MenuEntry("Select all");
-        cut.Click += (_, _) => address.Cut();
-        copy.Click += (_, _) => address.Copy();
-        paste.Click += (_, _) => address.Paste();
+        cut.Click += (_, _) => field.Cut();
+        copy.Click += (_, _) => field.Copy();
+        paste.Click += (_, _) => field.Paste();
         pasteGo.Click += (_, _) =>
         {
             var text = SafeClipboardText();
             if (string.IsNullOrWhiteSpace(text)) return;
-            address.Text = text.Trim().Trim('"');
-            CommitEditorAddress(address.Text);
+            field.Text = text.Trim().Trim('"');
+            go(field.Text);
         };
-        delete.Click += (_, _) => address.SelectedText = "";
-        selectAll.Click += (_, _) => address.SelectAll();
+        delete.Click += (_, _) => field.SelectedText = "";
+        selectAll.Click += (_, _) => field.SelectAll();
         editMenu.Items.Add(cut);
         editMenu.Items.Add(copy);
         editMenu.Items.Add(paste);
@@ -39,61 +51,68 @@ sealed partial class FylrWindow
         editMenu.Items.Add(selectAll);
         editMenu.Opened += (_, _) =>
         {
-            var hasSelection = address.SelectionLength > 0;
+            var hasSelection = field.SelectionLength > 0;
             var hasClip = !string.IsNullOrEmpty(SafeClipboardText());
-            cut.IsEnabled = hasSelection && !address.IsReadOnly;
+            cut.IsEnabled = hasSelection && !field.IsReadOnly;
             copy.IsEnabled = hasSelection;
-            delete.IsEnabled = hasSelection && !address.IsReadOnly;
-            paste.IsEnabled = hasClip && !address.IsReadOnly;
+            delete.IsEnabled = hasSelection && !field.IsReadOnly;
+            paste.IsEnabled = hasClip && !field.IsReadOnly;
             pasteGo.IsEnabled = hasClip;
-            selectAll.IsEnabled = address.Text.Length > 0;
+            selectAll.IsEnabled = field.Text.Length > 0;
         };
         // When the menu closes (command picked or Esc), go back to editing with the selection intact; if the user
         // clicked somewhere else instead, that click takes focus and the field returns to the breadcrumb path.
         editMenu.Closed += (_, _) => Dispatcher.BeginInvoke(() =>
         {
-            if (address.IsReadOnly || address.Visibility != Visibility.Visible) return;
+            if (!Editing()) return;
             var focused = Keyboard.FocusedElement as DependencyObject;
-            if (focused == null || focused is MenuItem or System.Windows.Controls.ContextMenu || focused == address) address.Focus();
-            else { ResetAddress(); RefreshAddressCapacityLayout(); }
+            if (focused == null || focused is MenuItem or System.Windows.Controls.ContextMenu || focused == field) field.Focus();
+            else endEdit();
         }, System.Windows.Threading.DispatcherPriority.Input);
-        address.ContextMenu = editMenu;
+        field.ContextMenu = editMenu;
+        // Keep the recent-paths list from covering the menu while it is open.
+        field.ContextMenuOpening += (_, _) => closeHistory();
         // WPF moves the caret (dropping the selection) on a right-click outside the selection; Windows edit fields
         // don't. Swallow the press so the selection stays; the menu still opens on button release.
-        address.PreviewMouseRightButtonDown += (_, e) =>
+        field.PreviewMouseRightButtonDown += (_, e) =>
         {
-            if (address.IsReadOnly || address.Visibility != Visibility.Visible) return;
-            if (!address.IsKeyboardFocusWithin) address.Focus();
+            if (!Editing()) return;
+            if (!field.IsKeyboardFocusWithin) field.Focus();
             e.Handled = true;
         };
-        // Keep the recent-paths list from covering the menu while it is open.
-        address.ContextMenuOpening += (_, _) => addressHistory?.Close();
 
-        if (addressBreadcrumbView == null) return;
+        if (crumbView == null) return;
         var crumbMenu = new ContextMenu();
         var copyAddress = MenuEntry("Copy address", "", "#A9C6FF");
         var copyText = MenuEntry("Copy address as text", "", "#CEAEFF");
         var edit = MenuEntry("Edit address", "", "#DDB1FF");
         var pasteAndGo = MenuEntry("Paste and go", "", "#97E8B9");
-        copyAddress.Click += (_, _) => CopyAddressText();
-        copyText.Click += (_, _) => CopyAddressText();
-        edit.Click += (_, _) => BeginAddressEdit(selectAll: true);
+        copyAddress.Click += (_, _) => CopyPathText(currentPath());
+        copyText.Click += (_, _) => CopyPathText(currentPath());
+        edit.Click += (_, _) => beginEdit();
         pasteAndGo.Click += (_, _) =>
         {
             var text = SafeClipboardText();
-            if (!string.IsNullOrWhiteSpace(text)) CommitEditorAddress(text.Trim().Trim('"'));
+            if (!string.IsNullOrWhiteSpace(text)) go(text.Trim().Trim('"'));
         };
         crumbMenu.Items.Add(copyAddress);
         crumbMenu.Items.Add(copyText);
         crumbMenu.Items.Add(edit);
         crumbMenu.Items.Add(pasteAndGo);
-        crumbMenu.Opened += (_, _) => pasteAndGo.IsEnabled = !string.IsNullOrEmpty(SafeClipboardText());
-        addressBreadcrumbView.ContextMenu = crumbMenu;
+        crumbMenu.Opened += (_, _) =>
+        {
+            copyAddress.IsEnabled = copyText.IsEnabled = !string.IsNullOrEmpty(currentPath());
+            pasteAndGo.IsEnabled = !string.IsNullOrEmpty(SafeClipboardText());
+        };
+        crumbView.ContextMenu = crumbMenu;
     }
 
-    void CopyAddressText()
+    // True while focus has moved into a path field's own right-click menu (so editing must not end).
+    static bool FocusInPathMenu(TextBox field, IInputElement? newFocus) =>
+        field.ContextMenu?.IsOpen == true || newFocus is MenuItem or System.Windows.Controls.ContextMenu;
+
+    static void CopyPathText(string path)
     {
-        var path = WindowsLocationPath(Location) ?? (Location.StartsWith('@') ? "" : Location);
         if (string.IsNullOrEmpty(path)) return;
         try { Clipboard.SetText(path); } catch (Exception) { }
     }
