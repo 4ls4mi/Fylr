@@ -31,7 +31,7 @@ sealed partial class FylrWindow
         finally { Release(shortcut); Release(shell); }
     }
 
-    void AddAppPasswordAction(ContextMenu menu, string path)
+    void AddAppPasswordAction(ItemsControl menu, string path)
     {
         if (AppLaunchTarget(path) is not { } target) return;
         try

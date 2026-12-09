@@ -553,6 +553,14 @@ sealed partial class FylrWindow
             };
         items.PreviewKeyDown += (_, args) =>
         {
+            // F2 renames the selected item in place, as in the Windows file dialog.
+            if (args.Key == Key.F2 && Keyboard.Modifiers == ModifierKeys.None && items.SelectedItem is FileEntry renamed &&
+                items.ItemContainerGenerator.ContainerFromItem(renamed) is FrameworkElement renamedRow)
+            {
+                args.Handled = true;
+                Rename(renamed.Path, () => _ = Browse(folder), renamedRow);
+                return;
+            }
             if (args.Key == Key.System && args.SystemKey == Key.Enter && Keyboard.Modifiers == ModifierKeys.Alt &&
                 items.SelectedItem is FileEntry propertyEntry)
             {

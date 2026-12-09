@@ -123,6 +123,7 @@ sealed partial class FylrWindow
         CancelFileSelectionGesture();
         ResetFileKeyboardFocus();
         drawnItems.Clear();
+        ResetDetailsGrids();
         repeatedHomeTiles.Clear();
         paintedSelection.Clear();
         header.Children.Clear();
@@ -193,7 +194,7 @@ sealed partial class FylrWindow
                     _ => null
                 };
                 var listing = BrowserListing(paths);
-                visible = listing?.Entries ?? [];
+                visible = FilterExplorerItems(listing?.Entries ?? []);
                 if (Location == Search && IndexHost.indexing)
                 {
                     var note = searchIndexProgress = Text("", 12, Violet);
@@ -203,6 +204,8 @@ sealed partial class FylrWindow
                 }
                 if (listing == null)
                     body.Children.Add(Text(Location == Search ? "Loading search results…" : "Loading items…", 13, Muted));
+                else if (visible.Count == 0 && ExplorerFilterActive)
+                    body.Children.Add(EmptyState("\uE71C", "No items match the filter", "Change or clear the filter to see more items."));
                 else if (visible.Count == 0)
                     body.Children.Add(EmptyState(Location == Search ? "\uE721" : IconFor(Location), Location switch
                     {
@@ -227,7 +230,7 @@ sealed partial class FylrWindow
                     body.Children.Add(more);
                 }
                 SetStatus(listing == null ? "Loading…" :
-                    $"{visible.Count:N0} {(visible.Count == 1 ? "item" : "items")}" + (Location == Search && IndexHost.indexing ? "  •  Indexing drives" : ""));
+                    $"{visible.Count:N0} {(visible.Count == 1 ? "item" : "items")}" + (Location == Search && IndexHost.indexing ? "  •  Indexing drives" : "") + ExplorerFilterStatus);
             }
             scroll.Content = body;
         }
@@ -300,6 +303,7 @@ sealed partial class FylrWindow
             foreach (var item in browser.ExplorerFolderViewMenu()) menu.Items.Add(item);
         };
         fileCommands.Children.Add(view);
+        fileCommands.Children.Add(ExplorerFilterButton(browser));
         fileCommands.Children.Add(ExplorerSeeMoreButton(browser));
         fileCommands.Children.Add(browser.BuildSplitButton());
         ResizeFolderCommands();
@@ -684,7 +688,26 @@ sealed partial class FylrWindow
             var folder = Location;
             selectionBeforeMenu = new HashSet<string>(selection, StringComparer.OrdinalIgnoreCase);
             ClearFileSelection();
-            // File Explorer's order: View, Sort by, Refresh | Paste, Undo | selection | Terminal, path | New | Properties.
+            // Compact, Windows 11 style: an icon row (Paste, Undo, Redo, Refresh, Select all), then View, Sort by, New,
+            // Terminal, Properties and "More options" for the rest. Shift+right-click lists everything flat.
+            var extended = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
+            var actions = new UniformActionRow();
+            var paste = ActionButton("Paste", () => Paste(folder), menu, "Paste (Ctrl+V)");
+            paste.IsEnabled = HasFileClipboard();
+            actions.Add(paste);
+            actions.Add(ActionButton("Undo", () => UndoOrRedo(redo: false), menu, "Undo (Ctrl+Z)"));
+            actions.Add(ActionButton("Redo", () => UndoOrRedo(redo: true), menu, "Redo (Ctrl+Y)"));
+            actions.Add(ActionButton("Refresh", () =>
+            {
+                InvalidateBrowserListing();
+                RefreshDrives();
+                RenderContent(keepCount: true);
+            }, menu, "Refresh (F5)"));
+            var selectAllButton = ActionButton("Select all", SelectAllFiles, menu, "Select all (Ctrl+A)");
+            selectAllButton.IsEnabled = drawnItems.Count > 0;
+            actions.Add(selectAllButton);
+            menu.Items.Add(actions);
+
             var view = MenuEntry("View");
             foreach (var value in Views)
                 view.Items.Add(CheckedMenu(value, CurrentView == value, () =>
@@ -696,39 +719,29 @@ sealed partial class FylrWindow
             foreach (var item in ExplorerFolderViewMenu()) view.Items.Add(item);
             menu.Items.Add(view);
 
-            var sort = MenuEntry("Sort by");
+            var sort = MenuEntry("Sort by", "\uE8CB");
             foreach (var item in ExplorerSortMenu(() => RenderContent(keepCount: true))) sort.Items.Add(item);
             menu.Items.Add(sort);
-            menu.Items.Add(MenuAction("Refresh", () =>
-            {
-                InvalidateBrowserListing();
-                RefreshDrives();
-                RenderContent(keepCount: true);
-            }, "F5", "\uE72C"));
-            menu.Items.Add(new Separator());
+            var create = MenuEntry("New", "\uE710");
+            FillNewMenu(create, folder);
+            menu.Items.Add(create);
+            menu.Items.Add(MenuAction("Open in Terminal", () => OpenTerminal(folder), null, "\uE756"));
+            menu.Items.Add(MenuAction("Properties", () => ShowItemProperties(folder), "Alt+Enter", "\uE946"));
 
-            var paste = MenuAction("Paste", () => Paste(folder), "Ctrl+V", "\uE77F");
-            paste.IsEnabled = HasFileClipboard();
-            menu.Items.Add(paste);
-            menu.Items.Add(MenuAction("Undo", () => UndoOrRedo(redo: false), "Ctrl+Z", "\uE7A7"));
-            menu.Items.Add(MenuAction("Redo", () => UndoOrRedo(redo: true), "Ctrl+Y", "\uE7A6"));
-            menu.Items.Add(new Separator());
-            var selectAll = MenuAction("Select all", SelectAllFiles, "Ctrl+A", "\uE8B3");
-            selectAll.IsEnabled = drawnItems.Count > 0;
-            menu.Items.Add(selectAll);
+            var more = MenuEntry("More options", "\uE712");
+            ItemsControl overflow = extended ? menu : more;
+            if (extended) menu.Items.Add(new Separator());
             var invert = MenuAction("Invert selection", InvertFileSelection, null, "\uE8B3");
             invert.IsEnabled = drawnItems.Count > 0;
-            menu.Items.Add(invert);
-            menu.Items.Add(new Separator());
-            menu.Items.Add(MenuAction("Open in Terminal", () => OpenTerminal(folder), null, "\uE756"));
-            menu.Items.Add(MenuAction("Copy folder path", () => CopyText(folder), null, "\uE8C8"));
-            menu.Items.Add(new Separator());
-            var create = MenuEntry("New");
-            create.Items.Add(MenuAction("Folder", () => CreateItem(folder, true), "Ctrl+Shift+N", "\uE8F4"));
-            create.Items.Add(MenuAction("Text document", () => CreateItem(folder, false), null, "\uE7C3"));
-            menu.Items.Add(create);
-            menu.Items.Add(new Separator());
-            menu.Items.Add(MenuAction("Properties", () => ShowItemProperties(folder), "Alt+Enter", "\uE946"));
+            overflow.Items.Add(invert);
+            overflow.Items.Add(MenuAction("Copy folder path", () => CopyText(folder), null, "\uE8C8"));
+            var pinned = IsQuickAccessFolder(folder);
+            overflow.Items.Add(MenuAction(pinned ? "Unpin from Quick access" : "Pin to Quick access", () => ToggleQuickAccessFolder(folder), null, "\uE718"));
+            if (!extended)
+            {
+                menu.Items.Add(new Separator());
+                menu.Items.Add(more);
+            }
             _ = AddInterruptedFileActions(menu, folder);
         };
         return menu;
@@ -736,6 +749,7 @@ sealed partial class FylrWindow
 
     Border FileDetailsHeading(bool sortable = true)
     {
+        if (sortable) return DetailsHeading();
         var headings = ItemColumns("Name", "Date modified", "Type", "Size", true, sortable);
         headings.Margin = new Thickness(12, 0, 12, 3);
         return Pill(headings, Surface, 7, Box(4, 7), Edge);
@@ -792,7 +806,7 @@ sealed partial class FylrWindow
             "Extra large icons" => (extraLarge + 12.6, double.NaN, extraLarge),
             "Large icons" => (105.3, double.NaN, 96d),
             "Medium icons" => (74d, double.NaN, 48d),
-            "Small icons" => (double.NaN, 39.3, 16d),
+            "Small icons" => (double.NaN, 26d, 20d),
             "List" => (double.NaN, 32d, 16d),
             "Tiles" => (250d, 78d, 48d),
             "Content" => (double.NaN, 67.3, 32d),
@@ -815,7 +829,7 @@ sealed partial class FylrWindow
             probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             width = Math.Max(width, probe.DesiredSize.Width);
         }
-        return Math.Clamp(width + 25, 90, 300) + (prefs.ShowItemCheckBoxes ? 21 : 0);
+        return Math.Clamp(width + 36, 110, 250) + (prefs.ShowItemCheckBoxes ? 21 : 0);
     }
 
     Border FileTileVisual(FileEntry entry, string layout, bool isDrive)
@@ -853,6 +867,8 @@ sealed partial class FylrWindow
     Border FileTile(FileEntry entry, string layout, bool isDrive)
     {
         var panel = FileTileVisual(entry, layout, isDrive);
+        ApplyCompactSpacing(panel, layout);
+        AttachSlowClickRename(panel, entry.Path);
         AddFileSelectionCheckBox(panel, entry, panel is DriveCapacityCard || layout is "Extra large icons" or "Large icons" or "Medium icons");
         // Each item is drawn once into a bitmap and then only moved. Redrawing every tile's vector artwork on each frame
         // held scrolling to 8 to 30 frames per second; cached, it keeps up with a 144 Hz display.
@@ -947,7 +963,7 @@ sealed partial class FylrWindow
     FrameworkElement FileTileContent(FileEntry entry, string layout, bool isDrive, double iconSize)
     {
         var graphic = isDrive ? DriveTileGraphic(entry.Path, iconSize) :
-            CompactEntryGraphic(entry, iconSize, themeConsistentSmallView: layout == "Small icons", thumbnails: true);
+            CompactEntryGraphic(entry, iconSize, thumbnails: true);
         if (UsesWindowsIconGrid(layout, isDrive)) return WindowsIconTileContent(entry, graphic, iconSize);
         var name = Text(Breakable(DisplayFileName(entry)), 12, entry.Hidden ? HiddenItemForeground : Ink,
             FollowsWindowsAppearance ? FontWeights.Normal : FontWeights.SemiBold);
@@ -991,16 +1007,18 @@ sealed partial class FylrWindow
             }
             else
             {
+                // Small icons, as in Explorer: the icon and the name on one line, in even columns; long names end in "…"
+                // and show in full in the tooltip.
                 var column = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                if (!isDrive)
+                {
+                    name.Text = DisplayFileName(entry);
+                    name.TextWrapping = TextWrapping.NoWrap;
+                    name.TextTrimming = TextTrimming.CharacterEllipsis;
+                    name.Margin = new Thickness(7, 0, 4, 0);
+                }
                 column.Children.Add(name);
                 if (isDrive) column.Children.Add(DriveMeter(entry, true));
-                // Small icons keep the size line under the name.
-                else
-                {
-                    var info = Text(entry.Folder ? "…" : SizeText(entry.Bytes), 9.5, Muted);
-                    if (entry.Folder) BindFolderMetrics(info, entry, info);
-                    column.Children.Add(info);
-                }
                 Put(namePanel, column);
             }
             if (layout == "Details")
@@ -1008,7 +1026,7 @@ sealed partial class FylrWindow
                 namePanel.Margin = new Thickness(0, 0, 12, 0);
                 var bytes = Text(entry.Folder ? "…" : SizeText(entry.Bytes), 11.5, Muted);
                 if (entry.Folder) BindFolderMetrics(bytes, entry, bytes);
-                content = ItemColumns(namePanel, entry.Modified == DateTime.MinValue ? "" : entry.Modified.ToString("g"), entry.Kind, bytes);
+                content = DetailsRow(entry, namePanel, bytes);
             }
             else content = namePanel;
         }
@@ -1051,10 +1069,12 @@ sealed partial class FylrWindow
         PaintCard(card);
     }
 
+    // At rest a Tiles card is clear, like items in the other views; the icon-coloured fill, edge and glow appear only on
+    // hover and selection. (Drive cards in This PC keep their own bordered style.)
     static void PaintCard(Border card)
     {
-        card.SetResourceReference(Border.BackgroundProperty, "FylrTileCard");
-        card.SetResourceReference(Border.BorderBrushProperty, "FylrTileCardEdge");
+        card.Background = Clear;
+        card.BorderBrush = Clear;
     }
 
     static void PaintSelectionState(Border panel, bool selected, bool hovered)
@@ -1074,12 +1094,13 @@ sealed partial class FylrWindow
         }
         if (!selected && !hovered)
         {
-            if (panel.Uid == CardUid) { PaintCard(panel); return; }
+            if (panel.Uid == CardUid) { PaintCard(panel); GlowCard(panel, false, false); return; }
             panel.Background = Clear;
             panel.BorderBrush = Clear;
             return;
         }
         ApplyItemAccent(panel, panel, selected);
+        if (panel.Uid == CardUid) GlowCard(panel, selected, hovered);
     }
 
     void RefreshSelection()

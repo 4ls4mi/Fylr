@@ -276,9 +276,10 @@ sealed partial class FylrWindow
         async Task Load()
         {
             var key = $"shell:{pixels}:{thumbnails}:{path}";
+            // Freeze on the worker thread: an unfrozen shell bitmap belongs to that thread and cannot be shown in the window.
             Task<ImageSource?> Read() => systemIcons.Get(key, () => PreviewWork<ImageSource?>(() =>
-                (thumbnails && pixels >= 48 ? Native.Thumbnail(path, pixels) : null) ??
-                Native.SystemIcon(path, pixels) ?? (folder ? Native.StockFolderIcon() : null)));
+                Frozen((thumbnails && pixels >= 48 ? Native.Thumbnail(path, pixels) : null) ??
+                Native.SystemIcon(path, pixels) ?? (folder ? Native.StockFolderIcon() : null))));
             var picture = await Read();
             // The shell lookup fails now and then while many icons load at once (Quick access folders came up blank);
             // forget the empty result and ask once more.
@@ -288,10 +289,23 @@ sealed partial class FylrWindow
                 await Task.Delay(250);
                 picture = await Read();
             }
-            image.Source = picture;
-            if (picture != null && !SystemParameters.HighContrast)
-                IconAccent.Set(image, IconAccent.ForImage(picture, Color.FromRgb(137, 187, 232)));
+            // Sidebar and tab icons can be requested before the window's dispatcher context exists, so the
+            // continuation may land on a worker thread; set the picture on the image's own thread.
+            void Show()
+            {
+                image.Source = picture;
+                if (picture != null && !SystemParameters.HighContrast)
+                    IconAccent.Set(image, IconAccent.ForImage(picture, Color.FromRgb(137, 187, 232)));
+            }
+            if (image.Dispatcher.CheckAccess()) Show();
+            else await image.Dispatcher.InvokeAsync(Show);
         }
+    }
+
+    static ImageSource? Frozen(ImageSource? picture)
+    {
+        if (picture is { IsFrozen: false, CanFreeze: true }) picture.Freeze();
+        return picture;
     }
 
     static async Task CompleteAuxiliaryArtwork(Func<Task> load)

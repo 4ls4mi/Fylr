@@ -12,7 +12,7 @@ sealed partial class FylrWindow
     static bool IsProtectedCopy(string path) =>
         string.Equals(Path.GetExtension(path), ProtectedFiles.Extension, StringComparison.OrdinalIgnoreCase) && File.Exists(path);
 
-    void AddPasswordFileAction(ContextMenu menu, string path, bool isFile, bool rootDrive, bool locked, Action? refresh)
+    void AddPasswordFileAction(ItemsControl menu, string path, bool isFile, bool rootDrive, bool locked, Action? refresh)
     {
         if (rootDrive || (!isFile && !Directory.Exists(path))) return;
         if (locked)
