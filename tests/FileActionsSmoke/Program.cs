@@ -203,10 +203,14 @@ static partial class Program
                       commands.Single(item => Equals(item.Header, "More options")).Items.OfType<MenuItem>()
                           .All(item => !((string)item.Header).Contains("Properties", StringComparison.OrdinalIgnoreCase)),
                     $"Properties is a direct context command for {(Directory.Exists(path) ? "folders" : "files")}");
-                Check(commands.Count(item => Equals(item.Header, "Protect copy with password…")) == 1,
+                // Since 0.3.80 the protection commands live in the shorter menu's "Hide & lock" submenu.
+                static IEnumerable<MenuItem> AllItems(ItemsControl root) =>
+                    root.Items.OfType<MenuItem>().SelectMany(item => new[] { item }.Concat(AllItems(item)));
+                var everything = AllItems(menu).ToArray();
+                Check(everything.Count(item => Equals(item.Header, "Protect copy with password…")) == 1,
                     $"Copy protection stays available for {(Directory.Exists(path) ? "folders" : "files")}");
-                Check(commands.Count(item => Equals(item.Header, "Lock with password…")) == 1,
-                    $"In-place locking is a direct context command for {(Directory.Exists(path) ? "folders" : "files")}");
+                Check(everything.Count(item => Equals(item.Header, "Lock with password…")) == 1,
+                    $"In-place locking stays available for {(Directory.Exists(path) ? "folders" : "files")}");
             }
 
             var protectedPath = Path.Combine(folder.FullName, "sample.fylrlock");

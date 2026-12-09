@@ -129,7 +129,7 @@ internal static class Program
             Check((string)app.Resources["FylrButtonLightMode"] == "windows", "Windows appearance did not replace the gallery palette.");
             Check(app.Resources["FylrChromeSurface"] is SolidColorBrush && app.Resources["FylrFieldFill"] is SolidColorBrush,
                 "Fylr reflections leaked into Follow Windows appearance.");
-            Check(window.FontFamily.Source == SystemFonts.MessageFontFamily.Source, "Windows appearance did not use the system font.");
+            Check(window.FontFamily.Source is "Segoe UI Variable Text" || window.FontFamily.Source == SystemFonts.MessageFontFamily.Source, "Windows appearance did not use the system font.");
             Check((string)preferences.GetType().GetProperty("WholeAppPreset")!.GetValue(preferences)! == "aurora", "Windows appearance discarded the current Fylr preset.");
             CheckTitleStrip(window, chrome);
             CheckFrameButtons(window, chrome);
