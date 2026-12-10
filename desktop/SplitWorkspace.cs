@@ -134,6 +134,7 @@ sealed partial class FylrWindow
                 browser.OpenAddress(location);
                 browser.FocusExplorerListing();
             });
+            history.LeaveEditor = browser.FocusExplorerListing;
             path.GotKeyboardFocus += (_, _) => history.Show();
             path.KeyDown += (_, e) =>
             {

@@ -889,15 +889,15 @@ sealed partial class FylrWindow : Window
         address.Foreground = Ink;
         address.CaretBrush = Ink;
         address.SetResourceReference(TextBox.SelectionBrushProperty, SystemColors.HighlightBrushKey);
-        address.SetResourceReference(TextBox.SelectionTextBrushProperty, SystemColors.HighlightTextBrushKey);
-        address.SelectionOpacity = 1;
+        // WPF paints the selection over the text, so it must stay translucent or the selected text disappears.
+        address.SelectionOpacity = .4;
         address.HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden;
         address.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
         System.Windows.Automation.AutomationProperties.SetName(address, "Address");
         AutomationProperties.SetHelpText(address, "Type a path, or use the Up and Down arrow keys to choose a recent path. Press Enter to open it.");
         addressHost = new Grid { VerticalAlignment = VerticalAlignment.Center, Background = Brushes.Transparent, ClipToBounds = true };
         addressHost.Children.Add(address);
-        addressHistory = new AddressHistory(this, address, addressHost, CommitEditorAddress);
+        addressHistory = new AddressHistory(this, address, addressHost, CommitEditorAddress) { LeaveEditor = FocusExplorerListing };
         address.GotKeyboardFocus += (_, _) =>
         {
             folderCapacity.Visibility = Visibility.Collapsed;

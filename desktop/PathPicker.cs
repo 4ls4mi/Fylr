@@ -202,8 +202,8 @@ sealed partial class FylrWindow
         path.Foreground = Ink;
         path.CaretBrush = Ink;
         path.SetResourceReference(TextBox.SelectionBrushProperty, SystemColors.HighlightBrushKey);
-        path.SetResourceReference(TextBox.SelectionTextBrushProperty, SystemColors.HighlightTextBrushKey);
-        path.SelectionOpacity = 1;
+        // WPF paints the selection over the text, so it must stay translucent or the selected text disappears.
+        path.SelectionOpacity = .4;
         path.MinWidth = 90;
         path.Visibility = Visibility.Collapsed;
         var pathCrumbs = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(3, 0, 3, 0) };
@@ -410,6 +410,7 @@ sealed partial class FylrWindow
             Dispatcher.BeginInvoke(DispatcherPriority.Background,
                 new Action(() => { if (!path.IsKeyboardFocusWithin && path.ContextMenu?.IsOpen != true) RefreshPickerBreadcrumbs(); }));
         };
+        pickerHistory.LeaveEditor = () => items.Focus();
         AttachPathFieldMenus(path, pathView,
             currentPath: () => folder ?? "",
             go: destination => _ = Browse(destination),

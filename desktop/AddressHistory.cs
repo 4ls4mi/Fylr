@@ -7,6 +7,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 
 namespace Fylr;
@@ -18,6 +19,7 @@ sealed partial class FylrWindow
 
     sealed class AddressHistory
     {
+        const int NonClientLeftDown = 0x00A1, NonClientRightDown = 0x00A4, NonClientMiddleDown = 0x00A7, EnterSizeMove = 0x0231;
         readonly FylrWindow owner;
         readonly TextBox editor;
         readonly FrameworkElement anchor;
@@ -25,6 +27,9 @@ sealed partial class FylrWindow
         readonly Popup popup;
         readonly ListBox recent;
         readonly Border surface;
+        Window? host;
+        HwndSource? hostSource;
+        HwndSourceHook? hostHook;
 
         internal AddressHistory(FylrWindow owner, TextBox editor, FrameworkElement anchor, Action<string> openPath)
         {
@@ -75,7 +80,64 @@ sealed partial class FylrWindow
                 if (popup.IsOpen && editor.IsKeyboardFocusWithin) Show(editor.Text);
             };
             editor.LostKeyboardFocus += (_, _) => Close();
-            editor.Unloaded += (_, _) => Close();
+            editor.Unloaded += (_, _) => { Close(); WatchHost(null); };
+            editor.Loaded += (_, _) => WatchHost(Window.GetWindow(editor));
+            if (editor.IsLoaded) WatchHost(Window.GetWindow(editor));
+        }
+
+        // The popup is its own top-level window, so it does not follow the host window and a press on the title
+        // bar (non-client area) never reaches WPF as a mouse event. Watch the host window for both.
+        void WatchHost(Window? window)
+        {
+            if (ReferenceEquals(window, host) && (window == null || hostSource != null)) return;
+            if (host != null)
+            {
+                host.LocationChanged -= HostMoved;
+                host.SizeChanged -= HostResized;
+                host.StateChanged -= HostMoved;
+                host.Deactivated -= HostMoved;
+                host.SourceInitialized -= HostReady;
+            }
+            if (hostHook != null) hostSource?.RemoveHook(hostHook);
+            hostSource = null;
+            hostHook = null;
+            host = window;
+            if (window == null) return;
+            window.LocationChanged += HostMoved;
+            window.SizeChanged += HostResized;
+            window.StateChanged += HostMoved;
+            window.Deactivated += HostMoved;
+            if (PresentationSource.FromVisual(window) is HwndSource source)
+            {
+                hostSource = source;
+                // HwndSource keeps only a weak reference to this delegate.
+                hostHook = HostMessage;
+                source.AddHook(hostHook);
+            }
+            else window.SourceInitialized += HostReady;
+        }
+
+        void HostReady(object? sender, EventArgs e) => WatchHost(host);
+        void HostMoved(object? sender, EventArgs e) => Close();
+        void HostResized(object sender, SizeChangedEventArgs e) => Close();
+
+        IntPtr HostMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            // Left, right or middle button pressed on the title bar or window frame, or a move/resize starting.
+            if (message is NonClientLeftDown or NonClientRightDown or NonClientMiddleDown or EnterSizeMove) EndEditing();
+            return IntPtr.Zero;
+        }
+
+        // Where keyboard focus goes when editing ends this way (the file listing), so shortcuts keep working.
+        internal Action? LeaveEditor { get; set; }
+
+        // Same result as clicking elsewhere in the window: the list closes and the field stops editing.
+        void EndEditing()
+        {
+            Close();
+            if (!editor.IsKeyboardFocusWithin) return;
+            LeaveEditor?.Invoke();
+            if (editor.IsKeyboardFocusWithin) Keyboard.ClearFocus();
         }
 
         internal void Show(string? filter = null)
