@@ -17,7 +17,7 @@ Use `Build Fylr for Windows` with **Publish this version** enabled to publish th
 
 To publish an installer from an earlier successful build on `main`, enter its Actions run ID in `source_run` when dispatching the publishing workflow. The workflow verifies that the application source matches the build, tags the publishing commit, and records the original build commit in the release notes.
 
-The service uses the following routes. The release job authorizes uploads and publication with its bearer token. Each installer is capped at 16 MiB and streamed into 512 KiB chunks. The Worker verifies the signed manifest and matches the stored installer's size and SHA-256 before publication.
+The service uses the following routes. The release job authorizes uploads and publication with its bearer token. Each installer is capped at 96 MiB and streamed into 512 KiB chunks. The Worker verifies the signed manifest and matches the stored installer's size and SHA-256 before publication.
 
 | Route | Result |
 | --- | --- |

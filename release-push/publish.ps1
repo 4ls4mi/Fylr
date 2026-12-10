@@ -29,7 +29,7 @@ $origin = $baseUrl.GetLeftPart([System.UriPartial]::Authority)
 $tag = "v$version"
 $fileName = $installer.Name
 $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $installer.FullName).Hash.ToLowerInvariant()
-if ($installer.Length -lt 1 -or $installer.Length -gt 16MB) { throw 'The installer must fit within 16 MiB.' }
+if ($installer.Length -lt 1 -or $installer.Length -gt 96MB) { throw 'The installer must fit within 96 MiB.' }
 
 $repoApi = "repos/$env:GITHUB_REPOSITORY"
 if ($buildCommit -cne $releaseCommit) {

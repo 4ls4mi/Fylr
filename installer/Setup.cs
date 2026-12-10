@@ -24,12 +24,14 @@ internal static class Setup
     static readonly string DesktopLink = ShortcutPath(Environment.SpecialFolder.DesktopDirectory);
     static readonly string StartLink = ShortcutPath(Environment.SpecialFolder.Programs);
     const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Fylr";
-    const string DesktopRuntimeUrl = "https://dotnet.microsoft.com/en-us/download/dotnet/10.0";
+    const string RuntimeResource = "dotnet-desktop-runtime.exe";
+    const string RuntimeArguments = "/install /quiet /norestart";
 
     [STAThread]
     static int Main(string[] args)
     {
         if (args.Length != 0 && args[0] == "--update") return RunUpdate(args);
+        if (args.Length != 0 && args[0] == "--runtime-check") return ReportRuntime(args.Length > 1 ? args[1] : DotnetRoot);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         try
@@ -71,7 +73,6 @@ internal static class Setup
             {
                 CheckInstallPaths();
                 if (!File.Exists(Launcher)) throw new IOException("Fylr must already be installed before updating.");
-                if (!HasDesktopRuntime()) throw new IOException("The .NET 10 Desktop Runtime was not found.");
                 WaitForLauncher(parentId);
                 closed = true;
                 for (int attempt = 0; attempt < 20 && IsFylrRunning(); attempt++) Thread.Sleep(150);
@@ -80,6 +81,7 @@ internal static class Setup
                 if (!Version.TryParse(SetupVersion(), out update)) throw new FormatException("Invalid Fylr setup version.");
                 var marker = Path.Combine(Bin, "version.txt");
                 if (File.Exists(marker) && Version.TryParse(File.ReadAllText(marker).Trim(), out installed) && update <= installed) return;
+                if (!HasDesktopRuntime(DotnetRoot)) InstallDesktopRuntime(null);
                 Install(null, null, null, null);
             }, 10000);
             if (restart != null) Open(Launcher, restart);
@@ -169,8 +171,11 @@ internal static class Setup
             bool initialStartup = startup.Checked;
             var warning = new Label { Bounds = new Rectangle(24, 226, 552, 100) };
             dialog.Controls.Add(warning);
+            var status = new Label { Bounds = new Rectangle(24, 304, 552, 30), TextAlign = ContentAlignment.MiddleLeft, Visible = false };
+            dialog.Controls.Add(status);
             var install = ActionButton(dialog);
             bool finished = false;
+            bool busy = false;
             InstallerText[] missed = new InstallerText[0];
             Action localize = delegate
             {
@@ -204,14 +209,23 @@ internal static class Setup
                 }
                 TryAction(dialog, language, delegate
                 {
-                    if (!HasDesktopRuntime())
-                    {
-                        if (MessageBox.Show(dialog, language[InstallerText.DesktopRuntime], dialog.Text, MessageBoxButtons.YesNo, MessageBoxIcon.Information, MessageBoxDefaultButton.Button2, language.DialogDirection) == DialogResult.Yes)
-                            Open(DesktopRuntimeUrl, "");
-                        return;
-                    }
                     WithLock(delegate
                     {
+                        if (!HasDesktopRuntime(DotnetRoot))
+                        {
+                            // The runtime installer takes a while; keep the window alive and say what is happening.
+                            var enabled = dialog.Controls.Cast<Control>().Where(control => control.Enabled && control != status).ToArray();
+                            foreach (var control in enabled) control.Enabled = false;
+                            status.Text = language[InstallerText.DesktopRuntime];
+                            status.Visible = busy = dialog.UseWaitCursor = true;
+                            dialog.Update();
+                            try { InstallDesktopRuntime(Application.DoEvents); }
+                            finally
+                            {
+                                status.Visible = busy = dialog.UseWaitCursor = false;
+                                foreach (var control in enabled) control.Enabled = true;
+                            }
+                        }
                         var existing = HasExistingInstallation();
                         var startAtSignIn = IntegrationChange(existing, startup.Enabled, initialStartup, startup.Checked);
                         missed = Install(desktop.Checked, start.Checked || pin.Checked, startAtSignIn, language);
@@ -235,6 +249,11 @@ internal static class Setup
             };
             dialog.FormClosing += delegate(object sender, FormClosingEventArgs e)
             {
+                if (busy)
+                {
+                    e.Cancel = true;
+                    return;
+                }
                 if (finished)
                 {
                     launchArguments = FinishLaunchArguments(open.Checked, freshCompletion);
@@ -687,20 +706,126 @@ internal static class Setup
         return false;
     }
 
-    static bool HasDesktopRuntime()
+    static readonly string DotnetRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "dotnet");
+
+    // Fylr needs the x64 shared runtime in Program Files: the host, .NET itself and the Windows desktop part, each
+    // of the same major version as Fylr was built for and at least as new.
+    static bool HasDesktopRuntime(string root)
     {
-        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "dotnet", "shared", "Microsoft.WindowsDesktop.App");
-        var core = Path.Combine(Path.GetDirectoryName(path), "Microsoft.NETCore.App");
-        return HasRuntime(path, "PresentationFramework.dll") && HasRuntime(core, "coreclr.dll");
+        var shared = Path.Combine(root, "shared");
+        var fxr = Path.Combine(root, "host", "fxr");
+        return Directory.Exists(fxr) && Directory.GetDirectories(fxr).Any(host => File.Exists(Path.Combine(host, "hostfxr.dll"))) &&
+            HasRuntime(Path.Combine(shared, "Microsoft.WindowsDesktop.App"), "PresentationFramework.dll", RequiredRuntime("Microsoft.WindowsDesktop.App")) &&
+            HasRuntime(Path.Combine(shared, "Microsoft.NETCore.App"), "coreclr.dll", RequiredRuntime("Microsoft.NETCore.App"));
     }
 
-    static bool HasRuntime(string path, string library)
+    static bool HasRuntime(string path, string library, Version required)
     {
-        return Directory.Exists(path) && Directory.GetDirectories(path, "10.0.*").Any(runtime =>
+        return Directory.Exists(path) && Directory.GetDirectories(path).Any(runtime =>
         {
             Version version;
-            return Version.TryParse(Path.GetFileName(runtime), out version) && File.Exists(Path.Combine(runtime, library));
+            return Version.TryParse(Path.GetFileName(runtime), out version) && version.Major == required.Major &&
+                version >= required && File.Exists(Path.Combine(runtime, library));
         });
+    }
+
+    // The version Fylr asks for is written in the packaged Fylr.Desktop.runtimeconfig.json.
+    static Version RequiredRuntime(string framework)
+    {
+        using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("Fylr.zip"))
+        using (var archive = new ZipArchive(resource, ZipArchiveMode.Read))
+        {
+            var entry = archive.GetEntry("Fylr.Desktop.runtimeconfig.json");
+            if (entry == null) throw new InvalidDataException("The Fylr installer is missing Fylr.Desktop.runtimeconfig.json.");
+            using (var reader = new StreamReader(entry.Open(), Encoding.UTF8))
+            {
+                var match = System.Text.RegularExpressions.Regex.Match(reader.ReadToEnd(),
+                    "\"name\"\\s*:\\s*\"" + System.Text.RegularExpressions.Regex.Escape(framework) + "\"\\s*,\\s*\"version\"\\s*:\\s*\"(\\d+\\.\\d+\\.\\d+)");
+                if (!match.Success) throw new InvalidDataException("The Fylr installer does not say which " + framework + " version it needs.");
+                return Version.Parse(match.Groups[1].Value);
+            }
+        }
+    }
+
+    static bool BundledRuntimeMatches(Stream runtime)
+    {
+        using (var sha = System.Security.Cryptography.SHA512.Create())
+            return string.Equals(BitConverter.ToString(sha.ComputeHash(runtime)).Replace("-", ""), BundledRuntime.Sha512, StringComparison.OrdinalIgnoreCase);
+    }
+
+    // Runs the Microsoft installer that Setup carries. It needs administrator rights, so Windows asks once.
+    // wait is called repeatedly while the installer runs, so a window can stay responsive.
+    static void InstallDesktopRuntime(Action wait)
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "Fylr-runtime-" + Guid.NewGuid().ToString("N"));
+        var file = Path.Combine(folder, "windowsdesktop-runtime-" + BundledRuntime.Version + "-win-x64.exe");
+        Directory.CreateDirectory(folder);
+        try
+        {
+            using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream(RuntimeResource))
+            {
+                if (resource == null) throw new IOException("Fylr Setup is missing the .NET Desktop Runtime. Download Fylr Setup again.");
+                using (var output = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None)) resource.CopyTo(output);
+            }
+            // Holding the file open keeps it from being replaced between the check and the run as administrator.
+            using (var held = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                if (!BundledRuntimeMatches(held)) throw new IOException("The .NET Desktop Runtime inside Fylr Setup is damaged. Download Fylr Setup again.");
+                int code;
+                try
+                {
+                    using (var process = Process.Start(new ProcessStartInfo(file, RuntimeArguments) { UseShellExecute = true, Verb = "runas", WorkingDirectory = folder }))
+                    {
+                        if (process == null) throw new IOException("Windows could not start the .NET Desktop Runtime installer.");
+                        var started = Stopwatch.StartNew();
+                        while (!process.WaitForExit(50))
+                        {
+                            if (started.Elapsed > TimeSpan.FromMinutes(20)) throw new IOException("Installing the .NET Desktop Runtime took too long. Restart Windows and run Fylr Setup again.");
+                            if (wait != null) wait();
+                        }
+                        code = process.ExitCode;
+                    }
+                }
+                catch (System.ComponentModel.Win32Exception error)
+                {
+                    // 1223: the Windows approval prompt was declined.
+                    throw new IOException(error.NativeErrorCode == 1223
+                        ? "Fylr needs the .NET Desktop Runtime, and Windows needs your approval to install it. Choose Install again and approve the Windows prompt."
+                        : "Windows could not start the .NET Desktop Runtime installer. " + error.Message);
+                }
+                // 3010 and 1641: installed, Windows wants a restart. 1638: this or a newer version is already there.
+                if (code != 0 && code != 3010 && code != 1641 && code != 1638)
+                    throw new IOException("The .NET Desktop Runtime could not be installed (code " + code + "). Restart Windows and run Fylr Setup again.");
+            }
+        }
+        finally { TryDelete(folder); }
+        if (!HasDesktopRuntime(DotnetRoot))
+            throw new IOException("The .NET Desktop Runtime was installed, but Windows needs a restart before Fylr can use it. Restart Windows and run Fylr Setup again.");
+    }
+
+    // Diagnostic only: reports what Setup would do about the runtime, without installing anything.
+    // An optional folder stands in for Program Files\dotnet.
+    static int ReportRuntime(string root)
+    {
+        bool present = HasDesktopRuntime(root);
+        bool intact;
+        long size;
+        using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream(RuntimeResource))
+        {
+            size = resource == null ? 0 : resource.Length;
+            intact = resource != null && BundledRuntimeMatches(resource);
+        }
+        var report = "dotnet folder: " + root + Environment.NewLine +
+            "needs: Microsoft.WindowsDesktop.App " + RequiredRuntime("Microsoft.WindowsDesktop.App") + ", Microsoft.NETCore.App " + RequiredRuntime("Microsoft.NETCore.App") + Environment.NewLine +
+            "runtime present: " + (present ? "yes" : "no") + Environment.NewLine +
+            "bundled runtime: " + BundledRuntime.Version + ", " + size + " bytes, SHA-512 " + (intact ? "matches" : "DOES NOT MATCH") + Environment.NewLine +
+            "would run: " + (present ? "nothing" : "windowsdesktop-runtime-" + BundledRuntime.Version + "-win-x64.exe " + RuntimeArguments + " (as administrator)") + Environment.NewLine;
+        using (var output = Console.OpenStandardOutput())
+        {
+            var bytes = Encoding.UTF8.GetBytes(report);
+            output.Write(bytes, 0, bytes.Length);
+        }
+        return intact ? 0 : 1;
     }
 
     static string ShortcutPath(Environment.SpecialFolder folder)

@@ -4,7 +4,7 @@
 
 ## インストールと更新
 
-Windows x64 で `Fylr-0.3.79-x64-setup.exe` をダウンロードして実行します。案内が表示されたら、x64 版の .NET 10 Desktop Runtime をインストールしてください。スタートメニューから Fylr を起動するか、セットアップの最後に **Open Fylr** を選びます。Fylr 内の **Main menu → Updates → Check for updates** から更新を確認できます。同じ画面で更新のダウンロードとインストール、自動更新の有効化ができます。
+Windows x64 で `Fylr-0.3.79-x64-setup.exe` をダウンロードして実行します。PC に .NET 10 Desktop Runtime がない場合は、セットアップが自動でインストールします。Windows の確認画面で許可してください。スタートメニューから Fylr を起動するか、セットアップの最後に **Open Fylr** を選びます。Fylr 内の **Main menu → Updates → Check for updates** から更新を確認できます。同じ画面で更新のダウンロードとインストール、自動更新の有効化ができます。
 
 ## ファイルの閲覧と表示設定
 

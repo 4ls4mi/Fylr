@@ -130,7 +130,7 @@ test('incomplete uploads stay unavailable and can be retried', async () => {
   assert.equal((await publish.request(path, 'PUT', setup.subarray(0, 530 * 1024), token, setup.length)).status, 400);
   assert.equal((await publish.request(path)).status, 404);
   assert.equal((await publish.publish(release)).status, 409);
-  assert.equal((await publish.request(path, 'PUT', setup, token, 17 * 1024 * 1024)).status, 413);
+  assert.equal((await publish.request(path, 'PUT', setup, token, 97 * 1024 * 1024)).status, 413);
   assert.equal((await publish.request(path, 'PUT', Buffer.alloc(setup.length))).status, 409);
   assert.equal((await publish.request(path)).status, 404);
   assert.equal((await publish.upload(release)).status, 204);

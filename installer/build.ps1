@@ -44,11 +44,18 @@ try {
 }
 
 New-Item -ItemType Directory -Force -Path $payload | Out-Null
+# Fylr Setup carries the .NET Desktop Runtime installer and runs it when the PC has no suitable runtime.
+$runtime = & (Join-Path $PSScriptRoot 'fetch-runtime.ps1') -Cache (Join-Path $app 'target/dotnet-runtime')
 Set-Content -LiteralPath $assemblyInfo -Encoding Ascii -Value @"
 [assembly: System.Reflection.AssemblyTitle("Fylr Setup")]
 [assembly: System.Reflection.AssemblyProduct("Fylr")]
 [assembly: System.Reflection.AssemblyFileVersion("$version.0")]
 [assembly: System.Reflection.AssemblyInformationalVersion("$version")]
+internal static class BundledRuntime
+{
+    internal const string Version = "$($runtime.Version)";
+    internal const string Sha512 = "$($runtime.Sha512)";
+}
 "@
 $files = [ordered]@{
     'Fylr.exe' = Join-Path $release 'desktop/Fylr.Desktop.exe'
@@ -85,6 +92,6 @@ try {
 
 $languageCatalog = Join-Path $PSScriptRoot 'installer-languages.psv'
 $defaultPreferences = Join-Path $PSScriptRoot 'default-preferences.json'
-& $compiler /nologo /target:winexe /platform:x64 /optimize+ "/win32icon:$icon" "/out:$setup" "/resource:$archive,Fylr.zip" "/resource:$languageCatalog,installer-languages.psv" "/resource:$defaultPreferences,default-preferences.json" /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:Microsoft.CSharp.dll /reference:System.Drawing.dll (Join-Path $PSScriptRoot 'Setup.cs') (Join-Path $PSScriptRoot 'InstallerLanguage.cs') (Join-Path $app 'desktop/BadgedIcons.cs') (Join-Path $app 'desktop/ControlPanelStartShortcut.cs') (Join-Path $app 'desktop/FolderAssociation.cs') (Join-Path $app 'desktop/WindowsDefaultApps.cs') (Join-Path $app 'desktop/WindowsStartupIntegration.cs') (Join-Path $app 'desktop/ShellDialogReplacement.cs') (Join-Path $app 'desktop/TaskManagerReplacement.cs') (Join-Path $PSScriptRoot 'LegacyBrowserBridge.cs') $assemblyInfo
+& $compiler /nologo /target:winexe /platform:x64 /optimize+ "/win32icon:$icon" "/out:$setup" "/resource:$archive,Fylr.zip" "/resource:$languageCatalog,installer-languages.psv" "/resource:$defaultPreferences,default-preferences.json" "/resource:$($runtime.Path),dotnet-desktop-runtime.exe" /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:Microsoft.CSharp.dll /reference:System.Drawing.dll (Join-Path $PSScriptRoot 'Setup.cs') (Join-Path $PSScriptRoot 'InstallerLanguage.cs') (Join-Path $app 'desktop/BadgedIcons.cs') (Join-Path $app 'desktop/ControlPanelStartShortcut.cs') (Join-Path $app 'desktop/FolderAssociation.cs') (Join-Path $app 'desktop/WindowsDefaultApps.cs') (Join-Path $app 'desktop/WindowsStartupIntegration.cs') (Join-Path $app 'desktop/ShellDialogReplacement.cs') (Join-Path $app 'desktop/TaskManagerReplacement.cs') (Join-Path $PSScriptRoot 'LegacyBrowserBridge.cs') $assemblyInfo
 if ($LASTEXITCODE -ne 0) { throw 'Fylr installer build failed.' }
 Get-Item -LiteralPath $setup
