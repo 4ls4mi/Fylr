@@ -110,7 +110,7 @@ sealed partial class FylrWindow
                 RenderContent();
             });
             button.Margin = new Thickness(0, 0, 7, 7);
-            button.Background = active ? ThemeBrush("#41305F") : CardSurface;
+            button.Background = active ? ActiveChoiceFill : CardSurface;
             button.BorderBrush = active ? ThemeBrush("#8F70BA") : Edge;
             button.Padding = Box(12, 7);
             materials.Children.Add(button);
@@ -239,7 +239,7 @@ sealed partial class FylrWindow
             strip.GradientStops.Add(new GradientStop(solid, 1));
             return strip;
         }
-        if (WindowMaterials.IsNew(prefs.Material) && !SystemParameters.HighContrast) return WindowMaterials.Surface(prefs.Material, blend);
+        if (UsesDarkMaterialSurface) return WindowMaterials.Surface(prefs.Material, blend);
         if (ModernDesign.Active) return new SolidColorBrush(ModernDesign.Base);
         if (RGBFill() is Color fill)
         {

@@ -1099,8 +1099,8 @@ internal sealed class TmTable
             {
                 if (!string.Equals(view.IconPath, path, StringComparison.OrdinalIgnoreCase)) return;
                 view.Icon.Source = source;
-                if (source == null || SystemParameters.HighContrast || WindowsAppearance.Active) return;
-                var color = IconAccent.ForImage(source, Color.FromRgb(142, 179, 224));
+                if (source == null || SystemParameters.HighContrast) return;
+                var color = IconAccent.ForImage(source, WindowsAppearance.Active ? WindowsAppearance.Accent : Color.FromRgb(142, 179, 224));
                 view.IconEdge = IconAccent.Brush(color);
                 view.IconHover = IconAccent.Fill(color, selected: false);
                 view.IconSelection = IconAccent.Fill(color, selected: true);
@@ -1140,7 +1140,7 @@ internal sealed class TmTable
         var isSelected = selection.Contains(view.Row.Key);
         if (isSelected || view.Hovered)
         {
-            if (!SystemParameters.HighContrast && !WindowsAppearance.Active && view.IconEdge != null)
+            if (!SystemParameters.HighContrast && view.IconEdge != null)
             {
                 view.Frame.Background = isSelected ? view.IconSelection : view.IconHover;
                 view.Frame.BorderBrush = view.IconEdge;

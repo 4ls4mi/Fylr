@@ -149,7 +149,7 @@ sealed partial class FylrWindow
         };
         body.Children.Add(previewHost);
         var applied = Text("✓ " + InterfaceLightingPresets.Find(selected).Label + " is applied", 11,
-            BrushOf(InterfaceLightingPresets.Find(selected).Accent), FontWeights.SemiBold);
+            BrushOf(LightAppearance.Tone(InterfaceLightingPresets.Find(selected).Accent)), FontWeights.SemiBold);
         applied.Margin = new Thickness(0, 8, 0, 0);
         body.Children.Add(applied);
         if (addCustomControls != null)
@@ -196,6 +196,8 @@ sealed partial class FylrWindow
         for (var column = 0; column < roles.Length; column++)
         {
             var (name, glyph, accentHex, brightHex) = roles[column];
+            // The same deeper hues the real caption buttons use on a light appearance.
+            if (LightAppearance.Active) accentHex = brightHex = LightAppearance.Tone(accentHex);
             var title = Text(name, 11, Muted, FontWeights.SemiBold);
             title.HorizontalAlignment = HorizontalAlignment.Center;
             Grid.SetRow(title, 0);
@@ -302,10 +304,13 @@ sealed partial class FylrWindow
         var accent = BrushOf(preset.Accent);
         var secondary = BrushOf(preset.Secondary);
         var bright = BrushOf(preset.Bright);
-        var dark = BrushOf("#111820");
+        // A preset whose bright tone is dark ink (Porcelain Orbit) is a light design: it is shown on a light sample.
+        var brightTone = ThemeColors.Parse(preset.Bright);
+        var lightSample = (brightTone.R + brightTone.G + brightTone.B) / 3 < 110;
+        var dark = BrushOf(lightSample ? "#F7F5F1" : "#111820");
         var frame = new Border
         {
-            Background = dark, BorderBrush = BrushOf("#35414C"), BorderThickness = new Thickness(1),
+            Background = dark, BorderBrush = BrushOf(lightSample ? "#D4DCE7" : "#35414C"), BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(7), Padding = new Thickness(7),
             MinHeight = 88, Margin = new Thickness(0, 7, 0, 0), ClipToBounds = true
         };
@@ -331,7 +336,7 @@ sealed partial class FylrWindow
                 rowContent.Children.Add(caption);
                 nav.Children.Add(new Border
                 {
-                    Background = active ? BrushOf("#263A43") : Brushes.Transparent,
+                    Background = active ? BrushOf(lightSample ? "#D6E6FF" : "#263A43") : Brushes.Transparent,
                     CornerRadius = new CornerRadius(3),
                     Margin = new Thickness(0, 1, 0, 1),
                     Padding = new Thickness(3, 2, 2, 2),
@@ -355,13 +360,13 @@ sealed partial class FylrWindow
             {
                 var button = new Border
                 {
-                    Background = state == 1 ? BrushOf("#27323A") : BrushOf("#1A232B"),
+                    Background = state == 1 ? BrushOf(lightSample ? "#D6E6FF" : "#27323A") : BrushOf(lightSample ? "#FFFFFF" : "#1A232B"),
                     BorderBrush = state == 1 ? bright : accent,
                     BorderThickness = new Thickness(state == 1 ? 1.5 : 1),
                     CornerRadius = new CornerRadius(5),
                     Padding = new Thickness(6, 5, 6, 5),
                     Margin = new Thickness(0, 0, 5, 0),
-                    Child = Text(label, 8, state == 1 ? bright : secondary, FontWeights.SemiBold)
+                    Child = Text(label, 8, state == 1 || lightSample ? bright : secondary, FontWeights.SemiBold)
                 };
                 row.Children.Add(button);
             }

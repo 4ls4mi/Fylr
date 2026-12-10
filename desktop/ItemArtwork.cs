@@ -295,7 +295,7 @@ sealed partial class FylrWindow
             {
                 image.Source = picture;
                 if (picture != null && !SystemParameters.HighContrast)
-                    IconAccent.Set(image, IconAccent.ForImage(picture, Color.FromRgb(137, 187, 232)));
+                    IconAccent.Set(image, IconAccent.ForImage(picture, WindowsAppearance.Active ? WindowsAppearance.Accent : Color.FromRgb(137, 187, 232)));
             }
             if (image.Dispatcher.CheckAccess()) Show();
             else await image.Dispatcher.InvokeAsync(Show);

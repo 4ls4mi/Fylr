@@ -801,7 +801,7 @@
                                 <ControlTemplate TargetType="ToggleButton"><Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{DynamicResource FylrButtonCornerRadius}"/></ControlTemplate>
                             </ToggleButton.Template>
                         </ToggleButton>
-                        <ContentPresenter Margin="{TemplateBinding Padding}" VerticalAlignment="Center" IsHitTestVisible="False" ContentTemplate="{TemplateBinding ItemTemplate}" ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}" ContentStringFormat="{TemplateBinding SelectionBoxItemStringFormat}">
+                        <ContentPresenter Margin="{TemplateBinding Padding}" VerticalAlignment="Center" IsHitTestVisible="False" ContentTemplate="{x:Null}" ContentStringFormat="{TemplateBinding SelectionBoxItemStringFormat}">
                             <ContentPresenter.Content>
                                 <MultiBinding Converter="{StaticResource FylrChoiceDisplay}">
                                     <Binding Path="SelectionBoxItem" RelativeSource="{RelativeSource TemplatedParent}"/>

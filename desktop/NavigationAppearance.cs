@@ -196,6 +196,22 @@ sealed partial class FylrWindow
             resources["FylrTabSurface"] = Coat(ModernDesign.Surface, .63);
             resources["FylrPaletteActiveText"] = Tone(ModernDesign.Text);
         }
+        if (ModernDesign.Active && ModernDesign.Light && !contrast)
+        {
+            // On the light design the preset's "bright" tone is dark ink, which made switches and scroll bars heavy
+            // and hard to read. They take the accent and a white knob instead.
+            var surface = ModernDesign.Surface;
+            resources["FylrThemeToggleFill"] = Tone(surface);
+            resources["FylrThemeToggleEdge"] = Tone(BlendSafe(surface, ModernDesign.Text, .38));
+            resources["FylrThemeToggleKnob"] = Tone(BlendSafe(surface, ModernDesign.Text, .55));
+            resources["FylrThemeToggleEnabled"] = Tone(ModernDesign.Accent);
+            resources["FylrThemeToggleEnabledEdge"] = Tone(ModernDesign.Accent);
+            resources["FylrThemeToggleEnabledKnob"] = Tone(Colors.White);
+            resources["FylrThemeToggleHoverEdge"] = Tone(ModernDesign.Accent);
+            resources["FylrThemeScrollThumbLight"] = BlendSafe(surface, ModernDesign.Accent, .34);
+            resources["FylrThemeScrollThumbDark"] = BlendSafe(surface, ModernDesign.Accent, .58);
+            resources["FylrThemeScrollThumbEdge"] = Tone(BlendSafe(surface, ModernDesign.Accent, .48));
+        }
         foreach (int id in new[] { 1, 2, 3, 5, 6, 7, 8, 9 })
         {
             var categoryColor = ControlPanelCategoryArtwork.Accent(id);
@@ -371,6 +387,11 @@ sealed partial class FylrWindow
         else if (symbol is Image { Source: { } } image)
         {
             ActionHighlight.Apply(control, IconAccent.Brush(IconAccent.ForVisual(image, Colors.SteelBlue)));
+        }
+        else if (symbol is Image shellIcon && WindowsAppearance.Active && !SystemParameters.HighContrast)
+        {
+            // Follow Windows: shell icons arrive after the button is built; take their colour when they do.
+            IconAccent.Observe(control, shellIcon, WindowsAppearance.Accent, color => ActionHighlight.Apply(control, IconAccent.Brush(color)));
         }
     }
 

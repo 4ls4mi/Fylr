@@ -34,7 +34,10 @@ static class WindowMaterials
         Add(.051, reflected, .066);
         Add(.155, reflected, .018);
         Add(.52, reflected, 0);
-        Add(1, Colors.Black, .12);
+        // The closing shade is drawn for dark surfaces. On a white (light design) surface it turned whole bars and
+        // cards grey, so a light surface only gets a faint one.
+        var lightSurface = Math.Min(top.R, Math.Min(top.G, top.B)) > 200 && Math.Min(bottom.R, Math.Min(bottom.G, bottom.B)) > 200;
+        Add(1, Colors.Black, lightSurface ? .035 : .12);
         brush.Freeze();
         return brush;
 
