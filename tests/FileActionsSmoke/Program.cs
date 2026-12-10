@@ -364,6 +364,12 @@ static partial class Program
             VerifyItemProperties(window);
             return 0;
         }
+        if (args is ["--batch-rename", var batchWork, ..])
+        {
+            try { VerifyBatchRename(window, batchWork, args.Length > 2 ? args[2] : null); }
+            finally { window.Close(); application.Shutdown(); }
+            return 0;
+        }
         if (args is ["--drive-cards"])
         {
             VerifyDriveCards(window, application);

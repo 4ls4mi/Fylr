@@ -30,6 +30,7 @@ sealed class Preferences
     public Dictionary<string, string> Icons { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, string> Tags { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, string> Workspaces { get; set; } = new();
+    public List<SavedRenamePreset> RenamePresets { get; set; } = new();
     public List<string> Favorites { get; set; } = new();
     public List<string> Recent { get; set; } = new();
     public List<string> PathHistory { get; set; } = new();
