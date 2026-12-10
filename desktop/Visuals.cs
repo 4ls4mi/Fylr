@@ -17,6 +17,10 @@ sealed partial class FylrWindow
     bool windowBackdropApplied;
 
     bool IsAcrylic => WindowMaterials.IsGlass(prefs.Material) || prefs.Material.StartsWith("Acrylic", StringComparison.Ordinal) || prefs.Material == "Frosted";
+    // Carbon Satin and the glass materials paint dark surfaces of their own. The light design keeps its light surfaces
+    // (its text is dark), so those materials do not repaint it.
+    bool UsesDarkMaterialSurface => WindowMaterials.IsNew(prefs.Material) && !SystemParameters.HighContrast &&
+        !(ModernDesign.Active && ModernDesign.Light);
     static bool DesktopEffectsEnabled => !SystemParameters.HighContrast && Native.TransparencyEnabled;
     bool CanBlend => !SystemParameters.HighContrast && (backgroundMedia != null || windowBackdropApplied);
 
@@ -96,7 +100,7 @@ sealed partial class FylrWindow
     Brush SurfaceBrush(string solid, string tint, bool blend)
     {
         if (FollowsWindowsAppearance) return new SolidColorBrush(WindowsAppearance.Surface);
-        Brush body = WindowMaterials.IsNew(prefs.Material) && !SystemParameters.HighContrast ? WindowMaterials.Surface(prefs.Material, blend, true)
+        Brush body = UsesDarkMaterialSurface ? WindowMaterials.Surface(prefs.Material, blend, true)
             : ModernDesign.Active ? ModernDesign.SurfaceBrush(solid)
             : GraphiteChrome ? GraphiteFrame(solid, tint)
             : ThemeBrush(!blend ? solid : prefs.Material switch

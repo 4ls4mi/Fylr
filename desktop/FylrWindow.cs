@@ -671,7 +671,7 @@ sealed partial class FylrWindow : Window
     static Button IconButton(string glyph, string label, Action action, Brush? color = null) =>
         ButtonFor(NavigationGlyph(glyph, color ?? ActionIconColor(label)), action, label);
 
-    static Brush? ActionIconColor(string label) => MenuActionAppearance(label).Tone is { } tone ? BrushOf(tone) : null;
+    static Brush? ActionIconColor(string label) => MenuActionAppearance(label).Tone is { } tone ? BrushOf(LightAppearance.Tone(tone)) : null;
 
     static FrameworkElement NavigationGlyph(string glyph, Brush? color)
     {
@@ -1113,7 +1113,8 @@ sealed partial class FylrWindow : Window
 
     void SetTabCaption(Button button, BrowserTab tab, bool selected)
     {
-        var brush = selected ? ThemeBrush(InterfaceLightingPresets.Find(prefs.TextPreset).Bright) : Muted;
+        // On a light design the preset's bright tone is dark ink; as a plain brush it would be remapped to the white surface.
+        var brush = selected ? (ModernDesign.Active && ModernDesign.Light ? Ink : ThemeBrush(InterfaceLightingPresets.Find(prefs.TextPreset).Bright)) : Muted;
         FrameworkElement label;
         if (ControlPanelAppletAt(tab.Location) is { } tabApplet)
         {
@@ -1161,6 +1162,9 @@ sealed partial class FylrWindow : Window
     {
         var button = IconButton(icon, label, action);
         var closing = label.Contains("Close", StringComparison.OrdinalIgnoreCase);
+        // The amber, mint and coral marks are pastel for dark chrome; a light design gets the same hues, deeper.
+        var light = LightAppearance.Active && !FollowsWindowsAppearance;
+        accentHex = LightAppearance.Tone(accentHex);
         button.Style = (Style)FindResource("FylrFrameButton");
         if (closing) button.Padding = new Thickness(0);
         NeonChrome.SetSigned(button, false);
@@ -1177,8 +1181,9 @@ sealed partial class FylrWindow : Window
             ActionHighlight.Apply(button, BrushOf(accentHex));
         if (closing && !SystemParameters.HighContrast)
         {
-            button.Resources["FylrThemeButtonHover"] = BrushOf(FollowsWindowsAppearance ? "#C42B39" : "#58303B");
-            button.Resources["FylrThemeButtonPressed"] = BrushOf(FollowsWindowsAppearance ? "#A32431" : "#783B49");
+            // The mark keeps its own colour on hover, so a light design uses a soft rose wash under the deep coral mark.
+            button.Resources["FylrThemeButtonHover"] = BrushOf(FollowsWindowsAppearance ? "#C42B39" : light ? "#FBDADF" : "#58303B");
+            button.Resources["FylrThemeButtonPressed"] = BrushOf(FollowsWindowsAppearance ? "#A32431" : light ? "#F5BCC5" : "#783B49");
             button.Resources["FylrThemeButtonHoverEdge"] = BrushOf("#C75D71");
             button.Resources["FylrThemeButtonPressedEdge"] = BrushOf("#F08193");
             button.Resources["FylrThemeButtonTextHighlight"] = BrushOf(FollowsWindowsAppearance ? "#FFFFFF" : highlightHex);

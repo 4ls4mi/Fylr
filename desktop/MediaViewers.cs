@@ -18,6 +18,17 @@ sealed partial class FylrWindow
 {
     static readonly Brush ViewerBackdrop = new SolidColorBrush(Color.FromRgb(0x0D, 0x0C, 0x16));
     static readonly Brush ViewerBar = new SolidColorBrush(Color.FromRgb(0x19, 0x17, 0x2A));
+    // The viewers are always dark. On a light appearance the theme text is dark too, so text drawn straight on the
+    // viewer uses fixed light tones there.
+    static readonly Brush ViewerLightInk = BrushOf("#F0EFF8"), ViewerLightMuted = BrushOf("#B9B6CC");
+    static Brush ViewerInk => LightAppearance.Active ? ViewerLightInk : Ink;
+    static Brush ViewerMuted => LightAppearance.Active ? ViewerLightMuted : Muted;
+    static readonly Brush ViewerLightFace = BrushOf("#F3F3F3");
+    // Follow Windows (light) draws buttons without a face, which left their dark marks on the dark viewer bar.
+    static void LightViewerFace(Button button)
+    {
+        if (LightAppearance.Active && WindowsAppearance.Active) button.Background = ViewerLightFace;
+    }
 
     bool UsesBuiltInViewer(string path) => prefs.UseBuiltInViewers && (IsVideo(path) || (IsImage(path) && !HasExtension(path, ".ico")));
 
@@ -34,6 +45,7 @@ sealed partial class FylrWindow
     {
         var button = IconButton(glyph, tip, action);
         button.Width = 38; button.Height = 34; button.Padding = new Thickness(0); button.Margin = new Thickness(2, 0, 2, 0);
+        LightViewerFace(button);
         return button;
     }
 
@@ -44,8 +56,8 @@ sealed partial class FylrWindow
         readonly MediaElement media = new() { LoadedBehavior = MediaState.Manual, UnloadedBehavior = MediaState.Manual, ScrubbingEnabled = true, Stretch = Stretch.Uniform };
         readonly Slider seek = new() { Minimum = 0, Maximum = 1, IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center, MinWidth = 60, Margin = new Thickness(6, 0, 6, 0) };
         readonly Slider volume = new() { Minimum = 0, Maximum = 1, Value = .8, Width = 70, IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 6, 0) };
-        readonly TextBlock clock = Text("0:00 / 0:00", 11.5, Muted);
-        readonly TextBlock failure = Text("", 12.5, Ink);
+        readonly TextBlock clock = Text("0:00 / 0:00", 11.5, ViewerMuted);
+        readonly TextBlock failure = Text("", 12.5, ViewerInk);
         readonly StackPanel failurePanel = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed, Margin = new Thickness(16) };
         readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
         readonly TextBlock playGlyph = Glyph("", 15, Ink), muteGlyph = Glyph("", 15, Ink);
@@ -142,6 +154,7 @@ sealed partial class FylrWindow
         {
             var b = ButtonFor(Inline(glyph, label, Ink, 12), action, label);
             b.Padding = new Thickness(12, 6, 12, 6);
+            LightViewerFace(b);
             return b;
         }
 
@@ -290,13 +303,13 @@ sealed partial class FylrWindow
         picture.RenderTransform = new TransformGroup { Children = { scale, move } };
         var stage = new Grid { Background = ViewerBackdrop, ClipToBounds = true };
         stage.Children.Add(picture);
-        var message = Text("", 13, Muted);
+        var message = Text("", 13, ViewerMuted);
         message.HorizontalAlignment = HorizontalAlignment.Center; message.VerticalAlignment = VerticalAlignment.Center;
         stage.Children.Add(message);
-        var caption = Text("", 12, Muted);
+        var caption = Text("", 12, ViewerMuted);
         caption.VerticalAlignment = VerticalAlignment.Center; caption.Margin = new Thickness(10, 0, 10, 0);
         caption.TextTrimming = TextTrimming.CharacterEllipsis;
-        var zoomText = Text("Fit", 11.5, Muted);
+        var zoomText = Text("Fit", 11.5, ViewerMuted);
         zoomText.VerticalAlignment = VerticalAlignment.Center; zoomText.Margin = new Thickness(6, 0, 6, 0); zoomText.MinWidth = 40;
 
         void Reset() { scale.ScaleX = scale.ScaleY = 1; move.X = move.Y = 0; zoomText.Text = "Fit"; }

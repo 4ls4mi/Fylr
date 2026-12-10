@@ -153,6 +153,10 @@ sealed partial class FylrWindow
 
     static SolidColorBrush ThemeBrush(string value) => ThemeColors.Brush(value);
 
+    // The fill of the chosen option in a row of choices. On the light design the usual violet was remapped to the
+    // accent, the same colour as the option's own label, which hid the label.
+    static Brush ActiveChoiceFill => ModernDesign.Active && ModernDesign.Light ? new SolidColorBrush(ModernDesign.Selection) : ThemeBrush("#41305F");
+
     static Brush DriveAccent(int index)
     {
         var accentIndex = index % Accents.Length;
@@ -176,7 +180,7 @@ sealed partial class FylrWindow
             current.Text = $"{name} · {hex}";
             foreach (var (itemColor, button) in buttons)
             {
-                button.Background = itemColor == hex ? ThemeBrush("#41305F") : CardSurface;
+                button.Background = itemColor == hex ? ActiveChoiceFill : CardSurface;
                 button.BorderBrush = itemColor == hex ? Violet : Edge;
             }
         }

@@ -31,7 +31,7 @@ sealed partial class FylrWindow
     {
         var (symbol, actionTone) = MenuActionAppearance(text);
         var tone = color ?? actionTone;
-        var accent = tone == null ? ThemeBrush("#CEAEFF") : BrushOf(tone);
+        var accent = tone == null ? ThemeBrush("#CEAEFF") : BrushOf(LightAppearance.Tone(tone));
         var item = new MenuItem { Header = text, Icon = Glyph(glyph ?? symbol, 15, accent), BorderBrush = accent };
         if (tone != null) ActionHighlight.Apply(item, accent);
         return item;
@@ -253,7 +253,7 @@ sealed partial class FylrWindow
     Button ActionButton(string label, Action click, ContextMenu menu, string? tooltip = null)
     {
         var (glyph, tone) = MenuActionAppearance(label);
-        var accent = tone == null ? Ink : BrushOf(tone);
+        var accent = tone == null ? Ink : BrushOf(LightAppearance.Tone(tone));
         var items = new StackPanel { Margin = new Thickness(0, 2, 0, 0), HorizontalAlignment = HorizontalAlignment.Center };
         items.Children.Add(!SystemParameters.HighContrast && !FollowsWindowsAppearance
             ? NavigationArtwork.Command(glyph, 22, (accent as SolidColorBrush)?.Color)

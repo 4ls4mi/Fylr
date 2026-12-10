@@ -149,7 +149,7 @@ sealed partial class FylrWindow
             description.MaxWidth = 220;
             card.Children.Add(description);
             var status = Text(selected ? "✓ Currently applied" : "Apply this design", 10.5,
-                selected ? accent : Muted, FontWeights.SemiBold);
+                selected ? BrushOf(LightAppearance.Tone(preset.Accent)) : Muted, FontWeights.SemiBold);
             status.Margin = new Thickness(0, 8, 0, 0);
             card.Children.Add(status);
 
@@ -177,7 +177,7 @@ sealed partial class FylrWindow
             ? "Custom appearance · your independent settings are preserved."
             : WholeAppPresets.Find(prefs.WholeAppPreset).Label + " is applied across Fylr.";
         var summary = Text(active, 12, prefs.WholeAppPreset == WholeAppPresets.Custom ? Muted :
-            BrushOf(WholeAppPresets.Find(prefs.WholeAppPreset).Accent), FontWeights.SemiBold);
+            BrushOf(LightAppearance.Tone(WholeAppPresets.Find(prefs.WholeAppPreset).Accent)), FontWeights.SemiBold);
         summary.Margin = new Thickness(0, 2, 0, 5);
         content.Children.Add(summary);
         if (prefs.AppearanceBeforeDefault is { IsRestorable: true } previous && !previous.SameDesign(current))
@@ -200,6 +200,7 @@ sealed partial class FylrWindow
     {
         var accent = BrushOf(preset.Accent);
         var secondary = BrushOf(InterfaceLightingPresets.Find(preset.SidebarPreset).Secondary);
+        var lightPreview = preset.Id == WholeAppPresets.Porcelain;
         var frame = new Grid { Height = 68, ClipToBounds = true };
         frame.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(36) });
         frame.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -212,7 +213,7 @@ sealed partial class FylrWindow
             {
                 Height = 5, Margin = new Thickness(0, 2, 0, 3),
                 CornerRadius = new CornerRadius(2),
-                Background = item ? accent : BrushOf(preset.Id == WholeAppPresets.Aurora ? "#53616F" : "#48535D"),
+                Background = item ? accent : BrushOf(lightPreview ? "#B9C4D2" : preset.Id == WholeAppPresets.Aurora ? "#53616F" : "#48535D"),
                 Opacity = item ? 1 : .72
             };
             nav.Children.Add(marker);
@@ -221,17 +222,17 @@ sealed partial class FylrWindow
         frame.Children.Add(nav);
 
         var page = new StackPanel { Margin = new Thickness(7, 7, 7, 5) };
-        var title = Text("Control Panel", 8.5, BrushOf(preset.Id == WholeAppPresets.Aurora ? "#E8EDF4" : "#F0F5F8"), FontWeights.SemiBold);
+        var title = Text("Control Panel", 8.5, BrushOf(lightPreview ? "#233650" : preset.Id == WholeAppPresets.Aurora ? "#E8EDF4" : "#F0F5F8"), FontWeights.SemiBold);
         page.Children.Add(title);
         var divider = new Border { Height = 2, Background = accent, Margin = new Thickness(0, 4, 0, 5), HorizontalAlignment = HorizontalAlignment.Stretch };
         page.Children.Add(divider);
         var rows = new StackPanel { Orientation = Orientation.Horizontal };
-        foreach (var color in new[] { accent, secondary, BrushOf("#A5B6C3") })
+        foreach (var color in new[] { accent, secondary, BrushOf(lightPreview ? "#8FA0B4" : "#A5B6C3") })
         {
             rows.Children.Add(new Border
             {
                 Width = 31, Height = 19, Margin = new Thickness(0, 0, 5, 0),
-                Background = BrushOf(preset.Id == WholeAppPresets.Aurora ? "#222B36" : "#222D36"), BorderBrush = color, BorderThickness = new Thickness(1),
+                Background = BrushOf(lightPreview ? "#FFFFFF" : preset.Id == WholeAppPresets.Aurora ? "#222B36" : "#222D36"), BorderBrush = color, BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(4),
                 Child = new Border { Height = 2, Background = color, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(3) }
             });
@@ -242,7 +243,7 @@ sealed partial class FylrWindow
 
         return new Border
         {
-            Background = frame.Background, BorderBrush = BrushOf("#46525C"), BorderThickness = new Thickness(1),
+            Background = frame.Background, BorderBrush = BrushOf(lightPreview ? "#D4DCE7" : "#46525C"), BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(6), Padding = new Thickness(2), Child = frame
         };
     }
@@ -293,6 +294,9 @@ sealed partial class FylrWindow
     void MarkWholeAppCustom()
     {
         if (prefs.WholeAppPreset == WholeAppPresets.Custom) return;
+        // The light design stays applied while its parts are fine-tuned. Leaving it for "custom" put its dark text on
+        // the dark surfaces of the older rendering path, which hid most of the window. Another whole-app design ends it.
+        if (prefs.WholeAppPreset == WholeAppPresets.Porcelain) return;
         prefs.WholeAppPreset = WholeAppPresets.Custom;
         Save();
     }

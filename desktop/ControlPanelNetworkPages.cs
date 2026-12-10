@@ -228,7 +228,7 @@ sealed partial class FylrWindow
                     NetworkInterfaceType.Tunnel => ("\uE774", "#E7A98A"),
                     _ => ("\uE839", "#75C7AE")
                 };
-            return NavigationArtwork.ThemeCommand(glyph, size, BrushOf(tone));
+            return NavigationArtwork.ThemeCommand(glyph, size, BrushOf(LightAppearance.Tone(tone)));
         }
 
         string QuotePowerShell(string value) => value.Replace("'", "''", StringComparison.Ordinal);
