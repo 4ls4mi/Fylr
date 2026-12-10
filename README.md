@@ -150,7 +150,7 @@ Under **Feedback**, choose from six sound sets, set a master volume, and indepen
 
 1. Open [the latest release](https://github.com/4ls4mi/Fylr/releases/latest) and download `Fylr-<version>-x64-setup.exe`.
 2. Run Setup and choose the Windows integrations you want. Updating or repairing keeps existing integration choices unless you change them in Setup.
-3. If prompted, install the x64 **.NET 10 Desktop Runtime** from [Microsoft](https://dotnet.microsoft.com/en-us/download/dotnet/10.0).
+3. If the PC has no x64 **.NET 10 Desktop Runtime**, Setup installs the one it carries; approve the Windows prompt.
 4. Select **Open Fylr** on the finish screen to open a window immediately.
 
 Fresh installs are configured to start Fylr in the background after Setup and at Windows sign-in. Startup and tray visibility can be changed in **Settings → Navigation → Startup and system tray**. Opening Fylr from Start opens a visible browser window.

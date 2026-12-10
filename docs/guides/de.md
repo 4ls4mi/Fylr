@@ -4,7 +4,7 @@
 
 ## Installieren und aktualisieren
 
-Lade `Fylr-0.3.79-x64-setup.exe` herunter und führe die Datei unter Windows x64 aus. Installiere bei Aufforderung die x64-Version der .NET 10 Desktop Runtime. Starte Fylr über das Startmenü oder wähle am Ende der Installation **Open Fylr**. Öffne in Fylr **Main menu → Updates → Check for updates**. Dort kannst du Updates herunterladen und installieren oder automatische Updates aktivieren.
+Lade `Fylr-0.3.79-x64-setup.exe` herunter und führe die Datei unter Windows x64 aus. Fehlt die .NET 10 Desktop Runtime auf dem PC, installiert das Setup sie selbst; bestätige dazu die Windows-Abfrage. Starte Fylr über das Startmenü oder wähle am Ende der Installation **Open Fylr**. Öffne in Fylr **Main menu → Updates → Check for updates**. Dort kannst du Updates herunterladen und installieren oder automatische Updates aktivieren.
 
 ## Dateien durchsuchen und die Ansicht anpassen
 
