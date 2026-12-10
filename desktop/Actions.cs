@@ -109,6 +109,8 @@ sealed partial class FylrWindow
             }
             var openItem = MenuAction("Open", () => { if (openAction != null) openAction(path); else OpenPath(path); }, "Enter", "\uE8E5");
             menu.Items.Add(openItem);
+            if (paths.Length > 1 && !rootDrive && selection.Contains(path))
+                menu.Items.Add(MenuAction($"Batch rename {paths.Length:N0} items…", () => RenameMany(paths), "F2", ""));
             if (isFolder) menu.Items.Add(MenuAction("Open in new tab", () => OpenFolderInBackgroundTab(path), null, "\uE8F6"));
 
             var more = MenuEntry("More options", "\uE712");
