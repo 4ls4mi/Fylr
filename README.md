@@ -216,6 +216,25 @@ Use **View → Show** to manage file name extensions, hidden items, and selectio
 
 The selected-item menu provides a compact action strip for **Rename, Copy, Move, and Create link**, with **Copy path** in the top strip for files. Move an item to the Recycle Bin or delete it permanently; folders can open in new tabs or windows. Available Windows shell actions are included where Windows supplies them.
 
+### Batch rename
+
+Rename many files in one go.
+
+1. Select the files. Press **F2** (or **Rename**).
+2. Pick a card. Each card is one way to rename, with an example: `IMG_4821.jpg → Holiday 001.jpg`.
+3. Fill in the small boxes, if the card has any.
+4. Check the list. It shows each old name and its new name.
+5. Press **Rename**.
+
+Good to know:
+
+- Nothing changes until you press **Rename**. **Ctrl+Z** brings every old name back.
+- A line with ✕ is a name that cannot be used (two files with one name, a name already in the folder, a sign Windows does not allow). **Rename** stays off until it is fixed.
+- Point at a card to watch a small demo of what it does. **How it works** (or **F1**) opens a short guide with a demo for every card.
+- The cards: number them, add text, replace or remove text, swap two parts, capital and small letters, spaces and tidy up, dates, file ending, photos (taken date), TV episodes and music (track, title and artist from the song file).
+- **Save as my preset** keeps your set-up under **My presets**. Delete one with its ✕.
+- **Advanced** combines several steps, one after the other, and starts from the card you picked.
+
 **Properties** or **Alt+Enter** opens Fylr's item details and available settings. **More options** includes Quick View, extraction, printing, LAN sharing, favourites, tags, ZIP creation, and Terminal commands where applicable. Folder **Copy path** is available here too.
 
 See the steps for [hiding items](#hide-and-reveal-files-folders-and-apps) and [using password locks](#password-locks).
@@ -396,7 +415,7 @@ Fylr verifies the signed release manifest and the installer’s SHA-256 before l
 | Ctrl+Z / Ctrl+Y | Undo / redo the last copy, move, rename, new item or delete to the Recycle Bin |
 | Ctrl+Shift+C | Copy the selection's full paths |
 | Ctrl+Shift+N | New folder |
-| F2 | Rename the selected item; with several selected, rename them as a numbered set |
+| F2 | Rename the selected item; with several selected, open Batch rename |
 | Alt+Enter | Open Fylr Properties for the selected item |
 | Ctrl+Shift+1 to 8 | Extra large, Large, Medium, Small, List, Details, Tiles and Content views |
 | Ctrl+Num + | Fit all Details columns to their contents |
