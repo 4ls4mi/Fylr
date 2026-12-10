@@ -313,7 +313,7 @@ jobs:
           $artifacts = @($listed.artifacts | Where-Object { $_.name -ceq 'fylr-windows-x64' -and !$_.expired })
           if ($artifacts.Count -ne 1 -or $artifacts[0].digest -notmatch '^sha256:[0-9a-f]{64}$' -or
               [string]$artifacts[0].id -notmatch '^[1-9][0-9]{0,17}$' -or
-              $artifacts[0].size_in_bytes -lt 1 -or $artifacts[0].size_in_bytes -gt 17MB) {
+              $artifacts[0].size_in_bytes -lt 1 -or $artifacts[0].size_in_bytes -gt 97MB) {
             throw 'The run must have one unexpired Windows artifact with a SHA-256 digest.'
           }
           $artifact = $artifacts[0]
@@ -328,7 +328,7 @@ jobs:
             if ($zip.Entries.Count -ne 1) { throw 'Expected exactly one Windows installer inside the artifact.' }
             $entry = $zip.Entries[0]
             if ($entry.FullName -cne $entry.Name -or $entry.Name -cnotmatch '^Fylr-(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})-x64-setup\.exe$' -or
-                $entry.Length -lt 1 -or $entry.Length -gt 16MB) {
+                $entry.Length -lt 1 -or $entry.Length -gt 96MB) {
               throw 'The artifact must contain a single, versioned Windows installer.'
             }
             $destination = New-Item -ItemType Directory -Path 'release-artifact'

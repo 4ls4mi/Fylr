@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
-export const maxInstallerSize = 16 * 1024 * 1024;
+// Fylr Setup carries the .NET Desktop Runtime installer (about 60 MiB).
+export const maxInstallerSize = 96 * 1024 * 1024;
 export const downloadPattern = /^\/downloads\/(Fylr-([0-9.]+)-([a-f0-9]{64})-x64-setup\.exe)$/;
 const chunkSize = 512 * 1024;
 
