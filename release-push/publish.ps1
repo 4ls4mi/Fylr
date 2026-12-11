@@ -111,6 +111,14 @@ $assets = @(
     @{ Name = $fileName; Path = $installer.FullName; Digest = "sha256:$hash" }
     @{ Name = $manifestName; Path = $manifestPath; Digest = 'sha256:' + (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash.ToLowerInvariant() }
 )
+# The full installer (with the .NET Desktop Runtime inside) is a GitHub download only; updates use the small one.
+$fullName = "Fylr-$version-x64-full-setup.exe"
+$fullPath = Join-Path 'release-full' $fullName
+if (Test-Path -LiteralPath $fullPath -PathType Leaf) {
+    $full = Get-Item -LiteralPath $fullPath
+    if ($full.Length -gt 200MB) { throw 'The full installer must fit within 200 MiB.' }
+    $assets += @{ Name = $fullName; Path = $full.FullName; Digest = 'sha256:' + (Get-FileHash -LiteralPath $full.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
+}
 $missing = foreach ($asset in $assets) {
     $record = $existing.assets | Where-Object name -ceq $asset.Name | Select-Object -First 1
     if ($record.digest -ceq $asset.Digest) { continue }

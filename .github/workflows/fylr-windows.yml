@@ -218,6 +218,9 @@ jobs:
           $artifactPath = Join-Path $env:RUNNER_TEMP 'fylr-artifact'
           New-Item -ItemType Directory -Force -Path $artifactPath | Out-Null
           Copy-Item -LiteralPath $setup.FullName -Destination (Join-Path $artifactPath "Fylr-$version-x64-setup.exe")
+          $fullPath = Join-Path $env:RUNNER_TEMP 'fylr-artifact-full'
+          New-Item -ItemType Directory -Force -Path $fullPath | Out-Null
+          Copy-Item -LiteralPath 'target/installer/Fylr Setup Full.exe' -Destination (Join-Path $fullPath "Fylr-$version-x64-full-setup.exe")
           "version=$version" >> $env:GITHUB_OUTPUT
 
       - name: Verify packaged startup and Task Manager layout
@@ -264,6 +267,12 @@ jobs:
           path: ${{ runner.temp }}/fylr-artifact/Fylr-${{ steps.package.outputs.version }}-x64-setup.exe
           if-no-files-found: error
 
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fylr-windows-x64-full
+          path: ${{ runner.temp }}/fylr-artifact-full/Fylr-${{ steps.package.outputs.version }}-x64-full-setup.exe
+          if-no-files-found: error
+
   publish:
     name: Publish the signed update
     if: >-
@@ -286,6 +295,11 @@ jobs:
         with:
           name: fylr-windows-x64
           path: release-artifact
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: inputs.source_run == ''
+        with:
+          name: fylr-windows-x64-full
+          path: release-full
       - name: Verify and download the previous Windows artifact
         id: source
         if: inputs.source_run != ''

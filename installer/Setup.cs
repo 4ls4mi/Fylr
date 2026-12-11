@@ -764,13 +764,14 @@ internal static class Setup
         {
             using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream(RuntimeResource))
             {
-                if (resource == null) throw new IOException("Fylr Setup is missing the .NET Desktop Runtime. Download Fylr Setup again.");
-                using (var output = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None)) resource.CopyTo(output);
+                // The small Setup used for updates carries no runtime: it fetches the same file from Microsoft instead.
+                if (resource == null) DownloadDesktopRuntime(file, wait);
+                else using (var output = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None)) resource.CopyTo(output);
             }
             // Holding the file open keeps it from being replaced between the check and the run as administrator.
             using (var held = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
-                if (!BundledRuntimeMatches(held)) throw new IOException("The .NET Desktop Runtime inside Fylr Setup is damaged. Download Fylr Setup again.");
+                if (!BundledRuntimeMatches(held)) throw new IOException("The .NET Desktop Runtime for Fylr Setup is damaged. Download Fylr Setup again.");
                 int code;
                 try
                 {
@@ -803,6 +804,25 @@ internal static class Setup
             throw new IOException("The .NET Desktop Runtime was installed, but Windows needs a restart before Fylr can use it. Restart Windows and run Fylr Setup again.");
     }
 
+    // Downloads the exact runtime installer this Setup was built for; the caller checks its SHA-512 before running it.
+    static void DownloadDesktopRuntime(string file, Action wait)
+    {
+        var address = "https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/" + BundledRuntime.Version +
+            "/windowsdesktop-runtime-" + BundledRuntime.Version + "-win-x64.exe";
+        System.Net.ServicePointManager.SecurityProtocol |= (System.Net.SecurityProtocolType)3072; // TLS 1.2
+        Exception failure = null;
+        var download = new System.Threading.Thread(() =>
+        {
+            try { using (var client = new System.Net.WebClient()) client.DownloadFile(address, file); }
+            catch (Exception error) { failure = error; }
+        });
+        download.IsBackground = true;
+        download.Start();
+        while (!download.Join(50)) if (wait != null) wait();
+        if (failure != null)
+            throw new IOException("Fylr Setup could not download the .NET Desktop Runtime from Microsoft. Check the internet connection and run Fylr Setup again. " + failure.Message);
+    }
+
     // Diagnostic only: reports what Setup would do about the runtime, without installing anything.
     // An optional folder stands in for Program Files\dotnet.
     static int ReportRuntime(string root)
@@ -818,7 +838,7 @@ internal static class Setup
         var report = "dotnet folder: " + root + Environment.NewLine +
             "needs: Microsoft.WindowsDesktop.App " + RequiredRuntime("Microsoft.WindowsDesktop.App") + ", Microsoft.NETCore.App " + RequiredRuntime("Microsoft.NETCore.App") + Environment.NewLine +
             "runtime present: " + (present ? "yes" : "no") + Environment.NewLine +
-            "bundled runtime: " + BundledRuntime.Version + ", " + size + " bytes, SHA-512 " + (intact ? "matches" : "DOES NOT MATCH") + Environment.NewLine +
+            "bundled runtime: " + BundledRuntime.Version + ", " + size + " bytes, SHA-512 " + (size == 0 ? "not carried, downloads from Microsoft" : intact ? "matches" : "DOES NOT MATCH") + Environment.NewLine +
             "would run: " + (present ? "nothing" : "windowsdesktop-runtime-" + BundledRuntime.Version + "-win-x64.exe " + RuntimeArguments + " (as administrator)") + Environment.NewLine;
         using (var output = Console.OpenStandardOutput())
         {

@@ -92,6 +92,12 @@ try {
 
 $languageCatalog = Join-Path $PSScriptRoot 'installer-languages.psv'
 $defaultPreferences = Join-Path $PSScriptRoot 'default-preferences.json'
-& $compiler /nologo /target:winexe /platform:x64 /optimize+ "/win32icon:$icon" "/out:$setup" "/resource:$archive,Fylr.zip" "/resource:$languageCatalog,installer-languages.psv" "/resource:$defaultPreferences,default-preferences.json" "/resource:$($runtime.Path),dotnet-desktop-runtime.exe" /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:Microsoft.CSharp.dll /reference:System.Drawing.dll (Join-Path $PSScriptRoot 'Setup.cs') (Join-Path $PSScriptRoot 'InstallerLanguage.cs') (Join-Path $app 'desktop/BadgedIcons.cs') (Join-Path $app 'desktop/ControlPanelStartShortcut.cs') (Join-Path $app 'desktop/FolderAssociation.cs') (Join-Path $app 'desktop/WindowsDefaultApps.cs') (Join-Path $app 'desktop/WindowsStartupIntegration.cs') (Join-Path $app 'desktop/ShellDialogReplacement.cs') (Join-Path $app 'desktop/TaskManagerReplacement.cs') (Join-Path $PSScriptRoot 'LegacyBrowserBridge.cs') $assemblyInfo
+# Two installers from the same sources: "Fylr Setup.exe" is small and is what updates download (it fetches the runtime
+# from Microsoft in the rare case it is missing); "Fylr Setup Full.exe" carries the runtime for first installs.
+$fullSetup = Join-Path $output 'Fylr Setup Full.exe'
+foreach ($build in @{ Out = $setup; Runtime = @() }, @{ Out = $fullSetup; Runtime = @("/resource:$($runtime.Path),dotnet-desktop-runtime.exe") }) {
+$runtimeResource = $build.Runtime
+& $compiler /nologo /target:winexe /platform:x64 /optimize+ "/win32icon:$icon" "/out:$($build.Out)" "/resource:$archive,Fylr.zip" "/resource:$languageCatalog,installer-languages.psv" "/resource:$defaultPreferences,default-preferences.json" @runtimeResource /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:Microsoft.CSharp.dll /reference:System.Drawing.dll (Join-Path $PSScriptRoot 'Setup.cs') (Join-Path $PSScriptRoot 'InstallerLanguage.cs') (Join-Path $app 'desktop/BadgedIcons.cs') (Join-Path $app 'desktop/ControlPanelStartShortcut.cs') (Join-Path $app 'desktop/FolderAssociation.cs') (Join-Path $app 'desktop/WindowsDefaultApps.cs') (Join-Path $app 'desktop/WindowsStartupIntegration.cs') (Join-Path $app 'desktop/ShellDialogReplacement.cs') (Join-Path $app 'desktop/TaskManagerReplacement.cs') (Join-Path $PSScriptRoot 'LegacyBrowserBridge.cs') $assemblyInfo
 if ($LASTEXITCODE -ne 0) { throw 'Fylr installer build failed.' }
+}
 Get-Item -LiteralPath $setup
