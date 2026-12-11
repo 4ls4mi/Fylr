@@ -774,20 +774,27 @@ sealed partial class FylrWindow : Window
         searchSurface.Margin = new Thickness(8, 0, 8, 0);
         searchSurface.SizeChanged += (_, args) =>
             shortcut.Visibility = args.NewSize.Width < 245 ? Visibility.Collapsed : Visibility.Visible;
-        searchSurface.Margin = new Thickness(0, 0, 8, 0);
-        Grid.SetColumnSpan(searchSurface, 2);
+        searchSurface.Margin = new Thickness(10, 0, 4, 0);
         toolSearch = searchSurface;
-        At(tools, searchSurface, 1, 0);
+        // Second row: the file commands on the left, then a short search field and the window commands on the right.
+        var commandRow = new Grid();
+        commandRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        commandRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        commandRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(250) });
+        commandRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        fileCommands.Margin = new Thickness(-5, 0, 0, 0);
+        At(commandRow, fileCommands, 0, 0);
+        At(commandRow, searchSurface, 0, 2);
         var topRight = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
-        fileCommands.Margin = new Thickness(0, 0, 6, 0);
-        topRight.Children.Add(fileCommands);
         previewPaneButton = IconButton("\uE95F", "Show preview pane (Alt+P)", () => ActiveSplitBrowser.ToggleExplorerPane(details: false));
         topRight.Children.Add(previewPaneButton);
         topRight.Children.Add(IconButton(SettingsGlyph, "Settings", OpenSettings));
         topRight.Children.Add(BuildMainMenuButton());
-        toolCommands = topRight;
+        At(commandRow, topRight, 0, 3);
+        Grid.SetColumnSpan(commandRow, 3);
+        toolCommands = commandRow;
         toolsGrid = tools;
-        At(tools, topRight, 1, 2);
+        At(tools, commandRow, 1, 0);
         tools.SizeChanged += (_, _) => ResizeFolderCommands();
         var toolSurface = FrameSurface(tools, "#19172A", "#18181229");
         toolSurface.SetResourceReference(Border.BackgroundProperty, "FylrToolbarSurface");
@@ -881,6 +888,7 @@ sealed partial class FylrWindow : Window
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         address.Template = (ControlTemplate)FindResource("AddressFieldTemplate");
         address.MinHeight = 39;
@@ -955,16 +963,19 @@ sealed partial class FylrWindow : Window
 
         copyAddressButton = IconButton("\uE8C8", "Copy full path", () => CopyText(WindowsLocationPath(Location) ?? Location));
         pasteAddressButton = IconButton("\uE77F", "Paste path", PasteAddress);
-        foreach (var button in new[] { copyAddressButton, pasteAddressButton })
+        // A long path can fill the field and leave no empty space to click, so editing has its own button.
+        var editAddressButton = IconButton("\uE70F", "Edit path (Ctrl+L)", () => BeginAddressEdit(selectAll: true));
+        At(bar, editAddressButton, 0, 2);
+        foreach (var button in new[] { editAddressButton, copyAddressButton, pasteAddressButton })
         {
             button.Width = 34;
             button.Height = 39;
             button.Margin = new Thickness(4, 0, 0, 0);
             button.Padding = new Thickness(0);
         }
-        At(bar, copyAddressButton, 0, 2);
-        At(bar, pasteAddressButton, 0, 3);
-        At(bar, folderCapacity, 0, 4);
+        At(bar, copyAddressButton, 0, 3);
+        At(bar, pasteAddressButton, 0, 4);
+        At(bar, folderCapacity, 0, 5);
         return bar;
     }
 
@@ -979,7 +990,7 @@ sealed partial class FylrWindow : Window
     void RefreshAddressCapacityLayout()
     {
         // Keep the location controls and path actions visible before showing storage details.
-        var capacityWidth = Math.Max(0, addressBarWidth - 322);
+        var capacityWidth = Math.Max(0, addressBarWidth - 360);
         folderCapacity.MaxWidth = Math.Min(360, capacityWidth);
         folderCapacityDetail.Visibility = capacityWidth >= 310 ? Visibility.Visible : Visibility.Collapsed;
         folderCapacity.Visibility = !address.IsKeyboardFocusWithin && folderCapacity.Children.Count > 0 && capacityWidth >= 220

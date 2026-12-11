@@ -40,6 +40,8 @@ internal static class NavigationArtwork
         ["\uE8C8"] = new("#9BBCFF", "M 3,3 H 14 V 7 H 8 V 17 H 3 Z M 10,8 H 18 L 21,11 V 21 H 10 Z", "M 18,8 V 11 H 21 M 13,14 H 18 M 13,17 H 18"),
         ["\uE77F"] = new("#A9C6FF", "M 5,4 H 19 V 21 H 5 Z", "M 8,10 H 16 M 8,13 H 16 M 8,16 H 14", "M 8,4 V 2.5 H 16 V 7 H 8 Z"),
         ["\uE8AC"] = new("#C6A5FF", "M 3,6 H 17 V 18 H 3 Z M 12,15.5 L 18.5,5.5 L 21.5,7.5 L 14.5,17.5 L 11.5,18.5 Z", "M 6,10 H 12 M 6,13 H 9 M 16.5,9 L 18.5,10.5"),
+        // Batch rename: a stack of names with a pencil, so it is not mistaken for single Rename.
+        ["\uE932"] = new("#E6AB65", "M 3,3 H 15 V 8 H 3 Z M 3,9.5 H 13 V 14.5 H 3 Z M 3,16 H 11 V 21 H 3 Z M 13.5,18 L 19,9.5 L 21.8,11.3 L 16.3,19.8 L 13,21 Z", "M 5,5.5 H 11 M 5,12 H 9.5 M 5,18.5 H 8 M 17.3,12.3 L 19.6,13.8"),
         ["\uE7C0"] = new("#84DCCE", "M 3,7 H 11 V 3 L 20.5,12 L 11,21 V 17 H 3 Z", "M 5.5,9.5 H 13.5 M 13.5,9 L 17,12"),
         ["\uE71B"] = new("#FFD089", "M 7,6 L 10,3 C 15,-.5 20,4 16.5,8.5 L 13,12 L 11,10 L 14.5,6.5 C 16,4.5 13.5,3.1 12,4.7 L 9,8 Z M 17,18 L 14,21 C 9,24.5 4,20 7.5,15.5 L 11,12 L 13,14 L 9.5,17.5 C 8,19.5 10.5,20.9 12,19.3 L 15,16 Z", "M 9,15 L 15,9"),
         ["\uE8CB"] = new("#78C6B6", "M 3,7 L 7,3 L 11,7 H 9 V 16 H 5 V 7 Z M 13,17 H 15 V 8 H 19 V 17 H 21 L 17,21 Z", "M 5.5,7 H 8 M 16,16 H 18.5"),

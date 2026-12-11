@@ -30,7 +30,7 @@ sealed partial class FylrWindow
             else if (browser.selection.Count > 1) browser.RenameMany(browser.selection.ToArray());
         });
         // Its own button, so batch rename is not hidden behind Rename with several items selected.
-        AddSelectionCommand("\uE8AC", "Batch rename", () => browser.RenameMany(browser.selection.ToArray()));
+        AddSelectionCommand("\uE932", "Batch rename", () => browser.RenameMany(browser.selection.ToArray()));
         explorerSelectionCommands[^1].ToolTip = "Batch rename: rename many files at once with ready-made presets (select files, then F2)";
         AddSelectionCommand("\uE72D", "Share", () => browser.ShareItems(browser.selection.ToArray()));
         AddSelectionCommand("", "Delete", () => browser.Remove(browser.selection.ToArray(), true));
