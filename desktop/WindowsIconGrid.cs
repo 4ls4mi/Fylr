@@ -11,8 +11,8 @@ sealed partial class FylrWindow
 
     static double WindowsIconTileWidth(string layout, double iconSize) => layout switch
     {
-        "Medium icons" => 96,
-        "Large icons" => 118,
+        "Medium icons" => 68,
+        "Large icons" => 102,
         _ => Math.Max(150, iconSize + 12)
     };
 

@@ -807,9 +807,10 @@ sealed partial class FylrWindow
         var extraLarge = 256 / Native.SystemDpiScale;
         return layout switch
         {
-            "Extra large icons" => (extraLarge + 8, double.NaN, extraLarge),
-            "Large icons" => (100d, double.NaN, 96d),
-            "Medium icons" => (70d, double.NaN, 48d),
+            // Measured against Explorer at 150%: items repeat every 78 (Medium) and 112 (Large) DIP; 10 of that is spacing.
+            "Extra large icons" => (extraLarge + 12.6, double.NaN, extraLarge),
+            "Large icons" => (102d, double.NaN, 96d),
+            "Medium icons" => (68d, double.NaN, 48d),
             "Small icons" => (double.NaN, 26d, 20d),
             "List" => (double.NaN, 32d, 16d),
             "Tiles" => (250d, 78d, 48d),

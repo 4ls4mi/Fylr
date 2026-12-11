@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "fylr-taskmgr"
-version = "0.3.85"
+version = "0.3.86"
 dependencies = [
  "windows",
  "windows-core",

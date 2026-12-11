@@ -389,9 +389,13 @@ sealed partial class FylrWindow
         var layers = new Grid { Background = Brushes.Transparent };
         layers.RowDefinitions.Add(new RowDefinition { Height = new GridLength(iconSize + 5) });
         layers.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        // Sized like Explorer's artwork inside the icon square (measured at 150%): a folder is smaller and wider than
+        // tall, about 0.875 x 0.72 of the square, a page about 0.68 x 0.88. The row keeps the full square, so names line up.
+        var (artWidth, artHeight) = entry.Folder ? (.875, .72) : (.68, .88);
         var art = new Grid
         {
-            Width = iconSize, Height = iconSize, Margin = new Thickness(0, 3, 0, 2),
+            Width = Math.Round(iconSize * artWidth), Height = Math.Round(iconSize * artHeight),
+            Margin = new Thickness(0, 3 + Math.Round(iconSize * (entry.Folder ? .12 : .05)), 0, 2),
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false
         };
         FadeHiddenArtwork(art, entry.Hidden);
@@ -442,8 +446,10 @@ sealed partial class FylrWindow
                 IconAccent.Set(art, tone.Value);
             }
             if (entry.Folder) { ShowFolderCover(art, style, source, Stretch.Fill); return; }
-            // Keep the embedded logo's alpha silhouette and natural proportions inside the icon square.
+            // Keep the embedded logo's alpha silhouette and natural proportions inside the icon square. Windows icons
+            // carry their own padding, so they get the whole square, as in Explorer.
             if (extension != null) art.Children.Remove(extension);
+            (art.Width, art.Height, art.Margin) = (iconSize, iconSize, new Thickness(0, 3, 0, 2));
             lighting.UseLogo(tone);
             picture.Source = source;
             frame.RefreshLight();
