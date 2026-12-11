@@ -381,18 +381,7 @@ sealed partial class FylrWindow
         }
     }
 
-    // An icon-view item: the artwork at exactly the Explorer icon size, centred, with only the name below it.
-    // Icon-view names are limited to two lines so a long name does not open a gap under its whole row. A name that
-    // does not fit keeps its start and its ending (with the extension) around a "…"; pointing at it shows it in full.
-    static string ShortName(string name, double cellWidth)
-    {
-        var capacity = 2 * Math.Max(6, (int)((cellWidth - 14) / 7.2));
-        if (name.Length <= capacity) return name;
-        var extension = Path.GetExtension(name).Length;
-        var tail = Math.Min(Math.Max(extension + 5, capacity / 3), capacity - 6);
-        return name[..(capacity - tail - 1)].TrimEnd() + "…" + name[^tail..];
-    }
-
+    // An icon-view item: the artwork at exactly the Explorer icon size, centred, with its full name below it.
     Border FileBackdrop(FileEntry entry, double cellWidth, double iconSize)
     {
         var style = prefs.TileStyle;
@@ -422,12 +411,9 @@ sealed partial class FylrWindow
         Brush litText = SystemParameters.HighContrast ? SystemColors.HotTrackBrush :
             entry.Hidden ? HiddenItemForeground : ThemeColors.TextBrush(hoverAccent, hoverColor);
         // 9 pt (12 DIP) like Explorer; long names wrap onto as many lines as they need.
-        var shortName = ShortName(DisplayFileName(entry), cellWidth);
-        var title = Text(Breakable(shortName), 12, idleText, FontWeights.SemiBold);
+        var title = Text(Breakable(DisplayFileName(entry)), 12, idleText, FontWeights.SemiBold);
         title.Tag = NameTag;
         title.TextWrapping = TextWrapping.Wrap;
-        title.TextTrimming = TextTrimming.CharacterEllipsis;
-        title.MaxHeight = 32;
         title.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
         title.LineHeight = 16;
         footer.Children.Add(title);

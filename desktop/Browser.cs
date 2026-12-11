@@ -807,9 +807,9 @@ sealed partial class FylrWindow
         var extraLarge = 256 / Native.SystemDpiScale;
         return layout switch
         {
-            "Extra large icons" => (extraLarge + 12.6, double.NaN, extraLarge),
-            "Large icons" => (105.3, double.NaN, 96d),
-            "Medium icons" => (74d, double.NaN, 48d),
+            "Extra large icons" => (extraLarge + 8, double.NaN, extraLarge),
+            "Large icons" => (100d, double.NaN, 96d),
+            "Medium icons" => (70d, double.NaN, 48d),
             "Small icons" => (double.NaN, 26d, 20d),
             "List" => (double.NaN, 32d, 16d),
             "Tiles" => (250d, 78d, 48d),
@@ -859,6 +859,9 @@ sealed partial class FylrWindow
         // Explorer leaves about 4 DIP between items.
         var spacing = prefs.WiderItems ? 5 : 2;
         panel.Margin = new Thickness(0, spacing, double.IsNaN(width) ? 0 : spacing * 2, spacing);
+        // Icon views: names are shown in full, so items with short names keep their own height instead of stretching
+        // to the row's longest name, and every icon starts on the same top line.
+        if (windowsIconGrid || useBackdrop) panel.VerticalAlignment = VerticalAlignment.Top;
         if (windowsIconGrid)
         {
             AutomationProperties.SetName(panel, entry.Name);

@@ -11,31 +11,32 @@ sealed partial class FylrWindow
 
     static double WindowsIconTileWidth(string layout, double iconSize) => layout switch
     {
-        "Medium icons" => 118,
-        "Large icons" => 140,
-        _ => Math.Max(166, iconSize + 18)
+        "Medium icons" => 96,
+        "Large icons" => 118,
+        _ => Math.Max(150, iconSize + 12)
     };
 
     Grid WindowsIconTileContent(FileEntry entry, FrameworkElement graphic, double iconSize)
     {
         var scale = AppTypography.NormalizeScale(prefs.FontScale) / 100d;
         var nameLineHeight = Math.Ceiling(16 * scale);
-        var grid = new Grid { ClipToBounds = true };
+        // Full names, as Explorer shows a selected item: the name wraps over as many lines as it needs and is never
+        // clipped or cut with "…". Every item's icon and name start at the same top line, so rows stay level.
+        var grid = new Grid();
         grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(iconSize) });
-        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(5 + 2 * nameLineHeight) });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(2 + Math.Ceiling(15 * scale)) });
 
         graphic.HorizontalAlignment = HorizontalAlignment.Center;
         graphic.VerticalAlignment = VerticalAlignment.Top;
         At(grid, graphic, 0, 0);
 
-        var name = Text(DisplayFileName(entry), 12, entry.Hidden ? HiddenItemForeground : Ink);
+        var name = Text(Breakable(DisplayFileName(entry)), 12, entry.Hidden ? HiddenItemForeground : Ink);
         name.Tag = NameTag;
         name.TextAlignment = TextAlignment.Center;
         name.TextWrapping = TextWrapping.Wrap;
         name.LineHeight = nameLineHeight;
         name.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
-        name.MaxHeight = 2 * nameLineHeight;
         name.Margin = new Thickness(1, 5, 1, 0);
         name.VerticalAlignment = VerticalAlignment.Top;
         At(grid, name, 1, 0);
